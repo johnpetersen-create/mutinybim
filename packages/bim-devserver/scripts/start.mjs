@@ -44,9 +44,9 @@ async function start() {
         name: "source-relative-assets",
         setup(builder) {
           // Keep source-relative paths for sheet fonts, the editor build,
-          // bundled assets, the server's own project root and the converter
-          // script linked models start in their own process.
-          builder.onLoad({ filter: /(?:^|[\\/])(server|build|pdf|render-images|part-preview|linked-models)\.ts$/ }, async ({ path: file }) => ({
+          // bundled assets, the server's own project root and the scripts
+          // linked models run in their own processes (convert, read).
+          builder.onLoad({ filter: /(?:^|[\\/])(server|build|pdf|render-images|part-preview|linked-models|local-proposals)\.ts$/ }, async ({ path: file }) => ({
             loader: "ts",
             contents: (await readFile(file, "utf8")).replaceAll("import.meta.url", JSON.stringify(pathToFileURL(file).href)),
           }));

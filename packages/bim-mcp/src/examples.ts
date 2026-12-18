@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, elementValues, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, elementValues, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
 import { hostDecidedApproval } from "./approvals";
@@ -132,7 +132,10 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   const ok = preview.status === "previewed" || (options.acceptReports === true && preview.status === "reported");
   if (!options.apply || preview.status !== "previewed") return { ok, stage: "bim_run_script", checked, preview, applied: null };
   const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;
-  if (!args || args.model_id !== model.model_id || args.branch !== undefined) {
+  // File previews on a branch-capable host explicitly pin Main. Accept only
+  // that spelling when the preview also confirmed Main on this exact model.
+  const pinnedMain = args?.branch === "main" && preview.branch === null && !parseBranchModelId(model.model_id);
+  if (!args || args.model_id !== model.model_id || (args.branch !== undefined && !pinnedMain)) {
     return { ok: false, stage: "bim_run_script", checked, preview: { status: "refused", message: "Preview target changed." }, applied: null };
   }
   if (preview.kind === "part_types") {

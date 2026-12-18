@@ -25,6 +25,20 @@ export interface PlanPoint {
   readonly y: number;
 }
 
+/** Signed area, positive counter-clockwise. Work from one corner so survey
+ * coordinates never bury a small profile in the differences of large products. */
+export function signedPolygonArea(points: readonly PlanPoint[]): number {
+  const origin = points[0];
+  if (!origin) return 0;
+  let twice = 0;
+  for (let i = 2; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    twice += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+  }
+  return twice / 2;
+}
+
 /** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */
 const SAME_LINE_MM = 1e-6;
 

@@ -81,9 +81,31 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
     expect(sheetProof(metric, id, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
   });
 
+  it("the existing wall EW-1 demolished in New Construction never clashes with the tees; kept, it clashes with both", () => {
+    const wall = model.elements[SHOWCASE_PRECAST_BAY_IDS.existingWall];
+    expect(wall).toMatchObject({ kind: "wall", phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    // struct.member_clash is what checks.clashes runs for types ["structure"] and ["hard"].
+    const check = (m: typeof model) => withModelStatePacks(m, () => {
+      const engine = new LintEngine();
+      engine.build(m, []);
+      return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" } })
+        .filter((f) => f.rule === "struct.member_clash" && f.elementIds.includes(SHOWCASE_PRECAST_BAY_IDS.existingWall));
+    });
+    expect(check(model)).toEqual([]);
+    // The same wall kept for good: it stands with the tees, and each tee clashes with it.
+    const kept = { ...model, elements: { ...model.elements, [wall!.id]: { ...wall!, phaseDemolished: undefined } } } as typeof model;
+    const clashes = check(kept).map((f) => f.message).sort();
+    expect(clashes).toEqual([
+      expect.stringMatching(/^DT-1 and EW-1 overlap .*not a joint$/),
+      expect.stringMatching(/^DT-2 and EW-1 overlap .*not a joint$/),
+    ]);
+  });
+
   it("prints the bay, its section and the check basis on S-601", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-s601-precast-bearing", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("STRUCTURE AGAINST STRUCTURE");
+    expect(svg).toContain("EW-1 (DASHED IN THE SECTION) IS DEMOLISHED");
+    expect(svg).toContain("TEMPORARY WORK");
     expect(svg).toContain("struct.bearing_length");
     expect(svg).toContain("struct.beam_end_unsupported");
     expect(model.elements[SHOWCASE_PRECAST_BAY_IDS.tees[0]]?.kind).toBe("beam");

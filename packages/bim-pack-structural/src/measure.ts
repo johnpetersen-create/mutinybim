@@ -1,7 +1,7 @@
 import { columnVerticalSpan, lineLengthsMm, elementsOfKind, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingThicknessMm, precastSectionOf } from "./bodies";
+import { footingThicknessMm, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { STANDARD_GRAVITY, STRUCT_KEYS } from "./frame";
 import { sectionById } from "./sections";
 
@@ -20,6 +20,7 @@ import { sectionById } from "./sections";
  * - Precast beams and columns: volume = catalogue profile area × plan span or height (the
  *   same outline the 3D body extrudes), weight = volume × the row's unit weight.
  * - Pad footings: volume = width × depth × thickness.
+ * - Other footings: the same, from a stated thickness only.
  *
  * A type's own `qto.mass_per_length` / `qto.unit_mass` still wins for weight.
  * Values are SI (m, m², m³, ea, kg), as every measure rule's are.
@@ -144,4 +145,26 @@ export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE];
+/** Every other footing: its volume from a stated thickness only, as its body (`FOOTING_BODY`). */
+export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.footing",
+  label: "Footings",
+  classes: ["struct.footing"],
+  measures: [
+    { ...COUNT, primary: true },
+    { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint", label: "Footprint" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × thickness (struct.footing_thickness_mm, when stated)", label: "Volume" },
+    { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
+  ],
+  measure(el, elements) {
+    if (el.kind !== "component") return {};
+    const areaM2 = (Math.abs(el.size.x) * Math.abs(el.size.y)) / MM2_PER_M2;
+    const thicknessMm = statedFootingThicknessMm(elements, el);
+    const out: Record<string, number> = { "qto.count": 1, "qto.area": areaM2, ...(thicknessMm !== null ? { "qto.volume": (areaM2 * thicknessMm) / MM_PER_M } : {}) };
+    const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
+    if (unit !== null) out["qto.mass"] = unit;
+    return out;
+  },
+};
+
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE];

@@ -72,7 +72,7 @@ describe("i9-convert-sample", () => {
     const [column] = ofKind(r, "column");
     expect(column).toMatchObject({ position: { x: 3000, y: 2500 }, size: { x: 400, y: 400 } });
     // Every converted record remembers the GlobalId it came from and the linked model version.
-    for (const rec of r.filter((x) => x.kind !== "level")) expect(Reflect.get(rec, "provenance")).toEqual({ ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/), source: "ver-arch-1" });
+    for (const rec of r.filter((x) => x.kind !== "level")) expect(Reflect.get(rec, "provenance")).toEqual({ ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/), ifcReferenceId: "ref-arch", source: "ver-arch-1" });
     // Level 1 matched the host's level by name; Level 2 is new and remembers its storey.
     expect(plan.report.levelsAdded).toEqual(["Level 2"]);
     expect(ofKind(r, "level")[0]?.source).toMatchObject({ referenceId: "ref-arch", storeyName: "Level 2" });

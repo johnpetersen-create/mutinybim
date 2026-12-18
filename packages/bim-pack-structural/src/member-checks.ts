@@ -25,6 +25,10 @@ import { sectionById } from "./sections";
  *   Both rules read one measurement per beam per check run, made with
  *   struct.bearing_length's seat settings.
  *
+ * Members whose phases never overlap (an existing wall demolished in the
+ * phase that builds the new framing) never clash: the kernel's
+ * `phasesCoexist`, the same test the services' clash rules use.
+ *
  * Joints are read from geometry, never from names. An overlap is a joint when
  * it reaches one end of either member along that member's axis: a beam seated
  * on or framed into a column, beam, ledge or wall; a column standing on a
@@ -208,7 +212,8 @@ function runMemberClash(ctx: RuleContext, el: BimElement): void {
     const otherId = near.elementId;
     if (!otherId || otherId === el.id || !comparable(me.body, near)) continue;
     const other = memberOf(ctx, otherId);
-    if (!other || ctx.joined(el.id, otherId)) continue;
+    // Joined by design, or never standing together (one demolished before the other is built).
+    if (!other || ctx.joined(el.id, otherId) || !ctx.coexists(el.id, otherId)) continue;
     const verdict = pairVerdict(ctx, me, other, tolMm, endZoneMm, checkSlabs);
     if (!verdict) continue;
     const c = markerOf(me.body, other.body);

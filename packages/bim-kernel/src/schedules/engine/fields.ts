@@ -1,3 +1,4 @@
+import { editDistance } from "../../edit-distance";
 import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
@@ -473,7 +474,7 @@ export class FieldReaders {
       const lower = c.toLowerCase();
       const cTail = lower.split(".").pop() ?? lower;
       // A match on the last segment alone ranks just behind a whole-path match.
-      const d = Math.min(editDistance(wanted, lower), editDistance(tail, cTail) + (lower === cTail ? 0 : 0.5));
+      const d = Math.min(editDistance(wanted, lower, { adjacentSwaps: true }), editDistance(tail, cTail, { adjacentSwaps: true }) + (lower === cTail ? 0 : 0.5));
       const limit = Math.max(1, Math.floor(tail.length / 3)) + 0.5;
       const prefix = Math.min(tail.length, cTail.length) >= 3 && (cTail.startsWith(tail) || tail.startsWith(cTail));
       if (d <= limit || prefix) scored.push({ path: c, score: d });
@@ -489,23 +490,6 @@ export class FieldReaders {
     }
     return classes.length === 0 ? this.get(null, path) : null;
   }
-}
-
-/** Levenshtein distance with adjacent swaps (a typo counts once). */
-function editDistance(a: string, b: string): number {
-  const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-  for (let j = 1; j <= b.length; j++) (rows[0] as number[])[j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    const row = rows[i] as number[];
-    const prev = rows[i - 1] as number[];
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let v = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, ((rows[i - 2] as number[])[j - 2] as number) + 1);
-      row[j] = v;
-    }
-  }
-  return (rows[a.length] as number[])[b.length] as number;
 }
 
 function withoutTarget(t: FieldType): FieldType {

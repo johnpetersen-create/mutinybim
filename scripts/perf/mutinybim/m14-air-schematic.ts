@@ -15,7 +15,7 @@
  *
  * 250k and 1M only through the shared stack's heavy lock.
  */
-import { asElementId, builtinPartType, diagramSelectionIndex, evaluateDiagram, executeCommand, type Command, type ModelState, type ViewElement } from "../../../packages/bim-kernel/src";
+import { asElementId, builtinPartType, diagramSelectionIndex, evaluateDiagram, executeCommand, unitSystemOf, type Command, type ModelState, type ViewElement } from "../../../packages/bim-kernel/src";
 import { PackSet, withPackSet } from "../../../packages/bim-kernel/src/packs";
 import { airSystems } from "../../../packages/bim-pack-mechanical/src/diagrams/air-schematic";
 import { AIR_SCHEMATIC_KIND } from "../../../packages/bim-pack-mechanical/src/ui";
@@ -85,7 +85,7 @@ let entries = 0;
 gc();
 withPackSet(set, () => {
   for (let i = 0; i < samples; i++) {
-    const t = timeSync(() => evaluateDiagram(elements, viewOf(i)));
+    const t = timeSync(() => evaluateDiagram(elements, viewOf(i), unitSystemOf(model)));
     const ev = t.value;
     if (!ev || ev.boxes.length === 0) {
       console.error(`[perf/m14-air-schematic] the air schematic drew nothing on the ${tier} model`);

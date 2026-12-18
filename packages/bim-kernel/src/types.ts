@@ -177,12 +177,20 @@ export interface LinkedCopyStamp {
   readonly fingerprint: string;
 }
 
+/** Source identity shared by imported records in every discipline. */
+export interface ImportProvenance {
+  readonly ifcGlobalId?: string;
+  /** Stable linked model id, even if the host omits the version history. */
+  readonly ifcReferenceId?: string;
+  /** Source parts folded into this one record by the import rule. Older imports only identify the whole. */
+  readonly ifcPartGlobalIds?: readonly string[];
+  readonly source?: string;
+}
+
 export interface ClassifiedCore {
   /** The class it is (`arch.wall`, a pack's `zz.partition`). Absent: recognised from its kind and fields. An explicit class wins over recognition. */
   readonly classId?: string;
-  readonly provenance?: {
-    readonly ifcGlobalId?: string;
-    readonly source?: string;
+  readonly provenance?: ImportProvenance & {
     readonly basis?: ValueBasis;
     /** Copied from a linked model's element and kept in step with it (`reference-geometry/linked-copies.ts`). */
     readonly linkedCopy?: LinkedCopyStamp;
@@ -400,6 +408,11 @@ export interface Component extends ModelElementBase, ElementCore {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
+  /**
+   * Furniture and casework: its height, mm, from its base (its point placement's offset above its level).
+   * Absent: drawn at its category's height from the floor, as before (`elements/component-box.ts`).
+   */
+  readonly height?: number;
 }
 
 /**

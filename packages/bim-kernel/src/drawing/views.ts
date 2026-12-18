@@ -5,7 +5,7 @@ import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
-import { siteOf } from "../site";
+import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
 import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
@@ -1209,7 +1209,7 @@ function drawPlan(
   const planPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => ({ x: pt.x, y: pt.y });
   drawVectorUnderlays(model, p, "background", matchesPlanUnderlay, planPt);
   const drawPlanForegroundUnderlays = () => drawVectorUnderlays(model, p, "foreground", matchesPlanUnderlay, planPt);
-  const graphicsCtx = planGraphicsContext(model, { scale: frame.scale, levelId: resolvedLevelId, detail: display.detail, drawing: "view", lookingUp: ceiling, ...(view.props?.discipline ? { discipline: view.props.discipline } : {}) });
+  const graphicsCtx = planGraphicsContext(model, { scale: frame.scale, levelId: resolvedLevelId, detail: display.detail, drawing: "view", lookingUp: ceiling, ...(view.props?.discipline ? { discipline: view.props.discipline } : {}), ...(view.props ? { viewHints: view.props } : {}) });
   // Other levels' work in this plan's height range, with the floor each stands on (already tested against the range).
   const reached = new Map<string, number>();
   const others: BimElement[] = [];
@@ -2186,7 +2186,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const maxY = Math.max(...strip.map((q) => q.y)) + REJECT_MARGIN_MM;
   const cutLen = length(sub(cut.end, cut.start));
 
-  drawLevelLines(model, view, p, floor);
+  const levelHeads = drawLevelLines(model, view, p, floor);
   drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen);
   const matchesSectionUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
     !hidden(model, view, u) && underlayMatchesSectionView(model.elements, u, view, cut.start, cut.end, cut.direction, cut.depthMm);
@@ -2257,6 +2257,8 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   });
   for (const { poly, tone } of insulationCuts) poly.forEach((q, i) => lineIn(p, q, poly[(i + 1) % poly.length] ?? q, "thin", tone, INSULATION_DASH));
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
+  // Keep the datum lines behind solids and their masked labels legible above them.
+  for (const head of levelHeads) p.prims.push(head);
 }
 
 /**
@@ -2508,7 +2510,8 @@ function drawCutShape(p: Painter, polyIn: readonly Vec2[], s: ElementSolid, tone
 }
 
 /** Level datum lines across a section with Revit circular target heads in the right margin (supports per-view drag extensions). */
-function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor: number): void {
+function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor: number): Primitive[] {
+  const heads: Primitive[] = [];
   const startLen = p.prims.length;
   const units = unitSystemOf(model);
   const levels = modelLevels(model).map((l) => ({ name: l.name, elevationMm: l.elevationMm }));
@@ -2520,21 +2523,40 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
   const xL = p.min.x - leftExt;
   // Default target sits cleanly inside the right margin (22 mm paper inset when unextended, or extends past crop when user drags it out).
   const xR = view.props?.levelRightExtMm !== undefined ? p.max.x + rightExt : Math.max(p.min.x + 25 * p.scale, p.max.x - 24 * p.scale);
-  for (const l of levels) {
-    if (l.elevationMm < p.min.y - 500 || l.elevationMm > p.max.y + 500) continue;
+  // Level lines stay at true elevation. When the heads would overlap at
+  // this scale, jog the ends in the margin, preserving top-to-bottom order.
+  const shown = levels.filter((l) => l.elevationMm >= p.min.y - 500 && l.elevationMm <= p.max.y + 500);
+  const positions = shown.map((l) => ({ level: l, y: p.toPaper({ x: xR, y: l.elevationMm }).y })).sort((a, b) => a.y - b.y);
+  const headY = new Map<typeof levels[number], number>();
+  const gap = 7.5; // 6.8 mm text mask plus daylight between heads
+  const top = p.toPaper(p.max).y + gap / 2;
+  const bottom = p.toPaper(p.min).y - gap / 2;
+  if (positions.some((v, i) => i > 0 && v.y - positions[i - 1]!.y < gap) && bottom - top >= (shown.length - 1) * gap) {
+    let next = bottom;
+    for (let i = positions.length - 1; i >= 0; i--) {
+      const { level, y } = positions[i]!;
+      const placed = Math.max(top + gap * i, Math.min(next, y));
+      headY.set(level, placed);
+      next = placed - gap;
+    }
+  }
+  for (const l of shown) {
     const pL = p.toPaper({ x: xL, y: l.elevationMm });
     const pR = p.toPaper({ x: xR, y: l.elevationMm });
-    p.prims.push({ kind: "line", a: pL, b: pR, pen: "thin", tone: "halftone", dash: [8, 2, 1.5, 2] });
+    const y = headY.get(l) ?? pR.y;
+    const end = headY.size ? { x: pR.x - 7, y: pR.y } : pR;
+    p.prims.push({ kind: "line", a: pL, b: end, pen: "thin", tone: "halftone", dash: [8, 2, 1.5, 2] });
+    if (headY.size) heads.push({ kind: "line", a: end, b: { x: pR.x, y }, pen: "thin" });
     // Revit/NCS circular elevation target head at right margin
     const r = 2.6;
-    const c = { x: pR.x + r, y: pR.y };
+    const c = { x: pR.x + r, y };
     const ring: Vec2[] = [];
     for (let i = 0; i < 20; i++) {
       const ang = (i / 20) * Math.PI * 2;
       ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
     }
-    p.prims.push({ kind: "fill", points: ring, grey: 1 });
-    for (let i = 0; i < ring.length; i++) p.prims.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
+    heads.push({ kind: "fill", points: ring, grey: 1 });
+    for (let i = 0; i < ring.length; i++) heads.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
     // Alternating black target quadrants (Revit level symbol)
     const quad = (a0: number, a1: number): Vec2[] => {
       const pts: Vec2[] = [c];
@@ -2544,17 +2566,17 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
       }
       return pts;
     };
-    p.prims.push({ kind: "fill", points: quad(0, Math.PI / 2), grey: 0 });
-    p.prims.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
-    p.prims.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
-    p.prims.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
+    heads.push({ kind: "fill", points: quad(0, Math.PI / 2), grey: 0 });
+    heads.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
+    heads.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
+    heads.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
     const sign = l.elevationMm < 0 ? "-" : "";
     const nameStr = l.name.toUpperCase();
     const elevStr = `EL. ${units === "metric" ? lengthText(l.elevationMm, units) : sign + feetInches(l.elevationMm)}`;
     // Crisp white-masked callout sitting cleanly beside the right datum target
     const tx = c.x + r + 1.8;
     const estW = Math.max(nameStr.length, elevStr.length) * 1.55 + 1.5;
-    p.prims.push({
+    heads.push({
       kind: "fill",
       points: [
         { x: tx - 0.6, y: c.y - 3.6 },
@@ -2564,12 +2586,14 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
       ],
       grey: 1,
     });
-    p.prims.push({ kind: "text", at: { x: tx, y: c.y - 0.9 }, text: nameStr, size: 2.2, anchor: "start", bold: true });
-    p.prims.push({ kind: "text", at: { x: tx, y: c.y + 2.3 }, text: elevStr, size: 1.9, anchor: "start" });
+    heads.push({ kind: "text", at: { x: tx, y: c.y - 0.9 }, text: nameStr, size: 2.2, anchor: "start", bold: true });
+    heads.push({ kind: "text", at: { x: tx, y: c.y + 2.3 }, text: elevStr, size: 1.9, anchor: "start" });
   }
   if (p.unclipped) {
     for (let i = startLen; i < p.prims.length; i++) p.unclipped.add(p.prims[i]!);
+    for (const head of heads) p.unclipped.add(head);
   }
+  return heads;
 }
 
 /** Structural column grids crossing a building section cut plane, drawn with vertical centerlines & circular Revit bubbles above the roofline. */
@@ -2878,7 +2902,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
               }
             : (corners: readonly Vec2[]) => corners.every(inBox);
       const startIdx = p.prims.length;
-      const drawn = noteDrawing(item, p.toPaper, fits);
+      const drawn = noteDrawing(item, p.toPaper, fits, unitSystemOf(model));
       if (!drawn) break;
       p.blocks.push(drawn.block);
       for (const pr of drawn.primitives) p.prims.push(pr);
@@ -3000,10 +3024,77 @@ export function drawView(
   blocks: TextBlock[] = [],
   clipRegions?: Record<string, SheetClipRegion>,
   linked3d: readonly LinkedSurfaceSource[] = [],
+  images?: SheetImage[],
 ): void {
   const view = resolveViewElement(model.elements, rawView);
   // A print carries the linked elements its dimensions name: they resolve from those, not only the page's loaded links.
-  withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d));
+  withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d, images));
+}
+
+/** Paper mm the site imagery credit line sits in from the crop's lower-left corner. */
+const SITE_IMAGERY_CREDIT_INSET_MM = 1.5;
+/** Default screening of a plan's site aerial (`ViewSiteImagery.opacityPct`). */
+const SITE_IMAGERY_DEFAULT_OPACITY_PCT = 60;
+
+function imageMimeOf(uri: string): SheetImage["mime"] {
+  const data = /^data:(image\/[a-z+]+)[;,]/i.exec(uri);
+  if (data) return data[1]!.toLowerCase() === "image/png" ? "image/png" : "image/jpeg";
+  return /\.png(?:$|[?#])/i.test(uri) ? "image/png" : "image/jpeg";
+}
+
+/**
+ * A floor plan that switches on `siteImagery` draws the site's aerial under
+ * its linework: placed by the drape's plan corners, turned with the view,
+ * cut to the view's crop, screened by its opacity and, as a halftone, greyed.
+ * The picture's credit prints at the crop's lower-left, as a site plan's does.
+ */
+function drawSiteImagery(model: ModelState, view: ViewElement, p: Painter, frame: ViewFrame, images: SheetImage[]): void {
+  const shown = view.props?.siteImagery;
+  if (!shown?.show) return;
+  const drape = siteOf(model).visualContext?.imageryDrape;
+  if (!drape) return;
+  const b = drape.boundsMm;
+  if (!(b.maxX > b.minX && b.maxY > b.minY)) return;
+  const corners = siteImageryCorners(drape);
+  const tl = p.toPaper(corners.tl);
+  const tr = p.toPaper(corners.tr);
+  const bl = p.toPaper(corners.bl);
+  const br = p.toPaper(corners.br);
+  const region = modelClipRegionFor(p, frame);
+  const clip = region.polygon ?? [region.min, { x: region.max.x, y: region.min.y }, region.max, { x: region.min.x, y: region.max.y }];
+  const xs = [tl.x, tr.x, bl.x, br.x];
+  const ys = [tl.y, tr.y, bl.y, br.y];
+  const at = { x: Math.min(...xs), y: Math.min(...ys) };
+  const size = { x: Math.max(...xs) - at.x, y: Math.max(...ys) - at.y };
+  // Off the crop entirely: nothing to draw.
+  if (at.x > region.max.x || at.y > region.max.y || at.x + size.x < region.min.x || at.y + size.y < region.min.y) return;
+  const opacity = Math.max(0.1, Math.min(1, ((shown.opacityPct ?? SITE_IMAGERY_DEFAULT_OPACITY_PCT) / 100) * (drape.opacity ?? 1)));
+  const square = Math.abs(tl.y - tr.y) < 1e-6 && Math.abs(tl.x - bl.x) < 1e-6 && tr.x > tl.x && bl.y > tl.y;
+  images.push({
+    itemId: `site-imagery:${view.id}`,
+    fileId: `site-imagery:${view.id}`,
+    name: drape.attribution ?? "Site aerial",
+    mime: imageMimeOf(drape.uri),
+    uri: drape.uri,
+    at,
+    size,
+    ...(square ? {} : { corners: { tl, tr, bl } }),
+    clip,
+    ...(opacity < 0.999 ? { opacity: Math.round(opacity * 1000) / 1000 } : {}),
+    ...(shown.halftone ? { grayscale: true } : {}),
+  });
+  const credit = [drape.attribution, drape.capturedOn && !drape.attribution?.includes(drape.capturedOn) ? drape.capturedOn : undefined].filter(Boolean).join(", ");
+  if (credit) {
+    p.prims.push({
+      kind: "text",
+      at: { x: region.min.x + SITE_IMAGERY_CREDIT_INSET_MM, y: region.max.y - SITE_IMAGERY_CREDIT_INSET_MM },
+      text: `Imagery: ${credit}`,
+      size: 1.6,
+      anchor: "start",
+      // Paper-white behind it so the credit reads over a dark photo.
+      mask: true,
+    });
+  }
 }
 
 function drawViewBody(
@@ -3016,6 +3107,7 @@ function drawViewBody(
   blocks: TextBlock[],
   clipRegions?: Record<string, SheetClipRegion>,
   linked3d: readonly LinkedSurfaceSource[] = [],
+  images?: SheetImage[],
 ): void {
   const body: Primitive[] = [];
   const fills: Primitive[] = [];
@@ -3044,6 +3136,7 @@ function drawViewBody(
   switch (view.viewType) {
     case "floor_plan":
     case "ceiling_plan": {
+      if (images && view.viewType === "floor_plan") drawSiteImagery(model, view, p, frame, images);
       const shownParts = new Map<string, PartInstance>();
       const takenPartBoxes = new PartLabelIndex(frame.scale);
       const firstPartIdx = drawPlan(model, view, p, frame, display, shownParts, takenPartBoxes, planJunctions);
@@ -3332,6 +3425,8 @@ export function sheetDependsOn(
     if (el.kind === "view") return referenced.has(elementId);
     // Circuit lines and home-run tags draw from links; typicals' copies from their group; vector underlays from CAD/PDF links.
     if (el.kind === "service_link" || el.kind === "organization" || el.kind === "drawing_underlay") return true;
+    // A plan's site aerial and its turn to true north come from the site element.
+    if (el.kind === "site") return true;
     if (!(allLevels || levels.has((el.partition ?? DEFAULT_PARTITION).level))) return false;
     // Another discipline's runs are skipped by `leftOutOfDisciplineView`, so editing them
     // must not invalidate this sheet's cached scene or trigger PrintedPdfLayer rebuilds.
@@ -3552,6 +3647,8 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   const prims: Primitive[] = [];
   const tags: TagPlacement[] = [];
   const blocks: TextBlock[] = [];
+  /** Pictures: plan site aerials (drawn with their viewports), then pictures placed on the sheet. */
+  const images: SheetImage[] = [];
   const row = sheet.props?.titleBlockRow;
   // A library title block draws its own border (binding margin on the left) with its strip.
   if (!row) prims.push({ kind: "rect", at: { x: 12.7, y: 12.7 }, size: { x: paper.x - 25.4, y: paper.y - 25.4 }, pen: "heavy" });
@@ -3566,7 +3663,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       maxX: frame.center.x + frame.size.x / 2,
       maxY: frame.center.y + frame.size.y / 2,
     });
-    drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? []);
+    drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images);
     // A schedule carries its own title row.
     if (view.viewType === "schedule") continue;
     const shown = viewportTitleShows(viewport.title);
@@ -3607,7 +3704,6 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
     }
   }
 
-  const images: SheetImage[] = [];
   const itemBounds: Record<string, SheetItemBox> = {};
   const graphicsByItemId: Record<string, SheetTableGraphics> = {};
   const docIndex = documentIndex(model);
@@ -3857,7 +3953,8 @@ export function buildViewScene(model: ModelState, viewId: string, backgrounds: r
   const tags: TagPlacement[] = [];
   const blocks: TextBlock[] = [];
   const clipRegions: Record<string, SheetClipRegion> = {};
-  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? []);
+  const images: SheetImage[] = [];
+  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? [], images);
   const broken = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
   return {
     scene: {
@@ -3869,6 +3966,7 @@ export function buildViewScene(model: ModelState, viewId: string, backgrounds: r
       details: [],
       schedule: [],
       textBlocks: blocks,
+      ...(images.length > 0 ? { images } : {}),
       ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
       ...(broken ? { crossingsBroken: true } : {}),
     },
@@ -3897,7 +3995,7 @@ function drawSheetItems(
     const dash = item.lineStyle?.pattern ? PATTERN_DASH[item.lineStyle.pattern] : undefined;
     switch (item.shape) {
       case "text": {
-        const drawn = noteDrawing(item, (q) => q);
+        const drawn = noteDrawing(item, (q) => q, undefined, unitSystemOf(model));
         if (!drawn) break;
         blocks.push(drawn.block);
         for (const pr of drawn.primitives) prims.push(pr);

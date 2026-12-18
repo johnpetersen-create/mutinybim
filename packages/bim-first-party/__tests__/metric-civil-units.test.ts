@@ -125,7 +125,7 @@ describe("civil sheets print in the model's units", () => {
   });
 
   it("the civil site, utility and landscape sheets print no imperial units on a metric model", () => {
-    for (const sheetId of ["sheet-c100", "sheet-c101", "sheet-c102", "sheet-c103", "sheet-c104", "sheet-c105"]) {
+    for (const sheetId of ["sheet-c100", "sheet-c101", "sheet-c102", "sheet-c103", "sheet-c104", "sheet-c105", "sheet-c106"]) {
       expect({ sheetId, leaks: generatedLeaks(si, sheetId) }).toEqual({ sheetId, leaks: [] });
     }
   });

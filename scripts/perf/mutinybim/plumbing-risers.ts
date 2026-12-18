@@ -12,7 +12,7 @@
  * Also counts evaluations of the same model that drew different items
  * (`diagram.nondeterministic`, must be 0).
  */
-import { evaluateDiagram, executeCommand, freezeElements, type Command, type ModelState, type PartTypeDefinition, type ViewElement } from "@permitzip/bim-kernel";
+import { evaluateDiagram, executeCommand, unitSystemOf, freezeElements, type Command, type ModelState, type PartTypeDefinition, type ViewElement } from "@permitzip/bim-kernel";
 import { createFullBimModel } from "@permitzip/bim-first-party/seed";
 import { timeSync } from "./lib";
 
@@ -72,14 +72,14 @@ export function plumbingRiserSamples(samples: number): { riser: number[]; afterE
   for (let i = 0; i < samples; i++) {
     // A fresh element map each sample: no evaluation cache to hit.
     const fresh = { ...model.elements };
-    const t = timeSync(() => evaluateDiagram(fresh, riserView));
+    const t = timeSync(() => evaluateDiagram(fresh, riserView, unitSystemOf(model)));
     riser.push(t.ms);
     fixtures = (t.value?.boxes ?? []).filter((b) => !b.pipe && String(b.elementId).startsWith("fx")).length;
     const bytes = JSON.stringify(t.value?.items ?? []);
     if (!firstBytes) firstBytes = bytes;
     else if (bytes !== firstBytes) nondeterministic += 1;
     const fresh2 = { ...model.elements };
-    isometric.push(timeSync(() => evaluateDiagram(fresh2, isoView)).ms);
+    isometric.push(timeSync(() => evaluateDiagram(fresh2, isoView, unitSystemOf(model))).ms);
   }
   for (let i = 0; i < samples; i++) {
     const id = `b${i % FIXTURES}-s1`;
@@ -87,7 +87,7 @@ export function plumbingRiserSamples(samples: number): { riser: number[]; afterE
     const nominal = seg?.kind === "run_segment" && seg.size.shape === "pipe" && seg.size.nominalMm > 2.5 * IN ? 2 : 3;
     model = run(model, { type: "resize_run", segmentId: id, profile: { shape: "pipe", nominalMm: nominal * IN, material: "pvc" } });
     const head = model;
-    afterEdit.push(timeSync(() => evaluateDiagram(head.elements, riserView)).ms);
+    afterEdit.push(timeSync(() => evaluateDiagram(head.elements, riserView, unitSystemOf(head))).ms);
   }
   return { riser, afterEdit, isometric, fixtures, elements: Object.keys(model.elements).length, nondeterministic };
 }

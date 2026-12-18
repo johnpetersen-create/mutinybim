@@ -50,10 +50,12 @@ import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
+import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
+export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
 
 /**
  * `parts`: the kit's part helpers. A script builds one size of a part and
@@ -1766,6 +1768,16 @@ export const parts = {
       connectorDispositions: { [connectorId]: disposition },
     });
   },
+  /**
+   * One connector of a placed part in model terms: its centre (`x`, `y`, and `z` above the part's level, plus
+   * `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg`, its size, domain and
+   * system, what it is joined to, and the part's placement. The kernel's own read (the one `route_run` uses), so
+   * the part's rotation, mount and values are applied. `ahead(distance, left?)` gives a plan point out along the
+   * facing, for route points square to a turned part.
+   */
+  connectorAt: partConnectorAt,
+  /** Where a placed part stands: insertion point, `base` height above its level, level elevation and rotation. */
+  placement: partPlacement,
   /** Start one size of a part: `parts.part("Plenum", { type: "24x12", category: "duct_accessory" })`. */
   part: (name: string, start: PartStart): PartBuilder => new PartBuilder(name, start),
   /** A rectangle (width along the view's first axis, height along its second), centred unless `center` moves it; corners filleted or chamfered. */

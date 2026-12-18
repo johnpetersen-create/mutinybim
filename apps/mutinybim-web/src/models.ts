@@ -455,6 +455,12 @@ export class ModelStore {
     return saved;
   }
 
+  /** #1401: Main's or one branch's changes since `revision`; null when that branch doesn't exist. */
+  async changesSinceOn(baseModelId: string, modelId: string, revision: number) {
+    const served = await (await this.host(baseModelId)).open(modelId);
+    return served ? served.store.changesSince(revision) : null;
+  }
+
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;

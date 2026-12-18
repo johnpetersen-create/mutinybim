@@ -1,3 +1,5 @@
+import { guardKitNamespaces } from "./kit-ctx";
+
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refusal";
@@ -23,11 +25,14 @@ export {
   type ModelSlice,
   type ScriptAddOn,
   type SliceBranchInfo,
+  type SliceBranchProposal,
   type SliceModelOptions,
   type SliceReader,
   type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
+// Automated checks on a merge proposal (the host runs them when a branch is proposed; `branches.list` carries them on the branch).
+export { mergeProposalChecks, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "@permitzip/bim-lint";
 export * from "./context";
 export * from "./check";
 export * from "./provenance";
@@ -55,10 +60,13 @@ export * from "./kit-mechanical";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";
+export * from "./kit-sightlines";
 export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";
+export * from "./preflight";
+export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";
 export * from "./recipe-catalog";
 export * from "./starters";
@@ -68,3 +76,6 @@ export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffVa
 
 export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";
+
+// Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).
+guardKitNamespaces();

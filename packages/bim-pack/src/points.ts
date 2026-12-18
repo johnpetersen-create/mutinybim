@@ -20,6 +20,8 @@ import {
   SYMBOL_POINT,
   SURFACE_ROLE_POINT,
   ZONE_PURPOSE_POINT,
+  EXISTING_CONDITIONS_POINT,
+  existingConditionsRowProblems,
   builtinRegistry,
   derivedZoneRuleOwner,
   fieldProviderRegistry,
@@ -151,6 +153,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     (rule) => derivedZoneRuleOwner(rule),
   ),
   known(ZONE_PURPOSE_POINT, (items) => items.flatMap((p) => (p.label.trim() ? [] : [`zone purpose ${p.id} has no label`])), null),
+  known(EXISTING_CONDITIONS_POINT, (items) => items.flatMap(existingConditionsRowProblems), null),
   known(PROPOSER_POINT, (items) => items.flatMap((p) => [...(p.label.trim() ? [] : [`proposer ${p.id} has no label`]), ...(p.hosts.trim() ? [] : [`proposer ${p.id}: say what it hosts on (hosts)`]), ...(isFunction(p.propose) ? [] : [`proposer ${p.id} has no propose`])]), null),
   known(SURFACE_ROLE_POINT, (items) => items.flatMap((r) => [...(r.label.trim() ? [] : [`surface role ${r.id} has no label`]), ...(typeof r.hostsDevices === "boolean" ? [] : [`surface role ${r.id}: say whether devices may be hosted on it (hostsDevices)`])]), null),
   known(

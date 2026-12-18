@@ -196,11 +196,17 @@ export function scriptSourceFindings(source: string): ScriptSourceFinding[] {
   return out.sort((a, b) => a.line - b.line);
 }
 
+/** Code for source diagnostics, preserving all offsets and newlines. Comments become
+ * whitespace. A string or regexp keeps its opening delimiter, not its contents. */
+export function scriptCodeAtSourceOffsets(source: string): string {
+  return stripCommentsAndStrings(source, true);
+}
+
 /** Locate both keywords without confusing a label or a comment with code.
  * The checker and runner use these same offsets so a comment or line break
  * between the tokens neither breaks binding nor moves later diagnostics. */
 export function scriptDefaultExport(source: string): { readonly exportAt: number; readonly defaultAt: number; readonly definesScript: boolean } | null {
-  const code = stripCommentsAndStrings(source, true);
+  const code = scriptCodeAtSourceOffsets(source);
   const match = /(?:^|;)[ \t]*export\s+default\b/m.exec(code);
   if (!match) return null;
   const end = match.index + match[0].length;

@@ -30,7 +30,9 @@ import {
   partVisualAssetSchema,
   siteOf,
   siteOriginFromElement,
+  SITE_IMAGERY_MAX_URI_CHARS,
   buildSiteImageryDrapeFromGeoBounds,
+  buildSiteImageryDrapeFromProjectedBounds,
   ingestDemGridToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
@@ -64,6 +66,12 @@ import {
   type Vec2,
   STILL_RESOLUTION_PRESETS,
   cameraPathSchema,
+  flythroughSchema,
+  flythroughSummary,
+  viewCamera3d,
+  type Flythrough,
+  type FlythroughShot,
+  type ViewElement,
   stillRenderSpecSchema,
   type CameraKeyframe,
   type CameraPath,
@@ -91,7 +99,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { mayBeScriptContext, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
  * `rendering`: script-first realistic rendering, PBR materials, visual asset
@@ -394,14 +402,31 @@ export interface SiteContextScatterGroupSpec {
   readonly instances: readonly SiteContextScatterInstanceSpec[];
 }
 
+/** Pictures a site drape may point at (the kernel's `set_site_visual_context` rule, raster formats only). */
+const SITE_IMAGERY_URI_RE = /^(?:https:\/\/[^\s]+|\/(?!\/)[^\s]+|data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+)$/;
+
 /** Typed-unit aerial/satellite imagery drape for `rendering.setSiteContext(...)`. */
-export interface SiteContextImageryDrapeSpec {
+export interface SiteContextImageryDrapeSpec extends SiteImageryCreditSpec {
   readonly uri: string;
   readonly minX: Measure;
   readonly minY: Measure;
   readonly maxX: Measure;
   readonly maxY: Measure;
   readonly opacity?: number;
+  /** Counter-clockwise turn of the picture about the centre of its bounds, plan degrees. */
+  readonly rotationDeg?: number;
+}
+
+/** Credit and source facts carried with site imagery (printed on plans, kept with the model). */
+export interface SiteImageryCreditSpec {
+  /** Credit line printed on the plan ("USDA NAIP 2019 via USGS US Topo, public domain"). */
+  readonly attribution?: string;
+  /** Provider id (`usgs.naip`, `county.ortho`, `upload`; a future `google.map_tiles` needs the firm's own key and Google's terms). */
+  readonly provider?: string;
+  /** When it was flown, ISO 8601 (`2019-11`). */
+  readonly capturedOn?: string;
+  /** Licence it is used under (`public-domain`, `CC-BY-4.0`). */
+  readonly license?: string;
 }
 
 /** Input for `rendering.setSiteContext(ctx, spec)`. */
@@ -416,7 +441,12 @@ export interface SiteContextSpec {
   readonly replace?: boolean;
 }
 
-/** Strongly-typed script-first rendering API bound to a `ScriptContext`. */
+/**
+ * Strongly-typed script-first rendering API bound to a `ScriptContext`: what
+ * `rendering(ctx)` returns, so its functions take no ctx
+ * (`rendering(ctx).setSiteContext(spec)`). The namespace form takes ctx first
+ * (`rendering.setSiteContext(ctx, spec)`; see `RenderingNamespace`).
+ */
 export interface RenderingKit {
   /** Lists registered `kernel.material` entries including full PBR & texture metadata. */
   materials(filter?: MaterialFilter): readonly RenderingMaterialInfo[];
@@ -458,6 +488,10 @@ export interface RenderingKit {
   stillSpec(spec?: StillSpecInput): StillRenderSpec;
   /** Validate and build a smooth multi-keyframe Catmull-Rom `CameraPath` for flythrough previews and video/frame recording. */
   cameraPath(spec: CameraPathSpecInput): CameraPath;
+  /** Save a presentation flythrough (shots, captions, title cards, soundtrack) as a 3D view Render Export lists and exports. Returns the view id. */
+  saveFlythrough(spec: FlythroughSpecInput): string;
+  /** The model's saved flythroughs, with their shots, captions, title cards and soundtrack. */
+  flythroughs(): readonly SavedFlythroughInfo[];
   /** Set or clear per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain. */
   setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   /** Ingest a WGS84 GeoJSON `FeatureCollection` of surrounding building footprints into `site.visualContext.surroundingMassing` anchored to the site's georeference. */
@@ -512,11 +546,30 @@ export interface ImportSiteDemGridOptions {
   readonly maxGridDim?: number;
 }
 
-export interface SiteImageryGeoBoundsSpec {
+export interface SiteImageryGeoBoundsSpec extends SiteImageryCreditSpec {
+  /**
+   * The picture: an `https://` URL (served with CORS so 3D and print can read it), a `/`-relative
+   * path, or a `data:image/png|jpeg;base64,...` URI (up to 200 000 characters, about 145 KB).
+   */
   readonly uri: string;
-  readonly boundsWgs84: GeoBoundingBoxWgs84;
+  /** A north-up (equirectangular) image's WGS84 bounding box. Give this or `boundsProjected`. */
+  readonly boundsWgs84?: GeoBoundingBoxWgs84;
+  /**
+   * A grid-north-up image's bounding box in the site's projected CRS (State Plane, UTM), in the CRS's
+   * linear unit (`unit`, else the site CRS's `linearUnit`, else metres). Placed through the site's
+   * shared coordinates, or `projectedOrigin` when the model has none.
+   */
+  readonly boundsProjected?: {
+    readonly minEasting: number;
+    readonly minNorthing: number;
+    readonly maxEasting: number;
+    readonly maxNorthing: number;
+    readonly unit?: "m" | "ft" | "ftUS";
+  };
+  /** The projected CRS coordinates (in `boundsProjected`'s unit) of model (0, 0), when the site's shared coordinates aren't set. */
+  readonly projectedOrigin?: { readonly easting: number; readonly northing: number };
   readonly opacity?: number;
-  /** Override site georeference origin (defaults to `site.location` + `site.trueNorthDeg`). */
+  /** Override site georeference origin for `boundsWgs84` (defaults to `site.location` + `site.trueNorthDeg`). */
   readonly origin?: SiteGeoOrigin;
 }
 
@@ -575,6 +628,85 @@ export interface CameraPathSpecInput {
   readonly fps?: number;
   readonly loop?: boolean;
   readonly keyframes: readonly CameraPathKeyframeInput[];
+}
+
+/** One shot of a saved flythrough: a saved 3D view to frame it from, or an explicit eye and target. */
+export interface FlythroughShotInput {
+  /** A saved 3D view (id or name): its camera frames the shot and its atmosphere lights it. */
+  readonly view?: string;
+  readonly eye?: readonly [Measure, Measure, Measure];
+  readonly target?: readonly [Measure, Measure, Measure];
+  readonly fovDeg?: number;
+  /** Seconds the camera takes to move here from the previous shot (default 4; ignored on the first shot). */
+  readonly travelSec?: number;
+  /** Seconds the camera pauses here before moving on (0–60). */
+  readonly holdSec?: number;
+  /** Caption burned into the video from this shot until the next one (up to 200 characters). */
+  readonly caption?: string;
+  /** Shot name shown in the editor's storyboard list (default: the view's name). */
+  readonly label?: string;
+  /** Easing of the move that leaves this shot (default `ease_in_out`). */
+  readonly easing?: CameraPathEasing;
+  readonly atmosphere?: ViewAtmosphere;
+}
+
+/** A full-frame title card played before a shot (`atShot`, default 0) or at the end (`"end"`). */
+export interface FlythroughTitleCardInput {
+  readonly title: string;
+  readonly subtitle?: string;
+  /** Seconds on screen (0.5–30, default 3). */
+  readonly durationSec?: number;
+  readonly atShot?: number | "end";
+}
+
+/** A soundtrack the editor mixes under the exported video. The model keeps the address only. */
+export interface FlythroughSoundtrackInput {
+  /** https:// address or site-relative /path of an audio file the browser can play. */
+  readonly uri: string;
+  readonly title?: string;
+  readonly credit?: string;
+  /** 0–1 (default 0.8). */
+  readonly volume?: number;
+  readonly startOffsetSec?: number;
+  readonly fadeInSec?: number;
+  readonly fadeOutSec?: number;
+}
+
+export interface FlythroughSpecInput {
+  /** Saved flythrough (3D view) id. An existing flythrough with this id is replaced. */
+  readonly id?: string;
+  /** Name in the view browser and in Render Export. */
+  readonly name: string;
+  /** Frame rate of the exported video (10–60, default 30). */
+  readonly fps?: number;
+  readonly shots: readonly FlythroughShotInput[];
+  readonly titleCards?: readonly FlythroughTitleCardInput[];
+  readonly soundtrack?: FlythroughSoundtrackInput | null;
+  /** The view's own look between shots that set none. */
+  readonly atmosphere?: ViewAtmosphere;
+}
+
+/** A saved flythrough as `rendering.flythroughs` reads it back. */
+export interface SavedFlythroughInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly fps: number;
+  /** Video length, title cards and holds included. */
+  readonly durationSec: number;
+  readonly atmosphere?: ViewAtmosphere;
+  readonly shots: readonly {
+    readonly label?: string;
+    readonly caption?: string;
+    readonly timeSec: number;
+    readonly holdSec?: number;
+    readonly fovDeg: number;
+    readonly easing?: CameraPathEasing;
+    readonly atmosphere?: ViewAtmosphere;
+    readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
+    readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
+  }[];
+  readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly durationSec: number; readonly atShot: number }[];
+  readonly soundtrack?: FlythroughSoundtrackInput;
 }
 
 const MATERIAL_FILTER_OPTIONS = knownOptionKeys<MaterialFilter>({
@@ -645,6 +777,49 @@ const EXPORT_GLB_OPTIONS = knownOptionKeys<ExportGlbSummaryOptions>({
   level: true,
   centerAtOrigin: true,
 });
+
+const FLYTHROUGH_OPTIONS = knownOptionKeys<FlythroughSpecInput>({
+  id: true,
+  name: true,
+  fps: true,
+  shots: true,
+  titleCards: true,
+  soundtrack: true,
+  atmosphere: true,
+});
+
+const FLYTHROUGH_SHOT_OPTIONS = knownOptionKeys<FlythroughShotInput>({
+  view: true,
+  eye: true,
+  target: true,
+  fovDeg: true,
+  travelSec: true,
+  holdSec: true,
+  caption: true,
+  label: true,
+  easing: true,
+  atmosphere: true,
+});
+
+const FLYTHROUGH_CARD_OPTIONS = knownOptionKeys<FlythroughTitleCardInput>({
+  title: true,
+  subtitle: true,
+  durationSec: true,
+  atShot: true,
+});
+
+const FLYTHROUGH_SOUNDTRACK_OPTIONS = knownOptionKeys<FlythroughSoundtrackInput>({
+  uri: true,
+  title: true,
+  credit: true,
+  volume: true,
+  startOffsetSec: true,
+  fadeInSec: true,
+  fadeOutSec: true,
+});
+
+const DEFAULT_FLYTHROUGH_TRAVEL_SEC = 4;
+const DEFAULT_TITLE_CARD_SEC = 3;
 
 const KNOWN_PATTERNS: ReadonlySet<string> = new Set(MATERIAL_PATTERNS);
 const KNOWN_DETAILS: ReadonlySet<string> = new Set<ExportDetail>(["coarse", "medium", "fine"]);
@@ -1466,15 +1641,21 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (spec.imageryDrape === null) {
       imageryDrape = undefined;
     } else if (spec.imageryDrape !== undefined) {
+      const d = spec.imageryDrape;
       imageryDrape = {
-        uri: spec.imageryDrape.uri,
+        uri: d.uri,
         boundsMm: {
-          minX: measureIn(spec.imageryDrape.minX, "mm"),
-          minY: measureIn(spec.imageryDrape.minY, "mm"),
-          maxX: measureIn(spec.imageryDrape.maxX, "mm"),
-          maxY: measureIn(spec.imageryDrape.maxY, "mm"),
+          minX: measureIn(d.minX, "mm"),
+          minY: measureIn(d.minY, "mm"),
+          maxX: measureIn(d.maxX, "mm"),
+          maxY: measureIn(d.maxY, "mm"),
         },
-        ...(spec.imageryDrape.opacity !== undefined ? { opacity: spec.imageryDrape.opacity } : {}),
+        ...(d.opacity !== undefined ? { opacity: d.opacity } : {}),
+        ...(d.rotationDeg !== undefined && d.rotationDeg !== 0 ? { rotationDeg: d.rotationDeg } : {}),
+        ...(d.attribution ? { attribution: d.attribution } : {}),
+        ...(d.provider ? { provider: d.provider } : {}),
+        ...(d.capturedOn ? { capturedOn: d.capturedOn } : {}),
+        ...(d.license ? { license: d.license } : {}),
       };
     }
 
@@ -1605,6 +1786,172 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return parsed.data;
   }
 
+  function findThreeDView(model: ModelState, ref: string): ViewElement | null {
+    const key = ref.trim();
+    const views = elementsOfKind(model.elements, "view").filter((v) => !v.deleted && v.viewType === "three_d");
+    return views.find((v) => v.id === key) ?? views.find((v) => v.name.trim().toLowerCase() === key.toLowerCase()) ?? null;
+  }
+
+  function saveFlythrough(spec: FlythroughSpecInput): string {
+    const caller = "rendering.saveFlythrough";
+    assertKnownOptions(spec, FLYTHROUGH_OPTIONS, caller);
+    const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
+    if (!cleanName) throw new ScriptRunError(`${caller} requires a non-empty name.`);
+    if (!Array.isArray(spec.shots) || spec.shots.length < 2) {
+      throw new ScriptRunError(`${caller} needs at least two shots: the camera moves from one to the next.`);
+    }
+    const viewAtmosphere = spec.atmosphere !== undefined ? parseViewAtmosphereInput({ atmosphere: spec.atmosphere }, caller) : undefined;
+
+    const plan = onWorking(ctx, caller, (model) => {
+      const existing = spec.id?.trim() ? (model.elements[spec.id.trim()] as ViewElement | undefined) : undefined;
+      if (existing && !existing.deleted && (existing.kind !== "view" || existing.viewType !== "three_d")) {
+        throw new ScriptRunError(`${caller}: "${spec.id}" is not a 3D view, so it can't hold a flythrough. Pick another id.`);
+      }
+      let timeSec = 0;
+      const shots: FlythroughShot[] = spec.shots.map((shot, idx) => {
+        const where = `${caller} shots[${idx}]`;
+        if (!shot || typeof shot !== "object") throw new ScriptRunError(`${where} must be an object.`);
+        assertKnownOptions(shot, FLYTHROUGH_SHOT_OPTIONS, where);
+        let eyeMm: { x: number; y: number; z: number };
+        let targetMm: { x: number; y: number; z: number };
+        let fovDeg = shot.fovDeg;
+        let atmosphere = shot.atmosphere;
+        let label = shot.label;
+        if (shot.view !== undefined) {
+          if (shot.eye !== undefined || shot.target !== undefined) {
+            throw new ScriptRunError(`${where}: give either a saved view or an eye and target, not both.`);
+          }
+          const view = findThreeDView(model, String(shot.view));
+          if (!view) throw new ScriptRunError(`${where}: no saved 3D view "${shot.view}". Save one with rendering.realisticView first, or give an eye and target.`);
+          const cam = viewCamera3d(model, view);
+          if (!cam) throw new ScriptRunError(`${where}: 3D view "${view.name}" has no camera yet.`);
+          eyeMm = { ...cam.eye };
+          targetMm = { ...cam.target };
+          fovDeg ??= cam.fovDeg;
+          atmosphere ??= view.props?.atmosphere;
+          label ??= view.name;
+        } else {
+          if (shot.eye === undefined || shot.target === undefined) {
+            throw new ScriptRunError(`${where} needs a saved view or both an eye and a target.`);
+          }
+          eyeMm = tuple3Mm(shot.eye, `${where}.eye`);
+          targetMm = tuple3Mm(shot.target, `${where}.target`);
+        }
+        if (Math.hypot(targetMm.x - eyeMm.x, targetMm.y - eyeMm.y, targetMm.z - eyeMm.z) < 1) {
+          throw new ScriptRunError(`${where}: the camera eye and target must be at least 1 mm apart.`);
+        }
+        if (idx > 0) {
+          const travel = shot.travelSec ?? DEFAULT_FLYTHROUGH_TRAVEL_SEC;
+          if (!Number.isFinite(travel) || travel <= 0 || travel > 600) {
+            throw new ScriptRunError(`${where}.travelSec must be more than 0 and at most 600 seconds.`);
+          }
+          timeSec = Math.round((timeSec + travel) * 1000) / 1000;
+        }
+        return {
+          timeSec,
+          eyeMm,
+          targetMm,
+          fovDeg: Math.min(110, Math.max(15, fovDeg ?? DEFAULT_REALISTIC_FOV_DEG)),
+          easing: shot.easing ?? "ease_in_out",
+          ...(label !== undefined && label.trim() ? { label: label.trim().slice(0, 120) } : {}),
+          ...(atmosphere !== undefined ? { atmosphere } : {}),
+          ...(shot.holdSec !== undefined ? { holdSec: shot.holdSec } : {}),
+          ...(shot.caption !== undefined ? { caption: shot.caption } : {}),
+        };
+      });
+      return { shots, existing: existing && !existing.deleted ? existing : undefined };
+    });
+
+    const titleCards = (spec.titleCards ?? []).map((card, idx) => {
+      const where = `${caller} titleCards[${idx}]`;
+      assertKnownOptions(card, FLYTHROUGH_CARD_OPTIONS, where);
+      const atShot = card.atShot === "end" ? plan.shots.length : (card.atShot ?? 0);
+      return {
+        title: card.title,
+        ...(card.subtitle !== undefined ? { subtitle: card.subtitle } : {}),
+        durationSec: card.durationSec ?? DEFAULT_TITLE_CARD_SEC,
+        atShot,
+      };
+    });
+    if (spec.soundtrack) assertKnownOptions(spec.soundtrack, FLYTHROUGH_SOUNDTRACK_OPTIONS, `${caller} soundtrack`);
+
+    const parsed = flythroughSchema.safeParse({
+      fps: spec.fps ?? 30,
+      shots: plan.shots,
+      ...(titleCards.length > 0 ? { titleCards } : {}),
+      ...(spec.soundtrack ? { soundtrack: spec.soundtrack } : {}),
+    });
+    if (!parsed.success) {
+      const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "flythrough"}: ${i.message}`).join("; ");
+      throw new ScriptRunError(`${caller}: invalid flythrough (${msg}).`);
+    }
+    const flythrough: Flythrough = parsed.data;
+
+    // The view opens on the first shot, so the browser and a sheet show the opening frame.
+    const first = flythrough.shots[0]!;
+    const dist = Math.hypot(first.targetMm.x - first.eyeMm.x, first.targetMm.y - first.eyeMm.y, first.targetMm.z - first.eyeMm.z);
+    const camera: View3dCamera = {
+      eye: first.eyeMm,
+      target: first.targetMm,
+      up: Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 },
+      fovDeg: first.fovDeg,
+      orthoHeightMm: Math.min(MAX_CAMERA_MM, Math.max(1000, Math.round(2 * dist * Math.tan(((first.fovDeg * Math.PI) / 180) / 2)))),
+    };
+    const lookAtmosphere = viewAtmosphere ?? first.atmosphere;
+
+    if (plan.existing) {
+      const viewId = plan.existing.id;
+      if (plan.existing.name !== cleanName) ctx.edit({ type: "rename_view", viewId, name: cleanName });
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { flythrough, ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}) },
+      });
+      ctx.edit({ type: "set_3d_view_camera", viewId, camera, projection: "perspective" });
+      return viewId;
+    }
+
+    const viewId = spec.id?.trim() || ctx.id("flythrough");
+    ctx.edit({
+      type: "create_view",
+      viewId,
+      name: cleanName,
+      viewType: "three_d",
+      props: {
+        visualStyle: "realistic",
+        projection: "perspective",
+        detailLevel: "fine",
+        cropView: false,
+        showCropBox: false,
+        flythrough,
+        ...(lookAtmosphere ? { atmosphere: lookAtmosphere } : {}),
+      },
+    });
+    ctx.edit({ type: "set_3d_view_camera", viewId, camera, projection: "perspective" });
+    return viewId;
+  }
+
+  function flythroughs(): readonly SavedFlythroughInfo[] {
+    return onWorking(ctx, "rendering.flythroughs", (model) =>
+      elementsOfKind(model.elements, "view")
+        .filter((v) => !v.deleted && v.viewType === "three_d" && v.props?.flythrough)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((v) => {
+          const f = v.props!.flythrough!;
+          return {
+            id: v.id,
+            name: v.name,
+            fps: f.fps,
+            durationSec: Math.round(flythroughSummary(f).durationSec * 1000) / 1000,
+            ...(v.props?.atmosphere ? { atmosphere: v.props.atmosphere } : {}),
+            shots: f.shots.map((shot) => ({ ...shot })),
+            titleCards: (f.titleCards ?? []).map((card) => ({ ...card })),
+            ...(f.soundtrack ? { soundtrack: { ...f.soundtrack } } : {}),
+          };
+        }),
+    );
+  }
+
   function setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialUv");
     if (uv === null) {
@@ -1723,25 +2070,49 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   }
 
   function setSiteImageryGeoBounds(spec: SiteImageryGeoBoundsSpec): SiteImageryDrape {
-    const origin = resolveGeoOrigin(spec.origin, "rendering.setSiteImageryGeoBounds");
-    const drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, spec.boundsWgs84, origin, {
+    const caller = "rendering.setSiteImageryGeoBounds";
+    if (!spec || typeof spec.uri !== "string" || spec.uri.trim() === "") throw new ScriptRunError(`${caller}: give the picture's uri.`);
+    if (!SITE_IMAGERY_URI_RE.test(spec.uri)) {
+      throw new ScriptRunError(`${caller}: the uri must be https://, /-relative or a data:image/png|jpeg|webp;base64 URI (Google Maps/Earth imagery can't be copied in: use the Map Tiles API under the firm's own key and terms, or public-domain imagery such as USDA NAIP).`);
+    }
+    if (spec.uri.length > SITE_IMAGERY_MAX_URI_CHARS) {
+      throw new ScriptRunError(`${caller}: the data URI is ${spec.uri.length} characters; at most ${SITE_IMAGERY_MAX_URI_CHARS} (about 145 KB) sync with the model. Crop or recompress it, or host it at an https URL.`);
+    }
+    if ((spec.boundsWgs84 === undefined) === (spec.boundsProjected === undefined)) {
+      throw new ScriptRunError(`${caller}: give exactly one of boundsWgs84 (north-up lat/lon box) or boundsProjected (grid-north-up box in the site CRS).`);
+    }
+    const credit = {
       opacity: spec.opacity,
-    });
-    const existing = onWorking(
-      ctx,
-      "rendering.setSiteImageryGeoBounds",
-      (model) => siteOf(model).visualContext ?? {},
-    );
-    ctx.edit({
-      type: "set_site_visual_context",
-      imageryDrape: drape,
-      surroundingMassing: existing.surroundingMassing
-        ? existing.surroundingMassing.map((m) => ({ ...m, outline: [...m.outline] }))
-        : [],
-      scatterGroups: existing.scatterGroups
-        ? existing.scatterGroups.map((g) => ({ ...g, instances: [...g.instances] }))
-        : [],
-    });
+      attribution: spec.attribution,
+      provider: spec.provider,
+      capturedOn: spec.capturedOn,
+      license: spec.license,
+    };
+    let drape: SiteImageryDrape;
+    if (spec.boundsWgs84) {
+      const b = spec.boundsWgs84;
+      if (!(b.north > b.south) || !(b.east > b.west)) throw new ScriptRunError(`${caller}: boundsWgs84 needs north > south and east > west.`);
+      drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, b, resolveGeoOrigin(spec.origin, caller), credit);
+    } else {
+      const b = spec.boundsProjected!;
+      if (!(b.maxEasting > b.minEasting) || !(b.maxNorthing > b.minNorthing)) {
+        throw new ScriptRunError(`${caller}: boundsProjected needs maxEasting > minEasting and maxNorthing > minNorthing.`);
+      }
+      const site = onWorking(ctx, caller, (model) => siteOf(model));
+      const unit = b.unit ?? (site.crs?.linearUnit === "ft" || site.crs?.linearUnit === "ftUS" ? site.crs.linearUnit : "m");
+      const k = unit === "m" ? 1000 : unit === "ft" ? 304.8 : 1_200_000 / 3937;
+      const frame = spec.projectedOrigin
+        ? { basePoint: { x: 0, y: 0 }, basePointShared: { eastWest: spec.projectedOrigin.easting * k, northSouth: spec.projectedOrigin.northing * k }, trueNorthDeg: site.trueNorthDeg }
+        : site;
+      // A box hundreds of km from the model's shared origin means the site's shared coordinates were never set.
+      const offKm = Math.hypot((b.minEasting * k - frame.basePointShared.eastWest) / 1e6, (b.minNorthing * k - frame.basePointShared.northSouth) / 1e6);
+      if (offKm > 50) {
+        throw new ScriptRunError(`${caller}: boundsProjected is ${Math.round(offKm)} km from the model's shared coordinates. Set the project origin's shared coordinates, or pass projectedOrigin: { easting, northing } (the CRS coordinates of model 0,0).`);
+      }
+      drape = buildSiteImageryDrapeFromProjectedBounds(spec.uri, { ...b, unit }, frame, credit);
+    }
+    // Only the drape changes; surrounding massing, scatter and decals stay as they are.
+    ctx.edit({ type: "set_site_visual_context", imageryDrape: drape });
     return drape;
   }
 
@@ -1846,6 +2217,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     setViewAtmosphere,
     stillSpec,
     cameraPath,
+    saveFlythrough,
+    flythroughs,
     setMaterialUv,
     importSiteBuildingsGeoJson,
     importSiteDemGrid,
@@ -1878,6 +2251,8 @@ export interface RenderingNamespace {
   setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void;
   stillSpec(ctx: ScriptContext, spec?: StillSpecInput): StillRenderSpec;
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath;
+  saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string;
+  flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[];
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   importSiteBuildingsGeoJson(ctx: ScriptContext, geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] };
   importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
@@ -1894,7 +2269,10 @@ export interface RenderingNamespace {
  * `rendering.setLayerSet(ctx, ...)`, `rendering.setFaceMaterials(ctx, ...)`, `rendering.realisticView(ctx, ...)`)
  * and as a bound factory (`rendering(ctx).materials()`).
  */
-export const rendering: RenderingNamespace = Object.assign(createRenderingKit, {
+export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) => {
+  if (!mayBeScriptContext(ctx)) throw new ScriptRunError("rendering(ctx): the first argument must be the script context (ctx) your script's run was given. Pass ctx first: rendering(ctx).");
+  return createRenderingKit(ctx);
+}, {
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);
   },
@@ -1948,6 +2326,12 @@ export const rendering: RenderingNamespace = Object.assign(createRenderingKit, {
   },
   cameraPath(ctx: ScriptContext, spec: CameraPathSpecInput): CameraPath {
     return createRenderingKit(ctx).cameraPath(spec);
+  },
+  saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string {
+    return createRenderingKit(ctx).saveFlythrough(spec);
+  },
+  flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[] {
+    return createRenderingKit(ctx).flythroughs();
   },
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     createRenderingKit(ctx).setMaterialUv(elementIds, uv);

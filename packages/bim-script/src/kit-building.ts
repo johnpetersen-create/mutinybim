@@ -1,5 +1,5 @@
 import { asRoof, INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "@permitzip/bim-pack-architecture";
-import { isBuildingStoryLevel, roundBore } from "@permitzip/bim-kernel";
+import { componentBaseMm, elementPlacementOf, isBuildingStoryLevel, roundBore, storedComponentHeightMm } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -51,6 +51,10 @@ import {
   nearestLockableCategory,
   nearestWallFace,
   organizationOf,
+  isOrganized,
+  laterPhaseWork,
+  laterPhaseWorkWarning,
+  phaseStatusAt,
   parseThermalTextValue,
   planLevelSync,
   previewGroupAssignment,
@@ -65,6 +69,8 @@ import {
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
+  siteCrsWouldChange,
+  SITE_ID,
   sha256HexOf,
   starterConnectionType,
   starterElementType,
@@ -87,6 +93,8 @@ import {
   type LoadService,
   type LoadTemplateItem,
   type LockableCategory,
+  type ModelState,
+  type PhaseStatus,
   type MaterialLayer,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
@@ -113,7 +121,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection } from "@permitzip/bim-pack-structural";
+import { doubleTeeOfWidth, isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIAL, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
@@ -133,7 +141,7 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -207,17 +215,29 @@ function memberSection(name: string, member: "beam" | "column"): MemberSection {
   return found;
 }
 
-/** Avoid storing a second, contradictory section for readers of the member's dimensions. */
-function checkPrecastSize(section: MemberSection | null, spec: { readonly width?: Measure; readonly depth?: Measure; readonly classId?: string }): void {
-  if (!isPrecastSection(section)) return;
+/**
+ * Avoid storing a second, contradictory section for readers of the member's
+ * dimensions. A double tee's `width` is its flange width (cut down or cast
+ * wider, the stems where they are): the sized tee is returned, or the width
+ * is refused in words.
+ */
+function checkPrecastSize(ctx: ScriptContext, section: MemberSection | null, spec: { readonly width?: Measure; readonly depth?: Measure; readonly classId?: string }): PrecastSection | null {
+  if (!isPrecastSection(section)) return null;
   const expected = `struct.${section.member}_precast`;
   if (spec.classId !== undefined && spec.classId !== expected) throw new ScriptRunError(`building.${section.member}: ${section.id} needs class ${expected}.`);
+  let sized: PrecastSection = section;
+  if (section.family === "double_tee" && spec.width !== undefined) {
+    const tee = doubleTeeOfWidth(section, mm(spec.width, "Flange width"), onWorkingIfAny(ctx, unitSystemOf));
+    if (typeof tee === "string") throw new ScriptRunError(`building.beam: ${tee}`);
+    sized = tee;
+  }
   for (const key of ["width", "depth"] as const) {
     const input = spec[key];
-    if (input !== undefined && mm(input, key) !== mm(measure("length", qtyIn(section[key], "mm"), "mm"), key)) {
+    if (input !== undefined && mm(input, key) !== mm(measure("length", qtyIn(sized[key], "mm"), "mm"), key)) {
       throw new ScriptRunError(`building.${section.member}: ${section.id} sets its own ${key}. Omit ${key} or use the catalogue dimension.`);
     }
   }
+  return sized;
 }
 
 /** A floor's slope as the kernel stores it (`rise` per unit run toward `directionDeg`), or an error in words. A zero pitch is a flat floor. */
@@ -834,8 +854,10 @@ export interface CeilingSpec {
   readonly level: string;
   /** Corners in order (either direction). */
   readonly outline: readonly PlanPoint[];
-  /** Height above the level (where it is measured on a sloped one: `reference`, else the first corner). */
+  /** Height of its underside above the level (where it is measured on a sloped one: `reference`, else the first corner). */
   readonly height: Measure;
+  /** How thick it is, up from its underside. Absent: its type's thickness, else drawn 20 mm thick. */
+  readonly thickness?: Measure;
   /** The space it is in (its id); absent: in none (a canopy, an open area). */
   readonly space?: string;
   /** Openings cut out of it, each an outline. */
@@ -904,6 +926,16 @@ export interface SiteCrsSpec {
   readonly linearUnit?: SiteLinearUnit;
   readonly gridScaleFactor?: number;
   readonly benchmarks?: readonly SiteBenchmarkSpec[];
+  /**
+   * Project zero's elevation in the vertical datum: `ft(15)` with
+   * `verticalDatum: "NAVD88"` makes project zero read 15.00' NAVD88, so
+   * views set to datum elevations print contours, spot grades and FFE in NAVD88.
+   * Benchmarks record surveyed monuments; they don't move project zero.
+   * Moves the project vertically on the site (`set_project_origin`,
+   * `relocate_project`); model coordinates and the site's easting and
+   * northing stay put.
+   */
+  readonly projectBaseElevation?: Measure;
 }
 
 /** Query elevation and slope at a plan point across registered terrain/grading surfaces. */
@@ -972,6 +1004,41 @@ function insulationThickness(ctx: ScriptContext, thickness: Measure) {
   }
   if (!thickness) throw new Error("Give the insulation thickness perpendicular to the roof.");
   return { [INSULATION_THICKNESS]: mm(thickness, "Insulation thickness") };
+}
+
+/** `building.createPhase`: a construction phase and where it goes in time. */
+export interface PhaseSpec {
+  readonly name: string;
+  /** The phase it comes right after (id or name); null: first; absent: last. */
+  readonly after?: string | null;
+  /** Default `phase-<name>`. */
+  readonly id?: string;
+}
+
+function phaseSlug(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `phase-${slug || "new"}`;
+}
+
+/** A phase name or position depends on the project's complete phase order, even for one wall. */
+function withPhaseOrder<T>(ctx: ScriptContext, helper: string, read: (model: ModelState) => T): T {
+  return onWorking(ctx, helper, (model) => {
+    const slice = sliceOf(ctx);
+    if (!slice || !sliceHoldsAll(slice, "organization")) {
+      throw new ScriptReadError(`${helper} needs the saved phase order. Include "organization" in reads.kinds along with the elements to check.`);
+    }
+    return read(model);
+  });
+}
+
+/** A live phase by id, else by name (case-insensitive); refused in words, listing the phases, when neither matches. */
+function phaseIdIn(model: ModelState, ref: string): string {
+  const org = organizationOf(model);
+  if (org.phaseIndex.has(ref)) return ref;
+  const low = ref.trim().toLowerCase();
+  const byName = org.phases.find((p) => p.entry.name.trim().toLowerCase() === low);
+  if (byName) return byName.id;
+  throw new ScriptRunError(`There is no phase "${ref}". The phases, in order: ${org.phases.map((p) => `${p.entry.name} (${p.id})`).join(", ")}. Read them with reads: { kinds: ["organization"] } or { all: true }.`);
 }
 
 export const building = {
@@ -1063,7 +1130,27 @@ export const building = {
           }
         : {}),
     };
-    ctx.edit({ type: "set_site_crs", crs });
+    if (spec.projectBaseElevation === undefined) {
+      ctx.edit({ type: "set_site_crs", crs });
+      return;
+    }
+    const site = onWorking(ctx, "building.setSiteCrs", (model) => {
+      const slice = sliceOf(ctx);
+      if (slice && !sliceHoldsAll(slice, "site") && !model.elements[SITE_ID] && spec.verticalDatum) {
+        throw new ScriptReadError('building.setSiteCrs needs the site to set projectBaseElevation. Add "site" to reads.kinds.');
+      }
+      return siteOf(model);
+    });
+    const datum = spec.verticalDatum ?? site.crs?.verticalDatum;
+    if (!datum?.trim() || /[\r\n]/.test(datum)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation needs a verticalDatum.");
+    // set_project_origin takes the shared elevation of the base point. The
+    // point may have been moved vertically away from project zero.
+    const elevation = mm(spec.projectBaseElevation, "Project zero elevation") + site.basePoint.z;
+    if (!Number.isFinite(elevation)) throw new ScriptRunError("building.setSiteCrs: projectBaseElevation must be finite.");
+    if (siteCrsWouldChange(site.crs, crs)) ctx.edit({ type: "set_site_crs", crs });
+    if (Math.abs(site.basePointShared.elevation - elevation) > 1e-6) {
+      ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { ...site.basePointShared, elevation } });
+    }
   },
   /** Reads the project site's projected CRS, datum, grid scale factor, and benchmarks (`null` if unset). */
   siteCrs(ctx: ScriptContext): SiteCrs | null {
@@ -1117,6 +1204,61 @@ export const building = {
   levelSyncPlan(ctx: ScriptContext, spec: LevelSyncSpec): LevelSyncPlan {
     const storeys = storeysOf(ctx, spec);
     return onWorking(ctx, "building.levelSyncPlan", (model) => planLevelSync(model, spec.reference, storeys));
+  },
+  /**
+   * Adds a construction phase right after another (`after`: its id or name; null: first; absent: last) and returns its id
+   * (`id`, default `phase-<name>`). When it lands before phases that already hold work, the preview says so in a report:
+   * a view set to it won't draw that work, and anything that already exists belongs in an earlier phase (`building.setPhases`).
+   * Site context the add-ons mark as existing conditions (a parcel, setback or easement zone, an existing-ground surface) is
+   * created in the first phase already, so it stays visible in every phase after.
+   */
+  createPhase(ctx: ScriptContext, spec: PhaseSpec): string {
+    const id = spec.id ?? phaseSlug(spec.name);
+    // The preview counts work in every later phase. Check completeness before staging the edit.
+    const after = onCompleteWorking(ctx, "building.createPhase", (model) =>
+      spec.after === undefined || spec.after === null ? spec.after : phaseIdIn(model, spec.after),
+    );
+    ctx.edit({ type: "create_phase", phaseId: id, name: spec.name, ...(after !== undefined ? { after } : {}) });
+    const hidden = onWorking(ctx, "building.createPhase", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(id) ?? -1;
+      const self = org.phases[at];
+      if (!self) return null;
+      const earlier = org.phases[at - 1];
+      return laterPhaseWorkWarning(spec.name, laterPhaseWork(model, org, id, self.entry.order), earlier ? { id: earlier.id, name: earlier.entry.name } : undefined);
+    });
+    if (hidden) ctx.report(`Phase "${spec.name}": work its views won't draw`, hidden);
+    return id;
+  },
+  /**
+   * Sets the phase elements are created in and, optionally, demolished in (phase ids or names; `demolished: null` clears it),
+   * as one set_element_phases edit. A demolition before creation is refused in words.
+   */
+  setPhases(ctx: ScriptContext, ids: readonly string[], spec: { readonly created?: string; readonly demolished?: string | null }): void {
+    const [created, demolished] = withPhaseOrder(ctx, "building.setPhases", (model) => [
+      spec.created === undefined ? undefined : phaseIdIn(model, spec.created),
+      spec.demolished === undefined || spec.demolished === null ? spec.demolished : phaseIdIn(model, spec.demolished),
+    ] as const);
+    if (created === undefined && demolished === undefined) throw new ScriptRunError("building.setPhases: give created, demolished or both.");
+    ctx.edit({ type: "set_element_phases", ids: [...ids], ...(created !== undefined ? { phaseCreated: created } : {}), ...(demolished !== undefined ? { phaseDemolished: demolished } : {}) });
+  },
+  /**
+   * Where each element stands as of one phase (id or name), as a view set to that phase sees it: "new", "existing",
+   * "demolished", "temporary" (created and demolished in it), "future" (created later: not drawn) or "gone" (demolished
+   * earlier: not drawn). Ids that aren't organized model elements (views, levels, sheets) are left out. Reads only.
+   */
+  phaseStatus(ctx: ScriptContext, ids: readonly string[], phase: string): Readonly<Record<string, PhaseStatus | "future" | "gone">> {
+    return withPhaseOrder(ctx, "building.phaseStatus", (model) => {
+      const org = organizationOf(model);
+      const at = org.phaseIndex.get(phaseIdIn(model, phase)) ?? 0;
+      const out: Record<string, PhaseStatus | "future" | "gone"> = {};
+      for (const id of ids) {
+        const el = model.elements[id];
+        if (!el) throw new ScriptRunError(`building.phaseStatus: ${id} isn't in what the script reads.`);
+        if (isOrganized(el)) out[id] = phaseStatusAt(org, el, at);
+      }
+      return out;
+    });
   },
   /** One review of assigning the eligible selected ids to one existing group; does not write. */
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
@@ -1528,7 +1670,7 @@ export const building = {
     },
   ): string {
     const sec = spec.section !== undefined ? memberSection(spec.section, "column") : null;
-    checkPrecastSize(sec, spec);
+    checkPrecastSize(ctx, sec, spec);
     const precast = isPrecastSection(sec) ? sec : null;
     const size = sizeMm({
       width: spec.width ?? (precast ? measure("length", qtyIn(precast.width, "mm"), "mm") : undefined),
@@ -1568,7 +1710,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
   beam(
     ctx: ScriptContext,
     spec: {
@@ -1594,9 +1736,11 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    if (spec.values?.["struct.flange_width"] !== undefined) throw new ScriptRunError("building.beam: set a double tee's flange width with width and section so its dimensions can be checked.");
     const sec = spec.section !== undefined ? memberSection(spec.section, "beam") : null;
-    checkPrecastSize(sec, spec);
-    const precast = isPrecastSection(sec) ? sec : null;
+    const precast = checkPrecastSize(ctx, sec, spec);
+    // A double tee at other than its nominal width keeps the width as its flange width.
+    const flangeWidthMm = precast && precast.family === "double_tee" && precast !== sec ? mm(measure("length", qtyIn(precast.width, "mm"), "mm"), "Flange width") : undefined;
     const material = spec.material ?? (precast ? STRUCTURAL_MATERIAL.precastConcrete : undefined);
     if (spec.baseOffset !== undefined && spec.startOffset !== undefined) throw new Error("Give the beam's start height as baseOffset or startOffset, not both.");
     const startOffset = spec.startOffset ?? spec.baseOffset;
@@ -1608,6 +1752,7 @@ export const building = {
             ...(spec.values ?? {}),
             ...(material ? { [MATERIAL_ID_KEY]: material } : {}),
             ...(sec ? { "struct.section": sec.id } : {}),
+            ...(flangeWidthMm !== undefined ? { "struct.flange_width": flangeWidthMm } : {}),
             ...(spec.grade ? { "struct.grade": spec.grade } : {}),
             ...(spec.elasticModulus ? { "struct.elastic_modulus": ksi(spec.elasticModulus, "Elastic modulus (E)") } : {}),
             ...(spec.camber ? { "struct.camber": mm(spec.camber, "Beam camber") } : {}),
@@ -1691,6 +1836,69 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * A piece of furniture or casework: a box `width` by `depth` centred at `at` on `level`, `height` tall from
+   * `baseOffset` above the floor (an upper cabinet starts above it); returns its id. Without `height` it is drawn
+   * at its category's usual height (furniture 760 mm, casework 900 mm).
+   */
+  furniture(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly at: PlanPoint;
+      readonly width: Measure;
+      readonly depth?: Measure;
+      readonly height?: Measure;
+      readonly baseOffset?: Measure;
+      readonly category?: "furniture" | "casework";
+      readonly rotationDeg?: number;
+      readonly label?: string;
+      readonly typeId?: string;
+      readonly values?: Readonly<Record<string, number | string | boolean>>;
+      readonly id?: string;
+    },
+  ): string {
+    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width, height: spec.height });
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id(spec.category === "casework" ? "case" : "furn"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "component",
+      category: spec.category ?? "furniture",
+      placement: {
+        kind: "point",
+        position: planMm(spec.at, "Furniture point"),
+        ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
+      },
+      ...(spec.typeId ? { typeId: spec.typeId } : {}),
+      ...(spec.label ? { label: spec.label } : {}),
+      ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Furniture base offset") } : {}),
+      ...(size ? { size } : {}),
+      ...(spec.values ? { values: spec.values } : {}),
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
+  /**
+   * Set a piece of furniture's or casework's own height, from its base; its base and plan box stay. Reads the
+   * piece from the working model (bring `component` in `reads.kinds`).
+   */
+  setFurnitureHeight(ctx: ScriptContext, componentId: string, height: Measure): void {
+    const heightMm = mm(height, "Furniture height");
+    const placement = onWorking(ctx, "building.setFurnitureHeight", (model) => {
+      const el = model.elements[componentId];
+      if (el?.kind !== "component") throw new ScriptRunError(`"${componentId}" isn't a piece of furniture or casework in the script slice. Include "component" in reads.kinds.`);
+      const view = elementPlacementOf(model.elements, el);
+      if (!view?.levelKnown || view.placement.kind !== "point") throw new ScriptRunError(`"${componentId}" isn't on a level the script can read. Bring levels into the script (reads.levels).`);
+      // A piece with no height of its own stands on its floor, as it is drawn: keep it there.
+      return storedComponentHeightMm(el) === null ? { ...view.placement, offsetMm: componentBaseMm(el) } : view.placement;
+    });
+    ctx.edit({ type: "set_element_placement", elementId: componentId, placement, heightMm });
+  },
+  /** Sets an existing ceiling's thickness, up from its underside (its height stays where it is); `null` takes its own thickness away, so it is drawn 20 mm thick. */
+  setCeilingThickness(ctx: ScriptContext, ceilingId: string, thickness: Measure | null): void {
+    ctx.edit({ type: "edit_ceiling", ceilingId, thicknessMm: thickness === null ? null : mm(thickness, "Ceiling thickness") });
   },
   /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. */
   curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {
@@ -1991,7 +2199,8 @@ export const building = {
   },
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
-   * A straight run through it is listed as a penetration, not a clash. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
+   * A straight run whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a penetration, not a clash,
+   * and a part seated in it (a unit's wall plenum) meets no wall; one that clips its rim is still a hard clash that says the opening is too small or off-centre. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
    */
   wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
     assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");
@@ -2174,6 +2383,7 @@ export const building = {
       levelId: levelOf(ctx, spec.level),
       outline: spec.outline.map((p, i) => planMm(p, `Ceiling corner ${i + 1}`)),
       heightMm: mm(spec.height, "Ceiling height"),
+      ...(spec.thickness !== undefined ? { thicknessMm: mm(spec.thickness, "Ceiling thickness") } : {}),
       ...(spec.space ? { spaceId: spec.space } : {}),
       ...(spec.form ? { form: spec.form } : {}),
       ...(spec.holes ? { holes: spec.holes.map((h, i) => h.map((p, j) => planMm(p, `Hole ${i + 1} corner ${j + 1}`))) } : {}),

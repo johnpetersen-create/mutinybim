@@ -9,7 +9,7 @@ import { MIN_WALL_MM } from "../validate";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
-import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, type Ceiling } from "../ceilings/types";
+import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, CEILING_THICKNESS_MAX_MM, type Ceiling } from "../ceilings/types";
 import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
@@ -25,9 +25,10 @@ import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
-import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
+import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
+import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
@@ -40,8 +41,10 @@ import { pipeMaterialRow } from "../routing/pipe/material-rows";
 import { pipeProductTable } from "../registry/pipe-product-point";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
+import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
+import { prismFromEvidence } from "./prism-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { selfIntersects } from "../spaces/space-geometry";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
@@ -590,7 +593,13 @@ const ceiling: ImportRuleDef = {
     const heightMm = round(prism.bottom - level.elevationMm);
     if (!(heightMm > 0)) return fail("it sits at or below the floor of its level, and a ceiling here is above it");
     if (heightMm > CEILING_HEIGHT_MAX_MM) return fail(`it is more than ${CEILING_HEIGHT_MAX_MM / 1000} m above its level, higher than a ceiling here can be`);
-    const record: Ceiling = { ...base(ctx, p, level), kind: "ceiling", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), form: "flat", heightMm };
+    // Check the source before rounding. A thickness that vanishes at model precision must
+    // stay linked, since omitting the field would give a thin layer the legacy 20 mm body.
+    const sourceThickness = prism.top - prism.bottom;
+    if (sourceThickness > CEILING_THICKNESS_MAX_MM) return fail(`it is thicker than a ceiling may be (over ${CEILING_THICKNESS_MAX_MM / 1000} m)`);
+    const thicknessMm = steady(sourceThickness);
+    if (!(thicknessMm > 0)) return fail("its thickness rounds to zero at the model's precision");
+    const record: Ceiling = { ...base(ctx, p, level), kind: "ceiling", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), form: "flat", heightMm, thicknessMm };
     return { ok: true, records: [record] };
   },
 };
@@ -984,7 +993,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
       name: (group.name?.trim() || "Imported system").slice(0, 120),
       systemKind: best.id,
       domain,
-      provenance: { ifcGlobalId: groupId, source: ctx.provenance(p).source },
+      provenance: { ...ctx.provenance(p), ifcGlobalId: groupId },
       ...(stated ? { classId: stated.classId } : {}),
       ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
       ...(slopes?.success && slopes.data ? { design: { pipe: { slopes: slopes.data } } } : {}),
@@ -1657,15 +1666,17 @@ function boxSeat(seat: PartSeat): PartSeat {
   return { ...seat, origin, box: { min: { x: -size.x / 2, y: -size.y / 2, z: 0 }, max: { x: size.x / 2, y: size.y / 2, z: size.z } } };
 }
 
+/** The exact box read from a product's shape (`boxFromEvidence`), turned nearest the file's own turn (`fileTurnDeg`). */
+function productBox(p: ImportProduct) {
+  return boxFromEvidence(p.geometry, fileTurnDeg(p));
+}
+
 /**
- * A seat for an exact box read from its shape (`boxFromEvidence`): at the middle of its bottom, turned as its sides
+ * A seat for an exact box read from its shape (`productBox`): at the middle of its bottom, turned as its sides
  * are, the turn nearest the file's own so copies placed alike share a type. "tilted": a box not level and plumb.
  */
 function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
-  const own = p.placement;
-  // The file's turn: its x axis, or its z axis where the x axis stands upright (a bar placed along its length).
-  const hint = [own?.xAxis, own?.zAxis].find((v) => v && Math.hypot(v.x, v.y) > 0.5);
-  const found = boxFromEvidence(p.geometry, hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0);
+  const found = productBox(p);
   if (found === null || found === "tilted") return found;
   const a = (found.rotationDeg * Math.PI) / 180;
   const { x, y, z } = found.size;
@@ -1679,14 +1690,60 @@ function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
   };
 }
 
+/** The file's turn for a product: its placement's x axis, or its z axis where the x axis stands upright (a bar placed along its length). */
+function fileTurnDeg(p: ImportProduct): number {
+  const own = p.placement;
+  const hint = [own?.xAxis, own?.zAxis].find((v) => v && Math.hypot(v.x, v.y) > 0.5);
+  return hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0;
+}
+
 const HOST_AXES: PartSeat["axes"] = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 
-/** Whether a part type made here is this box with these connectors: the same centre and size from its own point, the same connection points. */
-function hasShape(type: PartTypeElement, centre: ImportPoint, size: ImportPoint, connectors: readonly PartConnector[]): boolean {
-  const box = type.definition.geometry[0];
-  if (box?.kind !== "box") return false;
-  const want = [centre.x, centre.y, centre.z, size.x, size.y, size.z];
-  return [...box.center, ...box.size].every((v, i) => v === want[i]) && connectorsKey(type.definition.connectors) === connectorsKey(connectors);
+/** Whether a part type made here is this solid with these connectors: the same shape from its own point, the same connection points. */
+function hasShape(type: PartTypeElement, solid: PartPrimitive, connectors: readonly PartConnector[]): boolean {
+  const [own, ...more] = type.definition.geometry;
+  return !!own && more.length === 0 && shapeKey(own) === shapeKey(solid) && connectorsKey(type.definition.connectors) === connectorsKey(connectors);
+}
+
+/** A solid as text, every number as stored: two part types match only when theirs are the same. */
+function shapeKey(solid: PartPrimitive): string {
+  if (solid.kind === "box") return `box:${solid.center.join(",")}:${solid.size.join(",")}`;
+  if (solid.kind === "cylinder") return `cylinder:${solid.axis}:${solid.center.join(",")}:${solid.radius}:${solid.height}`;
+  return `extrusion:${solid.z}:${solid.height}:${solid.profile.map((p) => p.join(",")).join(";")}`;
+}
+
+/** A part's plan symbol for an imported solid: its box, its outline or its circle. */
+function symbolOf(solid: PartPrimitive): PartTypeDefinition["symbol"][number] {
+  if (solid.kind === "cylinder") return { kind: "circle", center: [solid.center[0], solid.center[1]], radius: solid.radius };
+  if (solid.kind === "extrusion") return { kind: "polyline", points: solid.profile.map((p) => [p[0], p[1]]), closed: true };
+  return { kind: "rect", center: [solid.center[0], solid.center[1]], size: [solid.size[0], solid.size[1]] };
+}
+
+/**
+ * A seat for an exact upright prism or cylinder read from its shape (`prismFromEvidence`): at the middle of the bottom
+ * of its plan box, at the file's own turn, so copies placed alike share a type. A text: why it can't come in.
+ */
+function prismSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solid: PartPrimitive } | string | null {
+  const found = prismFromEvidence(p.geometry, fileTurnDeg(p));
+  if (found === null || typeof found === "string") return found;
+  const a = (found.rotationDeg * Math.PI) / 180;
+  const { height, shape } = found;
+  const xs = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.x);
+  const ys = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.y);
+  const box = { min: { x: Math.min(...xs), y: Math.min(...ys), z: 0 }, max: { x: Math.max(...xs), y: Math.max(...ys), z: height } };
+  const seat: PartSeat = {
+    origin: found.origin,
+    rotationDeg: found.rotationDeg,
+    own: true,
+    why: null,
+    axes: { x: { x: Math.cos(a), y: Math.sin(a), z: 0 }, y: { x: -Math.sin(a), y: Math.cos(a), z: 0 }, z: { x: 0, y: 0, z: 1 } },
+    box,
+  };
+  const size = { x: Math.round((box.max.x - box.min.x) * 1e6) / 1e6, y: Math.round((box.max.y - box.min.y) * 1e6) / 1e6, z: height };
+  const solid: PartPrimitive = shape.kind === "cylinder"
+    ? { kind: "cylinder", center: [0, 0, Math.round((height / 2) * 1e6) / 1e6], radius: shape.radius, height, axis: "z" }
+    : { kind: "extrusion", profile: shape.profile.map((q) => [q.x, q.y]), z: 0, height };
+  return { seat, size, solid };
 }
 
 /** A part type's connectors as one text, whatever order they are in: two products of one file type share a part type only while theirs match. */
@@ -2062,19 +2119,28 @@ const part: ImportRuleDef = {
     const sizeOf = (s: PartSeat) => ({ x: length(s.box.max.x - s.box.min.x), y: length(s.box.max.y - s.box.min.y), z: length(s.box.max.z - s.box.min.z) });
     let size = sizeOf(seat);
     if (size.x < 1 || size.y < 1 || size.z < 1) return fail("it has no size");
+    // Its solid when it isn't the box `size` gives (an upright prism or cylinder), from the part's own point.
+    let solid: PartPrimitive | null = null;
     if (exact) {
       const centred = unclassed ? seat : boxSeat(seat);
-      if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic box cannot keep");
+      if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic model cannot keep");
       if ((unclassed && !seat.own) || !matchesPartBox(p.geometry, centred.origin, centred.rotationDeg, size)) {
         // The file's placement can't seat it (tilted, upside down, the box turned inside it): the box's own turn, read from its shape.
         const own = evidenceSeat(p);
         if (own === "tilted") return fail(TILTED_BOX);
         const ownSize = own && sizeOf(own);
-        if (!own || !ownSize || ownSize.x < 1 || ownSize.y < 1 || ownSize.z < 1 || !matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
-          return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here is the box around it` : NOT_A_BOX);
+        if (own && ownSize && ownSize.x >= 1 && ownSize.y >= 1 && ownSize.z >= 1 && matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
+          seat = own;
+          size = ownSize;
+        } else {
+          // Not a box: an upright prism or cylinder, every face checked, is stored as itself.
+          const prism = prismSeat(p);
+          if (typeof prism === "string") return fail(prism);
+          if (!prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
+            return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here can only be a box, upright prism or cylinder` : NOT_A_BOX);
+          }
+          ({ seat, size, solid } = prism);
         }
-        seat = own;
-        size = ownSize;
       }
     }
     if (unclassed && (!p.partExportClass || ctx.cls.source !== "builtin" || category !== "generic")) {
@@ -2088,7 +2154,8 @@ const part: ImportRuleDef = {
     const ports = partConnectors(ctx, p, seat);
     const { connectors } = ports;
     // A part type's box and connectors hang off its own point, so products share one only while theirs sit the same way from theirs.
-    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}${kept ? `!${kept.entity}:${kept.exportClass.occurrence ?? ""}:${kept.exportClass.type}` : ""}`;
+    const geometry: PartPrimitive = solid ?? { kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] };
+    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${solid ? `~${shapeKey(solid)}` : ""}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}${kept ? `!${kept.entity}:${kept.exportClass.occurrence ?? ""}:${kept.exportClass.type}` : ""}`;
     const parameters = typeParameters(ctx, p, category, typeName);
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
@@ -2100,8 +2167,8 @@ const part: ImportRuleDef = {
         typeValues: { ...parameters.typeValues },
         instanceParams: [...parameters.instanceParams],
         connectors,
-        geometry: [{ kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }],
-        symbol: [{ kind: "rect", center: [centre.x, centre.y], size: [size.x, size.y] }],
+        geometry: [geometry],
+        symbol: [symbolOf(geometry)],
         tagFields: ["mark"],
         source: { kind: "ifc", ...(kept ?? { entity: p.entity }), typeName, boundingBoxGeometry: true },
       };
@@ -2116,7 +2183,7 @@ const part: ImportRuleDef = {
         const source = type.definition.source;
         const differentKind = kept && (source.kind !== "ifc" || source.entity !== kept.entity
           || source.exportClass?.occurrence !== kept.exportClass.occurrence || source.exportClass.type !== kept.exportClass.type);
-        if (differentKind || !hasShape(type, centre, size, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
+        if (differentKind || !hasShape(type, geometry, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
       }
     } else type = ctx.shared<PartTypeElement>(`part_type:${category}:${typeName}:${boxKey}${parameters.key ? `:${parameters.key}` : ""}`, typeOf(p.sourceId, "type"));
     if (typeof type === "string") return fail(type);
@@ -2141,7 +2208,9 @@ const part: ImportRuleDef = {
 };
 
 const SIZE_UNREAD = "its size couldn't be read";
-const NOT_A_BOX = "its shape isn't a rectangular solid the importer can verify, so it could come in too big";
+const NOT_A_BOX = "its shape isn't a box, upright prism or cylinder the importer can verify, so it could come in too big";
+/** A component (furniture, casework) can only be a box. */
+const COMPONENT_NOT_A_BOX = "its shape isn't a rectangular solid the importer can verify, so it could come in too big";
 
 /** The volume an extrusion sweeps, mm³: its section's area (less any holes) along its direction. */
 function extrusionVolume(x: ImportExtrusion): number {
@@ -2157,7 +2226,7 @@ function extrusionVolume(x: ImportExtrusion): number {
   };
   return Math.max(0, area(x.base) - (x.holes ?? []).reduce((sum, hole) => sum + area(hole), 0));
 }
-const BOX_UNSURE = "the importer could not verify a matching rectangular solid";
+const BOX_UNSURE = "the importer could not verify a matching box, upright prism or cylinder";
 const TILTED_BOX = "it is a box tilted out of level, and a generic model here only turns about the vertical";
 
 /** A product's box, when it is one: every corner a finite number. A box of NaN or infinite numbers is no size at all. */
@@ -2181,28 +2250,75 @@ const component: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.fields.category ?? ctx.options.category;
+    const category = ctx.fields.category ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
-    const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    const footing = category === "footing";
-    const prism = footing ? verticalPrism(p.geometry) : null;
-    const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
-    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
+    if (category === "footing") return footingRecord(p, ctx, level, b);
+    // A standing component exports as a solid. The complete body must match that box,
+    // including any turn inside the product's own frame. A plan envelope is insufficient.
+    const standing = keepsOwnHeight(category);
+    const box = standing ? productBox(p) : null;
+    if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
+    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(COMPONENT_NOT_A_BOX);
+    const height = box ? steady(box.size.z) : null;
+    if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
+    const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
+    const turn = box ? { size: { x: steady(box.size.x), y: steady(box.size.y) }, rotationDeg: box.rotationDeg } : uprightTurn(p);
+    const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
+    if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
+    const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
+      ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
-      size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
+      size,
       rotationDeg: turn?.rotationDeg ?? 0,
+      ...(height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },
 };
+
+/**
+ * A footing as the level block its shape proves to be (`footing-block.ts`), placed at its top; its depth goes to the
+ * field its class names (`depthField`), where its body, quantity and export read it.
+ */
+function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
+  if ("reason" in found) return fail(found.reason);
+  const { origin, size } = found.block;
+  const position = roundPlan(origin);
+  const deg = Math.round(found.block.rotationDeg * 1000) / 1000;
+  const rotationDeg = ((deg % 360) + 360) % 360;
+  const depthField = ctx.options[DEPTH_FIELD_OPTION];
+  const record = memberBase(ctx, p, level);
+  const component: Component = {
+    ...record,
+    ...(typeof depthField === "string" ? { values: { ...record.values, [depthField]: steady(size.z) } } : {}),
+    kind: "component",
+    category: "footing",
+    typeName: typeNameOf(p, nameOf(p)),
+    position,
+    size: { x: steady(size.x), y: steady(size.y) },
+    rotationDeg,
+    placement: { kind: "point", levelId: level.id, position, offsetMm: round(origin.z + size.z - level.elevationMm), rotationDeg },
+  };
+  return { ok: true, records: [component] };
+}
+
+/**
+ * Furniture or casework the file names as a user-defined kind (IFC export writes casework as user-defined furniture
+ * named "casework"), where the class would take it as the other one.
+ */
+function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string | undefined {
+  if (typeof classCategory !== "string" || !keepsOwnHeight(classCategory) || p.predefinedType?.toUpperCase() !== "USERDEFINED") return undefined;
+  const named = p.objectType?.trim().toLowerCase();
+  return named && keepsOwnHeight(named) ? named : undefined;
+}
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 

@@ -11,6 +11,12 @@ import type { Command } from "@permitzip/bim-kernel";
  * precast-bearing-check example shows a 1 in. seat and a beam through a
  * column reported. A beam end on nothing is a warning under its own rule id
  * (`struct.beam_end_unsupported`): the S-202 ramp's spandrels show it.
+ *
+ * Phases: an existing 8 in. wall (EW-1) runs up through both tees at mid-span.
+ * It is demolished in New Construction, the phase that sets the tees, so the
+ * two never stand together and the structure check reports no clash
+ * (`phasesCoexist`). The section draws it dashed. Keep it to a later phase and
+ * both tees clash with it.
  */
 
 const FT = 304.8;
@@ -23,6 +29,8 @@ export const SHOWCASE_PRECAST_BAY_IDS = {
   girders: ["pc-it-1", "pc-it-2"],
   tees: ["pc-dt-1", "pc-dt-2"],
   topping: "pc-topping",
+  /** Existing, demolished in New Construction: never stands with the tees. */
+  existingWall: "pc-existing-wall",
 } as const;
 
 /** How far each tee sits on its girder's ledge. */
@@ -57,7 +65,7 @@ export function showcasePrecastBearing(): readonly Command[] {
     placement: { kind: "line", start: at(from[0], from[1]), end: at(to[0], to[1]) },
     size: { widthMm: Math.round(widthIn * IN), depthMm: Math.round(depthIn * IN) }, values: { mark },
   });
-  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.topping];
+  const members = [...ids.footings, ...ids.columns, ...ids.girders, ...ids.tees, ids.topping, ids.existingWall];
   return [
     { type: "create_group", groupId, name: "S-601 Precast Bay", defaultVisibility: "hide" },
     ...columns,
@@ -71,6 +79,13 @@ export function showcasePrecastBearing(): readonly Command[] {
       placement: { kind: "area", outline: [at(3, 0), at(27, 0), at(27, 40), at(3, 40)] },
       size: { thicknessMm: Math.round(3 * IN) }, values: { mark: "TOPPING" },
     },
+    // Past both tees' edges and clear of the columns, and taller than the tees, so only the phases keep it quiet.
+    {
+      type: "create_element", elementId: ids.existingWall, levelId: "L1", kind: "wall", label: "EW-1 existing wall",
+      placement: { kind: "line", start: at(-4, 20), end: at(34, 20) },
+      size: { thicknessMm: Math.round(8 * IN), heightMm: Math.round(16 * FT) }, values: { mark: "EW-1" },
+    },
+    { type: "set_element_phases", ids: [ids.existingWall], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
     { type: "assign_elements_to_group", groupId, ids: members },
     {
       type: "create_view", viewId: planId, name: "Precast Bearing Bay Framing Plan", viewType: "floor_plan",
@@ -100,6 +115,7 @@ export function showcasePrecastBearing(): readonly Command[] {
         { runs: [{ text: `THIS EXAMPLE CHECKS THE GREATER OF CLEAR SPAN/180 AND ${dual(3)} (ACI 318-19 16.2.6.2). THE VIEW SHOWS ENVELOPES. VERIFY STEM AND PAD CONTACT, TOLERANCES AND CAPACITY SEPARATELY.` }] },
         { runs: [{ text: "3. FREE END (struct.beam_end_unsupported): A BEAM END WITH NO SEAT, NO MEMBER IT FRAMES INTO AND NO COLUMN UNDER IT IS A WARNING UNDER ITS OWN RULE, SINCE IT MAY BE A CANTILEVER. THE S-202 RAMP SPANDRELS SP-N AND SP-S SHOW IT." }] },
         { runs: [{ text: `4. RUN checks.clashReport(ctx, { types: ["structure"] }) TO CHECK THIS BAY. THE precast-bearing-check EXAMPLE SHOWS A ${dual(1)} SEAT AND A BEAM THROUGH A COLUMN.` }] },
+        { runs: [{ text: "5. PHASES: EXISTING WALL EW-1 (DASHED IN THE SECTION) IS DEMOLISHED IN NEW CONSTRUCTION, BEFORE THE TEES ARE SET, SO IT IS NOT A CLASH. TEMPORARY WORK BUILT AND REMOVED IN ONE PHASE CAN STILL CLASH WITH NEW WORK IN THAT PHASE." }] },
       ],
     },
   ];

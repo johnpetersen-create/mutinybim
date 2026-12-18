@@ -5,10 +5,14 @@ import { toast } from 'sonner'
 import {
   cameraPathDurationSec,
   cameraPathFromViews,
+  createFlythroughSampler,
   elementsOfKind,
+  flythroughCameraPath,
+  flythroughDurationSec,
   sampleCameraPath,
   viewCamera3d,
   type CameraPath,
+  type Flythrough,
   type ModelState,
   type ViewElement,
 } from '@permitzip/bim-kernel'
@@ -16,6 +20,8 @@ import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import type {
   RenderExportDialogProps,
   RenderExportSavedViewItem,
+  RenderExportStoryboardInfo,
+  RenderFlythroughPreviewFrame,
   RenderFlythroughProgressInfo,
   RenderFlythroughRequest,
   RenderStillProgressInfo,
@@ -51,8 +57,10 @@ export function useRenderExportController(
   viewer: ModelViewer3D | null,
   model: ModelState | null,
   openViewName: string | undefined,
+  saveRender?: (file: File, signal: AbortSignal) => Promise<void>,
 ): Pick<
   RenderExportDialogProps,
+  | 'canSaveRender'
   | 'savedViews'
   | 'cameraPaths'
   | 'defaultFilename'
@@ -72,6 +80,8 @@ export function useRenderExportController(
   | 'flythroughProgress'
   | 'flythroughStatus'
   | 'flythroughError'
+  | 'storyboards'
+  | 'previewFrame'
 > {
   const [renderingStill, setRenderingStill] = useState(false)
   const [stillProgress, setStillProgress] = useState<RenderStillProgressInfo | null>(null)
@@ -87,6 +97,7 @@ export function useRenderExportController(
   const [flythroughStatus, setFlythroughStatus] = useState<string | null>(null)
   const [flythroughError, setFlythroughError] = useState<string | null>(null)
   const flythroughAbortRef = useRef<AbortController | null>(null)
+  const [previewFrame, setPreviewFrame] = useState<RenderFlythroughPreviewFrame | null>(null)
 
   const threeDViews = useMemo<readonly ViewElement[]>(() => {
     if (!model) return []
@@ -105,9 +116,42 @@ export function useRenderExportController(
     [model, threeDViews],
   )
 
+  // Saved flythroughs (a 3D view's storyboard), listed first: one click to preview or export.
+  const savedFlythroughs = useMemo(() => {
+    const out: { readonly path: CameraPath; readonly flythrough: Flythrough; readonly info: RenderExportStoryboardInfo }[] = []
+    for (const v of threeDViews) {
+      const f = v.props?.flythrough
+      if (!f) continue
+      const path = flythroughCameraPath(f, { id: `flythrough:${v.id}`, name: v.name })
+      out.push({
+        path,
+        flythrough: f,
+        info: {
+          viewId: v.id,
+          durationSec: flythroughDurationSec(f),
+          shots: f.shots.map((s) => ({
+            ...(s.label !== undefined ? { label: s.label } : {}),
+            ...(s.caption !== undefined ? { caption: s.caption } : {}),
+            ...(s.holdSec !== undefined ? { holdSec: s.holdSec } : {}),
+          })),
+          titleCards: f.titleCards ?? [],
+          ...(f.soundtrack ? { soundtrack: f.soundtrack } : {}),
+        },
+      })
+    }
+    return out
+  }, [threeDViews])
+
+  const storyboards = useMemo<Readonly<Record<string, RenderExportStoryboardInfo>>>(
+    () => Object.fromEntries(savedFlythroughs.map((s) => [s.path.id, s.info])),
+    [savedFlythroughs],
+  )
+
   const defaultCameraPaths = useMemo<readonly CameraPath[]>(() => {
     if (!model) return []
     const withCamera = threeDViews
+      // A saved flythrough's view opens on its first shot; the tours leave it out so that shot isn't visited twice.
+      .filter((v) => !v.props?.flythrough)
       .map((v) => {
         const cam = viewCamera3d(model, v)
         return cam
@@ -151,8 +195,13 @@ export function useRenderExportController(
   }, [model, threeDViews])
 
   const cameraPaths = useMemo<readonly CameraPath[]>(
-    () => [...customPaths, ...defaultCameraPaths],
-    [customPaths, defaultCameraPaths],
+    () => [...savedFlythroughs.map((s) => s.path), ...customPaths, ...defaultCameraPaths],
+    [savedFlythroughs, customPaths, defaultCameraPaths],
+  )
+
+  const flythroughFor = useCallback(
+    (path: CameraPath): Flythrough | undefined => savedFlythroughs.find((s) => s.path.id === path.id)?.flythrough,
+    [savedFlythroughs],
   )
 
   const onStopPreviewFlythrough = useCallback(() => {
@@ -161,6 +210,7 @@ export function useRenderExportController(
       previewRafRef.current = null
     }
     setPreviewingFlythrough(false)
+    setPreviewFrame(null)
   }, [])
 
   useEffect(() => {
@@ -195,7 +245,8 @@ export function useRenderExportController(
             setStillProgress({ sample: p.sample, totalSamples: p.totalSamples, phase: p.phase })
           },
         })
-        triggerBlobDownload(result.blob, result.filename)
+        if (request.saveToModel && saveRender) await saveRender(new File([result.blob], result.filename, { type: result.blob.type }), ctrl.signal)
+        else triggerBlobDownload(result.blob, result.filename)
         const sec = (result.durationMs / 1000).toFixed(1)
         setStillStatus(`Saved ${result.filename} (${result.width}×${result.height}, ${result.samples} spp in ${sec}s).`)
         toast.success(`Rendered still: ${result.filename}`)
@@ -212,7 +263,7 @@ export function useRenderExportController(
         setStillProgress(null)
       }
     },
-    [viewer],
+    [viewer, saveRender],
   )
 
   const onBuildPathFromViews = useCallback((): CameraPath | undefined => {
@@ -247,6 +298,38 @@ export function useRenderExportController(
     (path: CameraPath) => {
       if (!viewer) return
       onStopPreviewFlythrough()
+      const storyboard = flythroughFor(path)
+      if (storyboard) {
+        // Play the storyboard's own timeline: holds pause, title cards and captions are listed in the dialog as they come.
+        const sampler = createFlythroughSampler(storyboard)
+        if (sampler.durationSec <= 0) return
+        setPreviewingFlythrough(true)
+        const startMs = performance.now()
+        let shownKey = ''
+        const step = () => {
+          const elapsedSec = Math.min(sampler.durationSec, (performance.now() - startMs) / 1000)
+          const frame = sampler.sample(elapsedSec)
+          void viewer.previewCameraPose(frame.pose)
+          const next: RenderFlythroughPreviewFrame = frame.titleCard
+            ? { title: frame.titleCard.title, ...(frame.titleCard.subtitle ? { subtitle: frame.titleCard.subtitle } : {}) }
+            : {
+                ...(storyboard.shots[frame.shotIndex]?.label ? { shotLabel: storyboard.shots[frame.shotIndex]!.label } : {}),
+                ...(frame.caption ? { caption: frame.caption.text } : {}),
+              }
+          const key = JSON.stringify(next)
+          if (key !== shownKey) {
+            shownKey = key
+            setPreviewFrame(next)
+          }
+          if (elapsedSec >= sampler.durationSec) {
+            onStopPreviewFlythrough()
+            return
+          }
+          previewRafRef.current = requestAnimationFrame(step)
+        }
+        previewRafRef.current = requestAnimationFrame(step)
+        return
+      }
       const durationSec = cameraPathDurationSec(path)
       if (durationSec <= 0) return
       setPreviewingFlythrough(true)
@@ -264,7 +347,7 @@ export function useRenderExportController(
       }
       previewRafRef.current = requestAnimationFrame(step)
     },
-    [onStopPreviewFlythrough, viewer],
+    [flythroughFor, onStopPreviewFlythrough, viewer],
   )
 
   const onCancelFlythrough = useCallback(() => {
@@ -285,28 +368,50 @@ export function useRenderExportController(
       setFlythroughError(null)
       setFlythroughStatus(null)
       try {
-        const result = await viewer.recordFlythrough(request.path, {
-          mode: request.mode,
-          signal: ctrl.signal,
-          onProgress: (p) => {
-            setFlythroughProgress({
-              frame: p.frameIndex + 1,
-              totalFrames: p.frameCount,
-              timeSec: p.timeSec,
+        const onProgress = (p: { frameIndex: number; frameCount: number; timeSec: number }) => {
+          setFlythroughProgress({
+            frame: p.frameIndex + 1,
+            totalFrames: p.frameCount,
+            timeSec: p.timeSec,
+          })
+        }
+        // PNG frames: keep the first frame to download and count the rest as they render.
+        // Holding every frame of a long flythrough runs the tab out of memory.
+        const pngFrames: { first: string | null; count: number } = { first: null, count: 0 }
+        const onFrame = (frame: { readonly dataUrl: string }) => {
+          pngFrames.count += 1
+          pngFrames.first ??= frame.dataUrl
+        }
+        const storyboard = flythroughFor(request.path)
+        const storyboardResult = storyboard
+          ? await viewer.recordFlythroughStoryboard(storyboard, {
+              mode: request.mode,
+              signal: ctrl.signal,
+              onProgress,
+              onFrame,
+              ...(typeof window !== 'undefined' ? { soundtrackBaseUrl: window.location.origin } : {}),
             })
-          },
-        })
+          : null
+        const result = storyboardResult ?? (await viewer.recordFlythrough(request.path, { mode: request.mode, signal: ctrl.signal, onProgress, onFrame }))
+        const soundtrackProblem: string | undefined = storyboardResult?.soundtrackProblem
+        if (soundtrackProblem) toast.warning(soundtrackProblem)
         const slug = request.path.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flythrough'
         if (result.mode === 'video' && result.blob) {
           const filename = `${slug}.webm`
-          triggerBlobDownload(result.blob, filename)
-          setFlythroughStatus(`Exported ${filename} (${result.frameCount} frames @ ${result.fps} fps).`)
+          if (request.saveToModel && saveRender) await saveRender(new File([result.blob], filename, { type: result.blob.type }), ctrl.signal)
+          else triggerBlobDownload(result.blob, filename)
+          const extras = [
+            result.overlayBurnedIn ? 'captions burned in' : null,
+            (result.audioTrackCount ?? 0) > 0 ? 'with soundtrack' : null,
+          ].filter(Boolean)
+          setFlythroughStatus(
+            `Exported ${filename} (${result.frameCount} frames rendered, target ${result.fps} fps${extras.length ? `, ${extras.join(', ')}` : ''}).${soundtrackProblem ? ` ${soundtrackProblem}` : ''}`,
+          )
           toast.success(`Exported flythrough: ${filename}`)
-        } else if (result.frames && result.frames.length > 0) {
-          const first = result.frames[0]!
-          triggerDataUrlDownload(first.dataUrl, `${slug}-frame-0001.png`)
-          setFlythroughStatus(`Rendered ${result.frames.length} PNG frames (downloaded keyframe 0001).`)
-          toast.success(`Rendered ${result.frames.length} flythrough frames`)
+        } else if (pngFrames.first) {
+          triggerDataUrlDownload(pngFrames.first, `${slug}-frame-0001.png`)
+          setFlythroughStatus(`Rendered ${pngFrames.count} PNG frames (downloaded keyframe 0001).`)
+          toast.success(`Rendered ${pngFrames.count} flythrough frames`)
         }
       } catch (err) {
         if (ctrl.signal.aborted) {
@@ -321,10 +426,11 @@ export function useRenderExportController(
         setFlythroughProgress(null)
       }
     },
-    [onStopPreviewFlythrough, viewer],
+    [flythroughFor, onStopPreviewFlythrough, viewer, saveRender],
   )
 
   return {
+    canSaveRender: !!saveRender,
     savedViews,
     cameraPaths,
     defaultFilename: openViewName || 'mutinybim-render',
@@ -344,5 +450,7 @@ export function useRenderExportController(
     flythroughProgress,
     flythroughStatus,
     flythroughError,
+    storyboards,
+    previewFrame,
   }
 }

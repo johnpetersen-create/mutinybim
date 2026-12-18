@@ -16,6 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.reopenCurrencyEvidence`](#costreopencurrencyevidence): Replay retained currency evidence with its own quote and check its contents.
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
+- [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas and inputs in conflict with the model's counts; `table` is a printable summary.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
@@ -479,6 +480,45 @@ export default defineScript({
     const priced = cost.price(ctx, "owner-csi", "owner-1", { sources: [book] });
     const pinned = cost.fromPricedTakeoff(priced, { id: "live-qto", revision: "rev-1", scope: { projectId: "demo", scopeId: "campus", basis: "direct_cost", currency: "USD" } });
     ctx.report("Pinned cost report", { digest: pinned.digest.slice(0, 16) });
+  },
+});
+```
+
+</details>
+
+## cost.proForma
+
+A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas and inputs in conflict with the model's counts; `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.
+
+```ts
+proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport
+```
+
+Topics: pro forma, proforma, development pro forma, feasibility, yield on cost, residual land value, land residual, noi, net operating income, cap rate, stabilized value, gross potential rent, vacancy, opex, total development cost, tdc, soft cost, hard cost per sf, cost per unit, cost per stall, rent per unit, dwelling units, unit count, unit mix, parking stalls, gsf, gross floor area, mixed-use, residential, parking garage, phase, phasing, construction stage, developer, 5d
+
+Search phrases: development pro forma, residual land value, yield on cost by phase, pro forma from the model
+
+<details><summary>Example script</summary>
+
+```ts
+import { cost, defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Placeholder assumptions: the party's own, kept in the script and never written to the model.
+    const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+    const report = cost.proForma(ctx, {
+      currency: "USD", columns: "phase", capRate: 0.055, vacancy: 0.05, opex: { shareOfIncome: 0.35 }, softCostShare: 0.25,
+      land: usd(3_000_000), targetProfit: { share: 0.15, of: "cost" }, ignore: ["struct.roof_ordinary"],
+      uses: {
+        residential: { label: "Residential", hardCost: { amount: usd(225), per: "ft2" }, rent: { amount: usd(1_850), per: "unit", period: "month" }, units: 120 },
+        parking_garage: { label: "Parking", hardCost: { amount: usd(28_000), per: "stall" }, stalls: 180 },
+      },
+    });
+    ctx.report("Pro forma", { header: report.table.header, rows: report.table.rows });
+    ctx.report("Sources and warnings", { sources: report.sources.map((s) => s.column + " " + s.quantity + ": " + s.source), warnings: report.warnings.map((w) => w.message) });
   },
 });
 ```

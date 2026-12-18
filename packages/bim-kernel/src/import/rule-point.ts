@@ -70,7 +70,7 @@ export interface ImportRuleContext {
    */
   saysClass?(product: ImportProduct, recognisedAs: string | null): boolean;
   /** What every record remembers: the GlobalId and the linked model version. */
-  provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly source: string };
+  provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly ifcReferenceId?: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
   /**
@@ -114,7 +114,7 @@ export interface ImportGroupContext {
    */
   written(group: ImportGroup, command: string): readonly ImportWrittenValue[];
   /** What every record remembers: the group's GlobalId and the linked model version. */
-  provenance(group: ImportGroup): { readonly ifcGlobalId: string; readonly source: string };
+  provenance(group: ImportGroup): { readonly ifcGlobalId: string; readonly ifcReferenceId?: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
 }

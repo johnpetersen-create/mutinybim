@@ -47,6 +47,6 @@ describe("cost.priceDelta from a script", () => {
   });
 
   it("says ctx comes first when called the old way, with deltas first", async () => {
-    await expect(run(() => (cost.priceDelta as unknown as (...a: unknown[]) => unknown)(PCO_001, undefined, "owner-csi", "owner-1", [ownerBook]))).rejects.toThrow(/takes your script's ctx first/);
+    await expect(run(() => (cost.priceDelta as unknown as (...a: unknown[]) => unknown)(PCO_001, undefined, "owner-csi", "owner-1", [ownerBook]))).rejects.toThrow(/^cost\.priceDelta\(ctx, deltas, sourceId, reader, options\): the first argument must be the script context \(ctx\)/);
   });
 });

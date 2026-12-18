@@ -18,7 +18,7 @@ Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons
 
 ### bim_check_output
 
-Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.
+Check syntax, kit calls, parameters, commands and reads (with model_id: strict-provenance notes) or validate output against the kernel. No run or save. Reuse script_id as script.id.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `selection`?, `output`?
 
@@ -38,7 +38,7 @@ Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`,
 
 Save bim_run_script's part types (apply_with.args) and the script version to the firm library after the person approves; re-runs and saves only what was previewed.
 
-Input: `project_id`?, `model_id`?, `base_revision`?, `script`, `values`?, `output_hash`, `parts`, `save_as`?
+Input: `project_id`?, `model_id`?, `branch`?, `base_revision`?, `script`, `values`?, `output_hash`, `parts`, `save_as`?
 
 ### bim_model_summary
 

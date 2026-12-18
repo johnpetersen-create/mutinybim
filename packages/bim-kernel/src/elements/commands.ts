@@ -7,6 +7,7 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
+import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
@@ -33,7 +34,7 @@ import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
 import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
 import { CREATE_COMMAND_TYPES, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
@@ -146,7 +147,7 @@ export const elementCommandSchemas = strictCommands([
     elementId: idSchema,
     /** Null clears the placement; the flat fields stay where they are. */
     placement: geometricPlacementSchema.nullable(),
-    /** A line-placed kind with a height (a wall): its height when the placement ties no top level. A tied top sets the height itself. */
+    /** A kind with a height (a wall, a column, furniture or casework): its height when the placement ties no top level. A tied top sets the height itself. */
     heightMm: z.number().positive().max(100_000).optional(),
   }),
   z.object({
@@ -570,10 +571,14 @@ function applyElementType(
     }
     case "component": {
       const named = label === null ? typed : { ...typed, typeName: label };
-      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      // A type's height applies to furniture and casework, which keep their own.
+      const typeHeightMm = keepsOwnHeight(named.category) ? size?.heightMm : undefined;
+      if (!size || sameType || (size.widthMm === undefined && size.depthMm === undefined && typeHeightMm === undefined)) return { next: named, resized: false };
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.y;
-      return { next: { ...named, size: { x, y } }, resized: x !== named.size.x || y !== named.size.y };
+      const sized = { ...named, size: { x, y } };
+      const next = typeHeightMm !== undefined ? withComponentHeight(base.kind === "component" ? base : sized, sized, typeHeightMm, model) : sized;
+      return { next, resized: x !== named.size.x || y !== named.size.y || next.height !== named.height };
     }
     case "column": {
       if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
@@ -678,11 +683,27 @@ function levelName(reader: TrackedReader, id: ElementId): string {
 }
 
 /**
+ * A furniture or casework piece given its own height. Refused when the height
+ * rounds to 0, which a reader would take as no height. A piece getting its first
+ * height keeps the base it was drawn at: one with no height was always drawn from
+ * its floor, whatever offset it stored (older imports stored the placement origin),
+ * so that offset goes to 0. An edit that gives a different offset sets the base.
+ */
+function withComponentHeight(before: Component, next: Component, heightMm: number, model: ModelState): Component {
+  const height = roundedComponentHeightMm(heightMm);
+  if (height === null) refuse("invalid_value", componentHeightRefusal(coreElementName(next), heightMm, unitSystemOf(model)), [next.id]);
+  const was = before.placement;
+  const p = next.placement;
+  if (storedComponentHeightMm(before) !== null || was?.kind !== "point" || p?.kind !== "point" || p.offsetMm !== was.offsetMm || p.offsetMm === 0) return { ...next, height };
+  return { ...next, height, placement: { ...p, offsetMm: 0 } };
+}
+
+/**
  * The placed element's body height: a tied top writes it from the two
  * levels (refused when the top isn't above the base); otherwise `heightMm`,
  * when given, is its own height.
  */
-function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: number | undefined): CoreElement {
+function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: number | undefined, before: CoreElement = el): CoreElement {
   const p = topTieOf(el);
   const row = topTieRow(el.kind);
   const name = coreElementName(el);
@@ -708,6 +729,10 @@ function withTopOrHeight(reader: TrackedReader, el: CoreElement, heightMm: numbe
     return { ...next, placement: untied };
   }
   if (heightMm === undefined) return el;
+  if (el.kind === "component") {
+    if (!keepsOwnHeight(el.category)) refuse("invalid_value", `${name} keeps no height of its own; only furniture and casework do`, [el.id]);
+    return withComponentHeight(before.kind === "component" ? before : el, el, heightMm, reader.model);
+  }
   if (!row) refuse("invalid_value", `${name} takes no height`, [el.id]);
   const next = row.withHeight(el, Math.round(heightMm));
   return isCoreElement(next) ? next : el;
@@ -1002,11 +1027,11 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         const p = toPlacement(command.placement);
         checkPlacement(reader, el, p);
-        const tied = withTopOrHeight(reader, placed(base, p), command.heightMm);
+        const tied = withTopOrHeight(reader, placed(base, p), command.heightMm, base);
         // Unbound now: the body profile its surfaces gave goes with them.
         const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) ? withoutProfile(tied) : tied;
         write(el, next);
-        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall, not tied to a level` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
+        summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${next.kind === "component" && next.height !== undefined ? fineLengthText(next.height, unitSystemOf(model)) : lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
         break;
       }
       case "set_element_thickness": {

@@ -425,17 +425,21 @@ export class GeometryReader {
     return label?.kind === "string" && label.value.toLowerCase() === "body" && items?.kind === "list" && items.items.length > 0;
   }
 
-  /** Direct items of a single Body representation, in the order readShape visits them. */
-  bodyItems(t: StepToken | undefined): readonly StepToken[] {
+  /** The single Body representation owns both its geometry and its coordinate context. */
+  bodyRepresentation(t: StepToken | undefined): ReadEntity | null {
     const shape = this.entity(t);
-    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return [];
+    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return null;
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
       const label = rep?.args[1];
       return label?.kind === "string" && label.value.toLowerCase() === "body";
     });
     const [rep] = bodies;
-    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return [];
-    const items = rep.args[3];
+    return bodies.length === 1 && rep?.type === "IFCSHAPEREPRESENTATION" ? rep : null;
+  }
+
+  /** Direct items of a single Body representation, in the order readShape visits them. */
+  bodyItems(t: StepToken | undefined): readonly StepToken[] {
+    const items = this.bodyRepresentation(t)?.args[3];
     return items?.kind === "list" ? items.items : [];
   }
 
@@ -493,6 +497,34 @@ export class GeometryReader {
     // curvePoints validates every segment and drops only a closing index. Without segments
     // the kernel must also see the repeated closing point to distinguish an open outline.
     return curve.args[1]?.kind === "null" ? coords.items.length === 5 : segmentsClose(curve);
+  }
+
+  /**
+   * What an extruded solid's profile proves exactly, for a generic part: "extrusion" when its outline is all straight
+   * edges (a rectangle, or a closed polyline or indexed curve with no arc), "circle" for a solid circle. Null for arcs,
+   * holes, hollow or rolled sections, and anything else not read exactly.
+   */
+  exactProfile(t: StepToken | undefined): "extrusion" | "circle" | null {
+    const profile = this.extrusionProfile(t);
+    if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return null;
+    if (profile.type === "IFCCIRCLEPROFILEDEF") {
+      return profile.args.length === 4 && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2)) && this.positive(profile.args[3]) ? "circle" : null;
+    }
+    if (this.readsStraightProfile(t, "polygon")) return "extrusion";
+    if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return null;
+    const curve = this.entity(profile.args[2]);
+    if (curve?.type !== "IFCINDEXEDPOLYCURVE") return null;
+    // The display reader can project a 3D list and fill in missing numbers.
+    // Exact imports require every coordinate, including intermediate points.
+    const points = this.entity(curve.args[0]);
+    const coords = points?.args[0];
+    if (points?.type !== "IFCCARTESIANPOINTLIST2D" || coords?.kind !== "list" || !coords.items.every((c) => numberList(c, 2))) return null;
+    const segments = curve.args[1];
+    if (segments?.kind === "list") return segments.items.every((s) => s.kind === "typed" && s.type === "IFCLINEINDEX") && segmentsClose(curve) && this.curvePoints(curve) ? "extrusion" : null;
+    // No segments: the points in order, the last the first again.
+    const [first, last] = [coords.items[0], coords.items.at(-1)];
+    return segments?.kind === "null" && coords.items.length >= 4 && numberList(first, 2) && numberList(last, 2)
+      && first.items.every((v, i) => v.value === last.items[i]?.value) && this.curvePoints(curve) ? "extrusion" : null;
   }
 
   readsRectangularSolid(t: StepToken | undefined): boolean {

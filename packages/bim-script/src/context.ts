@@ -12,6 +12,7 @@ import {
   type PartTravelContact,
   dependsOn,
   directTouchedIdsOf,
+  lastResortFittingWords,
   elementsOfKind,
   executeCommand,
   isEditBatchCommand,
@@ -927,6 +928,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : {}),
         ...(step.type === "undo" ? undoContext(input.slice, step.revision, n) : {}),
       };
+      const priorElements = working.elements;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
         const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
@@ -981,6 +983,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
+      // A last-resort fitting (an unvaned mitred elbow) the step made is a warning in the preview, never silent.
+      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result) ?? result.changedIds));
+      if (lastResort.length > 0) ctx.report(`Warning: step ${n} (${step.type}) made a last-resort fitting`, lastResort.join(" "));
     },
     parts: {
       define(typeId, def) {
@@ -1093,9 +1098,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const updatedStorybook = Boolean(publicNote) || recordedInRun.size > 0 || supersededInRun.size > 0;
   if (initialModel.settings.strictProvenance === true && hasSubstantiveModelEdit && !updatedStorybook) {
     throw withReports(
-      new ScriptRunError(
-        'Strict provenance is enabled: scripts that modify the model must update the Storybook with ctx.note({ publicNote: "why this change was made" }) (or defineScript({ notes: { publicNote } })) or ctx.decisions.record(...) / ctx.decisions.supersede(...).',
-      ),
+      new ScriptRunError(STRICT_PROVENANCE_NOTE_WORDS),
       reports,
     );
   }
@@ -1241,8 +1244,15 @@ function isRefusal(value: unknown): value is { readonly refused: string } {
   return typeof value === "object" && value !== null && "refused" in value && typeof value.refused === "string";
 }
 
+/**
+ * Why a run that edits a strict-provenance model with no Storybook note stops. The run and the
+ * check before it (`scriptPreflight`, behind bim_check_output) say these same words.
+ */
+export const STRICT_PROVENANCE_NOTE_WORDS =
+  'Strict provenance is enabled: scripts that modify the model must update the Storybook with ctx.note({ publicNote: "why this change was made" }) (or defineScript({ notes: { publicNote } })) or ctx.decisions.record(...) / ctx.decisions.supersede(...).';
+
 /** Commands that only mutate graph/provenance metadata and do not require an additional Storybook note. */
-const GRAPH_ONLY_COMMAND_TYPES: ReadonlySet<string> = new Set([
+export const GRAPH_ONLY_COMMAND_TYPES: ReadonlySet<string> = new Set([
   "record_determination",
   "supersede_determination",
   "set_requirement_state",

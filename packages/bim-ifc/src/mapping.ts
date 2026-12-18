@@ -65,6 +65,12 @@ const FITTING_ENTITIES: ReadonlySet<string> = new Set(Object.values(RUN_DOMAIN_F
 const GENERAL_FITTING: readonly string[] = ["IfcFlowFitting"];
 const NOT_GENERAL: readonly string[] = [];
 /**
+ * IFC4 furniture: IfcFurnishingElement's own subtypes. IFC2X3 files write the furnishing element; IFC4 tools, and
+ * this exporter, write IfcFurniture. A class homed on the furnishing element takes both.
+ */
+const FURNISHING_SUBTYPES: ReadonlySet<string> = new Set(["IFCFURNITURE", "IFCSYSTEMFURNITUREELEMENT"]);
+const GENERAL_FURNISHING: readonly string[] = ["IfcFurnishingElement"];
+/**
  * The more general entities a product's entity also is, nearest first, for
  * the importer's reverse class map (`ImportProduct.generalEntities`). The
  * other way round from `refine` below: what one class writes as the fitting
@@ -74,6 +80,7 @@ const NOT_GENERAL: readonly string[] = [];
  */
 export function generalEntitiesOf(entity: string, predefinedType: string | null = null): readonly string[] {
   if (FITTING_ENTITIES.has(entity.toUpperCase())) return GENERAL_FITTING;
+  if (FURNISHING_SUBTYPES.has(entity.toUpperCase())) return GENERAL_FURNISHING;
   const homes = partHomes(entity, predefinedType);
   return homes.length > 0 ? homes : NOT_GENERAL;
 }
@@ -151,22 +158,27 @@ function typeEntityFor(entity: string, hinted: string | undefined): string | nul
 
 // Only concrete pairs for which the element and type writers supply every mandatory attribute.
 // Older inputs use the buildingSMART IFC4 and IFC2X3 enum domains. The target writer always
-// checks IFC4X3_ADD2, including when the source name exists in both editions.
+// checks IFC4X3_ADD2, including when the source name exists in both editions. `null`: a class new in IFC4X3, kept only
+// from an IFC4X3 file.
 const olderClasses = (values: string): ReadonlySet<string> => new Set(values.split(" "));
-const BOX_CLASSES = new Map([
+const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcMember", olderClasses("BRACE CHORD COLLAR MEMBER MULLION PLATE POST PURLIN RAFTER STRINGER STRUT STUD")],
   ["IfcPlate", olderClasses("CURTAIN_PANEL SHEET")],
   ["IfcCovering", olderClasses("CEILING CLADDING FLOORING INSULATION MEMBRANE MOLDING ROOFING SKIRTINGBOARD SLEEVING WRAPPING")],
   ["IfcBuildingElementPart", olderClasses("INSULATION PRECASTPANEL")],
   ["IfcRampFlight", olderClasses("SPIRAL STRAIGHT")],
   ["IfcStairFlight", olderClasses("CURVED FREEFORM SPIRAL STRAIGHT WINDER")],
+  ["IfcDiscreteAccessory", olderClasses("ANCHORPLATE BRACKET SHOE")],
+  ["IfcTrackElement", null],
+  ["IfcCourse", null],
 ]);
 
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */
 export function boxClass(entity: string, values: PartExportClass, schema = "IFC4X3_ADD2"): Pick<ResolvedIfcClass, "entity" | "typeEntity" | "predefinedType" | "typePredefinedType"> | null {
   const older = BOX_CLASSES.get(entity);
-  if (!older || !isInstantiableEntity(entity)) return null;
+  if (older === undefined || !isInstantiableEntity(entity)) return null;
   if (!/^IFC4X3(?:_ADD[12])?$/.test(schema)) {
+    if (!older) return null;
     const legacy = /^IFC2X3(?:_TC1)?$/.test(schema);
     if (!legacy && !/^IFC4(?:_ADD[12])?$/.test(schema)) return null;
     for (const value of [values.occurrence, values.type]) {

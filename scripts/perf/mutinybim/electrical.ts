@@ -54,7 +54,7 @@
  */
 import { necEdition, receptaclePlacementRules } from "@permitzip/bim-calc";
 import { necElectricalRules, distributionEquipment, distributionOf, electricalCheck, ElectricalLoadEngine, panelSchedule, planRebalance, syntheticDistribution, proposeReceptacles, receptacleRoomGeometries } from "@permitzip/bim-pack-electrical";
-import { builtinFormTemplate, builtinPartType, buildViewScene, type Command, type ElementId, elementValues, evaluateDiagram, executeCommand, type FormScheduleDefinition, formTable, freezeElements, type ModelState, planCommit, type ViewElement, unit001Architecture } from "@permitzip/bim-kernel";
+import { builtinFormTemplate, builtinPartType, buildViewScene, type Command, type ElementId, elementValues, evaluateDiagram, executeCommand, unitSystemOf, type FormScheduleDefinition, formTable, freezeElements, type ModelState, planCommit, type ViewElement, unit001Architecture } from "@permitzip/bim-kernel";
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { emit, gc, memoryMB, timeSync, type Sample } from "./lib";
@@ -101,7 +101,7 @@ function diagramSamples(samples: number): { evaluate: number[]; afterEdit: numbe
   for (let i = 0; i < samples; i++) {
     // A fresh element map each sample: no evaluation cache to hit.
     const fresh = { ...model.elements };
-    const t = timeSync(() => evaluateDiagram(fresh, view));
+    const t = timeSync(() => evaluateDiagram(fresh, view, unitSystemOf(model)));
     evaluate.push(t.ms);
     nodes = t.value?.equipment.length ?? 0;
     const bytes = JSON.stringify(t.value?.items ?? []);
@@ -116,7 +116,7 @@ function diagramSamples(samples: number): { evaluate: number[]; afterEdit: numbe
     if (!edited.ok) throw new Error(`[perf/electrical] diagram edit refused: ${edited.error.message}`);
     model = edited.model;
     const head = model;
-    afterEdit.push(timeSync(() => evaluateDiagram(head.elements, view)).ms);
+    afterEdit.push(timeSync(() => evaluateDiagram(head.elements, view, unitSystemOf(head))).ms);
   }
   return { evaluate, afterEdit, nodes, elements: Object.keys(model.elements).length, nondeterministic };
 }

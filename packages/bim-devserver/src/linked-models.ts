@@ -59,7 +59,7 @@ interface StoredVersion {
   readonly suppliedBy: { readonly name: string; readonly organization: string | null };
 }
 
-interface Adjustment {
+export interface Adjustment {
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -208,12 +208,34 @@ export interface LocalLinkedModelsOptions {
   readonly uploadStartGraceMs?: number;
 }
 
-function send(res: ServerResponse, status: number, body: unknown): true {
+/** A linked model as Propose changes reads it (`LocalLinkedModels.proposalSource`). */
+export interface LinkedProposalSource {
+  readonly referenceId: string;
+  readonly label: string;
+  readonly disciplines: readonly string[];
+  readonly contributor: string | null;
+  readonly version: { readonly id: string; readonly ready: boolean; readonly sha256: string | null } | null;
+  /** The kept IFC file of the current version, once it is converted. */
+  readonly ifcPath: string | null;
+  /** Where the person moved it, metres and degrees, as the 3D view places it. */
+  readonly adjustment: Adjustment;
+}
+
+/** Only this computer, from this page: a request from elsewhere, or another site's page, gets a reason instead. */
+export function localOnlyRefusal(req: IncomingMessage, url: URL): string | null {
+  if (!loopback(req.socket.remoteAddress) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    || (req.headers.origin && req.headers.origin !== url.origin) || req.headers["sec-fetch-site"] === "cross-site") {
+    return "Open the editor on this computer to use its linked models.";
+  }
+  return null;
+}
+
+export function send(res: ServerResponse, status: number, body: unknown): true {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" }).end(JSON.stringify(body));
   return true;
 }
 
-async function requestJson(req: IncomingMessage): Promise<unknown> {
+export async function requestJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -413,6 +435,8 @@ export class LocalLinkedModels {
         url: `${LINKED_ROUTE}file/${v.id}.frag`,
         ifcPlacement: placementRows(r.adjustment),
         source: "linked",
+        // Converted elements name the version they came from; listing them all keeps older conversions matched to this link.
+        versionIds: r.versions.map((x) => x.id),
       }];
     });
   }
@@ -670,6 +694,29 @@ export class LocalLinkedModels {
     return existsSync(file) ? file : null;
   }
 
+  /**
+   * What Propose changes reads of a linked model: its name, what it shows, its
+   * current version and where it sits. `ifcPath` only when that version is
+   * converted and its file is kept. Null when this project doesn't show it.
+   */
+  async proposalSource(projectId: string, referenceId: string): Promise<LinkedProposalSource | null> {
+    await this.ready;
+    if (!this.usable || !ID_RE.test(referenceId) || !this.options.servesProject(projectId)) return null;
+    const ref = this.references(projectId).find((r) => r.id === referenceId);
+    if (!ref) return null;
+    const version = ref.versions.find((v) => v.id === ref.currentVersionId) ?? null;
+    const file = version?.status === "ready" && version.sha256 ? this.ifcPath(version.sha256) : null;
+    return {
+      referenceId: ref.id,
+      label: ref.label,
+      disciplines: ref.disciplines,
+      contributor: ref.contributor?.organization ?? null,
+      version: version && { id: version.id, ready: version.status === "ready", sha256: version.sha256 },
+      ifcPath: file && existsSync(file) ? file : null,
+      adjustment: { ...ref.adjustment },
+    };
+  }
+
   /** The routes; false when the address isn't one of them. */
   handler() {
     return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -678,10 +725,10 @@ export class LocalLinkedModels {
         req.resume();
         return send(res, 503, { error: "Linking IFC files is off on this local server: its folder couldn't be set up. See the dev server's log." });
       }
-      if (!loopback(req.socket.remoteAddress) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-        || (req.headers.origin && req.headers.origin !== url.origin) || req.headers["sec-fetch-site"] === "cross-site") {
+      const refusal = localOnlyRefusal(req, url);
+      if (refusal) {
         req.resume();
-        return send(res, 403, { error: "Open the editor on this computer to use its linked models." });
+        return send(res, 403, { error: refusal });
       }
       const action = url.pathname.slice(LINKED_ROUTE.length);
       const projectOk = (id: string) => this.options.servesProject(id);

@@ -4,6 +4,45 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Link and reload a model drawing
+
+Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.
+
+Run it: `npm run example -- cad-file-link`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cad-file-link.ts`](../../packages/bim-script/examples/cad-file-link.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Synthetic file ids and digests for a self-contained example. In a real
+// job use the bytes returned by the authorized model-files client.
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { all: true },
+  run(ctx) {
+    ctx.note({ publicNote: "Link a sample CAD grid and reload its revised 4.8 m line in place to verify the drawing stays calibrated." });
+    const level = building.level(ctx, { name: "CAD coordination", elevation: units.mm(0) });
+    const vectors = (x: number) => ({
+      cadUnit: "mm" as const,
+      layers: [{ name: "Grid", visible: true }],
+      segments: [[0, 0, x, 0, 0]] as const,
+      bounds: { minX: 0, minY: 0, maxX: x, maxY: 0 },
+    });
+    const expectedDigest = "sha256:" + "a".repeat(64);
+    const id = documents.linkCad(ctx, {
+      modelFileId: "sample-v1", sourceFileDigest: expectedDigest, name: "Grid.dxf",
+      host: { kind: "level", level }, format: "dxf", vectors: vectors(4000),
+    });
+    documents.reloadCad(ctx, id, {
+      expectedDigest, modelFileId: "sample-v2", name: "Grid-revised.dxf",
+      sourceFileDigest: "sha256:" + "b".repeat(64), format: "dxf", vectors: vectors(4800),
+    });
+    ctx.report("Linked drawing", documents.underlays(ctx).find(u => u.id === id));
+  },
+});
+```
+
 ## Check the Showcase hinge door
 
 Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.
@@ -1282,6 +1321,83 @@ export default defineScript({
 });
 ```
 
+## Footing concrete volume
+
+Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.
+
+Run it: `npm run example -- footing-concrete-volume`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/footing-concrete-volume.ts`](../../packages/bim-script/examples/footing-concrete-volume.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Concrete volume of footings of every kind, read from a schedule.
+ *
+ * A pad footing has a body and a volume even with no thickness stated (an
+ * assumed 18 in.). Any other footing (a strip or wall footing, or one brought
+ * in from another tool's IFC file, which comes in with its file's depth as its
+ * thickness) is drawn and measured from its stated thickness only. This
+ * script draws three footings below Level 1 and reads a footing concrete
+ * schedule (`qto.volume` on `struct.footing`, in cubic yards, with a total):
+ *
+ * - FV-P1: a 5 x 5 ft pad footing, 24 in. thick: 5 x 5 x 2 / 27 = 1.85 yd3.
+ * - FV-S1: a 30 ft strip footing, 2 ft wide, 12 in. thick
+ *   (`classId: "struct.footing"`): 30 x 2 x 1 / 27 = 2.22 yd3.
+ * - FV-S2: a 20 ft strip footing with no thickness yet: no body and a blank
+ *   volume, never an assumed one.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- footing-concrete-volume`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other takeoff examples.
+const X0 = 860;
+const Y0 = 760;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const M3_PER_YD3 = 0.764554857984;
+// Its own name: Showcase S-505 already has a "Footing Concrete Takeoff" view.
+const SCHEDULE = "Footing Concrete Example";
+
+export default defineScript({
+  kind: "layout",
+  // A schedule reads the whole model (it resolves rooms, openings and types), so read it all.
+  reads: { all: true },
+  run(ctx) {
+    const l1 = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A pad footing (`struct.footing_pad`, the default) under a column, top of footing 8 in. below the slab.
+    building.footing(ctx, { level: l1, at: at(0, 0), width: ft(5), thickness: inch(24), baseOffset: inch(-8), material: "architecture.concrete_slab", mark: "FV-P1" });
+    // Strip footings: the footing class itself, as long as the wall they carry.
+    building.footing(ctx, { level: l1, at: at(20, 0), width: ft(30), depth: ft(2), thickness: inch(12), baseOffset: inch(-8), classId: "struct.footing", material: "architecture.concrete_slab", mark: "FV-S1" });
+    building.footing(ctx, { level: l1, at: at(20, 10), width: ft(20), depth: ft(2), baseOffset: inch(-8), classId: "struct.footing", mark: "FV-S2" });
+
+    documents.schedule(ctx, {
+      name: SCHEDULE,
+      classes: ["struct.footing"],
+      columns: [
+        "mark",
+        { id: "thickness", kind: "field", path: "thickness", heading: "THICKNESS", unit: "in" },
+        { id: "qto.volume", kind: "field", path: "qto.volume", heading: "CONCRETE", unit: "yd3", total: true },
+      ],
+      filters: [{ path: "mark", op: "contains", value: "FV-" }],
+      sort: ["mark"],
+      totals: true,
+    });
+
+    const read = documents.scheduleRows(ctx, SCHEDULE);
+    const yd3 = (m3: unknown) => (typeof m3 === "number" ? Math.round((m3 / M3_PER_YD3) * 100) / 100 : null);
+    ctx.report("Footing concrete takeoff", {
+      rows: read.rows.map((r) => ({ mark: r.cells["mark"], cubicYards: yd3(r.cells["qto.volume"]) })),
+      totalCubicYards: yd3(read.totals["qto.volume"]),
+    });
+    ctx.note({ publicNote: "Draw a pad and strip footings and read their concrete volume from a footing schedule." });
+    ctx.label("Footing concrete takeoff: a pad footing, a strip footing, and a strip footing with no thickness yet");
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.
@@ -1388,6 +1504,94 @@ export default defineScript({
     ctx.report("Elbows placed", placed);
     ctx.note({ publicNote: "Route a water closet's 3 in. waste on a closet bend where a long sweep doesn't fit." });
     ctx.label(closet_bend ? "WC-1A waste: closet bend under the outlet, long sweep at the level turn" : "WC-1A waste on the default long sweeps");
+  },
+});
+```
+
+## Short duct leg on a smooth elbow
+
+Routes a 10 in. round outside-air duct that jogs 24 in. north. Two of its system's 5-gore r/D 1.5 elbows don't fit that leg, so the refusal names the gentlest elbow that does: fittings.elbow_round = { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } }, which the route then names. Shorter legs step to r/D 0.75; rectangular duct steps from r/W 1 to 0.75, then turning vanes. An unvaned mitred elbow is named only as a last resort, with why, and making one puts a last-resort warning in the preview. The radius parameter is r_over_w (r/D on round duct); r_over_d or any parameter the family lacks is refused in words. Lists the round duct elbows (routes.fittingTypes).
+
+Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/short-leg-elbows.ts`](../../packages/bim-script/examples/short-leg-elbows.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A short duct leg on the gentlest elbow that fits, not an unvaned mitred one.
+ *
+ * A 10 in. round outside-air duct runs east, jogs 24 in. north and runs on.
+ * Its system's round elbow is a 5-gore elbow at r/D 1.5: two of them need
+ * 2'-6" of that leg, so the kernel refuses the route and names the gentlest
+ * elbow that leaves room, with its slot and parameters: here
+ * `fittings.elbow_round = { family: "duct.elbow.round_smooth", params: {
+ * r_over_w: 1 } }`. A shorter leg steps down to r/D 0.75. Rectangular duct
+ * steps from the radius elbow at r/W 1 to 0.75, then to turning vanes.
+ *
+ * Every duct elbow's radius parameter is `r_over_w`; on round duct it is the
+ * centreline radius over the diameter (r/D). A parameter the family doesn't
+ * have, such as `r_over_d`, is refused in words rather than ignored.
+ *
+ * An unvaned mitred elbow is named if no listed option fits, and then the
+ * refusal says it is a last resort and why. Making one anyway is never silent:
+ * the preview carries a "Warning: step N ... made a last-resort fitting"
+ * report. Try `elbow: "mitred"` to read it, or `elbow: "system"` to read the
+ * refusal itself.
+ *
+ * Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant
+ * connected to the MutinyBIM tool server. Showcase sheet M-209 draws the same
+ * jog (A) beside the 16 in. round, and the two rectangular jogs.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Clear of the building in the Showcase demo, north of the M-209 sheet's own copy.
+const X = 420_000;
+const Y = 265_000;
+const at = (dxFt: number, dyIn: number) => ({ x: units.mm(X + dxFt * 304.8), y: units.mm(Y + dyIn * 25.4) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    elbow: {
+      type: "choice", label: "Round elbow for the 24 in. leg", default: "smooth",
+      choices: [
+        { value: "smooth", label: "Smooth round elbow at r/D 1 (what the refusal names)" },
+        { value: "system", label: "The system's own (5-gore, r/D 1.5): refused, naming the elbow that fits" },
+        { value: "mitred", label: "Unvaned mitred elbow: fits, with a last-resort warning" },
+      ],
+    },
+  },
+  run(ctx, { elbow }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const oa = { id: ctx.id("short-leg-oa"), kind: "outside_air", name: "Outside air (short leg example)" } as const;
+
+    const roundElbows = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("elbow") && f.shapes.includes("round"));
+    ctx.report("Round duct elbows", roundElbows.map((f) => ({ id: f.id, name: f.name })));
+
+    const fittings = elbow === "smooth"
+      ? { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }
+      : elbow === "mitred"
+        ? { elbow_round: { family: "duct.elbow.mitred" } }
+        : undefined;
+    const run = routes.along(ctx, {
+      id: "oa-jog",
+      level,
+      domain: "duct",
+      size: routes.round(inch(10)),
+      system: oa,
+      height: ft(9),
+      points: [at(0, 0), at(6, 0), at(6, 24), at(12, 24)],
+      ...(fittings ? { fittings } : {}),
+    });
+
+    const placed = ctx.model.ofKind("run_fitting")
+      .filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow")
+      .map((f) => ({ id: f.id, family: f.family, r_over_d: f.params?.r_over_w }));
+    ctx.report("Elbows placed", placed);
+    ctx.note({ publicNote: "Route a short round outside-air jog on the gentlest elbow that fits its leg." });
+    ctx.label(elbow === "mitred" ? "OA jog on unvaned mitred elbows (last resort)" : "OA jog on smooth round elbows at r/D 1");
   },
 });
 ```
@@ -2072,6 +2276,71 @@ export default defineScript({
 });
 ```
 
+## Pipe square to a turned unit
+
+Places a synthetic fan coil unit on a 7 ft stand, turned 6° off the model's axes, reads its condensate connector with parts.connectorAt (plan x and y, z above the level, elevation, facing and heading, size and the unit's base height) and routes the drain out along the facing and 90° square to the unit with points from ahead(), every leg on the unit's own frame.
+
+Run it: `npm run example -- connector-square-route`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/connector-square-route.ts`](../../packages/bim-script/examples/connector-square-route.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Pipe a unit set a few degrees off the building's axes, square to the unit.
+ *
+ * parts.connectorAt reads the condensate connector in model terms: where it
+ * is (plan x and y, z above the level and elevation above project zero),
+ * which way it faces, its size, and the unit's base height. Its ahead()
+ * gives route points out along that facing and to either side of it, so the
+ * drain leaves the connector straight and turns 90° square to the unit, with
+ * no hand-turned offsets. The kernel takes pipe legs square to what a run
+ * joins, as well as to east-west and the working angle. The synthetic unit
+ * sits on a stand, turned 6° by default.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Unit turned by, degrees counter-clockwise", default: 6 },
+  },
+  run(ctx, { turn_deg }) {
+    const typeId = "example.cassette-unit";
+    if (ctx.model.find(typeId)) throw new Error("Choose a fresh type ID before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const body = parts.part("Fan coil unit", { category: "mechanical_equipment", type: "Synthetic, condensate on the side" });
+    body.box({ length: units.in(36), width: units.in(24), height: units.in(14) });
+    body.connectorAt({
+      id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75),
+      at: [units.in(18), units.in(-6), units.in(3)], facing: [1, 0, 0], flowDirection: "out", role: "source",
+    });
+    ctx.note({ publicNote: "Synthetic fan coil unit turned off the model's axes, with its condensate drain routed square to it." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic fan coil unit", types: [{ typeId, definition: body.build() }] });
+    const unit = equipment.place(ctx, {
+      level, type: typeId, mark: "FCU-1", at: { x: units.ft(-40), y: units.ft(-40) },
+      height: units.ft(7), rotationDeg: turn_deg,
+    });
+
+    // The connector where the kernel has it: the unit's rotation and base height already applied.
+    const drain = parts.connectorAt(ctx, unit.id, "condensate");
+    ctx.report("Condensate connector", {
+      xFt: units.in_(drain.x, "ft"), yFt: units.in_(drain.y, "ft"), zAboveLevelFt: units.in_(drain.z, "ft"),
+      headingDeg: drain.headingDeg, direction: drain.direction, unitBaseFt: units.in_(drain.part.base, "ft"),
+    });
+
+    // Out 2 ft along its facing, 90° left for 4 ft, then on square to the unit for 6 ft: every leg on the unit's own frame.
+    routes.along(ctx, {
+      id: "cd-fcu-1", level, domain: "pipe", size: routes.pipe(units.in(0.75), "pvc"),
+      system: { id: "cd-example", kind: "condensate", name: "Condensate (example)" },
+      // The unit supplies condensate by gravity, without a lift pump.
+      pumped: false,
+      from: unit.connector("condensate"),
+      points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(4)), drain.ahead(units.ft(8), units.ft(4))],
+    });
+  },
+});
+```
+
 ## Pipe plan offset
 
 Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.
@@ -2705,6 +2974,58 @@ export default defineScript({
 });
 ```
 
+## Check insulated pipes between two parallel walls
+
+Check two wrapped runs against one named pair of walls with a 150 mm clear gap. Only the offset pipe lacks the 10 mm reserve.
+
+Run it: `npm run example -- service-chase`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/service-chase.ts`](../../packages/bim-script/examples/service-chase.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Compare two straight runs inside a named service chase.
+ * Check openings, structure, fittings and other interferences separately. */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Check insulated pipes between two walls");
+    ctx.note({ publicNote: "Compare a centered run and an offset run to reserve space for insulation between a pair of parallel walls." });
+    const level = building.level(ctx, { name: "Service chase sample", elevation: units.mm(0) });
+    const xy = (x: number, y: number) => ({ x: units.mm(225_000 + x), y: units.mm(25_000 + y) });
+    const wall = (y: number) => building.wall(ctx, {
+      level, from: xy(0, y), to: xy(5000, y), thickness: units.mm(100), height: units.mm(3000),
+    });
+    const first = wall(0);
+    const second = wall(250);
+    const system = { id: ctx.id("sample"), kind: "domestic_cold_water", name: "Clearance sample" };
+    const sample = (offset: number, height: number) => {
+      const run = routes.along(ctx, {
+        level, domain: "pipe", system, size: routes.pipe(units.in(1), "copper"),
+        height: units.mm(height), points: [xy(500, offset), xy(4500, offset)],
+      });
+      const elementId = run.segment(1);
+      ctx.edit({ type: "set_run_insulation", elementId, scope: "piece", insulation: { kind: "wrap", thicknessMm: 12.7 } });
+      return elementId;
+    };
+    // Inner faces at 50 and 200 mm. The 28.575 mm product OD plus wrap
+    // gives a 26.9875 mm radius. The offset pipe would project past the face.
+    const centered = sample(125, 900);
+    const offset = sample(175, 1500);
+    const report = checks.routingZones(ctx, {
+      segmentIds: [centered, offset], onlyRuleIds: ["sample.chase"],
+      rules: [{ id: "sample.chase", label: "Leave 10 mm around the wrapped pipe", severity: "warning",
+        appliesTo: { domains: ["pipe"] }, citation: { source: "Sample coordination allowance" },
+        allowedZones: ["service_chase"],
+        serviceChases: [{ wallIds: [first, second], maxGapMm: 150, clearanceMm: 10 }] }],
+    });
+    ctx.report("Service chase (mm)", { centered, offset, ...report });
+  },
+});
+```
+
 ## Pipe insulation clearance inside a wall
 
 Check both wall faces for a centered pipe and an offset pipe. Only the offset pipe lacks the 5 mm reserve after wrapping.
@@ -3018,12 +3339,12 @@ export default defineScript({
     ctx.note({ publicNote: "Two structural sheets: one whose long values wrap to fit, one with a value too long for any slot and a plan under the title block." });
     const fields = { project_name: "Multi-Modal Transportation Facility (Parking Garage)", drawn_by: "AB", checked_by: "CD" };
     // Wraps: the project name and the title each take two lines of their slot at their own size.
-    const fits = documents.sheet(ctx, { number: "S-611", name: "SCHEDULES - FOUNDATIONS, COLUMNS & PRECAST PIECES", discipline: "structural", fields });
+    const fits = documents.sheet(ctx, { number: "S-611", name: "SCHEDULES - FOUNDATIONS, COLUMNS & PRECAST PIECES", discipline: "structure", fields });
     // Does not fit: a 90-character client line is cut short even at 1.8 mm text.
     const tooLong = documents.sheet(ctx, {
       number: "S-612",
       name: "PRECAST CONNECTION DETAILS",
-      discipline: "structural",
+      discipline: "structure",
       fields: { ...fields, client: "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division" },
     });
     // A plan placed so its right edge runs under the title block strip.
@@ -4152,6 +4473,151 @@ export default defineScript({
 });
 ```
 
+## Schematic development pro forma by phase
+
+Draws a residential wrap round a three-level garage (units drawn as rooms, stalls counted on each deck) and a liner beside a two-level garage in two construction stages, then cost.proForma works GSF by use, units, stalls, hard and soft cost, land, NOI, yield on cost, value and residual land value per stage from placeholder assumptions the script keeps, and prints the summary on a sheet. Counts the model lacks come from the assumptions, and the report says which.
+
+Run it: `npm run example -- development-pro-forma`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/development-pro-forma.ts`](../../packages/bim-script/examples/development-pro-forma.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A schematic development pro forma that follows the model: two buildings built
+ * in two construction stages, a residential wrap round a three-level garage and a
+ * smaller liner beside a two-level garage. cost.proForma reads each floor's use and
+ * area, the dwelling units drawn as rooms and the stalls counted on each deck, then
+ * works cost, NOI, yield on cost, value and residual land value per stage.
+ *
+ * The assumptions below are PLACEHOLDERS: the party's own rents, costs, cap rate,
+ * vacancy and land stay in this script and are never written to the model. The
+ * liner's units and stalls aren't modelled, so they come from the assumptions, and
+ * the report's `sources` says so. Leave "sheet" on to print the summary on a sheet.
+ *
+ * npm run example -- development-pro-forma
+ */
+import { building, cost, defineScript, documents, schedule, units, type ProFormaInput } from "@permitzip/bim-script";
+
+const { ft } = units;
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+// Plan in feet, clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: ft(2000 + x), y: ft(2000 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+// The massing goes in its own group, and the pro forma reads only that group, so
+// floors and stalls elsewhere in the model stay out of these figures.
+const MASSING = "group-pf-massing";
+
+// PLACEHOLDER assumptions, for illustration only. Replace every figure with your own.
+const assumptions = (phase2: string): ProFormaInput => ({
+  currency: "USD",
+  columns: "stage",
+  groups: [MASSING],
+  capRate: 0.055,
+  vacancy: 0.05,
+  opex: { shareOfIncome: 0.35 },
+  softCostShare: 0.25,
+  land: usd(3_000_000),
+  targetProfit: { share: 0.15, of: "cost" },
+  uses: {
+    residential: {
+      label: "Residential",
+      hardCost: { amount: usd(185), per: "ft2" },
+      rent: { amount: usd(2_600), per: "unit", period: "month" },
+      // The liner's 9 units aren't drawn yet; the wrap's are, so the model's count wins there.
+      units: { [phase2]: 9 },
+    },
+    parking_garage: {
+      label: "Structured parking",
+      hardCost: { amount: usd(22_000), per: "stall" },
+      rent: { amount: usd(90), per: "stall", period: "month" },
+      stalls: { [phase2]: 56 },
+      vacancy: 0.1,
+    },
+  },
+  // Floors with these uses are left out without a warning.
+  ignore: ["struct.roof_ordinary"],
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    sheet: { type: "boolean", label: "Print the summary on a sheet", default: true },
+  },
+  run(ctx, { sheet }) {
+    ctx.label("Schematic pro forma for a two-building, two-stage massing");
+    ctx.note({ publicNote: "Draw a sample residential wrap and liner with their garages, and print a schematic pro forma worked from placeholder assumptions." });
+    // Use the model's Level 1 to 3 where they exist; make them 10 ft apart where they don't.
+    const levels = [0, 1, 2].map((i) => {
+      const name = `Level ${i + 1}`;
+      const found = ctx.model.levels().find((l) => l.kind === "level" && l.name === name);
+      return found ? found.id : building.level(ctx, { name, elevation: ft(i * 10) });
+    });
+    const floor = (level: string, points: ReturnType<typeof rect>, occupancy: string, bldg: string, extra: Record<string, number> = {}, holes?: ReturnType<typeof rect>[]) =>
+      building.floor(ctx, { level, points, thickness: units.in(10), occupancy, values: { "development.building": bldg, ...extra }, ...(holes ? { holes } : {}) });
+
+    // Building 1, the wrap: a 120 x 60 ft garage core (40 stalls a deck) ringed by 30 ft deep apartments, three levels.
+    const wrap: string[] = [];
+    const core = rect(30, 30, 150, 90);
+    for (const level of levels) {
+      wrap.push(floor(level, core, "parking_garage", "Building 1", { "development.parking_stalls": 40 }));
+      wrap.push(floor(level, rect(0, 0, 180, 120), "residential", "Building 1", {}, [core]));
+      // Sixteen 30 x 30 ft units tile the ring: six along each long side, two at each end.
+      const cells = [
+        ...[0, 1, 2, 3, 4, 5].flatMap((i) => [[i * 30, 0], [i * 30, 90]]),
+        [0, 30], [0, 60], [150, 30], [150, 60],
+      ];
+      const rooms = cells.map(([x, y], i) => building.room(ctx, { level, number: `${levels.indexOf(level) + 1}${String(i + 1).padStart(2, "0")}`, name: "Unit", outline: rect(x!, y!, x! + 30, y! + 30) }));
+      ctx.edit({ type: "set_element_values", elementIds: rooms.filter((_, i) => i % 4 !== 0), values: { "development.unit_type": "1BR", "development.building": "Building 1" } });
+      ctx.edit({ type: "set_element_values", elementIds: rooms.filter((_, i) => i % 4 === 0), values: { "development.unit_type": "2BR", "development.building": "Building 1" } });
+      wrap.push(...rooms);
+    }
+    // Building 2, the liner: a 90 x 60 ft garage on two levels and a 90 x 30 ft residential bar on three. Not yet unitized.
+    const liner: string[] = [];
+    levels.forEach((level, i) => {
+      if (i < 2) liner.push(floor(level, rect(220, 0, 310, 60), "parking_garage", "Building 2"));
+      liner.push(floor(level, rect(220, 60, 310, 90), "residential", "Building 2"));
+    });
+    // A roof over the wrap: its use has no assumptions, so it's listed under ignore.
+    const roof = floor(levels[2]!, rect(0, 0, 180, 120), "struct.roof_ordinary", "Building 1");
+    if (!ctx.model.find(MASSING)) ctx.edit({ type: "create_group", groupId: MASSING, name: "Pro forma massing" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: MASSING, ids: [...wrap, ...liner, roof] });
+
+    schedule.addStage(ctx, { id: "stage-pf-phase-1", name: "Phase 1 — Wrap and garage", elementIds: wrap });
+    const phase2 = schedule.addStage(ctx, { id: "stage-pf-phase-2", name: "Phase 2 — Liner and garage", elementIds: liner });
+
+    // One column per stage. Edit the massing and run it again: the figures follow the model.
+    const report = cost.proForma(ctx, assumptions(phase2));
+    ctx.report("Pro forma by stage", report.columns.map((c) => ({
+      stage: c.label,
+      gsf_sf: Math.round(units.in_(c.gsf, "ft2")),
+      units: c.units,
+      stalls: c.stalls,
+      tdc: c.totalDevelopmentCost,
+      noi: c.noi,
+      yield_on_cost: c.yieldOnCost,
+      value: c.stabilizedValue,
+      residual_land: c.residualLandValue,
+    })));
+    ctx.report("Where each count came from", report.sources.filter((s) => s.quantity !== "gsf").map((s) => `${s.column} ${s.use ?? ""} ${s.quantity}: ${s.source}${s.count !== undefined ? ` (${s.count})` : ""}`));
+    ctx.report("Warnings", report.warnings.map((w) => w.message));
+
+    if (sheet) {
+      const sheetId = documents.sheet(ctx, { number: "G-950", name: "SCHEMATIC PRO FORMA (PLACEHOLDER ASSUMPTIONS)" });
+      const row = (cells: readonly string[], bold = false) => ({ runs: [{ text: cells.join(" | "), bold }] });
+      ctx.edit({
+        type: "create_text_note", itemId: "note-schematic-pro-forma", ownerId: sheetId, at: { x: 25, y: 25 }, width: 360, textSize: 2.2,
+        paragraphs: [
+          row(["SCHEMATIC PRO FORMA BY STAGE — PLACEHOLDER ASSUMPTIONS"], true),
+          row(report.table.header, true),
+          ...report.table.rows.map((r) => row(r)),
+          row([`Model revision ${report.basis.revision}. Areas, units and stalls from the model where drawn; rents, costs, cap rate (${(report.assumptions.capRate * 100).toFixed(2)}%), vacancy and land are the script's own and are not saved in the model. Not for underwriting.`]),
+        ],
+      });
+    }
+  },
+});
+```
+
 ## Change order priced with each party's own book
 
 Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.
@@ -4352,6 +4818,140 @@ export default defineScript({
       throw new Error("The review should allow one of four: one is locked, one is already there, and a level does not take a group.");
     }
     ctx.report("Group assignment, not applied", review);
+  },
+});
+```
+
+## Phasing a renovation from demolition to new work
+
+A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.
+
+Run it: `npm run example -- phasing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/phasing.ts`](../../packages/bim-script/examples/phasing.ts).
+
+```ts
+/**
+ * Phase a renovation: existing conditions, demolition in Phase 1, new work in Phase 2.
+ *
+ * A parcel is site context: the civil add-on marks it as existing conditions, so it
+ * is created in Existing, the first phase, without being told, and every later phase
+ * still draws the property line. The existing walls are moved to Existing with
+ * `building.setPhases`. Phase 1 and Phase 2 go after Existing with
+ * `building.createPhase`; when a new phase lands before phases that already hold
+ * work, the preview reports what its views won't draw. One existing wall is
+ * demolished in Phase 1, the addition is built in Phase 2, and a plan per phase
+ * shows each step. `building.phaseStatus` reads what each plan draws.
+ *
+ * Run: npm run example -- phasing
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Phase a renovation: existing, demolition in Phase 1, addition in Phase 2");
+    ctx.note({ publicNote: "Put the site and existing walls in Existing, demolish one wall in Phase 1, build an addition in Phase 2, and add a plan per phase." });
+    const level = building.level(ctx, { name: "Renovation L1", elevation: ft(0) });
+
+    // Site context: created in Existing (the first phase) by the civil add-on's existing-conditions row.
+    const parcel = civil.siteZone(ctx, { name: "Renovation parcel", purpose: "civil.parcel", level, outline: [xy(-20, -20), xy(80, -20), xy(80, 60), xy(-20, 60)] });
+
+    // The building as found: four walls and a partition, moved to Existing.
+    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      building.wall(ctx, { id, level, from: xy(from.x, from.y), to: xy(to.x, to.y), thickness: units.in(8), height: ft(10) });
+    const south = wall("reno-south", { x: 0, y: 0 }, { x: 40, y: 0 });
+    const partition = wall("reno-partition", { x: 20, y: 0 }, { x: 20, y: 30 });
+    const existing = [
+      south,
+      wall("reno-east", { x: 40, y: 0 }, { x: 40, y: 30 }),
+      wall("reno-north", { x: 40, y: 30 }, { x: 0, y: 30 }),
+      wall("reno-west", { x: 0, y: 30 }, { x: 0, y: 0 }),
+      partition,
+    ];
+    building.setPhases(ctx, existing, { created: "Existing" });
+
+    // Two construction phases between Existing and New construction.
+    const phase1 = building.createPhase(ctx, { name: "Phase 1", after: "Existing" });
+    const phase2 = building.createPhase(ctx, { name: "Phase 2", after: phase1 });
+
+    // Phase 1 takes the partition out; Phase 2 adds a room to the east.
+    building.setPhases(ctx, [partition], { demolished: phase1 });
+    const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
+    const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
+    building.setPhases(ctx, addition, { created: phase2 });
+
+    // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition.
+    for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
+      const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
+      ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    const ids = [parcel, south, partition, addEast];
+    const byPhase = {
+      existing: building.phaseStatus(ctx, ids, "Existing"),
+      phase1: building.phaseStatus(ctx, ids, phase1),
+      phase2: building.phaseStatus(ctx, ids, phase2),
+    };
+    if (byPhase.phase2[parcel] !== "existing" || byPhase.phase1[partition] !== "demolished" || byPhase.phase2[partition] !== "gone" || byPhase.phase1[addEast] !== "future" || byPhase.phase2[addEast] !== "new") {
+      throw new Error(`Unexpected phase statuses: ${JSON.stringify(byPhase)}`);
+    }
+    ctx.report("What each phase's plan draws", byPhase);
+  },
+});
+```
+
+## Script parameters: the form before a run
+
+Declares a text, a quantity and a choice parameter (each with a type and a label; choices as { value, label }), reads them as run(ctx, values), writes the Storybook note a strict-provenance model asks for and adds one level from the values.
+
+Run it: `npm run example -- script-parameters`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/script-parameters.ts`](../../packages/bim-script/examples/script-parameters.ts).
+
+```ts
+/**
+ * Typed parameters: the form a person fills in before a run.
+ *
+ * Each parameter has a type (quantity, number, choice, boolean, text or
+ * part_type; text for words, never "string") and a label, the words the form
+ * shows. A choice lists objects with a value and a label. Their values arrive
+ * as run's second argument, `run(ctx, values)`; `ctx` has no `params` or
+ * `parameters`. bim_check_output checks all of this before a run, with the
+ * words the run would stop with, and on a model with strict provenance it
+ * asks for the Storybook note (`ctx.note`) an edit needs.
+ *
+ * Give other values with bim_run_script's `values`, for example
+ * `values: { name: "Mezzanine", elevation: 3.2, use: "floor" }`
+ * (a quantity in SI: metres for a length).
+ *
+ * Run it: npm run example -- script-parameters
+ */
+import { defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {
+    name: { type: "text", label: "Level name", maxLength: 40, default: "Parameter demo level" },
+    elevation: { type: "quantity", kind: "length", unit: "ft", label: "Elevation", default: units.ft(42), min: units.ft(-20), max: units.ft(400) },
+    use: {
+      type: "choice", label: "Use", default: "roof",
+      choices: [
+        { value: "floor", label: "Occupied floor" },
+        { value: "roof", label: "Roof (not a story)" },
+      ],
+    },
+  },
+  run(ctx, values) {
+    // values.elevation is a Measure; units.in_ gives it in the unit a command takes.
+    const elevationMm = Math.round(units.in_(values.elevation, "mm"));
+    const story = values.use === "floor";
+    ctx.label(`Add level ${values.name}`);
+    ctx.note({ publicNote: `Add ${values.name} at ${units.in_(values.elevation, "ft").toFixed(1)} ft from the parameter form (${story ? "a story" : "not a story"}).` });
+    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: values.name, elevationMm, buildingStory: story });
+    ctx.report("Values the run received", { name: values.name, elevationMm, use: values.use });
   },
 });
 ```
@@ -4587,6 +5187,59 @@ export default defineScript({
 });
 ```
 
+## Which branches wait for merge approval
+
+Reports every hosted branch on the model, none hidden: open, merge proposed and awaiting approval (with the proposal's id and state from branches.list), merged and closed. A branch awaiting approval stays open and its changes are not on Main yet. Changes nothing.
+
+Run it: `npm run example -- branch-proposals`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-proposals.ts`](../../packages/bim-script/examples/branch-proposals.ts).
+
+```ts
+/**
+ * Where is every hosted branch? Open, merge proposed and awaiting approval,
+ * merged, or closed.
+ *
+ * A branch whose merge into Main is proposed stays `state: "open"` until a
+ * person approves the merge: its changes are not on Main yet, and it has
+ * not been lost. `branches.list(ctx)` gives each branch its `proposal`
+ * (`{ id, state }` while the merge waits for approval, `null` when there is
+ * none, absent when this host can't tell: a standalone server knows only the
+ * proposals made through it), so the report below says which branches wait
+ * on a reviewer instead of reading them all as "open".
+ *
+ * It changes nothing, so it also runs on a model server without branches.
+ *
+ * On Showcase (`npm run demo`), sheet G-709 walks through it, and the
+ * Branch menu marks the seeded "Mechanical · West hall · Condensate and
+ * chilled water coordination" branch "Merge proposed, awaiting approval".
+ *
+ * Read-only: npm run example -- branch-proposals
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Report every hosted branch with its state and any merge waiting for approval." },
+  run(ctx) {
+    const all = branches.list(ctx);
+    const current = branches.current(ctx);
+    const ended = (state: string) => state === "merged" || state === "closed";
+    const waits = (b: (typeof all)[number]) => !ended(b.state) && (!!b.proposal || b.state === "merge_proposed");
+    // proposal: { id, state } waiting; null: none; absent (undefined): this host can't tell for that branch.
+    const approval = (b: (typeof all)[number]) => (waits(b) ? "awaiting approval" : b.proposal === undefined && !ended(b.state) ? "not known here" : "none waiting");
+    const row = (b: (typeof all)[number]) => ({ id: b.id, name: b.name, state: b.state, baseRevision: b.baseRevision, merge: approval(b) });
+    ctx.report("Branches", {
+      current: current ? row(current) : "Main",
+      awaitingApproval: all.filter(waits).map((b) => ({ ...row(b), proposal: b.proposal ?? null, note: "Not on Main yet: a person approves the merge." })),
+      open: all.filter((b) => !ended(b.state) && !waits(b)).map(row),
+      merged: all.filter((b) => b.state === "merged").map(row),
+      closed: all.filter((b) => b.state === "closed").map(row),
+      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : `${all.length} branches; none is hidden.`,
+    });
+  },
+});
+```
+
 ## Merge one branch into another
 
 Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). Main is never a target: it only changes through proposeMerge.
@@ -4614,8 +5267,14 @@ Run it: `npm run example -- branch-merge-into`, or paste it to an assistant conn
  * Main is never a target: it only changes through `branches.proposeMerge`,
  * reviewed by the engineer of record.
  *
+ * A source that removes a level (or any host) the target's newer records
+ * still use comes back as a conflict on the removed record, with the ids of
+ * the records that use it in `dependentIds`; nothing lands, and `ours` keeps
+ * it. A merge never leaves walls or slabs on a level that is gone.
+ *
  * On Showcase (`npm run demo`), sheet G-708 walks through merging
- * "Plumbing (condensate interface)" into "Unified construction set".
+ * "Plumbing (condensate interface)" into "Unified construction set", and
+ * (step 7) "Levels rework (per building)" into it, which conflicts.
  *
  * Read-only start: npm run example -- branch-merge-into
  */
@@ -4676,6 +5335,94 @@ export default defineScript({
       current: branches.current(ctx),
       branches: all.map((b) => ({ id: b.id, name: b.name, state: b.state, parent: nameOf(b.parentId), baseRevision: b.baseRevision })),
       note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : 'Run again with step "merge" to merge source into target.',
+    });
+  },
+});
+```
+
+## Automated checks on a merge proposal
+
+Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. Checks inform the review and never block the merge.
+
+Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/merge-proposal-checks.ts`](../../packages/bim-script/examples/merge-proposal-checks.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Automated checks on a merge proposal, like CI on a pull request.
+ *
+ * When a branch is proposed into Main (`branches.proposeMerge`), the host runs
+ * the cheap automated checks over what the branch changed and attaches them
+ * to the proposal: clashes around the changed elements (the coordination
+ * lint `checks.clashes` runs), validation issues naming them, and Print
+ * Proof on the sheets the branch changed. The designer of record sees the
+ * counts by severity and the top findings before reviewing. Checks inform
+ * the review; they never block the merge.
+ *
+ * A proposed branch carries its proposal on `branches.list(ctx)` (and
+ * `branches.current(ctx)`): `branch.proposal.checks`.
+ *
+ * Step "checks" (the default) reports the proposed branches on this model
+ * with their checks. It changes nothing, so it also runs where the host
+ * keeps no proposals (it reports none).
+ *
+ * Step "propose" proposes the current branch into Main (run it on a branch,
+ * in its own script). A person approves the proposal; the result carries
+ * the checks.
+ *
+ * On Showcase (`npm run demo`), sheet G-711 walks through the seeded branch
+ * "Merge checks demo (CRAH relocation)": a duplicate CRAH placed on top of
+ * CRAH-1 and a new sheet whose client line can't fit its title block.
+ *
+ * Read-only start: npm run example -- merge-proposal-checks
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Read the automated checks attached to merge proposals, or propose this branch into Main." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "checks",
+      choices: [
+        { value: "checks", label: "Report the checks on open merge proposals" },
+        { value: "propose", label: "Propose this branch into Main" },
+      ],
+    },
+    branch: { type: "text", label: "Only this branch (id or exact name; blank: all)", default: "", maxLength: 200 },
+    summary: { type: "text", label: "Proposal summary", default: "Ready for the designer of record's review", maxLength: 400 },
+  },
+  run(ctx, { step, branch, summary }) {
+    if (step === "propose") {
+      if (!branches.current(ctx)) throw new Error("Switch to a branch first: Main has nothing to propose into itself.");
+      branches.proposeMerge(ctx, { summary });
+      ctx.label("Propose this branch into Main");
+      return;
+    }
+    if (step !== "checks") throw new Error("Choose checks or propose.");
+    const wanted = branch.trim();
+    const open = branches.list(ctx).filter((b) => b.proposal && (!wanted || b.id === wanted || b.name === wanted));
+    ctx.report(open.length === 0 ? "No merge proposals" : `${open.length} merge proposal${open.length === 1 ? "" : "s"}`, {
+      proposals: open.flatMap((b) => {
+        const p = b.proposal;
+        if (!p) return [];
+        if (!p.checks) return [{ id: p.id, branch: b.name, words: "The host confirms a waiting proposal but supplied no checks." }];
+        return [{
+          id: p.id,
+          branch: b.name,
+          branchHead: p.branchHead,
+          proposedAt: p.proposedAt,
+          ...(p.summary ? { summary: p.summary } : {}),
+          // Counts by severity, then each check (clash, validation, sheet) and the most severe findings.
+          counts: p.checks.counts,
+          checks: p.checks.checks,
+          top: p.checks.top.slice(0, 5).map((f) => ({ check: f.check, severity: f.severity, rule: f.rule, message: f.message, ...(f.sheet ? { sheet: f.sheet } : {}), elements: f.elementIds })),
+          words: p.checks.words,
+          blocking: p.checks.blocking,
+        }];
+      }),
+      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "Checks inform the review; a merge is never blocked by them.",
     });
   },
 });
@@ -6388,6 +7135,141 @@ export default defineScript({
 });
 ```
 
+## Drape a georeferenced aerial on the site and print it
+
+Places the site on the earth, imports a small DEM as existing ground, adds context massing, anchors a public-domain USDA NAIP aerial by its WGS84 box with its credit (draped on the terrain in 3D), and switches it on as a 70% halftone underlay under a 1" = 100' site context plan placed on sheet C-001, which prints it with the credit line.
+
+Run it: `npm run example -- site-aerial-drape`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/site-aerial-drape.ts`](../../packages/bim-script/examples/site-aerial-drape.ts).
+
+```ts
+/** Run locally with `npm run example -- site-aerial-drape`. */
+import { building, defineScript, documents, rendering, units } from "@permitzip/bim-script";
+
+const { ft, m } = units;
+
+// A 160 × 120 px crop of USDA NAIP (August 2018), public domain, taken from the
+// orthoimage layer of the USGS US Topo "Richmond, VA" quad. North-up, WGS84 box below.
+// Real projects: crop your own NAIP/county ortho (or host it at an https URL with CORS);
+// a data URI is stored in the model, so keep it under 200 000 characters.
+const NAIP_RICHMOND =
+  "data:image/jpeg;base64," +
+  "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";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // Where the model sits on the earth: model (0, 0) is this point.
+    building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, elevation: m(50), label: "Richmond, VA" } });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+
+    // Existing ground from a small DEM (row 0 = north): the aerial drapes on it in 3D.
+    const box = { south: 37.53877, west: -77.43902, north: 37.54282, east: -77.43223 };
+    rendering.importSiteDemGrid(ctx, {
+      cols: 3, rows: 3, boundsWgs84: box,
+      elevationsM: [52.4, 51.8, 51.2, 50.6, 50.0, 49.6, 49.4, 49.0, 48.6],
+    });
+
+    // Neighbouring buildings as plain context massing.
+    rendering.setSiteContext(ctx, {
+      surroundingMassing: [
+        { id: "ctx-north-block", label: "North block", height: ft(48),
+          footprint: [{ x: ft(-120), y: ft(160) }, { x: ft(60), y: ft(160) }, { x: ft(60), y: ft(260) }, { x: ft(-120), y: ft(260) }] },
+        { id: "ctx-east-tower", label: "East tower", height: ft(140),
+          footprint: [{ x: ft(260), y: ft(-40) }, { x: ft(360), y: ft(-40) }, { x: ft(360), y: ft(80) }, { x: ft(260), y: ft(80) }] },
+      ],
+    });
+
+    // Anchor the aerial by its lat/lon box, with its credit. It turns with true north on its own.
+    const drape = rendering.setSiteImageryGeoBounds(ctx, {
+      uri: NAIP_RICHMOND,
+      boundsWgs84: box,
+      opacity: 1,
+      attribution: "USDA NAIP Aug 2018 via USGS US Topo, public domain",
+      provider: "usgs.naip",
+      capturedOn: "2018-08",
+      license: "public-domain",
+    });
+    ctx.report("Aerial on the site (model mm)", drape.boundsMm);
+
+    // A site plan with the aerial as a halftone underlay, on a sheet that prints it with the credit.
+    const plan = documents.planView(ctx, { level, name: "Site Context - Aerial", scale: 1200, discipline: "civil",
+      crop: { from: { x: ft(-650), y: ft(-500) }, to: { x: ft(850), y: ft(600) } } });
+    documents.setView(ctx, plan, { siteImagery: { opacityPct: 70, halftone: true } });
+    const sheet = documents.sheet(ctx, { number: "C-001", name: "Site Context - Aerial", discipline: "civil", group: "Civil" });
+    documents.place(ctx, sheet, plan, { x: units.mm(400), y: units.mm(300) });
+    ctx.report("Plan settings", documents.viewSettings(ctx, plan).siteImagery);
+
+    ctx.note({ publicNote: "Draped a public-domain NAIP aerial on the site terrain, and printed it as a halftone underlay with its credit on sheet C-001." });
+    ctx.label("Drape a georeferenced aerial on the site and print it under the site plan");
+  },
+});
+```
+
 ## Precast connection details
 
 A typical precast double-tee stem bearing on an inverted-tee ledge, drafted with the Structural add-on's parametric detail components (random-oriented fiber bearing pad, embed plates with headed studs, slug plate and AWS field fillet weld symbol, #4 ledge bar with an ACI 180° hook, longitudinal bars and strand pattern), dimensions and callout stacks; fits the crop, runs drafting.check and places it on sheet S-505.
@@ -7094,6 +7976,108 @@ export default defineScript({
       siteUtilities,
       landXmlExport,
     });
+  },
+});
+```
+
+## Grading plan in the NAVD88 vertical datum
+
+Ties project zero to 15.00' NAVD88 with building.setSiteCrs projectBaseElevation, imports existing ground and builds a proposed pad surface in project elevations, and lays out a C-102 grading plan with civil.setSitePlanGraphics: contours on whole NAVD88 feet, FFE 15.00' NAVD88 read from the slab, an elevation datum note, and spot grades in NAVD88 from civil.gradingDiagnostics.
+
+Run it: `npm run example -- civil-grading-datum`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-grading-datum.ts`](../../packages/bim-script/examples/civil-grading-datum.ts).
+
+```ts
+/**
+ * Civil grading plan in the site's vertical datum (NAVD88).
+ *
+ * The building is modelled the way architects do (Level 1 at project zero),
+ * the surveyed ground is imported in project elevations, and the site ties
+ * project zero to the datum: `building.setSiteCrs({ verticalDatum: "NAVD88",
+ * projectBaseElevation: ft(15) })` makes model z = 0 read 15.00' NAVD88.
+ * A benchmark alone only records a monument; it does not move project zero.
+ *
+ * `civil.setSitePlanGraphics` then turns a civil plan into a grading plan
+ * (no raw `set_view_properties`): contours fall on whole NAVD88 feet
+ * ("EG 14'", "EG 15'"), the pad prints "FFE 15.00' NAVD88" read from the
+ * slab's top (never a canned number), an elevation note names the datum, and
+ * `civil.gradingDiagnostics` reports spot grades in NAVD88. The same view
+ * switches to project elevations with `elevations: "project"`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- civil-grading-datum`.
+ */
+import { defineScript, units, building, documents, civil } from "@permitzip/bim-script";
+
+const ft = units.ft;
+
+/** Survey in project elevations: ground falls 3' across the lot, below the building pad (flat at 0'), so the pad sheds water. */
+const EXISTING_LANDXML = `<?xml version="1.0"?>
+<LandXML version="1.2">
+  <Units><Imperial linearUnit="foot"/></Units>
+  <Surfaces>
+    <Surface name="Existing Grade">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0 0 -0.3</P><P id="2">0 50 -1.8</P><P id="3">0 100 -3.3</P>
+          <P id="4">80 0 -0.5</P><P id="5">80 50 -2.0</P><P id="6">80 100 -3.5</P>
+        </Pnts>
+        <Faces><F>1 2 5</F><F>1 5 4</F><F>2 3 6</F><F>2 6 5</F></Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "view"] },
+  parameters: {},
+  notes: { publicNote: "Ties project zero to 15.00' NAVD88 and lays out a grading plan whose contours, spot grades and FFE print in NAVD88." },
+  run(ctx) {
+    ctx.label("Grading plan in the NAVD88 vertical datum (C-102)");
+
+    // 1. Level 1 is project zero; the slab on grade's top is the finished floor.
+    const level1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const floor = building.floor(ctx, {
+      level: level1,
+      points: [{ x: ft(25), y: ft(20) }, { x: ft(65), y: ft(20) }, { x: ft(65), y: ft(60) }, { x: ft(25), y: ft(60) }],
+      thickness: units.in(5),
+    });
+
+    // 2. Site CRS and the vertical tie: model z = 0 reads 15.00' NAVD88.
+    building.setSiteCrs(ctx, {
+      crsCode: "EPSG:2283",
+      crsLabel: "NAD83 / State Plane North (ftUS)",
+      horizontalDatum: "NAD83",
+      verticalDatum: "NAVD88",
+      linearUnit: "ftUS",
+      benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(14.62), description: "Synthetic site benchmark (NAVD88)" }],
+      projectBaseElevation: ft(15),
+    });
+
+    // 3. Existing ground, the FFE pad line and the proposed surface, all in project elevations.
+    civil.importLandXml(ctx, { landXml: EXISTING_LANDXML, level: level1 });
+    const pad = civil.featureLine(ctx, {
+      name: "Building Pad",
+      role: "building_pad",
+      closed: true,
+      level: level1,
+      vertices: [
+        { x: ft(25), y: ft(20), elevation: ft(0), label: "FFE" },
+        { x: ft(65), y: ft(20), elevation: ft(0), label: "FFE" },
+        { x: ft(65), y: ft(60), elevation: ft(0), label: "FFE" },
+        { x: ft(25), y: ft(60), elevation: ft(0), label: "FFE" },
+      ],
+    });
+    civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: level1, featureLineIds: [pad], compositeBaseSurfaceId: "gs-existing-grade" });
+
+    // 4. The grading plan: civil graphics on a civil plan, elevations in the datum.
+    const plan = documents.planView(ctx, { level: level1, name: "Grading Plan (NAVD88)", scale: 120, discipline: "civil" });
+    civil.setSitePlanGraphics(ctx, plan, { mode: "grading", finishedFloorSlabId: floor, maskBuildingInterior: true, showLegend: true, elevations: "datum" });
+    const sheet = documents.sheet(ctx, { number: "C-102", name: "Grading Plan (NAVD88)", discipline: "civil", group: "Civil" });
+    documents.place(ctx, sheet, plan, { x: units.mm(260), y: units.mm(220) });
+
+    // 5. Read back what the plan prints.
+    ctx.report("Vertical datum", { crs: building.siteCrs(ctx), grading: civil.gradingDiagnostics(ctx, { elevations: "datum" }) });
   },
 });
 ```
@@ -8321,6 +9305,107 @@ export default defineScript({
 });
 ```
 
+## Presentation flythrough video
+
+A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.
+
+Run it: `npm run example -- presentation-flythrough`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/presentation-flythrough.ts`](../../packages/bim-script/examples/presentation-flythrough.ts).
+
+```ts
+/**
+ * Presentation flythrough: a scripted video tour for a planning review.
+ *
+ * Builds a small synthetic mixed-use block ("Riverside Commons": shops and a
+ * fitness room on the ground floor, two floors of homes above, a pool deck
+ * beside it), saves five realistic shots, and saves them as one flythrough:
+ * an opening title card, the camera zooming in from the air, a pause on the
+ * unit mix, the fitness room looking out over the pool, a walk past the dry
+ * cleaner to the sandwich shop, captions on each shot, an end card and a
+ * soundtrack.
+ *
+ * Nothing is rendered here. The flythrough is saved in the model as a 3D
+ * view; in the editor open 3D, Render & Export, Flythrough, pick it, then
+ * Preview or Export Flythrough (WebM with the soundtrack mixed in, or PNG
+ * frames). Captions and title cards are burned into every frame.
+ *
+ * The soundtrack is an address, not a file in the model: use an https://
+ * audio file whose host allows playback from your MutinyBIM site (CORS), or a
+ * path your site serves. `/media/showcase-flythrough-theme.ogg` is the demo
+ * server's synthetic theme (`npm run demo`). Without one the video is silent.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- presentation-flythrough`.
+ */
+import { defineScript, units, building, rendering } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const xyz = (x: number, y: number, z: number) => [ft(x), ft(y), ft(z)] as const;
+
+/** 196 homes: 102 one-bedroom, 78 two-bedroom, 16 three-bedroom (synthetic). */
+const UNIT_MIX = { "1BR": 102, "2BR": 78, "3BR": 16 } as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Saved a synthetic presentation flythrough with captions, title cards and a soundtrack." });
+    ctx.label("Riverside Commons presentation flythrough: five realistic shots, captions, title cards and a soundtrack");
+
+    // A 120 x 60 ft block: shops and fitness on the ground floor, homes on two floors above.
+    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(16) });
+    const l3 = building.level(ctx, { name: "Level 3", elevation: ft(27) });
+    const box = [at(0, 0), at(120, 0), at(120, 60), at(0, 60)];
+    building.walls(ctx, { level: ground, points: box, closed: true, thickness: units.in(10), height: ft(16) });
+    building.walls(ctx, { level: l2, points: box, closed: true, thickness: units.in(8), height: ft(11) });
+    building.walls(ctx, { level: l3, points: box, closed: true, thickness: units.in(8), height: ft(11) });
+    // Ground floor: dry cleaner | sandwich shop | fitness (east end, glazed toward the pool).
+    building.walls(ctx, { level: ground, points: [at(40, 0), at(40, 60)], thickness: units.in(5), height: ft(16) });
+    building.walls(ctx, { level: ground, points: [at(80, 0), at(80, 60)], thickness: units.in(5), height: ft(16) });
+    building.spaceInWalls(ctx, { level: ground, inside: at(20, 30), number: "101", name: "Dry cleaner" });
+    building.spaceInWalls(ctx, { level: ground, inside: at(60, 30), number: "102", name: "Sandwich shop" });
+    building.spaceInWalls(ctx, { level: ground, inside: at(100, 30), number: "103", name: "Fitness" });
+    building.room(ctx, { level: ground, number: "104", name: "Pool deck", outline: [at(124, 0), at(170, 0), at(170, 60), at(124, 60)] });
+
+    // Five realistic shots. Each is a saved 3D view on its own, too.
+    const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
+    const homes = rendering.realisticView(ctx, { name: "Shot 2 — Homes above the shops", eye: xyz(40, -90, 45), target: xyz(60, 30, 30), fovDeg: 45, lightingPreset: "afternoon" });
+    const fitness = rendering.realisticView(ctx, { name: "Shot 3 — Fitness over the pool", eye: xyz(86, 30, 5.5), target: xyz(150, 30, 2), fovDeg: 60, lightingPreset: "afternoon" });
+    const cleaner = rendering.realisticView(ctx, { name: "Shot 4 — Dry cleaner", eye: xyz(10, -24, 5.5), target: xyz(20, 10, 5), fovDeg: 55, lightingPreset: "afternoon" });
+    const lunch = rendering.realisticView(ctx, { name: "Shot 5 — Sandwich shop", eye: xyz(52, -18, 5.5), target: xyz(60, 20, 5), fovDeg: 55, lightingPreset: "afternoon" });
+
+    const total = UNIT_MIX["1BR"] + UNIT_MIX["2BR"] + UNIT_MIX["3BR"];
+    const pct = (n: number) => `${Math.round((n / total) * 100)}%`;
+    const flythrough = rendering.saveFlythrough(ctx, {
+      name: "Riverside Commons — Presentation Flythrough",
+      fps: 30,
+      shots: [
+        { view: aerial, caption: `Riverside Commons: ${total} homes over street-level shops` },
+        { view: homes, travelSec: 5, holdSec: 2, caption: `Unit mix: ${total} units — 1BR ${pct(UNIT_MIX["1BR"])} / 2BR ${pct(UNIT_MIX["2BR"])} / 3BR ${pct(UNIT_MIX["3BR"])}` },
+        { view: fitness, travelSec: 6, holdSec: 2, caption: "Fitness overlooks the pool deck" },
+        { view: cleaner, travelSec: 6, caption: "Drop the dry cleaning on the way out" },
+        { view: lunch, travelSec: 4, holdSec: 2, caption: "…and pick up a sandwich next door" },
+      ],
+      titleCards: [
+        { title: "Riverside Commons", subtitle: "Mixed-use presentation · synthetic example", durationSec: 3 },
+        { title: "Riverside Commons", subtitle: "Saved with rendering.saveFlythrough", durationSec: 2.5, atShot: "end" },
+      ],
+      soundtrack: { uri: "/media/showcase-flythrough-theme.ogg", title: "Showcase theme (synthetic)", volume: 0.7 },
+    });
+
+    const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
+    ctx.report("Flythrough", {
+      id: flythrough,
+      durationSec: saved?.durationSec,
+      shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
+      unitMix: UNIT_MIX,
+    });
+  },
+});
+```
+
 ## Export 3D object
 
 Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
@@ -8887,6 +9972,68 @@ export default defineScript({
 });
 ```
 
+## Furniture and casework heights
+
+Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.
+
+Run it: `npm run example -- furniture-heights`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/furniture-heights.ts`](../../packages/bim-script/examples/furniture-heights.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000 + y) });
+    // Furniture and casework keep their own height, from their base.
+    const table = building.furniture(ctx, { level, at: p(1500, 2000), width: units.mm(1800), depth: units.mm(900), height: units.mm(740), label: "Table" });
+    building.furniture(ctx, { level, category: "casework", at: p(4000, 300), width: units.mm(1200), depth: units.mm(600), height: units.mm(900), label: "Base cabinet" });
+    // An upper cabinet: 700 mm tall, starting 1,400 mm above the floor.
+    building.furniture(ctx, { level, category: "casework", at: p(4000, 175), width: units.mm(1200), depth: units.mm(350), height: units.mm(700), baseOffset: units.mm(1400), label: "Upper cabinet" });
+    // No height: drawn at furniture's usual 760 mm, as before.
+    building.furniture(ctx, { level, at: p(1500, 4500), width: units.mm(1500), depth: units.mm(750), label: "Desk" });
+    // Raise the table to counter height; its base and plan box stay.
+    building.setFurnitureHeight(ctx, table, units.mm(1050));
+    ctx.note({ publicNote: "Place furniture and casework at their own heights, an upper cabinet above the floor, and raise a table to counter height." });
+    ctx.label("Place furniture and casework at their own heights");
+  },
+});
+```
+
+## Ceiling thickness
+
+Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.
+
+Run it: `npm run example -- ceiling-thickness`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ceiling-thickness.ts`](../../packages/bim-script/examples/ceiling-thickness.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["ceiling", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000 + y) });
+    const room = (x: number) => [p(x, 0), p(x + 4000, 0), p(x + 4000, 3000), p(x, 3000)];
+    // A ceiling's height is its underside; its thickness grows up from there.
+    building.ceiling(ctx, { level, outline: room(0), height: units.mm(2700), thickness: units.mm(52), material: "architecture.act_ceiling" });
+    // No thickness: drawn 20 mm thick, as before.
+    const gypsum = building.ceiling(ctx, { level, outline: room(5000), height: units.mm(2700), material: "architecture.gypsum_partition" });
+    // Make the gypsum ceiling two layers of board; its underside stays at 2,700 mm.
+    building.setCeilingThickness(ctx, gypsum, units.mm(32));
+    ctx.note({ publicNote: "Draw an acoustic tile ceiling 52 mm thick, and give a gypsum ceiling its own 32 mm thickness with its underside kept in place." });
+    ctx.label("Ceilings at their own thickness");
+  },
+});
+```
+
 ## Opening effective sill
 
 Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.
@@ -8957,6 +10104,64 @@ export default defineScript({
     ctx.report("Sleeve hosts", { wall, floor });
     ctx.note({ publicNote: "Coordinate the service openings in the demonstration wall and slab." });
     ctx.label("Cut a wall opening and two floor openings");
+  },
+});
+```
+
+## Ducts through wall openings
+
+A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.
+
+Run it: `npm run example -- duct-through-wall-opening`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-through-wall-opening.ts`](../../packages/bim-script/examples/duct-through-wall-opening.ts).
+
+```ts
+/**
+ * Ducts through openings made for them in an exterior wall. A 6 in. round
+ * outside-air duct ends inside the wall at a 7 in. round opening (where its
+ * wall cap goes), and a 12 x 8 in. exhaust duct passes through a 13 x 9 in.
+ * louver opening: each is listed as a `penetration` to sleeve and seal, not a
+ * `clash-hard`. A third 6 in. duct meets a 5 in. opening, so it is still a
+ * hard clash, and the message says the opening is too small for it.
+ *
+ * Run locally with `npm run example -- duct-through-wall-opening`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: ft(400 + x), y: ft(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const wall = building.wall(ctx, { level, from: p(0, 0), to: p(30, 0), thickness: inch(8), height: ft(12) });
+    // Centre each opening on its duct: `sill` is the opening's bottom above the wall's base.
+    const centreIn = 10.85 * 12;
+    const centre = inch(centreIn);
+    const sill = (height: number) => inch(centreIn - height / 2);
+    const intake = building.wallOpening(ctx, { wall, along: ft(5), diameter: inch(7), sill: sill(7), mark: "OA-1" });
+    const louver = building.wallOpening(ctx, { wall, along: ft(12), width: inch(13), height: inch(9), sill: sill(9), mark: "L-1" });
+    const small = building.wallOpening(ctx, { wall, along: ft(20), diameter: inch(5), sill: sill(5), mark: "OA-2" });
+
+    const duct = (name: string, kind: "outside_air" | "exhaust_air", size: ReturnType<typeof routes.round>, x: number, endY: number) =>
+      routes.along(ctx, {
+        level, domain: "duct", size, height: centre,
+        system: { id: `wall-opening-${name}`, kind, name: `${name} duct` },
+        points: [p(x, -6), p(x, endY)],
+      }).segment(1);
+    // Ends 2 in. past the wall line, inside the 8 in. wall, where the wall cap goes.
+    const outsideAir = duct("Outside air", "outside_air", routes.round(inch(6)), 5, 2 / 12);
+    const exhaust = duct("Exhaust", "exhaust_air", routes.rect(inch(12), inch(8)), 12, 3);
+    const tooBig = duct("Undersized", "outside_air", routes.round(inch(6)), 20, 3);
+
+    const found = checks.clashes(ctx, { ids: [outsideAir, exhaust, tooBig], onlyRules: ["clash-hard", "penetration"], scope: "all" })
+      .map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message, ...(f.fix?.hint ? { hint: f.fix.hint } : {}) }));
+    ctx.report("Openings", { intake, louver, small });
+    ctx.report("Ducts", { outsideAir, exhaust, tooBig });
+    ctx.report("Wall findings", found);
+    ctx.label(`Ducts through wall openings: ${found.filter((f) => f.rule === "penetration").length} penetration(s), ${found.filter((f) => f.rule === "clash-hard").length} hard clash(es)`);
   },
 });
 ```
@@ -9667,6 +10872,119 @@ export default defineScript({
 });
 ```
 
+## Field-topped double tees at their own widths
+
+Draws three field-topped 12DT34+3 tees (2 in. flange, 32 in. stems 6 ft apart) under a 3 in. topping: one at its 12 ft nominal width, one cut down to 9'-6" and one cast 12'-7" wide, as a garage's erection plan sizes them. Reports each tee's section area and concrete volume against a pretopped 12DT34, and shows a 6 ft flange (narrower than its stems) refused in words.
+
+Run it: `npm run example -- field-topped-double-tees`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/field-topped-double-tees.ts`](../../packages/bim-script/examples/field-topped-double-tees.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Field-topped double tees at the widths an erection plan gives them.
+ *
+ * A parking deck's tees usually get a cast-in-place topping, so they are
+ * field-topped: a thin 2 in. flange over the stems, and the topping, cast on
+ * site, is the riding surface. The catalogue names them by the topping they
+ * take: `12DT34+3` is a 12 ft, 34 in. deep tee with a 2 in. flange for a 3 in.
+ * topping (`12DT34`, pretopped, has a 4 in. flange and no topping). The
+ * topping is its own floor.
+ *
+ * The bays rarely divide into whole 12 ft tees, so the erection plan cuts
+ * some down and casts some wider. A double tee's `width` is its flange width:
+ * both edges move alike and the stems stay 6 ft apart. Hand checks, in.²:
+ *
+ * - FT-1, 12'-0" (nominal): flange 144 x 2 = 288; two stems 32 deep tapering
+ *   from 5.75 at the bottom to 8.95 under the flange, 2 x 32 x 7.35 = 470.4;
+ *   758.4 in all (a pretopped 12DT34 is 1,011).
+ * - FT-2, cut down to 9'-6": 114 x 2 + 470.4 = 698.4.
+ * - FT-3, cast 12'-7" wide: 151 x 2 + 470.4 = 772.4.
+ *
+ * A 6 ft flange would stop inside its stems' outer faces (80.95 in. apart),
+ * so it is refused in words.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- field-topped-double-tees`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other precast examples.
+const X0 = 960;
+const Y0 = 700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const SPAN = 60;
+const M3_PER_YD3 = 0.764554857984;
+const IN2_PER_M2 = 1 / (0.0254 * 0.0254);
+const SCHEDULE = "Field-Topped Tee Takeoff";
+
+/** The tees side by side, west to east: mark and flange width, in. */
+const TEES = [
+  ["FT-1", 144],
+  ["FT-2", 114],
+  ["FT-3", 151],
+] as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "slab", "view", "element_type", "opening", "room"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(11) });
+
+    // Each tee's top is 3 in. below the level, under the topping; each one's centre is half its width past the last.
+    let edgeFt = 0;
+    for (const [mark, widthIn] of TEES) {
+      const x = edgeFt + widthIn / 24;
+      building.beam(ctx, { level: l2, from: at(x, 0), to: at(x, SPAN), section: "12DT34+3", width: inch(widthIn), baseOffset: inch(-3), mark });
+      edgeFt += widthIn / 12;
+    }
+    // The 3 in. topping over all three, its top on the level.
+    building.floor(ctx, { level: l2, thickness: inch(3), points: [at(0, 0), at(edgeFt, 0), at(edgeFt, SPAN), at(0, SPAN)], mark: "TOPPING" });
+
+    // A flange narrower than its stems is no tee.
+    let refused: string | null = null;
+    try {
+      building.beam(ctx, { level: l2, from: at(0, SPAN + 10), to: at(0, 2 * SPAN + 10), section: "12DT34+3", width: ft(6), mark: "FT-X" });
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+    }
+
+    documents.schedule(ctx, {
+      name: SCHEDULE,
+      classes: ["struct.beam_precast"],
+      columns: [
+        "mark",
+        { id: "section", kind: "field", path: "section", heading: "SECTION" },
+        { id: "qto.volume", kind: "field", path: "qto.volume", heading: "CONCRETE", unit: "yd3", total: true },
+      ],
+      filters: [{ path: "mark", op: "contains", value: "FT-" }],
+      sort: ["mark"],
+      totals: true,
+    });
+    const read = documents.scheduleRows(ctx, SCHEDULE);
+    const spanM = units.in_(ft(SPAN), "m");
+    ctx.report("Field-topped tees", {
+      rows: read.rows.map((r) => {
+        const m3 = typeof r.cells["qto.volume"] === "number" ? r.cells["qto.volume"] : null;
+        return {
+          mark: r.cells["mark"],
+          section: r.cells["section"],
+          // Volume over the plan length is the section's area.
+          areaIn2: m3 === null ? null : Math.round((m3 / spanM) * IN2_PER_M2 * 10) / 10,
+          cubicYards: m3 === null ? null : Math.round((m3 / M3_PER_YD3) * 100) / 100,
+        };
+      }),
+      totalCubicYards: typeof read.totals["qto.volume"] === "number" ? Math.round((read.totals["qto.volume"] / M3_PER_YD3) * 100) / 100 : null,
+      refused,
+    });
+    ctx.note({ publicNote: "Draw field-topped double tees at their erection-plan widths under a 3 in. topping and read their concrete." });
+    ctx.label("Field-topped double tees: 12 ft, cut down to 9'-6\", cast 12'-7\" wide");
+  },
+});
+```
+
 ## Check a stair at its upper slab
 
 Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.
@@ -9950,6 +11268,104 @@ export default defineScript({
     const { span_ft: _span, ...options } = inputs;
     documents.placeCalcBlock(ctx, sheet, "struct.prestressed_member", { x: units.mm(40), y: units.mm(40) }, { subjectId: tee, title: "DT-1 PRESTRESSED DOUBLE TEE CHECK (ACI 318-19)", options });
     ctx.label(value("checks_failed") === 0 ? `DT-1 passes with ${strands} strands` : `DT-1 fails ${value("checks_failed")} checks with ${strands} strands`);
+  },
+});
+```
+
+## Line-of-sight study for rooftop equipment
+
+A one-story building with a 3'-0" parapet, a rooftop unit and an exhaust fan, tested from three eye-level viewpoints at 5'-6" (sightlines.study): hidden, partly visible or visible, the share of sample lines seen, the screen the critical sightline grazes and the clearance at the equipment's top. Saves an eye-level view from each viewpoint, cuts two sightline sections with the eye, the line over the parapet and the clearance dimension, and puts them on sheet A-801 with a verdict table.
+
+Run it: `npm run example -- sightline-study`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sightline-study.ts`](../../packages/bim-script/examples/sightline-study.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Line-of-sight study: is rooftop equipment hidden behind the parapet from
+ * where people stand?
+ *
+ * A county staff review asks for eye-level viewpoints around a property, each
+ * with a view and a sightline section, proving that rooftop units and
+ * exhaust discharges are screened. The script draws a small one-story
+ * building with a 3'-0" parapet, a rooftop unit set back 12 ft from the
+ * south parapet and an exhaust fan 3 ft from the north one. It tests both
+ * from three viewpoints at 5'-6" eye height (`sightlines.study`), saves an
+ * eye-level perspective view from each (`sightlines.viewpoints`), cuts a
+ * section along the critical sightline of two of them (`sightlines.section`)
+ * and puts the views, sections and a verdict table (`sightlines.table`) on
+ * one sheet.
+ *
+ * From the near sidewalk the unit is hidden: the line over the parapet's top
+ * passes above it. From across the street the top of the unit shows. From
+ * the alley the fan, close behind its parapet, shows too.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- sightline-study`.
+ */
+import { building, defineScript, documents, parts, equipment, sightlines, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: ft(2000 + x), y: ft(2000 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  // A sightline is blocked by anything between the eye and the target, so the study reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Line-of-sight study: rooftop unit and exhaust fan behind a 3'-0\" parapet");
+    ctx.note({ publicNote: "Test whether the rooftop unit and exhaust fan are hidden behind the parapet from three street viewpoints, with views, sections and a verdict table on one sheet." });
+
+    // A 60 ft x 40 ft one-story building, its flat roof at 14 ft, a 3'-0" parapet all round.
+    const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const roof = building.level(ctx, { name: "Sightline study roof", elevation: ft(14), buildingStory: false });
+    building.walls(ctx, { level: ground, points: rect(0, 0, 60, 40), closed: true, thickness: units.in(8), height: ft(14) });
+    building.floor(ctx, { level: roof, points: rect(0, 0, 60, 40), thickness: units.in(10) });
+    building.walls(ctx, { level: roof, points: rect(0, 0, 60, 40), closed: true, thickness: units.in(8), height: ft(3) });
+
+    // The equipment: a 4 ft tall unit 12 ft back from the south parapet, and a 5 ft tall fan 3 ft from the north one.
+    const unitType = parts.part("Rooftop unit", { type: "Example 8 ft", category: "mechanical_equipment" });
+    unitType.box({ length: ft(8), width: ft(5), height: ft(4) });
+    const fanType = parts.part("Exhaust fan", { type: "Example upblast", category: "mechanical_equipment" });
+    fanType.box({ length: ft(2.5), width: ft(2.5), height: ft(5) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.sightline.unit", definition: unitType.build() }, { typeId: "example.sightline.fan", definition: fanType.build() }] });
+    const unit = equipment.place(ctx, { level: roof, type: "example.sightline.unit", at: at(30, 14.5), height: ft(0), mark: "ST-RTU-1" });
+    const fan = equipment.place(ctx, { level: roof, type: "example.sightline.fan", at: at(45, 35.75), height: ft(0), mark: "ST-EF-1" });
+
+    // Three viewpoints at 5'-6" above grade (the default eye height).
+    const study = sightlines.study(ctx, {
+      targets: { ids: [unit.id, fan.id] },
+      viewpoints: [
+        { name: "VP-1 South sidewalk", at: at(30, -25), level: ground },
+        { name: "VP-2 Across the street", at: at(30, -160), level: ground },
+        { name: "VP-3 North alley", at: at(45, 70), level: ground },
+      ],
+    });
+    const verdict = (vp: string, mark: string) => study.rows.find((r) => r.viewpoint.startsWith(vp) && r.target === mark)?.verdict;
+    if (verdict("VP-1", "ST-RTU-1") !== "hidden" || verdict("VP-2", "ST-RTU-1") === "hidden" || verdict("VP-3", "ST-EF-1") === "hidden") {
+      throw new Error(`Unexpected study: ${JSON.stringify(study.rows)}`);
+    }
+
+    // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
+    const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    const table = sightlines.table(ctx, { study, name: "Sightline example results" });
+
+    // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.
+    const sheet = documents.sheet(ctx, { number: "A-801", name: "Line-of-sight study" });
+    documents.place(ctx, sheet, near, { x: units.mm(200), y: units.mm(140) });
+    documents.place(ctx, sheet, far, { x: units.mm(200), y: units.mm(340) });
+    views.forEach((view, i) => documents.place(ctx, sheet, view, { x: units.mm(450 + i * 125), y: units.mm(140) }, 192));
+    documents.place(ctx, sheet, table, { x: units.mm(570), y: units.mm(340) });
+
+    ctx.report("Line-of-sight study", { summary: study.summary, rows: study.rows });
+    ctx.report("Critical sightlines to ST-RTU-1", study.viewpoints.map((r) => {
+      const unit = r.targets.find((t) => t.mark === "ST-RTU-1")!;
+      return { viewpoint: r.viewpoint, verdict: unit.verdict, screen: unit.critical.occluderLabel, clearance: unit.clearanceText };
+    }));
   },
 });
 ```

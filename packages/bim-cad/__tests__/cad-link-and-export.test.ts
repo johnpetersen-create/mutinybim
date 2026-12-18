@@ -116,6 +116,34 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     return parseCadFile(new TextEncoder().encode(chunks.join("")), { format: "dxf" }).vectors;
   }
 
+  it("reloads the same underlay without moving it and refuses stale, incomplete or rescaled revisions", () => {
+    const expectedDigest = "sha256:" + "a".repeat(64);
+    const source = { provider: "model.files", ref: "first", format: "dxf" as const, name: "Grid.dxf", sourceFileDigest: expectedDigest };
+    const before = runAll(sampleBuilding(), [{
+      type: "place_underlay", underlayId: "grid", levelId: "L1", source, locked: true,
+      calibration: { method: "cad_units", unit: "mm" }, modelAt: { x: 350, y: 410 },
+      vectors: { ...drawing([[0, 0, 900, 0]]), cadUnit: "mm" },
+    }]);
+    const vectors = { ...drawing([[0, 0, 1250, 0]]), cadUnit: "mm" as const };
+    const replacement = { ...source, expectedDigest, ref: "second", sourceFileDigest: "sha256:" + "b".repeat(64) };
+    const command = { type: "edit_underlay" as const, underlayId: "grid", vectors, replacement };
+    const after = runAll(before, [command]);
+    const original = before.elements.grid;
+    if (original?.kind !== "drawing_underlay") throw new Error("Expected a linked drawing");
+    expect(after.elements.grid).toMatchObject({
+      source: { ref: "second", sourceFileDigest: replacement.sourceFileDigest },
+      locked: true, calibration: original.calibration, vectors,
+    });
+    expect(() => runAll(after, [command])).toThrow(/current original/);
+    expect(() => runAll(before, [{ ...command, vectors: undefined }])).toThrow(/replacement vectors/);
+    expect(() => runAll(before, [{ ...command, vectors: { ...vectors, cadUnit: "ft" } }])).toThrow(/units/);
+    expect(() => runAll(before, [{ ...command, vectors: { ...vectors, segments: [[0, 0, 0, 0, 0]] } }])).toThrow(/linework/);
+    expect(() => runAll(before, [{ ...command, vectors: { ...vectors, segments: [[0, 0, 100, 0, vectors.layers.length]] } }])).toThrow(/missing layer/);
+    const vertical = runAll(before, [{ ...command, vectors: { ...vectors, segments: [], segments3d: [[0, 0, 0, 0, 0, 500, 0]] } }]);
+    expect(vertical.elements.grid).toHaveProperty("source.ref", "second");
+    expect(before.elements.grid).toMatchObject({ source, vectors: original.vectors });
+  });
+
   it("compares two parsed DXF issues in the model plane, preserves duplicates and does not apply an edit", () => {
     const before = drawing([[0, 0, 900, 0], [0, 2000, 1200, 2000], [0, 2000, 1200, 2000]]);
     const after = drawing([[100, 0, 1000, 0], [1200, 2000, 0, 2000]]);
@@ -406,6 +434,27 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(oneText.warnings).toEqual([]);
   });
 
+  it("keeps a pinned PDF on empty or text-only scan reload, but accepts linework without labels", () => {
+    const expectedDigest = "sha256:" + "c".repeat(64);
+    const source = { provider: "model.files", ref: "original", format: "pdf" as const, page: 2, name: "Plan.pdf", sourceFileDigest: expectedDigest };
+    const vectors = { layers: [{ name: "Plan" }], segments: [[0, 0, 100, 0, 0] as const], bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 } };
+    const place = {
+      type: "place_underlay" as const, underlayId: "paper", levelId: "L1", source, locked: true,
+      calibration: { method: "stated_scale" as const, scale: "1:100" }, vectors,
+    };
+    const before = runAll(sampleBuilding(), [place]);
+    const replacement = { ...source, expectedDigest, ref: "revision", sourceFileDigest: "sha256:" + "d".repeat(64) };
+    const reload = { type: "edit_underlay" as const, underlayId: "paper", replacement };
+    const labels = { ...vectors, segments: [], texts: [{ text: "LEVEL 1", height: 12, x: 1, y: 1, layerIndex: 0 }] };
+    for (const scan of [{ ...vectors, segments: [] }, labels]) {
+      expect(() => runAll(before, [{ ...reload, vectors: scan }])).toThrow(/linework/);
+      expect(before.elements.paper).toMatchObject({ source, vectors, locked: true });
+    }
+    expect(runAll(before, [{ ...reload, vectors }]).elements.paper).toHaveProperty("source.ref", "revision");
+    const annotations = runAll(sampleBuilding(), [{ ...place, vectors: labels }]);
+    expect(runAll(annotations, [{ ...reload, vectors: labels }]).elements.paper).toHaveProperty("source.ref", "revision");
+  });
+
   it("seeds Showcase with linked CAD plan + vertical section, builds 3D batches, verifies alignment, and exports DWG", () => {
     const showcase = createShowcaseDemoModel();
     const batches3d = buildVectorUnderlayBatches(showcase.elements, { mode: "3d" });
@@ -417,10 +466,12 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(secBatch).toBeDefined();
     expect(secBatch!.segmentCount).toBeGreaterThan(10);
 
-    // Keep every wall in the check. Only the remote sill, the A-1080 garage and the P-109 door clearance demo are outside the campus DWG.
+    // Check every wall, including the remote sill, A-1080 garage, P-109 doors and S-601 precast bay outside the campus DWG.
     // The 24 in north curb is the only upper deck wall whose probe is within 4 m of the plan.
     const offCampus = [
       "showcase-sill-wall",
+      "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
+      "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
     ];
     const wallIds = Object.values(showcase.elements)

@@ -46,6 +46,7 @@
       "@permitzip/bim-sync/note-locks": ["../../packages/bim-sync/src/note-locks.ts"],
       "@permitzip/bim-sync/branch-limits": ["../../packages/bim-sync/src/branches/limits.ts"],
       "@permitzip/bim-sync/lineages": ["../../packages/bim-sync/src/lineages/index.ts"],
+      "@permitzip/bim-sync/import-land": ["../../packages/bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-ifc": ["../../packages/bim-ifc/src/index.ts"],
       "@permitzip/bim-units": ["../../packages/bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["../../packages/bim-units/src/kind-point.ts"],
@@ -74,6 +75,7 @@
       "@permitzip/bim-pack-architecture/ui": ["../../packages/bim-pack-architecture/src/ui.ts"],
       "@permitzip/bim-pack-civil": ["../../packages/bim-pack-civil/src/index.ts"],
       "@permitzip/bim-pack-civil/ui": ["../../packages/bim-pack-civil/src/ui.ts"],
+      "@permitzip/bim-pack-development": ["../../packages/bim-pack-development/src/index.ts"],
       // The kernel only imports bim-geometry types, and the image ships neither it nor manifold-3d.
       "@permitzip/bim-geometry": ["../../packages/bim-geometry/src/program.ts"],
       "zod": ["./node_modules/zod"]

@@ -6,6 +6,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 
 | Example | What it builds |
 | --- | --- |
+| [`script-parameters.ts`](script-parameters.ts) | Typed parameters: a text, a quantity and a choice, each with a type and a label, read as `run(ctx, values)` (`ctx` has no `params`). Adds one level from the values with the Storybook note a strict-provenance model asks for. `bim_check_output` checks the parameters before a run, in the run's own words. |
 | [`opening-effective-sill.ts`](opening-effective-sill.ts) | Fits two windows with no instance sill override, then shows how to reproduce a head-over-wall refusal. |
 | [`inverse-trig-part-formulas.ts`](inverse-trig-part-formulas.ts) | Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show both atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters. |
 | [`issue-variants.ts`](issue-variants.ts) | Drafts a source floor plan and two explicit review selections. The script previews content without printing or issuing. |
@@ -31,6 +32,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | [`wall-top-slab-clearance.ts`](wall-top-slab-clearance.ts) | Lowers the slab over a wall, measures the wall top against the underside, then restores the designed 20 mm clearance. For a flush attachment, see the core wall at grid 2 on [Showcase sheet A-201](../../../docs/guide/images/showcase-wall-top-slab.png). |
 | [`floor-finish-coverage.ts`](floor-finish-coverage.ts) | Run `npm run example -- floor-finish-coverage --showcase` to check the saved limestone pavers on A-101. Reports a 100 mm strip missing along 3 m (0.30 m²) and the effect of excluding that border. Makes no edits. |
 | [`precast-bearing-check.ts`](precast-bearing-check.ts) | Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping) and checks structure against structure with `checks.clashReport({ types: ["structure"] })`: a 1 in. tee seat and a beam through a column are reported, then fixed. For the passing bay, see Showcase sheet S-601. |
+| [`duct-through-wall-opening.ts`](duct-through-wall-opening.ts) | A round outside-air duct ending in a round wall opening and a rectangular exhaust duct through a louver opening, both listed as penetrations to sleeve and seal, not hard clashes. A duct at an opening too small for it is still a hard clash, and the message says so. |
 | [`clashes-near-ids.ts`](clashes-near-ids.ts) | Checks two new pipes by id with `checks.clashes({ ids })` at the default scope. Finds the crossing at one of them and leaves out an unrelated crossing that lies between them. |
 | [`stair-arrival.ts`](stair-arrival.ts) | Binds a stair to its upper slab, opens a 500 mm gap and restores the original opening. Compares `checks.stairArrival` with the junction findings at each step. See Showcase sheet A-102 for the U-stair arrival. |
 | [`stair-move.ts`](stair-move.ts) | Moves a stair and a railing drawn through several points with `set_element_placement`, then reads back the same ids, width, risers, group and phase. A move stays on the element's own level. |

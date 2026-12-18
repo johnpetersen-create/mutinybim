@@ -21,7 +21,7 @@ function wholeSide(loop: readonly number[]): boolean {
  */
 export function matchesPartBox(geometry: ImportGeometry, origin: ImportPoint, rotationDeg: number, size: ImportPoint): boolean {
   const evidence = geometry.boxEvidence;
-  if (!evidence) return false;
+  if (!evidence || evidence === "circle") return false;
   const angle = rotationDeg * Math.PI / 180;
   const c = Math.cos(angle), s = Math.sin(angle);
   function corner(p: ImportPoint): number {
@@ -103,7 +103,7 @@ export interface EvidenceBox {
  */
 export function boxFromEvidence(geometry: ImportGeometry, hintDeg = 0): EvidenceBox | "tilted" | null {
   const evidence = geometry.boxEvidence;
-  if (!evidence) return null;
+  if (!evidence || evidence === "circle") return null;
   let corners: readonly ImportPoint[];
   let level: ImportPoint | undefined;
   const plan = (v: ImportPoint) => Math.hypot(v.x, v.y);

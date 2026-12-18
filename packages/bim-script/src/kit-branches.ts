@@ -9,8 +9,9 @@ import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
  * hosted branches on the model, create a new branch (from Main or from another
  * branch), switch the thread's active branch, pull the parent's changes into
  * the active branch, merge one branch into another branch (never into Main),
- * propose merging the current branch into Main, or close a finished branch
- * (read-only, history kept).
+ * propose merging the current branch into Main (each branch's open proposal
+ * and the automated checks the host ran on it ride on `list` and `current`),
+ * or close a finished branch (read-only, history kept).
  *
  * Main only changes through the reviewed merge (`proposeMerge`). A
  * branch-to-branch merge (`mergeInto`) is refused when its target is Main.
@@ -140,12 +141,19 @@ function validateResolutions(raw: readonly BranchRebaseResolution[] | undefined)
 }
 
 export const branches = {
-  /** Returns the current hosted branch metadata for this script run, or `null` when on Main. */
+  /** Returns the current hosted branch metadata for this script run (with its open merge `proposal` and that proposal's automated `checks`), or `null` when on Main. */
   current(ctx: ScriptContext): SliceBranchInfo | null {
     return workingSlice(ctx, "branches.current")?.branch ?? null;
   },
 
-  /** Returns all hosted branches known on this model slice (empty when on a server without branches or when none exist). */
+  /**
+   * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
+   * when none exist). `proposal` is a branch's merge proposal still waiting for approval (`null`: none; absent: the
+   * host can't tell). A branch awaiting approval stays `open`; its changes are not on Main yet.
+   * A branch proposed into Main may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
+   * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each
+   * check (clash, validation, sheet) and the top findings. Checks inform the reviewer and never block the merge.
+   */
   list(ctx: ScriptContext): readonly SliceBranchInfo[] {
     const known = workingSlice(ctx, "branches.list")?.branches;
     return known ? [...known] : [];
@@ -237,7 +245,11 @@ export const branches = {
     recordBranchAction(ctx, "branches.checkout", { action: "checkout", target });
   },
 
-  /** Requests proposing a merge of the current hosted branch into Main (a person approves the merge). */
+  /**
+   * Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is
+   * proposed the host runs the automated checks over what the branch changed and attaches them to the proposal
+   * (the result's `checks`; read them later on the branch's `proposal` in `branches.list`). They never block the merge.
+   */
   proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void {
     let summary: string | undefined;
     if (spec?.summary !== undefined) {

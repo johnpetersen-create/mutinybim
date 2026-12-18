@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { SystemKind } from "../parts";
-import type { AuthoredRevisions, ElementId, Partition, ValuedCore } from "../types";
+import type { AuthoredRevisions, ElementId, ImportProvenance, Partition, ValuedCore } from "../types";
 import type { PipeDesign } from "./pipe/design";
 import type { RunInsulation, RunSizingCriteria } from "./run-insulation";
 import type { SystemGraphics } from "./system-graphics";
@@ -257,7 +257,7 @@ export interface RunFitting extends RunElementBase {
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */
   readonly insulation?: RunInsulation;
   /** Set on a fitting that came in from a linked model (import/): the file's id for it and the linked model version, as on the runs it joins. */
-  readonly provenance?: { readonly ifcGlobalId?: string; readonly source?: string };
+  readonly provenance?: ImportProvenance;
 }
 
 export interface CoefficientOverride {

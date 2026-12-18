@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import { Alert, AlertDescription } from '../ui/alert'
+import { Alert as UiAlert, AlertDescription as UiAlertDescription } from '@permitzip/bim-ui'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import {
@@ -100,6 +101,8 @@ interface Props {
   /** The rail draws the "Linked models" title in its section header. */
   headerless?: boolean
   onInspectProposalObject?: (target: ProposalObjectFocus) => void
+  /** Linked version ids the open model has converted elements from (`provenance.source`), so Adjust position can say what moving leaves behind. */
+  convertedSources?: ReadonlySet<string>
 }
 
 /** What the 3D view shows: each linked model's current version and its adjustment. */
@@ -110,7 +113,7 @@ function viewSignature(data: LinkedModelsResponse): string {
     .join('|')
 }
 
-export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onViewChange, onCanEditChange, fixtureReferences, displayControl, disciplineSet, headerless = false, onInspectProposalObject }: Props) {
+export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onViewChange, onCanEditChange, fixtureReferences, displayControl, disciplineSet, headerless = false, onInspectProposalObject, convertedSources }: Props) {
   const host = useEditorHost()
   const linked = host.data.linkedModels
   // What this host can link from; a source it doesn't serve gets no button, tab or check.
@@ -495,7 +498,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
               <ItemContent>
                 <ItemTitle className="text-xs">{ref.label}</ItemTitle>
                 {current && isUsable(current) && displayControl?.(ref)}
-                <ItemDescription className="text-xs">
+                <ItemDescription className="line-clamp-none break-words text-xs">
                   {ref.isProjectModel ? "This project's Revit model" : linkedDisciplinesLabel(disciplinesOf(ref), disciplines)}
                   {!ref.isProjectModel && linkedContributorLabel(ref.contributor ?? null) ? ` · from ${linkedContributorLabel(ref.contributor ?? null)}` : ''}
                   {current ? ` · version ${current.number}` : ''}
@@ -769,6 +772,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
 
       <AdjustPositionDialog
         reference={adjusting}
+        converted={adjusting !== null && hasConvertedElements(adjusting, convertedSources)}
         onClose={() => setAdjusting(null)}
         onSave={(adjustment) => {
           const target = adjusting
@@ -783,23 +787,30 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
   )
 }
 
+/** Whether the open model has elements converted from any version of this link. */
+export function hasConvertedElements(reference: Pick<LinkedReferenceView, 'versions'>, sources: ReadonlySet<string> | undefined): boolean {
+  return !!sources && sources.size > 0 && reference.versions.some((v) => sources.has(v.id))
+}
+
 function AdjustPositionDialog({
   reference,
+  converted,
   onClose,
   onSave,
 }: {
   reference: LinkedReferenceView | null
+  converted: boolean
   onClose(): void
   onSave(adjustment: PlacementAdjustment): void
 }) {
   return (
     <Dialog open={reference !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">{reference && <AdjustPositionForm key={reference.id} reference={reference} onSave={onSave} />}</DialogContent>
+      <DialogContent className="sm:max-w-md">{reference && <AdjustPositionForm key={reference.id} reference={reference} converted={converted} onSave={onSave} />}</DialogContent>
     </Dialog>
   )
 }
 
-function AdjustPositionForm({ reference, onSave }: { reference: LinkedReferenceView; onSave(adjustment: PlacementAdjustment): void }) {
+function AdjustPositionForm({ reference, converted, onSave }: { reference: LinkedReferenceView; converted: boolean; onSave(adjustment: PlacementAdjustment): void }) {
   const a = reference.adjustment
   const [values, setValues] = useState({
     x: String(a.x),
@@ -846,6 +857,13 @@ function AdjustPositionForm({ reference, onSave }: { reference: LinkedReferenceV
             : 'Line the uploaded model up with the building. Set everything to 0 to put it back where the file places it.'}
         </DialogDescription>
       </DialogHeader>
+      {converted && (
+        <UiAlert data-testid="adjust-converted-note">
+          <UiAlertDescription className="text-xs">
+            What is open has elements converted from {reference.label}. Moving the linked model doesn't move them: they stay where they are, and the moved model shows gaps where they came from.
+          </UiAlertDescription>
+        </UiAlert>
+      )}
       <FieldGroup className="grid grid-cols-2 gap-3">
         {fields.map((f) => (
           <Field key={f.key}>

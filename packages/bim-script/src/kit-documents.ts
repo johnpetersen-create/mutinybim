@@ -1256,7 +1256,7 @@ export interface SetSheetSpec {
     readonly remove?: readonly string[];
     readonly replace?: readonly { readonly number: string; readonly replace: readonly TextReplaceOp[] }[];
   };
-  /** Set the discipline, or null to clear it. */
+  /** Set the discipline id (`"structure"`, `"mechanical"`, …; a new value must be one this model may store), or null to clear it. */
   readonly discipline?: string | null;
   /** Set the browser group, or null to clear it so the discipline names the heading. */
   readonly group?: string | null;
@@ -1279,7 +1279,7 @@ export interface SheetSpec {
    * `title_block_overflow`. The sheet's `name` (its printed title) fits the same way.
    */
   readonly fields?: CreateSheet["fields"];
-  /** Discipline key for sidebar grouping (`"architecture"`, `"mechanical"`, `"electrical"`, `"plumbing"`, `"structural"`, `"general"`, …). */
+  /** Discipline id for sidebar grouping (`"architecture"`, `"structure"`, `"mechanical"`, `"electrical"`, `"plumbing"`, `"civil"`, `"general"`, …): the same ids a view takes, and an id this model doesn't know is refused with the closest ones (`"structural"` → `"structure"`). */
   readonly discipline?: string;
   /** Optional custom folder/group label in the Views & Sheets panel (overrides the discipline heading). */
   readonly group?: string;
@@ -1317,7 +1317,7 @@ export interface PlanViewSpec {
   /** The level it shows (its id or name). */
   readonly level: string;
   readonly name: string;
-  /** The discipline it is drawn for ("mechanical"); absent: every discipline. */
+  /** The discipline id it is drawn for (`"mechanical"`, `"structure"` — not `"structural"`); absent: every discipline. An id this model doesn't know is refused with the closest ones. */
   readonly discipline?: string;
   /** Drawing scale as a ratio (48 is 1/4" = 1'-0"). */
   readonly scale?: number;
@@ -1386,6 +1386,7 @@ export interface CeilingViewSpec extends PlanViewSpec {
 export interface ViewChanges {
   /** Bind a `view_template` (id or name) or pass `null` to detach. */
   readonly viewTemplate?: string | null;
+  /** The discipline id it is drawn for (`"structure"`, `"mechanical"`, …), or `null` for every discipline. */
   readonly discipline?: string | null;
   readonly scale?: number;
   readonly cutHeight?: Measure;
@@ -1403,6 +1404,12 @@ export interface ViewChanges {
   readonly viewDepth?: Measure;
   /** Ceiling plans: draw floor-level doors, swings, fixtures, and casework below the cut plane screened for coordination. */
   readonly showFloorUnderlay?: boolean;
+  /**
+   * Floor plans: draw the site's aerial/ortho imagery (`rendering.setSiteImageryGeoBounds`) under the
+   * linework and print it on the sheets the plan is placed on. `true` shows it at 60% opacity in colour;
+   * `{ opacityPct, halftone }` screens it (10–100) and greys it; `false` or `null` hides it.
+   */
+  readonly siteImagery?: boolean | { readonly opacityPct?: number; readonly halftone?: boolean } | null;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
@@ -1606,7 +1613,7 @@ export interface CropBoxSpec {
   readonly splitGap?: boolean;
 }
 
-/** Where a view sits on its sheet: its centre, from the sheet's lower-left corner. */
+/** Where a view sits on its sheet: its centre, in paper millimetres from the sheet's top-left corner (x right, y down), the same frame as every other sheet position (notes, blocks, `inspectSheetLayout` boxes, `renderSheet` regions). */
 export interface SheetPoint {
   readonly x: Measure;
   readonly y: Measure;
@@ -2102,7 +2109,7 @@ export interface PlaceSpecSheetOptions {
 export interface PlaceLegendOptions {
   readonly id?: string;
   readonly title?: string;
-  /** Optional discipline filter (e.g. `"plumbing"`, `"mechanical"`, `"electrical"`, `"civil"`, `"structural"`, `"architecture"`); omit for whole model. */
+  /** Optional discipline id filter (e.g. `"plumbing"`, `"mechanical"`, `"electrical"`, `"civil"`, `"structure"`, `"architecture"`); omit for whole model. An unknown id matches nothing. */
   readonly discipline?: string;
   /** Include active routed system line styles & inline codes (`true`, `false`, or explicit list of system kinds/ids; default `true`). */
   readonly includeSystems?: boolean | readonly string[];
@@ -2159,6 +2166,7 @@ export interface SheetLayoutItemBox {
   readonly id: string;
   readonly kind: "viewport" | "legend" | "calc" | "block" | "note";
   readonly label: string;
+  /** Paper millimetres; `xMm`/`yMm` are the box's top-left corner, from the sheet's top-left corner (y down). */
   readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
 }
 
@@ -2197,6 +2205,8 @@ export interface ViewSettingsReport {
   readonly scale: number | null;
   readonly browserGroup: string | null;
   readonly sortOrder: number | null;
+  /** Floor plans: the site aerial drawn under the linework (`setView({ siteImagery })`), or null when off. */
+  readonly siteImagery: { readonly opacityPct: number; readonly halftone: boolean } | null;
   readonly viewRange: {
     readonly viewTopRef: ViewTopRef | null;
     readonly viewTopMm: number | null;
@@ -2265,7 +2275,19 @@ export interface LinkCadVectorInput {
   readonly unit?: CadUnit;
 }
 
+export interface ReloadCadSpec {
+  readonly expectedDigest: string;
+  readonly modelFileId: string;
+  readonly name: string;
+  readonly format: "dwg" | "dxf" | "pdf";
+  readonly page?: number;
+  readonly sourceFileDigest: string;
+  readonly vectors: UnderlayVectorData;
+}
+
 export interface LinkCadUnderlaySpec {
+  /** Opaque uploaded file id. Never pass a signed URL. */
+  readonly modelFileId?: string;
   /** Optional explicit underlay element id (deterministic `ctx.id(...)` used when omitted). */
   readonly id?: string;
   /** Display name (usually the file name, e.g. `"A-101_Arch_Background.dwg"`). */
@@ -2320,6 +2342,8 @@ export interface EditCadUnderlayPatch {
 }
 
 export interface UnderlaySummary {
+  readonly modelFileId?: string;
+  readonly page?: number;
   readonly id: string;
   readonly name: string;
   readonly format: DrawingUnderlay["source"]["format"];
@@ -2341,6 +2365,16 @@ export interface UnderlaySummary {
   readonly textCount: number;
   /** External drawings declared by the primary CAD file. Their bytes were not opened. */
   readonly externalDrawingCount?: number;
+}
+
+/** `ViewChanges.siteImagery` as the stored `ViewProps.siteImagery` patch (`null` switches it off). */
+function viewSiteImageryPatch(v: NonNullable<ViewChanges["siteImagery"]> | null): { show: boolean; opacityPct?: number; halftone?: boolean } | null {
+  if (v === null || v === false) return null;
+  if (v === true) return { show: true };
+  if (v.opacityPct !== undefined && (!Number.isFinite(v.opacityPct) || v.opacityPct < 10 || v.opacityPct > 100)) {
+    throw new ScriptRunError(`documents.setView: siteImagery.opacityPct must be 10–100 (got ${v.opacityPct}).`);
+  }
+  return { show: true, ...(v.opacityPct !== undefined ? { opacityPct: v.opacityPct } : {}), ...(v.halftone !== undefined ? { halftone: v.halftone } : {}) };
 }
 
 /** Proposed source-reviewed metadata and an optional fresh native publication draft. */
@@ -2949,6 +2983,7 @@ export const documents = {
         ...(changes.viewBottom !== undefined ? { viewBottomMm: changes.viewBottom === null ? null : mm(changes.viewBottom, "View bottom") } : {}),
         ...(changes.viewDepth !== undefined ? { viewDepthMm: mm(changes.viewDepth, "View depth") } : {}),
         ...(changes.showFloorUnderlay !== undefined ? { showFloorUnderlay: changes.showFloorUnderlay } : {}),
+        ...(changes.siteImagery !== undefined ? { siteImagery: viewSiteImageryPatch(changes.siteImagery) } : {}),
         ...(changes.detailLevel !== undefined ? { detailLevel: changes.detailLevel } : {}),
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
@@ -3128,6 +3163,7 @@ export const documents = {
         scale: props.scale ?? null,
         browserGroup: props.browserGroup ?? null,
         sortOrder: props.sortOrder ?? null,
+        siteImagery: props.siteImagery?.show ? { opacityPct: props.siteImagery.opacityPct ?? 60, halftone: props.siteImagery.halftone === true } : null,
         viewRange: {
           viewTopRef: props.viewTopRef ?? null,
           viewTopMm: props.viewTopMm ?? null,
@@ -3784,7 +3820,8 @@ export const documents = {
    * Tags every element of these categories in a view, each head placed clear
    * of the others and of notes and dimensions, as one edit. Members (beams,
    * columns, walls, slabs, footings) print their mark; a line member's tag sits
-   * at midspan. Returns how many it tagged, what it skipped (with why, and a
+   * at midspan, on the member itself when it is wide enough on paper to hold it
+   * (a double tee whose neighbours abut it). Returns how many it tagged, what it skipped (with why, and a
    * `code` for a member with no mark or a piece already tagged), and any tag
    * that had to sit across a grid line or section cut (with their ids).
    */
@@ -4761,7 +4798,7 @@ export const documents = {
   listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[] {
     return listStandardNoteSets(discipline);
   },
-  /** Places a formatted, code-grounded standard general-notes block from the reusable library onto a sheet or view. */
+  /** Places a formatted, code-grounded standard general-notes block from the reusable library onto a sheet or view. `at` is the block's top-left corner: on a sheet, paper millimetres from the sheet's top-left corner (y down); in a view, view coordinates. */
   placeStandardNotes(
     ctx: ScriptContext,
     ownerRef: string,
@@ -4823,7 +4860,7 @@ export const documents = {
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
   },
-  /** Places a multi-column CSI specification / general notes block (`table: { kind: "spec_sheet" }`) onto a sheet with deterministic auto-flow across 2–4 columns. */
+  /** Places a multi-column CSI specification / general notes block (`table: { kind: "spec_sheet" }`) onto a sheet with deterministic auto-flow across 2–4 columns. `at` is paper millimetres from the sheet's top-left corner (y down). */
   placeSpecSheet(
     ctx: ScriptContext,
     sheetRef: string,
@@ -5059,7 +5096,9 @@ export const documents = {
   /**
    * Inspects the rendered paper-space bounding boxes of every viewport, expanded
    * calculation table, live legend, and sheet note on a sheet, reporting any
-   * overlapping pairs or items encroaching on the margins/title block.
+   * overlapping pairs or items encroaching on the margins/title block. Boxes
+   * are paper millimetres from the sheet's top-left corner, y down (`xMm`,
+   * `yMm` are a box's top-left), the frame `documents.place` and sheet notes use.
    * `drawingArea` is the sheet's drawing area as every check uses it (inside the
    * border, left of or above the title block, less a 6 mm clear band), with the
    * same 0.5 mm tolerance as the warning an edit gets and Print Proof's
@@ -5204,7 +5243,7 @@ export const documents = {
     sheetRef: string,
     opts: {
       readonly label?: string;
-      /** Paper millimetres from the image's top-left corner, not model millimetres. */
+      /** Crop to this paper box: millimetres from the sheet's top-left corner, y down. */
       readonly regionMm?: RenderBox;
       readonly includeMarkups?: boolean;
       readonly includeResolvedMarkups?: boolean;
@@ -5398,6 +5437,8 @@ export const documents = {
         const frame = resolveUnderlayFrame(model.elements, u);
         return {
           id: u.id,
+          ...(u.source.provider === "model.files" ? { modelFileId: u.source.ref } : {}),
+          ...(u.source.page ? { page: u.source.page } : {}),
           name: u.source.name,
           format: u.source.format,
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
@@ -5425,6 +5466,8 @@ export const documents = {
    * Reference Plane, Section/Elevation View Plane, or explicit 3D Plane.
    */
   linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): string {
+    if (spec.modelFileId !== undefined && (spec.ref !== undefined || !spec.sourceFileDigest || !/^[a-zA-Z0-9_-]{1,128}$/.test(spec.modelFileId)))
+      throw new ScriptRunError("Supply a model file id with its original digest and omit ref.");
     const underlayId = spec.id ?? ctx.id("cad-underlay");
     const resolved = onWorking(ctx, "documents.linkCad", (model) => {
       const findLevelId = (ref: string): ElementId => {
@@ -5554,8 +5597,8 @@ export const documents = {
       levelId: resolved.levelId,
       source: {
         format,
-        provider: "local.cad",
-        ref: spec.ref?.trim() || `${underlayId}.${format}`,
+        provider: spec.modelFileId ? "model.files" : "local.cad",
+        ref: spec.modelFileId ?? (spec.ref?.trim() || `${underlayId}.${format}`),
         ...(format === "pdf" ? { page: spec.page ?? 1 } : {}),
         name: spec.name.trim(),
         ...(spec.sourceFileDigest !== undefined ? { sourceFileDigest: spec.sourceFileDigest } : {}),
@@ -5573,6 +5616,12 @@ export const documents = {
       locked: spec.locked ?? true,
     });
     return underlayId;
+  },
+  /** Replace one pinned source in place. The previous digest prevents stale reloads. */
+  reloadCad(ctx: ScriptContext, underlayId: string, spec: ReloadCadSpec): void {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(spec.modelFileId)) throw new ScriptRunError("Supply an opaque model file id.");
+    const { modelFileId, vectors, ...source } = spec;
+    ctx.edit({ type: "edit_underlay", underlayId, vectors, replacement: { ...source, provider: "model.files", ref: modelFileId } });
   },
   /** Updates a linked CAD/PDF underlay's 3D host plane, layer visibility, display mode, color mode, opacity, lock, or offset. */
   editUnderlay(ctx: ScriptContext, underlayRef: string, patch: EditCadUnderlayPatch): void {

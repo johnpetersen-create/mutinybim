@@ -464,11 +464,18 @@ export interface EditorDataHost {
   readonly levels?: EditorLevelsPort
   readonly titleBlocks?: EditorTitleBlocksPort
   readonly drawingSets?: EditorDrawingSetsPort
+  /** Save an explicitly selected render to the current model's shared files. */
+  readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort
   readonly modelSchedules?: EditorModelSchedulesPort
   readonly schedulePrefs?: EditorSchedulePrefsPort
+  /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
+  readonly drawingFiles?: {
+    list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string }[]>
+    read(projectId: string, id: string): Promise<Blob>
+  }
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort

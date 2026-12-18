@@ -1,3 +1,4 @@
+import { unitSystemOf, type UnitSystem } from "../display-units";
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Sheet impact & sheet-scene diff bedrock.
@@ -802,9 +803,9 @@ function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
   };
 }
 
-function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): SheetPaperRect | null {
+function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem): SheetPaperRect | null {
   if (item.shape === "text") {
-    const tb = textBlockFor(item, toPaper);
+    const tb = textBlockFor(item, toPaper, units);
     if (tb) {
       return {
         min: tb.origin,
@@ -1014,7 +1015,7 @@ function projectElementOntoViewport(
   const index = documentIndex(model);
   const drawn = (index.itemsByOwner.get(view.id) ?? []).find((i) => i.id === elementId);
   if (drawn && !drawn.deleted && drawn.points.length > 0) {
-    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p));
+    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p), unitSystemOf(model));
     if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
   }
 
@@ -1238,7 +1239,7 @@ export function findImpactedSheets(
           if (info) {
             recordHit(item.id);
             addReason(item.note ? `Sheet note ${info.status}` : `Sheet item "${info.label}" ${info.status}`);
-            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p);
+            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p, unitSystemOf(idx === beforeIdx ? beforeModel : afterModel));
             if (box) {
               const paddedMin = { x: box.min.x - 3, y: box.min.y - 3 };
               const paddedMax = { x: box.max.x + 3, y: box.max.y + 3 };

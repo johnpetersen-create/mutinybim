@@ -28,6 +28,8 @@ import { textBlockFor } from "../annotation/text-note";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
 import { readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
+import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
+export { mergeElementName } from "./merge-refs";
 import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
@@ -226,19 +228,6 @@ function content(el: BimElement | null): string {
 /** Whether two records hold the same content for merging (bookkeeping such as version counters ignored). */
 export function sameMergeContent(a: BimElement | null, b: BimElement | null): boolean {
   return content(a) === content(b);
-}
-
-function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
-  if (el === null || !(key in el)) return null;
-  const value: unknown = Reflect.get(el, key);
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-
-/** What people call an element in a conflict: its mark, name or label, else its kind and id. */
-export function mergeElementName(el: BimElement | null, id: ElementId): string {
-  const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
-  if (named) return named;
-  return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;
 }
 
 function conflictWords(id: ElementId, base: BimElement | null, main: BimElement | null, branch: BimElement | null): string {
@@ -716,6 +705,13 @@ export function threeWayMerge(
       for (let i = autoMerged.length - 1; i >= 0; i--) if (blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
     }
   }
+  // #1402: a removal one side makes must not strand records the other side still uses.
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: mainSet, writes, alreadyConflicting: new Set(conflicts.map((c) => c.elementId)) });
+  if (refs.conflicts.length > 0) {
+    conflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
   const merged = connections ? mergeConnections(base, main, connections.branch, connections.main, conflicts) : { add: [], remove: [] };
   return {
     writes,
@@ -870,6 +866,13 @@ export function resolveThreeWayMerge(
     }
   }
 
+  // A resolution that takes a removal back ("theirs") still can't strand what the receiving side uses (#1402).
+  const refs = danglingReferenceConflicts({ base, ours: main, changedOnOurs: changedOnMain, writes, alreadyConflicting: new Set(remainingConflicts.map((c) => c.elementId)) });
+  if (refs.conflicts.length > 0) {
+    remainingConflicts.push(...refs.conflicts);
+    for (let i = writes.length - 1; i >= 0; i--) if (refs.blocked.has(writes[i]!.elementId)) writes.splice(i, 1);
+    for (let i = autoMerged.length - 1; i >= 0; i--) if (refs.blocked.has(autoMerged[i]!)) autoMerged.splice(i, 1);
+  }
   return {
     writes,
     addConnections: initial.addConnections,

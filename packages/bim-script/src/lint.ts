@@ -1,24 +1,7 @@
-import { BOUNDING_ELEMENT_POINT } from "@permitzip/bim-kernel";
+import { BOUNDING_ELEMENT_POINT, disciplineWriteProblem } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { scriptDefaultExport, scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
-import { units } from "./define";
-import { branches } from "./kit-branches";
-import { building, equipment } from "./kit-building";
-import { civil } from "./kit-civil";
-import { checks } from "./kit-checks";
-import { cost } from "./kit-cost";
-import { documents } from "./kit-documents";
-import { markups } from "./kit-markups";
-import { drafting } from "./kit-drafting";
-import { electrical } from "./kit-electrical";
-import { mechanical } from "./kit-mechanical";
-import { parts } from "./kit-parts";
-import { acoustics } from "./kit-acoustics";
-import { plumbing } from "./kit-plumbing";
-import { rendering } from "./kit-rendering";
-import { routes } from "./kit-routes";
-import { schedule } from "./kit-schedule";
-import { thermal } from "./kit-thermal";
+import { scriptCodeAtSourceOffsets, scriptDefaultExport, scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from "@permitzip/bim-library";
+import { KIT_NAMESPACES, ctxFirstCallWords, ctxFirstKitCalls } from "./kit-ctx";
 import { scriptCommands, searchCommands } from "./reference";
 export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstWarning, type NativeFirstWarningCode } from "./native-first-check";
 
@@ -90,27 +73,6 @@ export interface ScriptKitWarning {
   readonly message: string;
 }
 
-const KIT_NAMESPACES: Readonly<Record<string, object>> = {
-  units,
-  routes,
-  parts,
-  acoustics,
-  building,
-  equipment,
-  documents,
-  markups,
-  drafting,
-  checks,
-  cost,
-  schedule,
-  electrical,
-  plumbing,
-  mechanical,
-  thermal,
-  civil,
-  rendering,
-  branches,
-};
 const KIT_NAMESPACE_MEMBER_RE = new RegExp(`(?<![.\\w$"'\\\`])(${Object.keys(KIT_NAMESPACES).join("|")})\\.([A-Za-z_$][\\w$]*)`, "g");
 const KIT_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*["']@permitzip\/bim-script["'];?/;
 
@@ -127,35 +89,72 @@ function declaresOwn(body: string, name: string): boolean {
   return new RegExp(String.raw`\b(?:const|let|var|function|class)\s+${name}\b|[({,\[]\s*${name}\s*(?:[,)}\]]|:\s*[A-Za-z{])|\b${name}\s*=>`).test(body);
 }
 
+/** Literal first arguments by their opening: what the call gives where ctx belongs, and how to write it with ctx. */
+const LITERAL_ARGS: readonly (readonly [RegExp, string, string])[] = [
+  [/^\)/, "with no arguments", ""],
+  [/^\{/, "with an object literal", "{ ... }"],
+  [/^\[/, "with a list literal", "[ ... ]"],
+  [/^["'`]/, "with a text literal", "\"...\""],
+  [/^-?\.?\d/, "with a number", "..."],
+  [/^(?:null|undefined|true|false)\b/, "with a literal value", "..."],
+];
+
+/**
+ * A ctx-first kit call whose first argument is plainly not the script context:
+ * none at all, or a literal (an object, list, text, number). An identifier or
+ * an expression may be the context under another name, so it is left alone.
+ */
+function notCtxArgument(source: string, afterMember: number): { readonly words: string; readonly literal: string } | null {
+  const open = /^\s*\(\s*/.exec(source.slice(afterMember, afterMember + 200));
+  if (!open) return null;
+  const rest = source.slice(afterMember + open[0].length, afterMember + open[0].length + 40);
+  for (const [re, words, literal] of LITERAL_ARGS) if (re.test(rest)) return { words, literal };
+  return null;
+}
+
 /**
  * Kit calls that can't work, found by reading the source (nothing runs): a
  * function the kit's `units`, `routes`, `parts`, `building`, `equipment`,
- * `documents` or `checks` doesn't have, and a `ctx.edit({ type: "..." })`
- * whose command no schema here has. Each names its line and the closest real
+ * `documents` or `checks` doesn't have, a namespace function that takes
+ * `ctx` first called without it (`rendering.setSiteContext({ ... })`), and a
+ * `ctx.edit({ type: "..." })` whose command no schema here has. Each names its line and the closest real
  * names. Warnings, not findings: a script that names its own variable
  * `parts` is left alone, and anything this misses still fails in the run
  * with its line.
  */
 export function kitUseWarnings(source: string): ScriptKitWarning[] {
   const out: ScriptKitWarning[] = [];
+  const kitImport = KIT_IMPORT.exec(source);
   const imported = new Set(
-    (KIT_IMPORT.exec(source)?.[1] ?? "")
+    (kitImport?.[1] ?? "")
       .split(",")
       .map((n) => n.trim())
       .filter((n) => n.length > 0 && !/\sas\s/.test(n)),
   );
-  const body = source.replace(KIT_IMPORT, "");
+  const code = scriptCodeAtSourceOffsets(source);
+  const body = kitImport ? code.slice(0, kitImport.index) + code.slice(kitImport.index + kitImport[0].length) : code;
   const lines = source.split("\n");
   const lineAt = (index: number) => source.slice(0, index).split("\n").length;
   const commented = (line: number) => /^\s*(\/\/|\*|\/\*)/.test(lines[line - 1] ?? "");
   const seen = new Set<string>();
 
-  for (const m of source.matchAll(KIT_NAMESPACE_MEMBER_RE)) {
+  for (const m of code.matchAll(KIT_NAMESPACE_MEMBER_RE)) {
     const ns = m[1] ?? "";
     const member = m[2] ?? "";
     const kit = KIT_NAMESPACES[ns];
+    if (kit && member in kit) {
+      const call = ctxFirstKitCalls().get(`${ns}.${member}`);
+      const got = call ? notCtxArgument(code, (m.index ?? 0) + m[0].length) : null;
+      if (!call || !got || !imported.has(ns) || seen.has(`ctx:${ns}.${member}`) || declaresOwn(body, ns)) continue;
+      const line = lineAt(m.index ?? 0);
+      seen.add(`ctx:${ns}.${member}`);
+      const written = ctxFirstCallWords(call);
+      const literal = ` write ${ns}.${member}(ctx${got.literal ? `, ${got.literal}` : ""}).`;
+      out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member} ${got.words} where the script context belongs. The namespace form takes ctx first, ${written}:${literal}` });
+      continue;
+    }
+    if (!kit || !imported.has(ns) || member in Array.prototype || seen.has(`${ns}.${member}`) || declaresOwn(body, ns)) continue;
     const line = lineAt(m.index ?? 0);
-    if (!kit || !imported.has(ns) || member in kit || member in Array.prototype || seen.has(`${ns}.${member}`) || commented(line) || declaresOwn(body, ns)) continue;
     seen.add(`${ns}.${member}`);
     const near = nearNames(member, Object.keys(kit));
     out.push({ line, rule: "kit", message: `Line ${line} calls ${ns}.${member}, but the kit's ${ns} has no ${member}.${near.length > 0 ? ` Near: ${near.map((n) => `${ns}.${n}`).join(", ")}.` : ""} bim_script_reference({ search: "${ns}" }) lists what it has.` });
@@ -171,5 +170,73 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
     const near = [...new Set([...searchCommands(type, 4).map((c) => c.type), ...nearNames(type, commands)])].slice(0, 4);
     out.push({ line, rule: "kit", message: `Line ${line} sends ctx.edit a "${type}" command, and there is no such command.${near.length > 0 ? ` Near: ${near.join(", ")}.` : ""} bim_script_reference({ command: "<name>" }) gives one command's fields; ({ search }) finds one.` });
   }
+  out.push(...disciplineLiteralWarnings(source, code, body, lineAt, imported));
   return out.sort((a, b) => a.line - b.line);
+}
+
+/** Kit calls whose `discipline` is a view's or sheet's discipline id (other `discipline` fields, such as a code rule's, use other words). */
+const VIEW_SHEET_DISCIPLINE_CALLS: Readonly<Record<string, ReadonlySet<string>>> = {
+  documents: new Set(["sheet", "setSheet", "planView", "ceilingView", "sectionView", "elevationView", "profileView", "detailView", "enlargedPlan", "setView", "setDiagram", "viewTemplate", "placeLegend"]),
+  drafting: new Set(["view"]),
+};
+/** Commands whose `discipline` (or `props.discipline`) is a view's or sheet's discipline id. */
+const VIEW_SHEET_DISCIPLINE_COMMANDS = new Set(["create_view", "set_view_properties", "create_sheet", "set_sheet_properties", "create_view_template", "update_view_template"]);
+
+/**
+ * Check literal view and sheet discipline fields before running the script.
+ * Work on code with string bodies and comments blanked at their original
+ * offsets. Only a direct field (or a raw view command's props.discipline)
+ * is a discipline id. Fields inside title blocks and note text are unrelated.
+ */
+function disciplineLiteralWarnings(source: string, code: string, body: string, lineAt: (index: number) => number, imported: ReadonlySet<string>): ScriptKitWarning[] {
+  const out: ScriptKitWarning[] = [];
+  const seen = new Set<string>();
+  for (const call of code.matchAll(/(?<![.\w$])(documents|drafting|ctx)\.([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const [, ns, method] = call;
+    if (!ns || !method) continue;
+    const raw = ns === "ctx";
+    if (raw ? method !== "edit" : !VIEW_SHEET_DISCIPLINE_CALLS[ns]?.has(method) || !imported.has(ns) || declaresOwn(body, ns)) continue;
+    const tokens = /[()[\]{}]|\b(type|props|discipline)\s*:\s*/g;
+    tokens.lastIndex = call.index + call[0].length;
+    let depth = 0;
+    let props = -1;
+    let type = "";
+    const fields: { id: string; offset: number; inProps: boolean }[] = [];
+    for (let token; (token = tokens.exec(code));) {
+      const field = token[1];
+      if (!field) {
+        if ("([{".includes(token[0])) depth++;
+        else if (--depth < 0) break;
+        if (depth < 2) props = -1;
+        continue;
+      }
+      if (depth === 1 && raw && field === "props" && code[tokens.lastIndex] === "{") {
+        props = 2;
+        continue;
+      }
+      if (depth !== 1 && depth !== props) continue;
+      if (field !== "discipline" && !(raw && depth === 1 && field === "type")) continue;
+      // Leave computed expressions (including string concatenation) to the run.
+      if (!/^["']\s*[,}]/.test(code.slice(tokens.lastIndex))) continue;
+      const id = /^(["'])([^"'\\\n]*)\1/.exec(source.slice(tokens.lastIndex))?.[2];
+      if (id === undefined) continue;
+      if (field === "type") type = id;
+      else fields.push({ id, offset: token.index, inProps: depth === props });
+    }
+    if (raw && !VIEW_SHEET_DISCIPLINE_COMMANDS.has(type)) continue;
+    const sheet = raw ? type === "create_sheet" || type === "set_sheet_properties" : method === "sheet" || method === "setSheet";
+    for (const field of fields) {
+      if (field.inProps !== (raw && !sheet)) continue;
+      const id = sheet ? field.id.trim() : field.id;
+      if (id.startsWith("firm:") || id.includes(".")) continue;
+      const problem = disciplineWriteProblem(id);
+      if (!problem) continue;
+      const line = lineAt(field.offset);
+      if (seen.has(`${line}:${id}`)) continue;
+      seen.add(`${line}:${id}`);
+      const callee = raw ? `the ${type} command` : `${ns}.${method}`;
+      out.push({ line, rule: "kit", message: `Line ${line} gives ${callee} the discipline "${id}": ${problem}.` });
+    }
+  }
+  return out;
 }

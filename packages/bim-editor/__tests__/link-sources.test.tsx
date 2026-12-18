@@ -5,7 +5,7 @@ import { createLocalEditorHost } from '../src/host/local'
 import { jsonAnswer } from '../src/host/local-data'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { LinkModelDialog } from '../src/editor/LinkModelDialog'
-import { LinkedModelsPanel } from '../src/editor/LinkedModelsPanel'
+import { hasConvertedElements, LinkedModelsPanel } from '../src/editor/LinkedModelsPanel'
 import { canLinkFrom, linkDescription, linkSourcesOf, linkUnavailableReason } from '../src/editor/linked-api'
 
 const NOTHING_LINKED = { canEdit: true, revitModel: null, references: [], autodeskExport: null, docsImports: [] }
@@ -141,5 +141,15 @@ describe('Link a model', () => {
     expect(port.startUpload).toHaveBeenCalledWith({ projectId: 'sample-warehouse', request: expect.objectContaining({ fileName: 'sample-warehouse.ifc', label: 'sample-warehouse' }) })
     expect(port.putFile).toHaveBeenCalledWith({ sourcePath: 'uploads/sample-warehouse.ifc', file }, expect.any(Function))
     expect(port.convert).toHaveBeenCalledWith({ projectId: 'sample-warehouse', versionId: 'version-1' })
+  })
+})
+
+describe('Adjust position after converting', () => {
+  it('notes what moving leaves behind only when the open model has elements converted from that link', () => {
+    const link = { versions: [{ id: 'v2' }, { id: 'v1' }] } as unknown as Parameters<typeof hasConvertedElements>[0]
+    expect(hasConvertedElements(link, new Set(['v1']))).toBe(true)
+    expect(hasConvertedElements(link, new Set(['other-link-version']))).toBe(false)
+    expect(hasConvertedElements(link, new Set())).toBe(false)
+    expect(hasConvertedElements(link, undefined)).toBe(false)
   })
 })

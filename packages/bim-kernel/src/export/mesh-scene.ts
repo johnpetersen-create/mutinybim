@@ -1,5 +1,6 @@
-import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
+import { asCeiling, ceilingReference, ceilingSlope, ceilingThicknessMm } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
+import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
@@ -106,7 +107,6 @@ export interface CollectedExportMeshScene extends ExportMeshScene {
 }
 
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const CEILING_THICKNESS_MM = 20;
 const RADIAL_SEGMENTS: Readonly<Record<ExportDetail, number>> = { fine: 32, medium: 20, coarse: 12 };
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -928,7 +928,9 @@ function appendElementGeometry(
   // Authored walls and beams carry their floor on the line placement, not a
   // flat levelId. Their body profiles and beam end offsets are floor-relative.
   const lineLevelId = (el.kind === "wall" || el.kind === "beam") && el.placement?.kind === "line" ? el.placement.levelId : undefined;
-  const floorMm = levelElevation(model, recordLevelId ?? lineLevelId);
+  // A component (furniture on Level 2) stands on its point placement's level.
+  const pointLevelId = el.kind === "component" && el.placement?.kind === "point" ? el.placement.levelId : undefined;
+  const floorMm = levelElevation(model, recordLevelId ?? lineLevelId ?? pointLevelId);
 
   if (el.kind === "part_type") {
     appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
@@ -1004,7 +1006,7 @@ function appendElementGeometry(
             },
           }
         : undefined;
-      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + CEILING_THICKNESS_MM, tilt, tilt);
+      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + ceilingThicknessMm(c), tilt, tilt);
       return "handled";
     }
     case "column": {
@@ -1094,14 +1096,16 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
-      const height = 900;
+      // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
+      const height = storedComponentHeightMm(el) ?? 900;
+      const baseMm = floorMm + componentBaseMm(el);
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const rad = (el.rotationDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       const rot = (dx: number, dy: number): Vec2 => ({ x: el.position.x + dx * cos - dy * sin, y: el.position.y + dx * sin + dy * cos });
-      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], floorMm, floorMm + height);
+      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], baseMm, baseMm + height);
       return "handled";
     }
     case "opening": {

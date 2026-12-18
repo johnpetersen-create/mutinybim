@@ -37,12 +37,12 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
-import { LocalMerges } from "./local-merges";
+import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseHistory } from "./showcase-history";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
@@ -140,7 +140,11 @@ const models = await InMemoryBranchHost.start(startingModel, { schedules: kernel
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
-  if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") await seedShowcaseHistory(models);
+  if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") {
+    await seedShowcaseHistory(models);
+    // Showcase G-709: one seeded branch waits for merge approval, so the Branch menu shows its badge.
+    await proposeLocalBranch(models, localMerges, SHOWCASE_PROPOSED_BRANCH, { id: "jo", name: "Jo Patel", kind: "human" });
+  }
   if (copies.length > 0) console.log("[bim-devserver] showcase working copies", copies.map((c) => `${c.name} (${c.modelId})`));
 }
 const { sequencer, hub } = models.main;
@@ -311,7 +315,7 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
 
 type LinkedModelsHandler = ReturnType<import("./linked-models").LocalLinkedModels["handler"]>;
 
-async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null) {
+async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null, proposeChanges: LinkedModelsHandler | null) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname === "/api/part-preview") {
     res.setHeader("cache-control", "no-store");
@@ -372,6 +376,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (linkedModels && await linkedModels(req, res, url)) return;
+  if (proposeChanges && await proposeChanges(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());
   if (req.method === "GET" && url.pathname === "/feasibility/viewer.css") return send(res, 200, "text/css", css);
@@ -400,6 +405,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     const { readFile } = await import("node:fs/promises");
     const png = await readFile(path.join(root, "packages/bim-viewer/assets", brand[1]));
     return send(res, 200, "image/png", png, { "cache-control": "public, max-age=86400" });
+  }
+  if (req.method === "GET" && url.pathname === "/media/showcase-flythrough-theme.ogg") {
+    // The Showcase flythrough's synthetic soundtrack (packages/bim-devserver/assets/README.md).
+    const { readFile } = await import("node:fs/promises");
+    const ogg = await readFile(path.join(root, "packages/bim-devserver/assets/showcase-flythrough-theme.ogg"));
+    return send(res, 200, "audio/ogg", ogg, { "cache-control": "public, max-age=86400" });
   }
   if (req.method === "GET" && url.pathname === "/favicon.ico") {
     const { readFile } = await import("node:fs/promises");
@@ -682,8 +693,25 @@ async function main() {
   // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
   const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
   if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
+  // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
+  const proposeChanges = linkedStore && linkedModels
+    ? new (await import("./local-proposals")).LocalProposals({
+      source: (projectId, referenceId) => linkedStore.proposalSource(projectId, referenceId),
+      servesProject: (id) => id === mainModelId,
+      mainHead: () => models.main.sequencer.head(),
+      landDeps: () => ({
+        createBranch: (input) => models.registry.create({ baseModelId: mainModelId, ...input }),
+        closeBranch: async (id) => void (await models.registry.close(id)),
+        openBranch: async (id) => {
+          const served = await models.open(id);
+          if (!served) throw new Error(`branch ${id} isn't served`);
+          return served.sequencer;
+        },
+      }),
+    }).handler()
+    : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });

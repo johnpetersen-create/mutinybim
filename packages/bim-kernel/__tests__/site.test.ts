@@ -9,6 +9,7 @@
  */
 import {
   SITE_ID,
+  siteCrsWouldChange,
   applyChangeset,
   bearingDeg,
   canonicalJson,
@@ -236,4 +237,12 @@ describe("export placement", () => {
     near(rows[0][0] * p.x + rows[0][1] * p.y + rows[0][3] * 1000, s.eastWest);
     nearShared(modelToShared(site, sharedToModel(site, s)), s);
   });
+});
+
+
+it("distinguishes a changed site reference from a vertical-only relocation", () => {
+  const crs = { verticalDatum: "NAVD88", horizontalDatum: "NAD83" };
+  expect(siteCrsWouldChange(crs, { verticalDatum: " NAVD88 " })).toBe(false);
+  expect(siteCrsWouldChange(crs, { verticalDatum: "NGVD29" })).toBe(true);
+  expect(siteCrsWouldChange(undefined, crs)).toBe(true);
 });

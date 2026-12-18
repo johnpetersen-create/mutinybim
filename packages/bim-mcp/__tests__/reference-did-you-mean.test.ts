@@ -15,7 +15,7 @@ import { installModelSetupHost } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
 import { addOnPack } from "../../bim-script-runner/__tests__/fixtures/opt-in-showcase";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
-import { allKitRecipes, KIT_RECIPES, RECIPE_STAGES, recipesForStage, referenceTopic } from "@permitzip/bim-script";
+import { allKitRecipes, KIT_EXAMPLES, KIT_RECIPES, RECIPE_STAGES, recipesForStage, referenceTopic } from "@permitzip/bim-script";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -60,9 +60,22 @@ describe("reference-did-you-mean", () => {
     }
   }
 
+  it("discovers the footing takeoff under documents and lists the structural dependency", async () => {
+    const result = await reference({ stage: "document", search: "footing concrete volume", target_add_ons: ["mechanical"] });
+    expect(result.recipes).toContainEqual(expect.objectContaining({
+      name: "Footing concrete volume", required_add_ons: ["struct"],
+      capability: expect.objectContaining({ status: "missing_from_target", missing: ["struct"] }),
+    }));
+  });
+
   it("classifies every authored worked recipe exactly once", () => {
     expect(RECIPE_STAGES.flatMap((stage) => recipesForStage(stage).map((row) => row.recipe.name)).sort())
       .toEqual(KIT_RECIPES.map((recipe) => recipe.name).sort());
+  });
+
+  it("finds development feasibility under checks", async () => {
+    const result = await reference({ stage: "check", search: "pro forma" });
+    expect(result.recipes).toContainEqual(expect.objectContaining({ name: "Schematic development pro forma from the model" }));
   });
 
   it("searches inside one stage, describes declared pack gaps and gives a stable content revision", async () => {
@@ -118,7 +131,8 @@ describe("reference-did-you-mean", () => {
     await withHostList([addOnPack], async () => {
       const read = { kind: "read", name: "optintest.answer", label: "Opt-in answer", addOn: "optintest", version: "0.1.0", signature: 'ctx.read("optintest.answer", input)' };
       const scoped = { target_add_ons: ["optintest"] };
-      expect((await reference(scoped)).addon_reads).toEqual([read, expect.objectContaining({ name: "optintest.showcase_commands" })]);
+      const enabled = await reference(scoped);
+      expect(enabled.addon_reads).toEqual([read, expect.objectContaining({ name: "optintest.showcase_commands" })]);
       const unavailable = await reference(scoped, false);
       expect(unavailable.script_machine).toMatchObject({ ready: false, message: expect.stringContaining("Synthetic runner not installed") });
       expect(unavailable.addon_reads).toEqual([read, expect.objectContaining({ name: "optintest.showcase_commands" })]);
@@ -128,7 +142,10 @@ describe("reference-did-you-mean", () => {
       expect(disabled.addon_reads).toEqual(unavailable.addon_reads);
       expect(JSON.stringify(disabled).length).toBeLessThan(7_000);
       const recipes = Object.fromEntries(allKitRecipes().map((r) => [r.task, r.name]));
-      for (const reply of [unavailable, disabled]) {
+      const standard = await reference({});
+      for (const reply of [enabled, unavailable, disabled, standard, await reference({}, false), await reference({}, "off")]) {
+        expect(JSON.stringify(reply).length).toBeLessThan(7_000);
+        expect((reply.examples as string[]).map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
         const tasks = reply.tasks as Record<string, string>;
         expect(Object.keys(tasks)).toEqual(Object.keys(recipes));
         for (const [task, topic] of Object.entries(tasks)) {
@@ -139,7 +156,6 @@ describe("reference-did-you-mean", () => {
       expect(await reference({ ...scoped, topic: read.name })).toEqual(read);
       expect(await reference({ ...scoped, topic: "optintest.showcase_commands" })).toMatchObject({ example: expect.stringContaining("Proposed Showcase edits") });
       // Unasked, the index lists no reads, only how to ask; the read isn't a topic.
-      const standard = await reference({});
       expect(standard.addon_reads).toBeUndefined();
       expect(standard.opt_in_add_ons).toBe("optintest: target_add_ons:[id] lists its reads; a model must pin it to run them");
       expect(await reference({ topic: read.name })).toMatchObject({ found: false });
@@ -182,6 +198,29 @@ describe("reference-did-you-mean", () => {
       // Every read here scores the same for this search, so the tie-break alone sets their order.
       const searched = ((await reference({ target_add_ons: ["mixed"], search: "mixed.*" })).hits as { kind: string; name: string }[]).filter((h) => h.kind === "read").map((h) => h.name);
       expect(searched).toEqual(order);
+    });
+  });
+
+  // An add-on with many reads stands in for a catalog whose example names have outgrown the index.
+  it("counts the examples it can't list once the names alone outgrow the index, and each still reads by name", async () => {
+    const ids = Array.from({ length: 8 }, (_, i) => `crowd.read_${i}`);
+    const crowd = definePack({ id: "crowd", name: "Crowded reads", version: "0.1.0", kernel: "^1.14.0" }, [
+      contribute(PACK_READ_POINT, ids.map((id) => ({ id, label: `A synthetic read with a long label, ${id}`, run: () => null }))),
+    ]);
+    await withHostList([crowd], async () => {
+      const index = await reference({ target_add_ons: ["crowd"] });
+      expect(JSON.stringify(index).length).toBeLessThan(7_000);
+      expect((index.addon_reads as { name: string }[]).map((r) => r.name)).toEqual(ids);
+      const names = KIT_EXAMPLES.map(({ name }) => name);
+      const listed = (index.examples as string[]).map((row) => row.split(": ", 1)[0]);
+      expect(listed).toEqual(names.slice(0, listed.length));
+      const rest = names.slice(listed.length);
+      expect(rest.length).toBeGreaterThan(0);
+      expect(index.examples_more).toBe(`${rest.length} more; {example:"<name>"} reads any, and an unknown name lists all`);
+      for (const name of rest) {
+        expect(await reference({ example: name })).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
+      }
+      expect(await reference({ example: "?" })).toMatchObject({ found: false, examples: names });
     });
   });
 

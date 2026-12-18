@@ -134,6 +134,60 @@ describe("#1226 struct.member_clash", () => {
     expect(brief(result())).toEqual([expect.stringMatching(/^struct\.member_clash: B-1 and wall .* overlap 8", away from either one's end: not a joint$/)]);
   });
 
+  it.each([
+    ["before", "early", "phase-new", 1],
+    ["after", "phase-new", "early", 0],
+  ] as const)("a beam installed %s demolition agrees on full and partial script reads", async (_, built, demolished, expected) => {
+    const setup = defineScript({
+      kind: "layout", parameters: {}, reads: READS,
+      run(ctx) {
+        const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+        const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+        const wall = building.wall(ctx, { level: l1, from: { x: ft(20), y: ft(-10) }, to: { x: ft(20), y: ft(10) }, thickness: inch(8), height: ft(20) });
+        const beam = building.beam(ctx, { level: l2, from: { x: ft(0), y: ft(0) }, to: { x: ft(40), y: ft(0) }, width: inch(16), depth: inch(30), mark: "B-1" });
+        ctx.edit({ type: "create_phase", phaseId: "early", name: "Early work", after: "phase-existing" });
+        ctx.edit({ type: "create_phase", phaseId: "unrelated", name: "Future work" });
+        ctx.edit({ type: "set_element_phases", ids: [wall], phaseCreated: "phase-existing", phaseDemolished: demolished });
+        ctx.edit({ type: "set_element_phases", ids: [beam], phaseCreated: built });
+      },
+    });
+    const { model } = await exec(empty(), setup);
+    const count = async (all: boolean) => {
+      const { output } = await exec(model, defineScript({
+        kind: "layout", parameters: {}, reads: all ? { all: true } : READS,
+        run(ctx) {
+          ctx.report("clashes", checks.clashReport(ctx, { scope: "all", onlyRules: ["struct.member_clash"], types: ["structure"] }));
+        },
+      }));
+      return report<ClashReport>(output, "clashes").total;
+    };
+    expect(await count(true)).toBe(expected);
+    expect(await count(false)).toBe(expected);
+    const slice = sliceModel(model, READS);
+    expect(slice.elements.early?.kind).toBe("organization");
+    expect(slice.elements.unrelated).toBeUndefined();
+  });
+
+  it.each([
+    ["an existing wall that stays", { phaseCreated: "phase-existing" }, 1],
+    ["an existing wall demolished in the phase that builds the beam", { phaseCreated: "phase-existing", phaseDemolished: "phase-new" }, 0],
+    ["an existing wall demolished only in a later phase", { phaseCreated: "phase-existing", phaseDemolished: "phase-later" }, 1],
+  ] as const)("phases: new framing through %s (%s clash)", async (_name, wallPhases, expected) => {
+    const result = await check((ctx, l) => {
+      ctx.edit({ type: "create_phase", phaseId: "phase-later", name: "Later" });
+      const wall = building.wall(ctx, { level: l.l1, from: { x: ft(20), y: ft(-10) }, to: { x: ft(20), y: ft(10) }, thickness: inch(8), height: ft(20), id: "wall-existing" });
+      ctx.edit({ type: "set_element_phases", ids: [wall], ...wallPhases });
+      col(ctx, l, "C-1", 0, 0); col(ctx, l, "C-3", 40, 0);
+      // New framing, in the model's active phase (New construction).
+      building.beam(ctx, { level: l.l2, from: { x: ft(0), y: ft(0) }, to: { x: ft(40), y: ft(0) }, width: inch(16), depth: inch(30), mark: "B-1" });
+      ctx.note({ publicNote: "Phased frame" });
+    }, { hard: { scope: "all", types: ["hard"], detail: "compact" } });
+    const memberClashes = (label?: string) => brief(result(label)).filter((line) => line.startsWith("struct.member_clash: B-1 and wall"));
+    expect(memberClashes()).toHaveLength(expected);
+    // The same pair under types: ["hard"].
+    expect(memberClashes("hard")).toHaveLength(expected);
+  });
+
   it("a topping on its tees is not a clash; a beam rising above the top of a slab is", async () => {
     const result = await check((ctx, l) => {
       col(ctx, l, "C-1", 0, 0); col(ctx, l, "C-2", 30, 0); col(ctx, l, "C-3", 0, 40); col(ctx, l, "C-4", 30, 40);
