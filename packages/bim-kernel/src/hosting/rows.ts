@@ -23,10 +23,10 @@ export function hostLineOf(host: BimElement, elements: Elements): { readonly sta
   return lineJoinRow(host.kind)?.line(host, elements) ?? null;
 }
 
-type OpeningSillSource = { readonly kind: string; readonly openingType: string; readonly typeId?: string; readonly values?: Readonly<Record<string, unknown>> };
+type OpeningSource = { readonly kind: string; readonly openingType: string; readonly typeId?: string; readonly values?: Readonly<Record<string, unknown>> };
 
 /** Effective sill above the host's base: instance, else type, else the door (0) or other opening (900 mm) default. */
-function effectiveSillMm(el: OpeningSillSource, elements: Elements): number {
+function effectiveSillMm(el: OpeningSource, elements: Elements): number {
   const v = elementTypeValue(elements, el as BimElement, OPENING_SILL_KEY);
   if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
   return el.openingType === "door" ? 0 : DEFAULT_SILL_MM;
@@ -53,7 +53,7 @@ export function openingSillProblem(what: string, sillMm: number, heightMm: numbe
  * fit. Always refuse an invalid explicit number. Create and sill-edit also
  * refuse newly authored non-length values; resize can read legacy values.
  */
-export function openingWallFit(opening: OpeningSillSource, elements: Elements, options: {
+export function openingWallFit(opening: OpeningSource, elements: Elements, options: {
   readonly what: string;
   readonly heightMm: number;
   readonly hostName: string;
@@ -101,11 +101,20 @@ function cutMm(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-/** The hole's reach past the opening on each side; 0 where none is stored (or the stored value isn't a length). */
-export function openingCutOf(el: { readonly values?: Readonly<Record<string, unknown>> }): OpeningCut {
+function roundOpening(el: OpeningSource, elements: Elements): boolean {
+  return el.openingType === "opening" && elementTypeValue(elements, el as BimElement, OPENING_SHAPE_KEY) === "round";
+}
+
+/** Effective extensions of the cut. A round bore ignores stored rectangular extensions, including on moves. */
+export function openingCutOf(el: OpeningSource, elements: Elements = {}): OpeningCut {
   const v = el.values;
-  if (!v || !CUT_SIDES.some((s) => v[OPENING_CUT_KEYS[s]] !== undefined)) return NO_CUT;
+  if (!v || !CUT_SIDES.some((s) => v[OPENING_CUT_KEYS[s]] !== undefined) || roundOpening(el, elements)) return NO_CUT;
   return { start: cutMm(v[OPENING_CUT_KEYS.start]), end: cutMm(v[OPENING_CUT_KEYS.end]), below: cutMm(v[OPENING_CUT_KEYS.below]), above: cutMm(v[OPENING_CUT_KEYS.above]) };
+}
+
+export function hasOpeningCut(el: OpeningSource, elements: Elements): boolean {
+  const c = openingCutOf(el, elements);
+  return c.start + c.end + c.below + c.above > 0;
 }
 
 /** Why these values can't be a hole's reach, or null: each given one must be a length of 0 or more (null clears it). */
@@ -125,9 +134,7 @@ export function openingCutValuesProblem(what: string, values: Readonly<Record<st
  * base. `width`, `height` and `sillMm` default to the opening's own (pass the new ones to check an edit).
  */
 export function openingHoleSpan(el: Opening, elements: Elements, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number; readonly offset?: number } = {}): { readonly a: number; readonly b: number; readonly lo: number; readonly hi: number } {
-  // A round opening cuts its bore, never a reach (`OPENING_VOID_ROW`).
-  const round = el.openingType === "opening" && elementTypeValue(elements, el, OPENING_SHAPE_KEY) === "round";
-  const cut = round ? { start: 0, end: 0, below: 0, above: 0 } : openingCutOf(el);
+  const cut = openingCutOf(el, elements);
   const w = size.width ?? el.width;
   const at = size.offset ?? el.offset;
   const lo = size.sillMm ?? effectiveSillMm(el, elements);
@@ -155,21 +162,14 @@ export const OPENING_VOID_ROW: HostVoidRow = {
     const w = Math.max(0, el.width);
     const h = Math.max(0, el.height);
     if (w === 0 || h === 0) return null;
-    const a = el.offset - w / 2;
-    const b = el.offset + w / 2;
-    const sill = effectiveSillMm(el, elements);
-    if (el.openingType === "opening" && elementTypeValue(elements, el, OPENING_SHAPE_KEY) === "round") {
+    if (roundOpening(el, elements)) {
+      const sill = effectiveSillMm(el, elements);
       const profile = roundBore({ x: el.offset, y: sill + h / 2 }, Math.min(w, h));
       return { elementId: el.id, hostId: host.id, profile, role: "open" };
     }
     // The hole can reach past the opening on each side (a frame or fitting gap the file draws).
-    const cut = openingCutOf(el);
-    const profile = [
-      { x: a - cut.start, y: sill - cut.below },
-      { x: b + cut.end, y: sill - cut.below },
-      { x: b + cut.end, y: sill + h + cut.above },
-      { x: a - cut.start, y: sill + h + cut.above },
-    ];
+    const { a, b, lo, hi } = openingHoleSpan(el, elements);
+    const profile = [{ x: a, y: lo }, { x: b, y: lo }, { x: b, y: hi }, { x: a, y: hi }];
     const filled = el.openingType === "door" || el.openingType === "window";
     return { elementId: el.id, hostId: host.id, profile, role: filled ? "fill" : "open" };
   },

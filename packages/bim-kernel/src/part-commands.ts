@@ -7,7 +7,7 @@ import { TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { openingCutOf, openingHoleSpan } from "./hosting/rows";
+import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
@@ -476,7 +476,6 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
  * are left as before.
  */
 function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
-  const reaches = (o: Opening) => { const c = openingCutOf(o); return c.start + c.end + c.below + c.above > 0; };
   const name = (o: Opening) => `${o.openingType.replace(/_/g, " ")}${o.mark ? ` ${o.mark}` : ""}`;
   for (const id of moved) {
     const el = working[id];
@@ -484,7 +483,7 @@ function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, m
     const hole = openingHoleSpan(el, working);
     for (const otherId of hostedIds(working, el.hostId)) {
       const other = working[otherId];
-      if (otherId === id || other?.kind !== "opening" || (!reaches(el) && !reaches(other))) continue;
+      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
       const o = openingHoleSpan(other, working);
       if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
         refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
@@ -581,7 +580,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const along = d.x * ux + d.y * uy;
         const across = d.x * nx + d.y * ny;
         // Its hole can reach past it (`OPENING_CUT_KEYS`): keep that inside the wall too.
-        const cut = openingCutOf(el);
+        const cut = openingCutOf(el, p.working);
         const left = el.width / 2 + cut.start;
         const right = el.width / 2 + cut.end;
         // On a short wall centre the whole hole if both 50 mm margins cannot fit.

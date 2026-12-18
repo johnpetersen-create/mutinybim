@@ -846,6 +846,7 @@ describe("createShowcaseDemoModel", () => {
 
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
+    const doorHoleSheet = "A-1098";
     const wallOpeningSheet = "M-211";
     const regionSheet = "G-907";
     const connectorSheet = "M-210";
@@ -865,7 +866,6 @@ describe("createShowcaseDemoModel", () => {
       "A-1095",
       "A-1096",
       "A-1097",
-      "A-1098",
       "A-1100",
       "A-151",
       "A-201",
@@ -978,6 +978,7 @@ describe("createShowcaseDemoModel", () => {
       "S-505",
       "S-601",
       "S-603",
+      doorHoleSheet,
       wallOpeningSheet,
       regionSheet,
       connectorSheet,
@@ -1069,6 +1070,11 @@ describe("createShowcaseDemoModel", () => {
         // Two 3D views of one small pavilion, its floors, roof and ceiling printed as solids, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("PRINTED 3D VIEWS DRAW FLOORS, ROOFS AND CEILINGS");
+      } else if (sh.number === doorHoleSheet) {
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const mark of ["D-HOLE-A", "D-HOLE-B", "D-HOLE-C"]) expect(text).toContain(mark);
+        expect(text).toContain("1045 x 2190");
+        expect(text).toContain("1130 x 2100");
       } else if (sh.number === "A-1096") {
         // A 3D view of a sunken basin and its sump pit beside a section through them, with the note: a sparse sheet.
         expect(scene.primitives.length).toBeGreaterThan(100);

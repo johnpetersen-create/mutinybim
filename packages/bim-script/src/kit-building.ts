@@ -46,6 +46,7 @@ import {
   type NativeLevelCoverageRequest,
   isCoreElement,
   isLockableCategory,
+  fineLengthText,
   lengthText,
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
@@ -690,7 +691,7 @@ const HOLE_SIDES = ["start", "end", "below", "above"] as const;
 const HOLE_OPTIONS = knownOptionKeys<OpeningHoleReach>({ start: true, end: true, below: true, above: true });
 
 /** The values that give a hole this reach; a side not given is cleared when `clear` is set, else left out. */
-function holeValues(reach: OpeningHoleReach, clear = false): Record<string, number | null> {
+function holeValues(ctx: ScriptContext, reach: OpeningHoleReach, clear = false): Record<string, number | null> {
   assertKnownOptions(reach, HOLE_OPTIONS, "hole");
   const out: Record<string, number | null> = {};
   for (const side of HOLE_SIDES) {
@@ -700,7 +701,7 @@ function holeValues(reach: OpeningHoleReach, clear = false): Record<string, numb
       continue;
     }
     const n = mm(v, `The hole's reach ${side === "start" ? "toward the wall's start" : side === "end" ? "toward the wall's end" : side}`);
-    if (!(n >= 0)) throw new Error(`The hole's reach is 0 or more on each side; ${side} is ${n} mm.`);
+    if (!(n >= 0)) throw new Error(`The hole's reach must be 0 or more on each side. The ${side} reach is ${fineLengthText(n, onWorkingIfAny(ctx, unitSystemOf))}.`);
     out[OPENING_CUT_KEYS[side]] = n > 0 ? n : null;
   }
   return out;
@@ -738,7 +739,7 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
     ...(spec.frameDepth ? { "architecture.frame_depth": mm(spec.frameDepth, "Frame depth") } : {}),
     ...(spec.external !== undefined ? { "architecture.is_external": spec.external } : {}),
   };
-  if (spec.hole) for (const [k, v] of Object.entries(holeValues(spec.hole))) if (v !== null) merged[k] = v;
+  if (spec.hole) for (const [k, v] of Object.entries(holeValues(ctx, spec.hole))) if (v !== null) merged[k] = v;
   const side = resolvedSide ?? spec.side ?? 1;
   const command: CreateHosted = {
     type: "create_hosted",
@@ -2497,7 +2498,7 @@ export const building = {
   setOpeningHole(ctx: ScriptContext, openingId: string, reach: OpeningHoleReach | null): void {
     const el = ctx.model.get(openingId);
     if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
-    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: holeValues(reach ?? {}, true) });
+    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: holeValues(ctx, reach ?? {}, true) });
   },
   /** The hole a door, window or opening cuts in its wall, and how far it reaches past it on each side, mm. */
   openingHole(ctx: ScriptContext, openingId: string): OpeningHole {
@@ -2509,7 +2510,7 @@ export const building = {
       const xs = profile.map((q) => q.x);
       const ys = profile.map((q) => q.y);
       const r = (n: number) => Math.round(n * 10) / 10;
-      return { reach: openingCutOf(el), width: el.width, height: el.height, from: r(Math.min(...xs)), to: r(Math.max(...xs)), bottom: r(Math.min(...ys)), top: r(Math.max(...ys)) };
+      return { reach: openingCutOf(el, model.elements), width: el.width, height: el.height, from: r(Math.min(...xs)), to: r(Math.max(...xs)), bottom: r(Math.min(...ys)), top: r(Math.max(...ys)) };
     });
   },
   /** Read the effective layout, including type values. A single pane returns {}. */

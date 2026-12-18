@@ -52,9 +52,9 @@ export function showcaseDoorHoles(): readonly Command[] {
       type: "create_text_note", itemId: "note-a1098-door-holes", ownerId: sheetId, at: { x: 22, y: 20 },
       width: 330, textSize: 3.4,
       paragraphs: [
-        { runs: [{ text: "ONE DOOR SIZE, THREE HOLES", bold: true }] },
-        { runs: [{ text: "Each door is 930 x 2100. A: the hole is the door. B: the hole reaches 57.5 past each side and 90 above (1045 x 2190), as an imported leaf in a frame opening; the frame fills it. C: the hole reaches 20 toward the wall's start and 180 toward its end." }] },
-        { runs: [{ text: "Try the opening-effective-sill script: building.door({ hole: { start, end, below, above } }) and building.openingHole(id)." }] },
+        { runs: [{ text: "ONE DOOR SIZE, THREE HOLES (mm)", bold: true }] },
+        { runs: [{ text: "Each door is 930 x 2100. Hole A matches the door. Hole B is 1045 x 2190, with 57.5 extra on each side and 90 above. Hole C is 1130 x 2100, with 20 extra toward the wall's start and 180 toward its end." }] },
+        { runs: [{ text: "Run opening-effective-sill to compare the three cuts with building.openingHole(ctx, id)." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-a1098-door-holes", sheetId, viewId, center: { x: 175, y: 110 }, scale: 50, title: "none" },

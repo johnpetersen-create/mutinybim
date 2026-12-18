@@ -99,6 +99,27 @@ describe("the hole a door or window cuts can reach past it", () => {
     expect(hole(m.head, "d")).toEqual([1850, 2780, 0, 2100]);
   });
 
+  it.each(["instance", "type"])("ignores dormant reaches on a round %s until a rectangular cut would activate them", (source) => {
+    const m = wall();
+    const round = { "opening.shape": "round" };
+    if (source === "type") m.ok({ type: "create_element_type", typeId: "t", forKinds: ["opening"], name: "Bore", values: round });
+    m.ok({
+      type: "create_hosted", elementId: "o", kind: "opening", openingType: "opening", hostId: "w", s: 3000, side: 1,
+      ...(source === "type" ? { typeId: "t" } : {}),
+      size: { widthMm: 400, heightMm: 400 }, values: { ...(source === "instance" ? round : {}), [CUT.start]: 300 },
+    });
+    m.ok({ type: "move_elements", ids: ["o"], delta: { x: -3000, y: 0 } });
+    // The physical round profile carries a 0.001 mm tessellation allowance.
+    const [start, end] = hole(m.head, "o");
+    expect(start).toBeCloseTo(50, 2);
+    expect(end).toBeCloseTo(450, 2);
+    const clearShape = { type: "set_element_values", elementIds: [source === "instance" ? "o" : "t"], values: { "opening.shape": null } };
+    expect(m.refused(clearShape)).toMatch(/run past the end/);
+    m.ok({ type: "move_elements", ids: ["o"], delta: { x: 300, y: 0 } });
+    m.ok(clearShape);
+    expect(hole(m.head, "o").slice(0, 2)).toEqual([50, 750]);
+  });
+
   it("dragging the wall's end refuses to leave a hole running past it, though the door alone would fit", () => {
     const m = wall();
     m.ok(door("d", 5000, { [CUT.end]: 200 }));

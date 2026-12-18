@@ -623,8 +623,9 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
   // If it inherits a sill, include that type in the command's read set.
   if (type && values[OPENING_SILL_KEY] === undefined) d.reader.find(type.id);
+  const source = { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values };
   const { sillMm: newLo, problem } = openingWallFit(
-    { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values },
+    source,
     d.working,
     { what, heightMm: height, hostName: `${words(host.kind).toLowerCase()} ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units, rejectNonLengthSill: true },
   );
@@ -632,7 +633,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
   // The hole around it, when the values give one: a length of 0 or more on each side, inside the wall.
   const cutWhy = openingCutValuesProblem(what, values);
   if (cutWhy) refuse("invalid_value", cutWhy, [host.id]);
-  const cut = openingCutOf({ values });
+  const cut = openingCutOf(source, d.working);
   const hole = { a: c.s - width / 2 - cut.start, b: c.s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
   const holeWhy = openingHoleProblem(what, hole, len, units);
   if (holeWhy) refuse("invalid_value", holeWhy, [host.id]);

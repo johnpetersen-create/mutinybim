@@ -131,7 +131,7 @@ function frameOf(el: BimElement, elements: Elements): OpeningFrame | null {
   const side = resolveDoorSide(el, elements);
   const n = { x: -u.y * side, y: u.x * side };
   const centre = el.position;
-  const cut = openingCutOf(el);
+  const cut = openingCutOf(el, elements);
   return { a: add(centre, mul(u, -el.width / 2)), b: add(centre, mul(u, el.width / 2)), centre, u, n, face: line.widthMm / 2, width: el.width, mark: el.mark, pastA: cut.start, pastB: cut.end };
 }
 

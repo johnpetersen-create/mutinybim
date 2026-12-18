@@ -32,7 +32,7 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_CUT_KEYS, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -532,8 +532,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   const what = opening.openingType.replace(/_/g, " ");
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
   const hole = openingHoleSpan(opening, working, size);
-  const reaches = (o: Opening) => { const c = openingCutOf(o); return c.start + c.end + c.below + c.above > 0; };
-  const own = reaches(opening);
+  const own = hasOpeningCut(opening, working);
   if (own) {
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
@@ -543,7 +542,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
     const other = working[siblingId];
     if (other?.kind !== "opening") continue;
     // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
-    if (onlyReach && !own && !reaches(other)) continue;
+    if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
     const o = openingHoleSpan(other, working);
     const horizOverlap = hole.a < o.b && o.a < hole.b;
     const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
@@ -950,6 +949,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const openingSillEdits = new Map<ElementId, Opening>();
         const openingCutEdits = new Map<ElementId, Opening>();
         const changedSillTypes = new Set<ElementId>();
+        const changedShapeTypes = new Set<ElementId>();
         for (const el of targets) {
           if (el.kind === "part") {
             const effValues = resolveChangesFor(el, el.values);
@@ -1002,6 +1002,14 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
             openingCutEdits.set(next.id, next);
           }
+          // Clearing a round shape can activate previously ignored rectangular extensions.
+          if (effValues[OPENING_SHAPE_KEY] !== undefined) {
+            if (next.kind === "element_type") changedShapeTypes.add(next.id);
+            if (next.kind === "opening" && next.openingType === "opening") {
+              if (next.typeId !== undefined) reader.find(next.typeId);
+              if (hasOpeningCut(next, working)) openingCutEdits.set(next.id, next);
+            }
+          }
           const sill = effValues[OPENING_SILL_KEY];
           if (next.kind === "opening" && sill !== undefined) {
             if (sill === null && next.typeId !== undefined) reader.find(next.typeId);
@@ -1012,12 +1020,18 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         // A clear may inherit from a type also edited by this command. Check
         // wall fit against the complete draft before returning any writes.
-        if (changedSillTypes.size > 0) {
-          // Query the kind index once for the batch. An explicit sill masks the type.
+        if (changedSillTypes.size || changedShapeTypes.size) {
+          // Query the kind index once for the batch. An explicit instance value masks the type.
           for (const opening of elementsOfKind(working, "opening")) {
-            if (opening.typeId === undefined || !changedSillTypes.has(opening.typeId) || opening.values?.[OPENING_SILL_KEY] !== undefined) continue;
-            reader.find(opening.id);
-            openingSillEdits.set(opening.id, opening);
+            if (opening.typeId === undefined) continue;
+            if (changedSillTypes.has(opening.typeId) && opening.values?.[OPENING_SILL_KEY] === undefined) {
+              reader.find(opening.id);
+              openingSillEdits.set(opening.id, opening);
+            }
+            if (changedShapeTypes.has(opening.typeId) && opening.openingType === "opening" && opening.values?.[OPENING_SHAPE_KEY] === undefined && hasOpeningCut(opening, working)) {
+              reader.find(opening.id);
+              openingCutEdits.set(opening.id, opening);
+            }
           }
         }
         for (const opening of openingSillEdits.values()) {

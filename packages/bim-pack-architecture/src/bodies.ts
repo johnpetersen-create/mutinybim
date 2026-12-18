@@ -76,7 +76,7 @@ function holeOf(el: BimElement, ctx: KindSolidContext): Hole | null {
     hi = Math.max(hi, p.y);
   }
   // The hole can reach past the door or window itself: draw that at its own size, in a frame that fills the rest.
-  const cut = el.kind === "opening" ? openingCutOf(el) : null;
+  const cut = el.kind === "opening" ? openingCutOf(el, ctx.elements) : null;
   if (cut) {
     a += cut.start;
     b -= cut.end;

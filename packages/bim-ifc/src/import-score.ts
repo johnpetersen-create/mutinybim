@@ -436,7 +436,7 @@ function doorHoles(
     const u = [(line.end.x - line.start.x) / length, (line.end.y - line.start.y) / length] as const;
     const xs = hole.profile.map((q) => q.x), ys = hole.profile.map((q) => q.y);
     const a = Math.min(...xs), b = Math.max(...xs), mid = (a + b) / 2;
-    const cut = openingCutOf(el);
+    const cut = openingCutOf(el, model.elements);
     const base = (elementLevel(model.elements, host)?.elevationMm ?? 0) + wallBaseAtMm(host, el.offset);
     const guid = str(step.entities.get(stepId)?.args[0]);
     const says = guid ? overall.get(guid) : undefined;
