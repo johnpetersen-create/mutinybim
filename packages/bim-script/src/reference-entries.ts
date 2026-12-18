@@ -4854,6 +4854,19 @@ const authoredRecipes = defineRecipes([
     example: KIT_EXAMPLE_SOURCES["footing-concrete-volume"]!,
   },
   {
+    name: "A part on its side",
+    task: "part on its side",
+    summary: "Lay a part on its side (mount: \"on_side\"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.",
+    steps: [
+      "ctx.edit({ type: \"save_part_types\" }) with a definition whose geometry is one { kind: \"extrusion\", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.",
+      "equipment.place with mount: \"on_side\" (and rotationDeg to turn it in plan).",
+      "checks.clashes with ids and involving: true: something in the empty part of the outline's box does not clash; through its material it does.",
+    ],
+    uses: ["equipment.place", "checks.clashes"],
+    topics: ["on its side", "on_side", "mount", "lying prism", "laid flat", "extrusion", "cross-section", "clash", "bounding box", "IFC prism", "sleeper", "kerb"],
+    example: KIT_EXAMPLE_SOURCES["part-on-its-side"]!,
+  },
+  {
     name: "Precast concrete framing and its concrete volume",
     task: "precast concrete",
     summary: "Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double tees and spandrels) with the Structural pack's precast catalogue, then read its concrete volume and weight by member class and price it with a private book.",
