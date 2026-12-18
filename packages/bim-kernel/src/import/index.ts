@@ -10,3 +10,4 @@ export * from "./apply";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 export { checkImportFields } from "./field-evidence";
 export { simpleRing as simplePrismRing } from "./prism-evidence";
+export { IMPORTED_MATERIAL_COLOR, LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf, layerToleranceMm } from "./material-layers";
