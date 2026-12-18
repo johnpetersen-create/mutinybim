@@ -179,7 +179,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Element classes | 11 |
 | Element kinds | 4 |
 | Field providers | 1 |
-| IFC import rules | 2 |
+| IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 13 |
