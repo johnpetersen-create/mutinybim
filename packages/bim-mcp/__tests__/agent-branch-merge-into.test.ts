@@ -206,6 +206,24 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect((await models.head(`${model_id}~${aId}`))?.elements["lvl-c"]).toMatchObject({ name: "From mech" });
   }, 240_000);
 
+  it("a record removed on the target branch conflicts in words that name the target, never Main", async () => {
+    const a = await apply(script('branches.create(ctx, { name: "Unified 4" });'));
+    const aId = (a.branch as { id: string }).id;
+    await apply(level("lvl-d", "Gone on unified", 3000));
+    await apply(script('branches.create(ctx, { name: "Mech 4", from: "Unified 4" });'));
+    await apply(rename("lvl-d", "Kept by mech"));
+    await apply(script('ctx.edit({ type: "delete_elements", ids: ["lvl-d"], policy: "disconnect" });', "{ levels: true }"), { branch: aId });
+    const conflict = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 4" });') } });
+    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-d", kind: "deleted_on_main" })] } });
+    const words = (conflict.merge_into as { conflicts: { words: string }[] }).conflicts[0]!.words;
+    expect(words).toBe('Kept by mech was removed on "Unified 4" since the merge base, but "Mech 4" changed it. Resolve lvl-d with "ours" to leave it removed, "theirs" to bring back the copy on "Mech 4", or "custom", then preview the merge again.');
+    expect(conflict.apply_with).toBeUndefined();
+    // The advice works: "theirs" brings the level back on the target.
+    const settled = await apply(script('branches.mergeInto(ctx, { target: "Unified 4", resolutions: [{ elementId: "lvl-d", choose: "theirs" }] });'));
+    expect(settled).toMatchObject({ status: "saved", branch_result: "merged" });
+    expect((await models.head(`${model_id}~${aId}`))?.elements["lvl-d"]).toMatchObject({ name: "Kept by mech" });
+  }, 240_000);
+
   it("refuses Main as a target in the kit, in a raw output, and leaves Main unchanged", async () => {
     const before = await models.head(model_id);
     const kit = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "main" });') } });

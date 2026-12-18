@@ -10,6 +10,7 @@
  *   or `action_receipt_id` is present or when the output changes at HEAD.
  */
 import { asElementId } from "@permitzip/bim-kernel";
+import type { MergeApprovalSource } from "@permitzip/bim-sync";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -29,6 +30,12 @@ import {
   type LocalModelServer,
 } from "@permitzip/bim-mcp/local";
 import { outputHash } from "../src/scripts/change-summary";
+
+/** The server reviews merges (`branches:merge`), with no responsibilities: a proposal has somewhere to go. */
+const MERGE_REVIEWS: MergeApprovalSource = {
+  responsibilitiesFor: async () => ({ responsibilities: [], approvals: [], leads: [], rules: {} }),
+  proposalFor: async () => null,
+};
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -103,7 +110,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
 
   beforeAll(async () => {
     installFirstPartyAddOns();
-    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await models.seed(starterModel("demo"));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -692,7 +699,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
   }, 180_000);
 
   test("withBranchRouting resolves branch by name, id, or main automatically for custom hosts that ignore args.branch", async () => {
-    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await routingModels.seed(starterModel("demo"));
     try {
       const baseHost = createLocalHost({ server: routingModels, repoRoot: REPO_ROOT, approve: "auto" });

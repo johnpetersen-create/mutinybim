@@ -88,6 +88,11 @@ export function drawnContentExtent(items: readonly DrawingItem[], scale: number,
 }
 
 export const DEFAULT_DETAIL_CROP: Rect = { min: { x: 0, y: 0 }, max: { x: 10 * FT, y: 8 * FT } };
+/**
+ * A live diagram with nothing to draw yet, paper mm (a diagram is drawn at print size): 4 in x 2 in, room for
+ * its title under it. Not a detail's 10 ft x 8 ft crop, which printed a 3 m blank frame.
+ */
+export const EMPTY_DIAGRAM_WINDOW: Rect = { min: { x: 0, y: -50.8 }, max: { x: 101.6, y: 0 } };
 export const DEFAULT_PLAN_CROP: Rect = { min: { x: 0, y: 0 }, max: { x: 60 * FT, y: 60 * FT } };
 
 /** A section's crop in its own frame: the whole cut length, from just below the level to 30 ft above it. */
@@ -120,7 +125,7 @@ export function fitCrop(model: Pick<ModelState, "elements"> & Partial<Pick<Model
       return profileDefaultCrop(view);
     case "detail":
       // A live diagram is drawn at its own size: a paper margin, not a foot of model.
-      if (view.props?.diagram) return drawnContentExtent(items, 1, 8) ?? DEFAULT_DETAIL_CROP;
+      if (view.props?.diagram) return drawnContentExtent(items, 1, 8) ?? EMPTY_DIAGRAM_WINDOW;
       return drawnContentExtent(items, view.props?.scale ?? DEFAULT_DETAIL_SCALE) ?? DEFAULT_DETAIL_CROP;
     case "schedule": {
       // The table's paper size at scale 1, top-left at the origin (y up, like every drawing frame).

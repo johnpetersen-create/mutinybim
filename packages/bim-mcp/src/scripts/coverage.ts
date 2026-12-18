@@ -46,7 +46,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_save_tag_style: "documents.tagStyle(ctx, { preset } | { name, lines }), documents.setTagStyle, documents.deleteTagStyle",
   bim_apply_tag_style: "documents.assignTagStyle(ctx, tagIds, styleId)",
   bim_list_detail_components: "documents.detailLibrary(ctx)",
-  bim_draw_detail: "ctx.edit: add_drawing_item",
+  bim_draw_detail: "drafting.* (regions take a solid `grey`, 0 black to 1 white); documents.placeImage for a picture kept in the model; ctx.edit: add_drawing_item",
   bim_modify_detail: "ctx.edit: update_drawing_item",
   bim_copy_detail_items: "ctx.edit: copy_drawing_items",
   bim_set_detail_group: "ctx.edit: update_drawing_item",

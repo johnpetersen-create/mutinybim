@@ -897,7 +897,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.some((x) => x.label.startsWith("Warning"))).toBe(false);
     const source = KIT_EXAMPLE_SOURCES["short-leg-elbows"] ?? "";
     const system = await runScriptThroughCoreTools(starterModel("short-leg-system"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "system" } });
-    expect(JSON.stringify(system.preview)).toContain(`fittings.elbow_round = { family: \\"duct.elbow.round_smooth\\", params: { r_over_w: 1 } } (Smooth round elbow) leaves room.`);
+    expect(JSON.stringify(system.preview)).toContain(`fittings: { elbow_round: { family: \\"duct.elbow.round_smooth\\", params: { r_over_w: 1 } } } (Smooth round elbow) leaves room.`);
     const mitred = await runScriptThroughCoreTools(starterModel("short-leg-mitred"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "mitred" } });
     expect(mitred.preview).toMatchObject({ status: "previewed" });
     const warning = (mitred.preview?.report as readonly { label: string; value: unknown }[] | undefined)?.find((x) => x.label.startsWith("Warning"));

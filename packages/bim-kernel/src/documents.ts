@@ -618,7 +618,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly stackedRunSpacingMm?: number;
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
-  /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
+  /**
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
+   * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;

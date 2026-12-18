@@ -85,7 +85,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Places a floor-mounted water closet and routes its 3 in. PVC waste down, level 16 in. and around a turn, with a closet bend under the outlet named by its slot (fittings.drain_turn_vh). Two default long sweeps don't fit that leg: set closet_bend off to read the refusal, which names the family whose take-out it used and the shorter family and slot that fit. Lists the fittings slots a sanitary run fills (routes.fittingSlots).",
     topics: ["water closet", "WC", "toilet", "closet bend", "closet flange", "short sweep", "long sweep", "quarter bend", "take-out", "takeout", "leg too short", "shorter fitting", "elbow family", "fittings", "fittings slot", "drain_turn_vh", "pipe_elbow_90", "elbow_pipe", "elbow_round", "routes.fittingSlots", "sanitary", "DWV", "3 inch"] },
   { name: "short-leg-elbows", title: "Short duct leg on a smooth elbow",
-    builds: "Routes a 10 in. round outside-air duct that jogs 24 in. north. Two of its system's 5-gore r/D 1.5 elbows don't fit that leg, so the refusal names the gentlest elbow that does: fittings.elbow_round = { family: \"duct.elbow.round_smooth\", params: { r_over_w: 1 } }, which the route then names. Shorter legs step to r/D 0.75; rectangular duct steps from r/W 1 to 0.75, then turning vanes. An unvaned mitred elbow is named only as a last resort, with why, and making one puts a last-resort warning in the preview. The radius parameter is r_over_w (r/D on round duct); r_over_d or any parameter the family lacks is refused in words. Lists the round duct elbows (routes.fittingTypes).",
+    builds: "Routes a 10 in. round outside-air duct that jogs 24 in. north. Two of its system's 5-gore r/D 1.5 elbows don't fit that leg, so the refusal names the gentlest elbow that does: fittings: { elbow_round: { family: \"duct.elbow.round_smooth\", params: { r_over_w: 1 } } }, which the route then names. Shorter legs step to r/D 0.75; rectangular duct steps from r/W 1 to 0.75, then turning vanes. An unvaned mitred elbow is named only as a last resort, with why, and making one puts a last-resort warning in the preview. The radius parameter is r_over_w (r/D on round duct); r_over_d or any parameter the family lacks is refused in words. Lists the round duct elbows (routes.fittingTypes).",
     topics: ["short leg", "leg too short", "duct elbow", "round elbow", "smooth elbow", "stamped elbow", "gored elbow", "r/D", "r_over_w", "r_over_d", "unknown parameter", "centreline radius", "tighter radius", "radius elbow", "turning vanes", "mitred elbow", "mitered elbow", "unvaned", "last resort", "warning", "min_straight_length", "shorter fitting", "elbow_round", "elbow_rect", "fittings slot", "outside air", "swap_fitting"] },
   { name: "dwv-fitting-rules", title: "DWV fitting rules",
     builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance. Then joins two back-to-back lavatories to one 2 in. riser: the second routes.branch, opposite the first at the same height, makes the sanitary tee a double sanitary tee (or, with long_turn, the double fixture fitting); routes.hostedOn shows the one fitting with both openings, and the trap-arm-length and common-vent rules see both lavatories on it.",
@@ -200,6 +200,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Proof a printed sheet against the model",
     builds: "A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.",
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
+  },
+  {
+    name: "schematic-sheet-fit",
+    title: "Fit an HVAC system schematic to a sheet",
+    builds: "A rooftop unit ducted into one room, its live HVAC system schematic and an empty hydronic schematic. documents.printedSize reads the size each prints at (a live diagram isn't drawn to a scale, so scale: null); each is placed from that size with its frame starting 40 mm in from the sheet's corner, and Print Proof finds no frame past the border or overlapping. The empty schematic prints a 4 in x 2 in frame.",
+    topics: ["sheets", "schematic", "diagram", "hvac system schematic", "printed size", "fit to sheet", "not to scale", "viewport size", "print proof"],
   },
   {
     name: "verify-saved-edit",
@@ -501,6 +507,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
+  { name: "discipline-plan-labels", title: "Tags clear of a panel's working space; no framing sizes on MEP plans",
+    builds: "Models an electrical room under two W16x26 beams with a panel on its north wall (its NEC 110.26 working space drawn in front). documents.autoTag tags the panel on a 1/8\" power plan with leaders always: the tag keeps off the working space's name and the plan's other words, moving off on its leader. A mechanical plan of the room draws the beams halftone without their sizes; the framing plan prints them. Puts the three plans on sheet E-901.",
+    topics: ["auto tag", "autoTag", "working space", "110.26", "panel tag", "leader", "tag overlaps label", "discipline plan", "reference discipline", "showReferenceDisciplines", "beam sizes", "structural labels", "mechanical plan", "power plan", "halftone"] },
   {
     name: "precast-framing-tags",
     title: "Precast framing piece-mark tags",
@@ -590,6 +599,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+  },
+  {
+    name: "sheet-cover-logo",
+    title: "Cover sheet with a logo, a title block picture and solid fills",
+    builds: "Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.",
+    topics: ["image", "picture", "logo", "png", "jpeg", "cover sheet", "title block logo", "title block image", "documents.placeImage", "solid fill", "black fill", "grey", "drafting.region", "fonts", "documents.titleBlockFonts"],
   },
   {
     name: "site-aerial-drape",
@@ -730,6 +745,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Ceiling thickness",
     builds: "Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.",
     topics: ["ceiling", "ceiling thickness", "underside", "acoustic tile", "gypsum ceiling", "ifc import"],
+  },
+  {
+    name: "raise-walls-to-slab",
+    title: "Raise existing walls to the slab above",
+    builds: "Draws four partitions 10 in under Level 2 under an 8 in slab (a 2 in gap), picks them by their top, raises three to 8 in under Level 2 and runs one to the structure above with building.setWallTop, then stands that one on the topping slab below with building.setWallBase; each keeps its ends, door and material.",
+    topics: ["wall", "wall top", "wall base", "existing wall", "raise walls", "slab above", "structure above", "underside of slab", "top offset", "top constraint", "attach top", "slab below", "gap above wall", "building.setWallTop", "building.setWallBase", "set_element_placement"],
   },
   {
     name: "opening-effective-sill",

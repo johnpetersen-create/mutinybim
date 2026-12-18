@@ -75,7 +75,13 @@ export interface ScriptReviewFeedback {
   readonly pin?: { readonly panel: number; readonly level: string; readonly x: number; readonly y: number; readonly model_mm?: { readonly x: number; readonly y: number } };
 }
 
-export type ApprovalDecision = { readonly approved: true; readonly by: string } | { readonly approved: false; readonly message: string; readonly reviewFeedback?: ScriptReviewFeedback };
+export type ApprovalDecision = { readonly approved: true; readonly by: string } | {
+  readonly approved: false;
+  readonly message: string;
+  /** Only an explicit no from the reviewer. An expired grant, a pending request or an unavailable client is not a decline. */
+  readonly declined?: true;
+  readonly reviewFeedback?: ScriptReviewFeedback;
+};
 
 /** What the tool server can do to reach the person during a call. */
 export interface ApprovalIo {
@@ -127,7 +133,7 @@ export function elicitationApproval(): ApprovalGate {
       if (answer === "unsupported") return { approved: false, message: proposal.exportDetails?.length
         ? "Not applied: exporting files from a script with changes requires explicit approval. Use an agent client with MCP elicitation. Nothing changed."
         : ELICITATION_UNSUPPORTED };
-      return { approved: false, message: "Not applied: you declined it. Nothing changed." };
+      return { approved: false, declined: true, message: "Not applied: you declined it. Nothing changed." };
     },
   };
 }
@@ -145,6 +151,41 @@ export const autoApproval: ApprovalGate = {
     return { approved: true, by: "auto" };
   },
 };
+
+/**
+ * The gate that decides one apply. `--approve auto` lands changes without
+ * asking, except a result that exports files: that one asks the person.
+ * The apply asks this gate and the preview reports it (`approvalAsks`), so
+ * the two can't disagree.
+ */
+export function gateFor(gate: ApprovalGate, call: { readonly exportsFiles: boolean }): ApprovalGate {
+  return call.exportsFiles && gate.mode === "auto" ? elicitationApproval() : gate;
+}
+
+/**
+ * What this server does when the result is applied, whatever its risk tier
+ * (`ApprovalProposal.tier`, the preview's `approval`) says:
+ *
+ * - `every_time`: this server asks the person on every apply.
+ * - `host_decides`: the host's own approval step decides; only a
+ *   `session_allowed` result may ride its "Approve for this session".
+ * - `not_asked`: `--approve auto`, a local demo; it lands without asking.
+ */
+export type ApprovalAsks = "every_time" | "host_decides" | "not_asked";
+
+export function approvalAsks(gate: ApprovalGate, call: { readonly exportsFiles: boolean }): ApprovalAsks {
+  const mode = gateFor(gate, call).mode;
+  switch (mode) {
+    case "elicitation": return "every_time";
+    case "host_decided": return "host_decides";
+    case "auto": return "not_asked";
+    default: {
+      // A new gate mode must say here what it asks, so a preview never guesses.
+      const unknown: never = mode;
+      throw new Error(`No approval_asks for gate mode ${String(unknown)}.`);
+    }
+  }
+}
 
 const APPROVE_SCHEMA = { type: "object" as const, properties: { approve: { type: "boolean" as const, title: "Approve", description: "Land this change" } }, required: ["approve"] };
 

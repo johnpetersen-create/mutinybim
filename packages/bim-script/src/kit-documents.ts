@@ -66,7 +66,10 @@ import {
   generatedBoundScheduleName,
   fieldText,
   documentIndex,
+  DEFAULT_PLAN_SCALE,
   frameForViewport,
+  printsAtOwnSize,
+  viewportFrameSize,
   isAxisAlignedRectPolygon,
   isBoundFormKind,
   issuedSheetDeliverableReceipt,
@@ -80,6 +83,7 @@ import {
   oneLineCropCommand,
   organizationOf,
   paperLengthText,
+  fineLengthText,
   pickAt,
   planAutoTags,
   planAutoTopDescription,
@@ -109,10 +113,14 @@ import {
   tagStylePresets,
   takeoffScheduleDefinition,
   titleBlockDefinitionSchema,
+  readInlinePicture,
+  SHEET_IMAGE_MAX_URI_CHARS,
+  TITLE_BLOCK_IMAGE_MAX_URI_CHARS,
   titleBlockOrientationOf,
   titleBlockRowSchema,
   unifiedStorybook,
   unitSystemOf,
+  type UnitSystem,
   recordValidityOf,
   viewCamera3d,
   viewCropBox3d,
@@ -182,6 +190,7 @@ import {
   type TitleBlockGraphicRect,
   type TitleBlockGraphicSlot,
   type TitleBlockGraphicText,
+  type TitleBlockGraphicImage,
   type TitleBlockOrientation,
   type TitleBlockRow,
   type TitleBlockSlot,
@@ -306,6 +315,7 @@ export type {
   TitleBlockGraphicRect,
   TitleBlockGraphicSlot,
   TitleBlockGraphicText,
+  TitleBlockGraphicImage,
   TitleBlockOrientation,
   TitleBlockRow,
   TitleBlockSlot,
@@ -911,7 +921,7 @@ export interface ProfileViewInputSpec {
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
   readonly name: string;
-  /** Fit the 3D crop box to these element ids, grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. */
+  /** Fit the 3D crop box to these element ids (a slab counts down its thickness), grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. With no `fitElements`, `fitRegion` or `cropBox`, the box is the whole model, from a foot under its deepest body (or under its lowest level) to a storey above its top level. */
   readonly fitElements?: readonly string[];
   /** Fit the 3D crop box to this typed 3D region. */
   readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
@@ -1026,6 +1036,24 @@ export interface TitleBlockGraphicTextSpec {
   readonly uppercase?: boolean;
 }
 
+/**
+ * A picture in a title block graphic panel (a logo): its top-left corner in mm from the panel's
+ * top-left `(0, 0)` (y down), and a `width` and/or `height`. Give one and the other follows the
+ * picture's shape; give both and it fits inside that box from its top-left (`keepAspect: false`
+ * stretches it to the box). `uri` is a `data:image/png;base64,…` or `data:image/jpeg;base64,…`
+ * URI of at most 64,000 characters (about 47 KB): the title block is copied onto every sheet
+ * that uses it. It prints under the panel's linework, cut to the panel.
+ */
+export interface TitleBlockGraphicImageSpec {
+  readonly uri: string;
+  readonly x: TitleBlockLength;
+  readonly y: TitleBlockLength;
+  readonly width?: TitleBlockLength;
+  readonly height?: TitleBlockLength;
+  readonly keepAspect?: boolean;
+  readonly name?: string;
+}
+
 export interface TitleBlockGraphicSlotSpec {
   readonly kind: "graphic";
   readonly height?: TitleBlockLength;
@@ -1037,6 +1065,8 @@ export interface TitleBlockGraphicSlotSpec {
   readonly rects?: readonly TitleBlockGraphicRectSpec[];
   readonly polygons?: readonly TitleBlockGraphicPolygonSpec[];
   readonly texts?: readonly TitleBlockGraphicTextSpec[];
+  /** Pictures (PNG or JPEG logos), at most 4 a panel. */
+  readonly images?: readonly TitleBlockGraphicImageSpec[];
 }
 
 export type TitleBlockSlotSpec = Exclude<TitleBlockSlot, { readonly kind: "graphic" }> | TitleBlockGraphicSlotSpec;
@@ -1090,6 +1120,51 @@ const DEFAULT_TITLE_BLOCK_LINES: TitleBlockDefinition["lines"] = {
   ruleMm: 0.18,
   accentRuleMm: 0.7,
 };
+
+/**
+ * A picture's printed size, mm, from a width and/or height: one given, the other follows the
+ * picture's shape; both given, it fits inside that box (`keepAspect`) or stretches to it.
+ */
+function pictureFrameMm(
+  picture: { readonly widthPx: number; readonly heightPx: number },
+  width: number | undefined,
+  height: number | undefined,
+  keepAspect: boolean,
+  what: string,
+  units?: UnitSystem,
+): { readonly width: number; readonly height: number } {
+  const round = (v: number) => Math.round(v * 100) / 100;
+  for (const [v, name] of [[width, "width"], [height, "height"]] as const) {
+    if (v !== undefined && !(v >= 1)) throw new ScriptRunError(`${what}: the ${name} must be at least ${fineLengthText(1, units)}; it is ${Number.isFinite(v) ? fineLengthText(v, units) : String(v)}.`);
+  }
+  const aspect = picture.heightPx / picture.widthPx;
+  if (width === undefined && height === undefined) throw new ScriptRunError(`${what}: give the printed width or height (e.g. width: units.mm(40)); the other follows the picture's shape.`);
+  if (height === undefined) return { width: round(width!), height: round(width! * aspect) };
+  if (width === undefined) return { width: round(height / aspect), height: round(height) };
+  if (!keepAspect) return { width: round(width), height: round(height) };
+  const k = Math.min(width / picture.widthPx, height / picture.heightPx);
+  return { width: round(picture.widthPx * k), height: round(picture.heightPx * k) };
+}
+
+/**
+ * Font faces this MutinyBIM serves for title blocks, ready for `fonts` in a title block definition
+ * (`documents.titleBlockFonts`). A title block can only print a face the host serves; MutinyBIM
+ * does not take font uploads. All are under the SIL Open Font License 1.1.
+ */
+export interface TitleBlockFontFace {
+  readonly family: string;
+  readonly weight: number;
+  readonly file: string;
+  readonly capHeight: number;
+}
+
+const TITLE_BLOCK_FONT_FACES: readonly TitleBlockFontFace[] = [
+  { family: "Liberation Sans", weight: 400, file: "/mutinybim/fonts/LiberationSans-Regular.ttf", capHeight: 0.716 },
+  { family: "Liberation Sans", weight: 700, file: "/mutinybim/fonts/LiberationSans-Bold.ttf", capHeight: 0.716 },
+  { family: "Jost", weight: 500, file: "/mutinybim/firm/permitzip/fonts/Jost-Medium.ttf", capHeight: 0.7 },
+  { family: "Jost", weight: 700, file: "/mutinybim/firm/permitzip/fonts/Jost-Bold.ttf", capHeight: 0.7 },
+  { family: "Questrial", weight: 400, file: "/mutinybim/firm/permitzip/fonts/Questrial-Regular.ttf", capHeight: 0.662 },
+];
 
 function buildTitleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDefinition {
   const orientation: TitleBlockOrientation = spec.orientation ?? "right";
@@ -1174,6 +1249,24 @@ function buildTitleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDe
                   : {}),
               ...(t.uppercase !== undefined ? { uppercase: t.uppercase } : {}),
             })),
+          }
+        : {}),
+      ...(slot.images
+        ? {
+            images: slot.images.map((im, j): TitleBlockGraphicImage => {
+              const what = `slots[${idx}].images[${j}]`;
+              const read = readInlinePicture(im.uri, TITLE_BLOCK_IMAGE_MAX_URI_CHARS);
+              if ("problem" in read) throw new ScriptRunError(`Title block ${what}: ${read.problem}`);
+              const size = pictureFrameMm(read, im.width !== undefined ? lengthMm(im.width, `${what}.width`) : undefined, im.height !== undefined ? lengthMm(im.height, `${what}.height`) : undefined, im.keepAspect ?? true, `Title block ${what}`);
+              return {
+                x: lengthMm(im.x, `${what}.x`),
+                y: lengthMm(im.y, `${what}.y`),
+                width: size.width,
+                height: size.height,
+                uri: im.uri,
+                ...(im.name !== undefined ? { name: im.name } : {}),
+              };
+            }),
           }
         : {}),
     };
@@ -1346,7 +1439,11 @@ export interface PlanViewSpec {
   readonly stackedRunSpacingMm?: number;
   /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
   readonly stackedRunCallout?: boolean;
-  /** Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan. */
+  /**
+   * Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan.
+   * On a plan with a `discipline`, also which other disciplines' members (beams, columns, walls, slabs, footings) print their
+   * automatic labels (`["structure"]` prints the beam sizes on a mechanical plan); absent, they print as reference without them.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
@@ -1611,6 +1708,34 @@ export interface CropBoxSpec {
   readonly headExt?: Measure;
   readonly tailExt?: Measure;
   readonly splitGap?: boolean;
+}
+
+/** A picture placed on a sheet with `documents.placeImage`. */
+export interface SheetImageSpec {
+  /** The picture: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (at most 200,000 characters). */
+  readonly uri: string;
+  /** Its top-left corner on the sheet: paper mm from the sheet's top-left, y down. */
+  readonly at: SheetPoint;
+  /** Printed width; with no height, the height follows the picture's shape. */
+  readonly width?: Measure;
+  /** Printed height; with no width, the width follows the picture's shape. */
+  readonly height?: Measure;
+  /** With both width and height: fit inside that box from its top-left (default true), or stretch to it (false). */
+  readonly keepAspect?: boolean;
+  /** What it is, for the properties panel (default "Picture"). */
+  readonly name?: string;
+  readonly id?: string;
+}
+
+/** What `documents.placeImage` placed: the drawing item, its printed size and its resolution there. */
+export interface PlacedSheetImage {
+  readonly id: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  /** Pixels per inch at the printed size (300 or more prints crisp; under 150 looks soft). */
+  readonly dpi: number;
 }
 
 /** Where a view sits on its sheet: its centre, in paper millimetres from the sheet's top-left corner (x right, y down), the same frame as every other sheet position (notes, blocks, `inspectSheetLayout` boxes, `renderSheet` regions). */
@@ -2168,6 +2293,24 @@ export interface SheetLayoutItemBox {
   readonly label: string;
   /** Paper millimetres; `xMm`/`yMm` are the box's top-left corner, from the sheet's top-left corner (y down). */
   readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
+}
+
+/**
+ * The size a view prints at (`documents.printedSize`), paper millimetres. A live diagram or a schedule prints at
+ * its own size (`scale: null`): it isn't drawn to a scale, so no scale makes it smaller.
+ */
+export interface PrintedSize {
+  readonly viewId: ElementId;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  /** The drawing scale it prints at (48 = 1/4" = 1'-0"); null for a live diagram or schedule (not to scale). */
+  readonly scale: number | null;
+  /** Where it prints when it is on a sheet: its viewport and printed frame (top-left from the sheet's top-left, y down); null when not placed. */
+  readonly placed: {
+    readonly viewportId: ElementId;
+    readonly sheetId: ElementId;
+    readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
+  } | null;
 }
 
 export interface SheetLayoutInspection {
@@ -3186,7 +3329,34 @@ export const documents = {
       };
     });
   },
-  /** Puts a view (a plan, a schedule, a detail) on a sheet; returns the viewport's id. */
+  /**
+   * The size a view prints at on paper, before or after you place it: at `scale` (default: its viewport's, else
+   * its own). A live diagram or schedule prints at its own size and ignores `scale` (`scale: null` in the answer).
+   * Read it to fit a diagram to a sheet before `documents.place`. When the view is on a sheet, `placed` is its
+   * printed frame, the box `inspectSheetLayout` and Print Proof check.
+   */
+  printedSize(ctx: ScriptContext, viewRef: string, scale?: number): PrintedSize {
+    return onWorking(ctx, "documents.printedSize", (model) => {
+      const view = viewIn(model, viewRef, "view");
+      const ownSize = printsAtOwnSize(view);
+      const vp = documentIndex(model).viewportByView.get(view.id);
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      const frame = vp ? frameForViewport(model, vp, view) : null;
+      const placed =
+        vp && frame
+          ? { viewportId: vp.id, sheetId: vp.sheetId, box: { xMm: r2(frame.center.x - frame.size.x / 2), yMm: r2(frame.center.y - frame.size.y / 2), widthMm: r2(frame.size.x), heightMm: r2(frame.size.y) } }
+          : null;
+      if (scale !== undefined && !(scale > 0)) throw new ScriptRunError(`documents.printedSize: scale must be a positive number (48 = 1/4" = 1'-0"), got ${String(scale)}.`);
+      const s = ownSize ? 1 : (scale ?? vp?.scale ?? view.props?.scale ?? DEFAULT_PLAN_SCALE);
+      const size = frame && (ownSize || s === vp?.scale) ? frame.size : viewportFrameSize(model, view, s);
+      return { viewId: view.id, widthMm: r2(size.x), heightMm: r2(size.y), scale: ownSize ? null : s, placed };
+    });
+  },
+  /**
+   * Puts a view (a plan, a schedule, a detail) on a sheet; returns the viewport's id. A live diagram or schedule
+   * prints at its own size: give it no scale (a live diagram given another scale is refused, with the size it
+   * prints at). `documents.printedSize` gives that size before you place it.
+   */
   place(
     ctx: ScriptContext,
     sheetId: string,
@@ -3217,6 +3387,59 @@ export const documents = {
       ...(opts?.title !== undefined ? { title: opts.title } : {}),
     });
     return viewportId;
+  },
+  /**
+   * Places a picture (a logo, a stamp graphic, a photo) on a sheet, kept in the model so it prints
+   * in the sheet SVG, the PDF and the editor with no workspace file. `at` is the picture's top-left
+   * corner on the sheet (paper mm from the sheet's top-left, y down: the frame `documents.place`
+   * uses). Give `width` and/or `height`: one given, the other follows the picture's shape; both
+   * given, it fits inside that box from its top-left (`keepAspect: false` stretches it). `uri` is a
+   * `data:image/png;base64,…` or `data:image/jpeg;base64,…` URI of at most 200,000 characters
+   * (about 145 KB); SVG is refused (a PDF embeds PNG and JPEG only). The picture prints in its own
+   * colours (greyed on a black-only print) under the sheet's linework; everything else on the
+   * sheet stays black on white. Returns the drawing item's id, its printed size and its
+   * resolution at that size (300 dpi or more prints crisp).
+   */
+  placeImage(ctx: ScriptContext, sheet: string, spec: SheetImageSpec): PlacedSheetImage {
+    const sheetId = onWorking(ctx, "documents.placeImage", (model) => sheetIdIn(model, sheet));
+    const read = readInlinePicture(spec.uri, SHEET_IMAGE_MAX_URI_CHARS);
+    if ("problem" in read) throw new ScriptRunError(`documents.placeImage: ${read.problem}`);
+    const size = pictureFrameMm(
+      read,
+      spec.width !== undefined ? mm(spec.width, "Picture width") : undefined,
+      spec.height !== undefined ? mm(spec.height, "Picture height") : undefined,
+      spec.keepAspect ?? true,
+      "documents.placeImage",
+      onWorking(ctx, "documents.placeImage", (model) => unitSystemOf(model)),
+    );
+    const at = { x: mm(spec.at.x, "Picture x"), y: mm(spec.at.y, "Picture y") };
+    const name = (spec.name ?? "Picture").trim().slice(0, 200) || "Picture";
+    const itemId = spec.id ?? ctx.id("img");
+    ctx.edit({
+      type: "add_drawing_item",
+      itemId,
+      ownerId: sheetId,
+      shape: "figure",
+      points: [at, { x: at.x + size.width, y: at.y + size.height }],
+      figure: { kind: "image", image: { uri: spec.uri, name, mime: read.mime } },
+    });
+    const dpi = Math.round(Math.min(read.widthPx / (size.width / 25.4), read.heightPx / (size.height / 25.4)));
+    return { id: itemId, widthMm: size.width, heightMm: size.height, widthPx: read.widthPx, heightPx: read.heightPx, dpi };
+  },
+  /** A `data:` URI picture's format and pixel size, or throws why a sheet can't print it (not PNG/JPEG, SVG, damaged, too big). */
+  pictureInfo(_ctx: ScriptContext, uri: string): { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number } {
+    const read = readInlinePicture(uri, SHEET_IMAGE_MAX_URI_CHARS);
+    if ("problem" in read) throw new ScriptRunError(`documents.pictureInfo: ${read.problem}`);
+    return read;
+  },
+  /**
+   * The font faces this MutinyBIM serves for title blocks, each ready to drop into a title block
+   * definition's `fonts` (`display`, `displayBold`, `body`). A title block prints only a face the
+   * host serves: Liberation Sans (400, 700; the default), Jost (500, 700) and Questrial (400).
+   * Fonts can't be uploaded; any other `file` fails when the sheet prints.
+   */
+  titleBlockFonts(_ctx: ScriptContext): readonly TitleBlockFontFace[] {
+    return TITLE_BLOCK_FONT_FACES;
   },
   /** Moves a placed viewport's title on its sheet, changes its underline, or chooses which title prints. `none` prints no title. */
   setViewportTitle(
@@ -3818,12 +4041,15 @@ export const documents = {
   },
   /**
    * Tags every element of these categories in a view, each head placed clear
-   * of the others and of notes and dimensions, as one edit. Members (beams,
+   * of the others, of notes and dimensions, and on a plan of the words the
+   * plan prints on its own (a panel's working space name, an equipment mark, a
+   * member's size), moving off on its leader when nothing near is clear, as one edit. Members (beams,
    * columns, walls, slabs, footings) print their mark; a line member's tag sits
    * at midspan, on the member itself when it is wide enough on paper to hold it
    * (a double tee whose neighbours abut it). Returns how many it tagged, what it skipped (with why, and a
    * `code` for a member with no mark or a piece already tagged), and any tag
-   * that had to sit across a grid line or section cut (with their ids).
+   * that had to sit across a grid line or section cut (with their ids) or the
+   * plan's own words.
    */
   autoTag(ctx: ScriptContext, spec: AutoTagSpec): { readonly tagged: number; readonly skipped: readonly { readonly elementId: string; readonly reason: string; readonly code?: "no_mark" | "same_piece" }[]; readonly crossing: readonly { readonly elementId: string; readonly crosses: readonly string[] }[] } {
     const { view, plan } = onWorking(ctx, "documents.autoTag", (model) => {

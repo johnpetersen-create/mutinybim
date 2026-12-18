@@ -17,7 +17,7 @@
  */
 import type { BimElement, ElementId } from "../types";
 import { mergeReferencedIds } from "./merge-deps";
-import type { ElementAt, MergeConflict, MergeWrite } from "./merge-types";
+import type { ElementAt, MergeConflict, MergeSideNames, MergeWrite } from "./merge-types";
 
 /** Ids a conflict names in its words before "and N more". */
 const NAMED_IN_WORDS = 8;
@@ -54,6 +54,8 @@ export interface ReferenceCheckInput {
   readonly writes: readonly MergeWrite[];
   /** Ids that already conflict: not reported twice. */
   readonly alreadyConflicting?: ReadonlySet<ElementId>;
+  /** A branch-to-branch merge's two sides, named in the words. Absent: "the receiving side". */
+  readonly sides?: MergeSideNames;
 }
 
 export interface ReferenceCheck {
@@ -102,13 +104,16 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
   }
   const conflicts: MergeConflict[] = [];
   const blocked = new Set<ElementId>();
+  const receiving = input.sides ? input.sides.receiving : "the receiving side";
+  const since = input.sides ? "since the merge base" : "since the base";
+  const again = input.sides ? "then preview the merge again" : "then merge again";
   for (const [removed, users] of usersOf) {
     if (skip.has(removed)) continue;
     const name = mergeElementName(input.ours(removed) ?? input.base(removed), removed);
     conflicts.push({
       elementId: removed,
       kind: "deleted_on_branch",
-      words: `This merge removes ${name}, but ${users.length} element${users.length === 1 ? "" : "s"} kept on the receiving side still ${users.length === 1 ? "uses" : "use"} it (${listed(users)}). Keep ${name} (resolve ${removed} with "ours"), or move or remove ${users.length === 1 ? "that element" : "those elements"} first, then merge again.`,
+      words: `This merge removes ${name}, but ${users.length} element${users.length === 1 ? "" : "s"} kept on ${receiving} still ${users.length === 1 ? "uses" : "use"} it (${listed(users)}). Keep ${name} (resolve ${removed} with "ours"), or move or remove ${users.length === 1 ? "that element" : "those elements"} first, ${again}.`,
       dependentIds: users,
     });
     blocked.add(removed);
@@ -121,7 +126,7 @@ export function danglingReferenceConflicts(input: ReferenceCheckInput): Referenc
     conflicts.push({
       elementId: id,
       kind: "deleted_on_main",
-      words: `${name} uses ${gone.join(", ")}, which the receiving side removed since the base. Drop ${name} (resolve ${id} with "ours"), give it a value that uses what is still there ("custom"), or put ${gone.join(", ")} back, then merge again.`,
+      words: `${name} uses ${gone.join(", ")}, which ${receiving} removed ${since}. Drop ${name} (resolve ${id} with "ours"), give it a value that uses what is still there ("custom"), or put ${gone.join(", ")} back, ${again}.`,
       dependentIds: refs,
     });
     blocked.add(id);

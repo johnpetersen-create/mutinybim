@@ -1,5 +1,5 @@
 import { asRoof, INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, elementPlacementOf, isBuildingStoryLevel, roundBore, storedComponentHeightMm } from "@permitzip/bim-kernel";
+import { componentBaseMm, elementPlacementOf, isBuildingStoryLevel, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -310,27 +310,108 @@ export interface ChainSpec {
 }
 
 const SURFACE_TO = { "structure above": "structure", ceiling: "ceiling", roof: "roof" } as const;
+type SurfaceBindingFields = NonNullable<CreateElements["topSurface"]>;
+
+const TOP_WORDS = `"structure above", "ceiling", "roof", { level, offset } or { to, elementId, offset }`;
+const BASE_WORDS = `{ offset }, "slab below" or { to: "slab below", offset }`;
+const TOP_LEVEL_KEYS = new Set(["level", "offset"]);
+const TOP_SURFACE_KEYS = new Set(["to", "elementId", "offset"]);
+const BASE_OFFSET_KEYS = new Set(["offset"]);
+const BASE_SURFACE_KEYS = new Set(["to", "offset"]);
+
+const said = (v: unknown): string => (typeof v === "string" ? `"${v}"` : JSON.stringify(v) ?? String(v));
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** An optional offset as mm; refused in words when it isn't a length. */
+function offsetMmOf(given: unknown, what: string): number | undefined {
+  if (given === undefined) return undefined;
+  if (!isRecord(given) || typeof given.kind !== "string" || typeof given.value !== "number") throw new ScriptRunError(`${what} is a length (units.in(-2), units.mm(150)); ${said(given)} isn't one.`);
+  return mm(given as unknown as Measure, what);
+}
+
+function surfaceTo(given: unknown): SurfaceBindingFields["to"] | null {
+  return typeof given === "string" && Object.hasOwn(SURFACE_TO, given) ? SURFACE_TO[given as TopSurface] : null;
+}
+
+function onlyKeys(spec: Record<string, unknown>, allowed: ReadonlySet<string>, what: string, words: string): void {
+  const extra = Object.keys(spec).filter((k) => !allowed.has(k));
+  if (extra.length > 0) throw new ScriptRunError(`${what} takes ${[...allowed].join(", ")}; ${extra.map((k) => `"${k}"`).join(", ")} isn't one of them. ${what} is ${words}.`);
+}
+
+/** A wall's top (`WallTop`) as the kernel's fields: a level and its offset, or a surface. Refused in words when it is neither. */
+function topFields(ctx: ScriptContext, top: WallTop): { readonly topLevelId: string; readonly topOffsetMm?: number } | { readonly topSurface: SurfaceBindingFields } {
+  if (typeof top === "string") {
+    const to = surfaceTo(top);
+    if (!to) throw new ScriptRunError(`A wall's top is ${TOP_WORDS}; ${said(top)} isn't one.`);
+    return { topSurface: { to } };
+  }
+  if (!isRecord(top)) throw new ScriptRunError(`A wall's top is ${TOP_WORDS}; ${said(top)} isn't one.`);
+  if ("level" in top) {
+    onlyKeys(top, TOP_LEVEL_KEYS, "A top up to a level", TOP_WORDS);
+    if (typeof top.level !== "string" || top.level.trim() === "") throw new ScriptRunError(`A top up to a level names the level (its id or its name); ${said(top.level)} isn't one.`);
+    const offsetMm = offsetMmOf(top.offset, "A top offset");
+    return { topLevelId: levelOf(ctx, top.level, "The top level"), ...(offsetMm !== undefined ? { topOffsetMm: offsetMm } : {}) };
+  }
+  if ("to" in top) {
+    onlyKeys(top, TOP_SURFACE_KEYS, "A top on a surface", TOP_WORDS);
+    const to = surfaceTo(top.to);
+    if (!to) throw new ScriptRunError(`A wall's top runs to "structure above", "ceiling" or "roof"; ${said(top.to)} isn't one.`);
+    if (top.elementId !== undefined && (typeof top.elementId !== "string" || top.elementId === "")) throw new ScriptRunError(`A top's elementId is the id of one slab, ceiling or roof; ${said(top.elementId)} isn't one.`);
+    const offsetMm = offsetMmOf(top.offset, "A top offset");
+    return { topSurface: { to, ...(top.elementId ? { elementId: top.elementId } : {}), ...(offsetMm !== undefined ? { offsetMm } : {}) } };
+  }
+  throw new ScriptRunError(`A wall's top is ${TOP_WORDS}; ${said(top)} isn't one.`);
+}
+
+/** A wall's base (`WallBase`) as the kernel's fields: an offset above its level, or the slab below. Refused in words when it is neither. */
+function baseFields(base: WallBase): { readonly baseOffsetMm: number } | { readonly baseSurface: SurfaceBindingFields } {
+  if (base === "slab below") return { baseSurface: { to: "floor" } };
+  if (!isRecord(base)) throw new ScriptRunError(`A wall's base is ${BASE_WORDS}; ${said(base)} isn't one.`);
+  if ("to" in base) {
+    onlyKeys(base, BASE_SURFACE_KEYS, "A base on the slab below", BASE_WORDS);
+    if (base.to !== "slab below") throw new ScriptRunError(`A wall's base stands on "slab below"; ${said(base.to)} isn't one. For a base above its level give { offset }.`);
+    const offsetMm = offsetMmOf(base.offset, "A base offset");
+    return { baseSurface: { to: "floor", ...(offsetMm !== undefined ? { offsetMm } : {}) } };
+  }
+  if ("offset" in base) {
+    onlyKeys(base, BASE_OFFSET_KEYS, "A base above its level", BASE_WORDS);
+    const offsetMm = offsetMmOf(base.offset, "A base offset");
+    if (offsetMm === undefined) throw new ScriptRunError(`A base above its level gives its offset (units.mm(0) for on the level); none was given.`);
+    return { baseOffsetMm: offsetMm };
+  }
+  throw new ScriptRunError(`A wall's base is ${BASE_WORDS}; ${said(base)} isn't one.`);
+}
 
 /** A chain's top and base as the kernel's command fields. */
 function boundsOf(ctx: ScriptContext, spec: ChainSpec): Pick<CreateElements, "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm"> {
-  const out: { topLevelId?: string; topOffsetMm?: number; topSurface?: NonNullable<CreateElements["topSurface"]>; baseSurface?: NonNullable<CreateElements["baseSurface"]>; baseOffsetMm?: number } = {};
   const top = spec.top ?? (spec.topLevel ? { level: spec.topLevel, ...(spec.topOffset ? { offset: spec.topOffset } : {}) } : undefined);
-  if (typeof top === "string") out.topSurface = { to: SURFACE_TO[top] };
-  else if (top && "level" in top) {
-    out.topLevelId = levelOf(ctx, top.level, "The top level");
-    if (top.offset) out.topOffsetMm = mm(top.offset, "Top offset");
-  } else if (top) {
-    out.topSurface = {
-      to: SURFACE_TO[top.to],
-      ...(top.elementId ? { elementId: top.elementId } : {}),
-      ...(top.offset ? { offsetMm: mm(top.offset, "Top offset") } : {}),
-    };
-  }
-  const base = spec.base;
-  if (base === "slab below") out.baseSurface = { to: "floor" };
-  else if (base && "to" in base) out.baseSurface = { to: "floor", ...(base.offset ? { offsetMm: mm(base.offset, "Base offset") } : {}) };
-  else if (base) out.baseOffsetMm = mm(base.offset, "Base offset");
-  return out;
+  return { ...(top !== undefined ? topFields(ctx, top) : {}), ...(spec.base !== undefined ? baseFields(spec.base) : {}) };
+}
+
+/**
+ * Each named wall's line placement, read from the script's working model and
+ * checked before anything is staged: an id that isn't there or isn't a wall,
+ * and a wall that isn't a straight line on a level, are refused in words.
+ */
+function wallLines(ctx: ScriptContext, helper: string, wallIds: string | readonly string[]): readonly { readonly id: string; readonly line: LinePlacement }[] {
+  const ids = [...new Set(typeof wallIds === "string" ? [wallIds] : [...wallIds])];
+  if (ids.length === 0) throw new ScriptRunError(`${helper} needs at least one wall id.`);
+  return onWorking(ctx, helper, (model) =>
+    ids.map((id) => {
+      if (typeof id !== "string" || id === "") throw new ScriptRunError(`${helper} takes wall ids; ${said(id)} isn't one.`);
+      const el = model.elements[id];
+      if (!el) throw new ScriptRunError(`"${id}" isn't in the script's model. Check the id, and include "wall" in reads.kinds.`);
+      if (el.kind !== "wall") {
+        const kind = el.kind.replace(/[._]/g, " ");
+        throw new ScriptRunError(`"${id}" is ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}, not a wall; ${helper} changes walls only.`);
+      }
+      // Its placement as the flat fields have it (an older peer's move included), so nothing but the top or base changes.
+      const view = elementPlacementOf(model.elements, el);
+      if (view && view.placement.kind !== "line") throw new ScriptRunError(`"${id}" is drawn along a ${view.placement.kind === "path" ? "curved path" : view.placement.kind}, not a straight line; ${helper} changes straight walls only.`);
+      if (!view?.levelKnown || view.placement.kind !== "line") throw new ScriptRunError(`"${id}" has no level the script can read to measure its top and base from. Bring levels into the script (reads.levels), or move the wall onto a level first.`);
+      return { id, line: view.placement };
+    }),
+  );
 }
 
 function chain(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle {
@@ -1900,6 +1981,35 @@ export const building = {
   /** Sets an existing ceiling's thickness, up from its underside (its height stays where it is); `null` takes its own thickness away, so it is drawn 20 mm thick. */
   setCeilingThickness(ctx: ScriptContext, ceilingId: string, thickness: Measure | null): void {
     ctx.edit({ type: "edit_ceiling", ceilingId, thicknessMm: thickness === null ? null : mm(thickness, "Ceiling thickness") });
+  },
+  /**
+   * Move the tops of existing walls: up to a level (and an offset above it, negative below), or to the
+   * underside of the slab above ("structure above"), a ceiling or a roof, optionally one element's and offset;
+   * the same `top` `building.walls` takes. Each wall keeps its ends, base, thickness, type, values and openings;
+   * its height then follows its new top. One `set_element_placement` per wall, all in the script's one undo
+   * step. Refused in words, before anything changes: an id that isn't a wall, a curved wall, and a top that
+   * isn't one of those. Bring the walls (and, for a surface, the slabs, ceilings or roofs) in `reads.kinds`.
+   */
+  setWallTop(ctx: ScriptContext, wallIds: string | readonly string[], top: WallTop): void {
+    const fields = topFields(ctx, top);
+    const next: LineTop = "topSurface" in fields ? { surface: toBinding(fields.topSurface) } : { topLevelId: asElementId(fields.topLevelId), ...(fields.topOffsetMm !== undefined ? { offsetMm: fields.topOffsetMm } : {}) };
+    for (const { id, line } of wallLines(ctx, "building.setWallTop", wallIds)) {
+      ctx.edit({ type: "set_element_placement", elementId: id, placement: withLineTop(line, next) });
+    }
+  },
+  /**
+   * Move the bases of existing walls: on their level raised by an offset (both ends; negative: below it), or
+   * on the top of the slab under them ("slab below"), optionally offset; the same `base` `building.walls`
+   * takes. Each wall keeps its ends, top, thickness, type, values and openings. A wall whose top follows a
+   * level or a surface keeps that top and changes height; one with a set height keeps its height, so its top
+   * moves with its base. Refused in words as `setWallTop` is.
+   */
+  setWallBase(ctx: ScriptContext, wallIds: string | readonly string[], base: WallBase): void {
+    const fields = baseFields(base);
+    const next: LineBase = "baseSurface" in fields ? { surface: toBinding(fields.baseSurface) } : { offsetMm: fields.baseOffsetMm };
+    for (const { id, line } of wallLines(ctx, "building.setWallBase", wallIds)) {
+      ctx.edit({ type: "set_element_placement", elementId: id, placement: withLineBase(line, next) });
+    }
   },
   /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. */
   curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {

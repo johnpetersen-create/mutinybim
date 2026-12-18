@@ -10,6 +10,7 @@ import {
   ROUTING_ZONE_KINDS,
   buildHistoryGraph,
   collapseHistoryRows,
+  editDistance,
   elementValues,
   elementsOfKind,
   evaluateRoutingZones,
@@ -80,6 +81,91 @@ export type ClashDetailLevel = (typeof CLASH_DETAIL_LEVELS)[number];
 
 export const CLASH_SCOPES = ["touched", "level", "all"] as const;
 export type ClashScope = (typeof CLASH_SCOPES)[number];
+
+/** The severities a clash check keeps, worst first (`minSeverity` / `min_severity`). */
+export const CLASH_SEVERITIES = ["error", "warning", "info"] as const satisfies readonly Severity[];
+
+/** Words people send for a severity, and the severity each means. */
+const SEVERITY_WORDS: Readonly<Record<string, Severity>> = {
+  critical: "error", severe: "error", high: "error", major: "error", fatal: "error", blocking: "error", errors: "error",
+  medium: "warning", moderate: "warning", minor: "warning", warn: "warning", warnings: "warning",
+  low: "info", note: "info", notice: "info", information: "info", informational: "info", all: "info",
+};
+
+/** Words people send for a scope, and the scope each means. */
+const SCOPE_WORDS: Readonly<Record<string, ClashScope>> = {
+  changed: "touched", change: "touched", changes: "touched", edited: "touched", edits: "touched", modified: "touched",
+  new: "touched", created: "touched", preview: "touched", diff: "touched", touch: "touched", mine: "touched",
+  floor: "level", storey: "level", story: "level", levels: "level",
+  model: "all", whole: "all", everything: "all", entire: "all", full: "all", global: "all", any: "all",
+};
+
+const SCOPE_MEANS: Readonly<Record<ClashScope, string>> = {
+  touched: "what the script edited and what depends on it",
+  level: "every finding on the level",
+  all: "the whole model",
+};
+
+function nearestOf<T extends string>(given: string, options: readonly T[]): T | null {
+  let best: T | null = null;
+  let bestDistance = Infinity;
+  const threshold = Math.max(1, Math.floor(given.length / 3));
+  for (const o of options) {
+    if (Math.abs(given.length - o.length) > threshold) continue;
+    const d = editDistance(given, o, { adjacentSwaps: true });
+    if (d < bestDistance) [best, bestDistance] = [o, d];
+  }
+  // Only a near spelling: "warnign" is "warning"; "hard" is not "error".
+  return best !== null && bestDistance <= threshold ? best : null;
+}
+
+const alias = <T extends string>(words: Readonly<Record<string, T>>, key: string) => Object.hasOwn(words, key) ? words[key] : undefined;
+const listed = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");
+
+/**
+ * Why a clash check's `scope`, `minSeverity`, `types` or `detail` isn't one it
+ * takes, in words that name the values it does take and the nearest one meant
+ * ("hard" is a clash type, not a severity: did you mean min_severity: "error",
+ * or types: ["hard"]?), or null when every value given is valid. `keys`
+ * "tool" spells the fields as `bim_run_script`'s `clashes` option does
+ * (`min_severity`); "script" as `checks.clashes` does (`minSeverity`).
+ */
+export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly minSeverity?: unknown; readonly types?: unknown; readonly detail?: unknown }, keys: "tool" | "script" = "script"): string | null {
+  const sev = keys === "tool" ? "min_severity" : "minSeverity";
+  const problems: string[] = [];
+  const word = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  if (spec.minSeverity !== undefined && !(CLASH_SEVERITIES as readonly unknown[]).includes(spec.minSeverity)) {
+    const given = word(spec.minSeverity);
+    const head = `${sev} is the lowest severity to keep: ${listed(CLASH_SEVERITIES)}; ${JSON.stringify(spec.minSeverity)} isn't one.`;
+    const asType = (CLASH_TYPES as readonly string[]).includes(given) ? given : null;
+    const meant = alias(SEVERITY_WORDS, given) ?? nearestOf(given, CLASH_SEVERITIES);
+    if (asType) problems.push(`${head} "${asType}" is a clash type, not a severity. Did you mean ${sev}: "error", or types: ["${asType}"]?`);
+    else problems.push(`${head}${meant ? ` Did you mean ${sev}: "${meant}"?` : ""}`);
+  }
+  if (spec.scope !== undefined && !(CLASH_SCOPES as readonly unknown[]).includes(spec.scope)) {
+    const given = word(spec.scope);
+    const meant = alias(SCOPE_WORDS, given) ?? nearestOf(given, CLASH_SCOPES);
+    problems.push(`scope is ${CLASH_SCOPES.map((s) => `"${s}" (${SCOPE_MEANS[s]})`).join(", ")}; ${JSON.stringify(spec.scope)} isn't one.${meant ? ` Did you mean scope: "${meant}"?` : ""}`);
+  }
+  if (spec.types !== undefined) {
+    const list = Array.isArray(spec.types) ? spec.types : [spec.types];
+    for (const t of list) {
+      if ((CLASH_TYPES as readonly unknown[]).includes(t)) continue;
+      const given = word(t);
+      const asSeverity = (CLASH_SEVERITIES as readonly string[]).includes(given) ? given : (alias(SEVERITY_WORDS, given) ?? null);
+      const meant = nearestOf(given.replace(/s$/, ""), CLASH_TYPES) ?? nearestOf(given, CLASH_TYPES);
+      const hint = asSeverity ? ` "${given}" is a severity: did you mean ${sev}: "${asSeverity}"?` : meant ? ` Did you mean "${meant}"?` : "";
+      problems.push(`types takes ${listed(CLASH_TYPES)}; ${JSON.stringify(t)} isn't one.${hint}`);
+      break;
+    }
+    if (!Array.isArray(spec.types)) problems.push(`types is a list, e.g. types: [${JSON.stringify(spec.types)}].`);
+  }
+  if (spec.detail !== undefined && !(CLASH_DETAIL_LEVELS as readonly unknown[]).includes(spec.detail)) {
+    const meant = nearestOf(word(spec.detail), CLASH_DETAIL_LEVELS);
+    problems.push(`detail is ${listed(CLASH_DETAIL_LEVELS)}; ${JSON.stringify(spec.detail)} isn't one.${meant ? ` Did you mean detail: "${meant}"?` : ""}`);
+  }
+  return problems.length > 0 ? problems.join(" ") : null;
+}
 
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   hard: ["clash-hard"],
@@ -610,6 +696,9 @@ export function evaluateClashReport(
 }
 
 function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLevel }): RawClashReportOptions {
+  // A severity, scope or type the check doesn't take used to pass unread ("hard" kept every severity); now it is refused by name.
+  const issue = clashOptionsIssue(spec, "script");
+  if (issue) throw new ScriptBuildError(issue);
   return {
     ...(spec.scope ? { scope: spec.scope } : {}),
     ...(spec.ruleset ? { ruleset: spec.ruleset } : {}),

@@ -470,7 +470,7 @@ describe("route_run places the system's fittings", () => {
     // Two elbows back to back on a 1 ft rise of 14"x10" duct (each reaches 10" into it).
     expect(
       tight.refused("priya", { type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0, elevationMm: 11 * FT }, { x: 50 * FT, y: 0 }] }),
-    ).toBe(`Leg 2 is 1'-0" long, but the two elbows there need 1'-8" (Smooth radius elbow). Move the point or pick a shorter fitting: fittings.elbow_rect = duct.elbow.mitred_vanes (Mitred elbow with turning vanes) leaves room.`);
+    ).toBe(`Leg 2 is 1'-0" long, but the two elbows there need 1'-8" (Smooth radius elbow). Move the point or pick a shorter fitting: fittings: { elbow_rect: { family: "duct.elbow.mitred_vanes" } } (Mitred elbow with turning vanes) leaves room.`);
     // The suggestion is real: the same route with that slot named fits. Turning vanes, never an unvaned mitred elbow, while vanes fit.
     tight.ok("priya", { type: "route_run", idPrefix: "v", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 10 * FT, system: SA, fittings: { elbow_rect: { family: "duct.elbow.mitred_vanes" } }, points: [{ x: 30 * FT, y: 0 }, { x: 40 * FT, y: 0, elevationMm: 11 * FT }, { x: 50 * FT, y: 0 }] });
     expect(tight.ids("v-f").map((k) => tight.fit(k).family)).toEqual(["duct.elbow.mitred_vanes", "duct.elbow.mitred_vanes"]);

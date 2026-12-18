@@ -6,7 +6,8 @@ import type { Command } from "@permitzip/bim-kernel";
  * Main and a "Plumbing (condensate interface)" branch from it, each with its
  * own edit, so the walkthrough runs on real hosted branches. A third branch,
  * "Levels rework (per building)", removes a mezzanine the unified set drew a
- * wall on after it started: merging it is a conflict, never an orphan (#1402). Main only
+ * wall on after it started: merging it is a conflict, never an orphan (#1402), and
+ * the conflict words name the branches, never Main (step 8). Main only
  * changes through the reviewed merge (`branches.proposeMerge`).
  */
 export const SHOWCASE_UNIFIED_BRANCH = "Unified construction set";
@@ -51,6 +52,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),
         paragraph(`7. Merge "${SHOWCASE_LEVELS_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": it removes the G-708 mezzanine level, but the unified set drew a wall on it after the branch started. The preview is a conflict on the level with the wall's id in dependentIds, and nothing lands; ours keeps the level. A merge never leaves walls or slabs on a level that is gone.`),
+        paragraph(`8. Merge the other way, "${SHOWCASE_UNIFIED_BRANCH}" into "${SHOWCASE_LEVELS_BRANCH}": the unified set's mezzanine wall uses the level the levels branch removed. The conflict names "${SHOWCASE_LEVELS_BRANCH}" as the branch that removed it, never Main, and says to resolve it with ours, theirs or custom, then preview the merge again.`),
       ],
     },
   ];

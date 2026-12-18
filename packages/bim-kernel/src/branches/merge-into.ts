@@ -1,7 +1,7 @@
 import type { Changeset } from "../changeset";
 import type { BimElement, ElementId, ModelSettings } from "../types";
 import { resolveThreeWayMerge, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
-import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeWrite } from "./merge-types";
+import { MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
 
 /**
@@ -89,7 +89,15 @@ export interface BranchMergeIntoInput {
   /** `ours` = target, `theirs` = source, `custom` = `value`. */
   readonly resolutions?: readonly MergeResolution[];
   readonly settings?: { readonly base: ModelSettings; readonly target: ModelSettings; readonly source: ModelSettings };
+  /**
+   * How conflict words name the two branches (`receiving` = target, `incoming` = source), e.g. `"Unified set"`.
+   * Absent: `"the target branch"` and `"the source branch"`. Never "Main": Main is never a target here.
+   */
+  readonly sides?: MergeSideNames;
 }
+
+/** Conflict words' names when a caller gives none. */
+const UNNAMED_SIDES: MergeSideNames = { receiving: "the target branch", incoming: "the source branch" };
 
 /** What a merge from source into target would land, and what stops it. */
 export interface BranchMergeIntoPlan {
@@ -125,10 +133,11 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   }
   const connections = input.connections ? { branch: input.connections.source, main: input.connections.target } : undefined;
   const resolutions = input.resolutions ?? [];
+  const sides = input.sides ?? UNNAMED_SIDES;
   const merged = resolutions.length > 0
-    ? resolveThreeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, resolutions, connections, input.targetDocuments)
-    : threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, input.targetDocuments);
-  const settings = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions) : null;
+    ? resolveThreeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, resolutions, connections, input.targetDocuments, sides)
+    : threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, input.targetDocuments, sides);
+  const settings = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides) : null;
   const creates: ElementId[] = [];
   const edits: ElementId[] = [];
   const deletes: ElementId[] = [];

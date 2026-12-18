@@ -1,13 +1,13 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
-import { automaticSpaceLabelsShown, spaceLabelAnchor, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
+import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchor, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
 import { viewModelLevel } from "../levels";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
 import { elementSolid, meshAabbCorners } from "../drawing/solids";
-import { activeCategoryRegistry } from "../categories/registry";
 import { beamDimensions } from "../elements/read";
 import { addOnRun, addOnTagCategory } from "./addon-kinds";
+import { MEMBER_TAG_CATEGORIES, memberCategoryOf, type MemberTagCategory } from "./members";
 import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinework } from "./callouts";
 import type { DrawingItem } from "../documents";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
@@ -30,13 +30,12 @@ import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, isG
  */
 
 /**
- * The members tagged by mark: a frame's and the fabric's pieces. Asked for by
- * name only, never part of Tag all: a placed tag replaces the plan's own label
- * for its element, and a framing or foundation plan's labels already print each
- * member's size.
+ * The members tagged by mark (`MEMBER_TAG_CATEGORIES`): a frame's and the
+ * fabric's pieces. Asked for by name only, never part of Tag all: a placed tag
+ * replaces the plan's own label for its element, and a framing or foundation
+ * plan's labels already print each member's size.
  */
-export const MEMBER_TAG_CATEGORIES = ["beam", "column", "wall", "slab", "footing"] as const;
-export type MemberTagCategory = (typeof MEMBER_TAG_CATEGORIES)[number];
+export { MEMBER_TAG_CATEGORIES, type MemberTagCategory } from "./members";
 
 /** What Tag all tags. */
 export const AUTO_TAG_CATEGORIES = ["duct", "pipe", "air_terminal", "equipment", "fixture", "part", "room", "space", "opening"] as const;
@@ -83,19 +82,11 @@ export type AutoTagSkipCode = "no_mark" | "same_piece";
 const isSizeTemplate = (t: TagTemplate) => t === "duct_size" || t === "duct_size_insulation" || t === "pipe_size" || t === "pipe_size_insulation";
 
 export interface AutoTagPlan {
-  /** `crosses`: the grid lines or section cuts (ids) a tag had to sit across because no spot clear of them was free; absent when clear. */
+  /** `crosses`: the grid lines or section cuts (ids), or the plan's own printed words (`the plan's label "…"`), a tag had to sit across because no spot clear of them was free; absent when clear. */
   /** `placedBy`: the pass that found the tag its spot when that wasn't the first pass: "repair" (it pushed this run's tags aside) or "last_resort" (it crosses a grid line or section cut); absent for the first pass. */
   readonly items: ReadonlyArray<{ readonly itemId: string; readonly elementId: string; readonly text: string; readonly at: Vec2; readonly tag: TagSpec; readonly crosses?: readonly string[]; readonly placedBy?: "repair" | "last_resort" }>;
   readonly skipped: ReadonlyArray<{ readonly elementId: string; readonly reason: string; readonly code?: AutoTagSkipCode }>;
   readonly alreadyTagged: number;
-}
-
-/** A class (or one it extends) that exports as a footing: a strip footing drawn as a wall or slab, a pad drawn as a component. */
-function isFootingClass(el: BimElement): boolean {
-  const classId = "classId" in el && typeof el.classId === "string" ? el.classId : null;
-  if (!classId) return false;
-  const classes = activeCategoryRegistry().classes;
-  return classes.ancestors(classId).some((id) => classes.getClass(id)?.ifc?.entity === "IfcFooting");
 }
 
 function categoryOf(model: Pick<ModelState, "elements">, el: BimElement): AutoTagCategory | null {
@@ -117,15 +108,12 @@ function categoryOf(model: Pick<ModelState, "elements">, el: BimElement): AutoTa
     case "opening":
       return "opening";
     case "beam":
-      return "beam";
     case "column":
-      return "column";
     case "wall":
-      return isFootingClass(el) ? "footing" : "wall";
     case "slab":
-      return isFootingClass(el) ? "footing" : "slab";
+      return memberCategoryOf(el);
     case "component":
-      return el.category === "footing" || isFootingClass(el) ? "footing" : addOnTagCategory(el);
+      return memberCategoryOf(el) ?? addOnTagCategory(el);
     default: {
       return addOnTagCategory(el);
     }
@@ -357,12 +345,21 @@ function pointCandidates(at: Vec2, w: number, h: number, radii: readonly number[
   return out;
 }
 
+/**
+ * Spots further off, for a tag with a leader that would otherwise sit on words
+ * the plan prints on its own (a panel's working space name in front of it):
+ * paper mm beyond a footprint, around a point, and beside a run.
+ */
+const FOOTPRINT_FAR_RADII = [14, 20] as const;
+const POINT_FAR_RADII = [16, 24] as const;
+const RUN_FAR_GAPS = [12, 20] as const;
+
 /** Candidate centres around a footprint: outside each side (right, above, left, below), then the corners, nearer first. */
-function footprintCandidates(box: AnnotationBox, w: number, h: number): Vec2[] {
+function footprintCandidates(box: AnnotationBox, w: number, h: number, radii: readonly number[] = [1.5, 4, 8]): Vec2[] {
   const cx = (box.min.x + box.max.x) / 2;
   const cy = (box.min.y + box.max.y) / 2;
   const out: Vec2[] = [];
-  for (const r of [1.5, 4, 8]) {
+  for (const r of radii) {
     const right = box.max.x + r + w / 2;
     const left = box.min.x - r - w / 2;
     const above = box.min.y - r - h / 2;
@@ -373,7 +370,7 @@ function footprintCandidates(box: AnnotationBox, w: number, h: number): Vec2[] {
 }
 
 /** Candidate centres beside a run: on its centreline first (a size tag sits in the duct when it fits), then either side, then along it. */
-function runCandidates(a: Vec2, b: Vec2, halfWidth: number, w: number, h: number): Vec2[] {
+function runCandidates(a: Vec2, b: Vec2, halfWidth: number, w: number, h: number, gaps: readonly number[] = [1.5, 6]): Vec2[] {
   const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
   const u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
@@ -382,7 +379,7 @@ function runCandidates(a: Vec2, b: Vec2, halfWidth: number, w: number, h: number
   const reach = Math.abs(n.x) * (w / 2) + Math.abs(n.y) * (h / 2);
   for (const along of [0, -0.25, 0.25]) {
     const base = { x: mid.x + u.x * l * along, y: mid.y + u.y * l * along };
-    for (const d of [halfWidth + reach + 1.5, -(halfWidth + reach + 1.5), halfWidth + reach + 6, -(halfWidth + reach + 6)]) out.push({ x: base.x + n.x * d, y: base.y + n.y * d });
+    for (const d of gaps.flatMap((g) => [halfWidth + reach + g, -(halfWidth + reach + g)])) out.push({ x: base.x + n.x * d, y: base.y + n.y * d });
   }
   return out;
 }
@@ -410,6 +407,25 @@ function memberCandidates(a: Vec2, b: Vec2, halfWidth: number, w: number, h: num
   // The tag must also fit between the ends at the chosen station.
   const endClearance = Math.abs(u.x) * (w / 2) + Math.abs(u.y) * (h / 2) + ON_MEMBER_MARGIN_MM;
   return [0, -0.25, 0.25].filter((along) => (0.5 - Math.abs(along)) * l >= endClearance).flatMap((along) => [0, edge, -edge].map((across) => ({ x: mid.x + u.x * l * along + n.x * across, y: mid.y + u.y * l * along + n.y * across })));
+}
+
+/** The paper box a printed word sits in: its width by the sheet font, from its baseline (or middle) up, turned about its point as it prints. */
+function printedTextBox(itemId: string, t: { readonly at: Vec2; readonly text: string; readonly size: number; readonly anchor: "start" | "middle" | "end"; readonly bold?: boolean; readonly rotate?: number; readonly vAlign?: "baseline" | "middle" }): AnnotationBox {
+  const w = paperTextWidth(t.text, t.size, t.bold === true);
+  const x0 = t.anchor === "middle" ? -w / 2 : t.anchor === "end" ? -w : 0;
+  const [y0, y1] = t.vAlign === "middle" ? [-t.size * 0.6, t.size * 0.6] : [-t.size * 1.1, t.size * 0.25];
+  const a = ((t.rotate ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const corners = [
+    { x: x0, y: y0 },
+    { x: x0 + w, y: y0 },
+    { x: x0 + w, y: y1 },
+    { x: x0, y: y1 },
+  ].map((q) => ({ x: t.at.x + q.x * cos - q.y * sin, y: t.at.y + q.x * sin + q.y * cos }));
+  const xs = corners.map((q) => q.x);
+  const ys = corners.map((q) => q.y);
+  return { itemId, min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } };
 }
 
 /** View frame (model mm) to the view's own paper mm (y down), and back. */
@@ -589,7 +605,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
   const size = opts.textSizeMm ?? 2.4;
   const minRun = opts.minRunPaperMm ?? 12;
   // One entry per tag this run tries to place: its spots in preference order and the box each would print.
-  type Slot = { order: number; c: Candidate; itemId: string; lines: string[]; spec: TagSpec; given: TagSpec | null; isArea: boolean; spots: Vec2[]; onMemberCount: number; boxes: AnnotationBox[]; clear: boolean[]; sizeKey: SizeKey | null; pieceKey: string | null; elementId: string };
+  type Slot = { order: number; c: Candidate; itemId: string; lines: string[]; spec: TagSpec; given: TagSpec | null; isArea: boolean; spots: Vec2[]; near: number; onMemberCount: number; boxes: AnnotationBox[]; clear: boolean[]; sizeKey: SizeKey | null; pieceKey: string | null; elementId: string };
   const slots: Slot[] = [];
   // Tags placed in this run, and only those: the repair pass may move them, never a tag already in the view.
   const ours = new RunTags();
@@ -658,10 +674,14 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
       : null;
     // A deck member (a double tee) wide enough to hold its tag takes it on itself first: its neighbours abut it, so no spot beside it is clear.
     const onMember = c.seg && c.el.kind === "beam" ? memberCandidates(c.seg.a, c.seg.b, c.seg.half, w, h) : [];
-    const spots = areaCandidates ?? (c.seg ? [...onMember, ...runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h)] : foot ? footprintCandidates(foot, w, h) : pointCandidates(c.anchor, w, h));
+    const near = areaCandidates ?? (c.seg ? [...onMember, ...runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h)] : foot ? footprintCandidates(foot, w, h) : pointCandidates(c.anchor, w, h));
+    // A tag with a leader may also move further off, past the words in its way; only `keepOffWords` uses these.
+    const far = isArea || opts.leader === "never" ? [] : c.seg ? runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h, RUN_FAR_GAPS) : foot ? footprintCandidates(foot, w, h, FOOTPRINT_FAR_RADII) : pointCandidates(c.anchor, w, h, POINT_FAR_RADII);
+    const spots = [...near, ...far];
     const itemId = `${opts.idPrefix}-${c.el.id}`.slice(0, 200);
     const boxes = spots.map((p) => tagHeadBox(itemId, lines, p, textMm, rotation, shape));
-    const slot: Slot = { order, c, itemId, lines, spec, given, isArea, spots, onMemberCount: onMember.length, boxes, clear: boxes.map((b) => !obstacles.hits(b, c.seg ?? undefined)), sizeKey, pieceKey, elementId: c.el.id };
+    // The passes see the near spots only: a far spot is never "clear" to them.
+    const slot: Slot = { order, c, itemId, lines, spec, given, isArea, spots, near: near.length, onMemberCount: onMember.length, boxes, clear: boxes.map((b, i) => i < near.length && !obstacles.hits(b, c.seg ?? undefined)), sizeKey, pieceKey, elementId: c.el.id };
     slots.push(slot);
     // First pass, as always: the first spot clear of the view and of the tags placed so far.
     const index = boxes.findIndex((b, i) => slot.clear[i] && ours.hits(b).length === 0);
@@ -686,7 +706,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     let got = hardClear.get(u.order);
     if (!got) {
       const seg = (u as Slot).c.seg ?? undefined;
-      got = u.boxes.map((box) => !obstacles.hits(box, seg, true));
+      got = u.boxes.map((box, i) => i < (u as Slot).near && !obstacles.hits(box, seg, true));
       hardClear.set(u.order, got);
     }
     return got;
@@ -703,6 +723,16 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     },
   }, bySlot, sizeTagged, pieces);
 
+  // Only slots that actually got a tag replace a printed label. A candidate
+  // skipped by the limit, deduplication or failed placement still prints its
+  // own words. Moving a tag below never changes which slots were placed.
+  const words = new Obstacles();
+  if (isPlan && at.size > 0) {
+    const taggedNow = new Set([...at.keys()].map((order) => bySlot.get(order)!.elementId));
+    for (const t of planPrintedText(model, view, taggedNow)) words.addBox(printedTextBox(`the plan's label "${t.text}"`, t));
+  }
+  const moved = keepOffWords(slots, at, ours, words, obstacles);
+
   const placed: Array<{ order: number; item: AutoTagPlan["items"][number] }> = [];
   for (const s of slots) {
     const index = at.get(s.order);
@@ -716,8 +746,8 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
       skipped.push({ order: s.order, elementId: s.c.el.id, reason });
       continue;
     }
-    // Only a last-resort spot crosses anything: a fully clear spot crosses no grid line or cut.
-    const crosses = s.clear[index] ? [] : obstacles.softCrossed(s.boxes[index]!);
+    // Only a last-resort spot crosses a grid line or cut; a tag no clear spot could take off the plan's words says so too.
+    const crosses = [...(s.clear[index] || moved.has(s.order) ? [] : obstacles.softCrossed(s.boxes[index]!)), ...words.blockers(s.boxes[index]!)];
     const placedModel = toModel(s.spots[index]!);
     // A slab's first five spots sit at its centre (the area spots); a room's or space's leader asks whether the head left it.
     const away = s.c.el.kind === "slab" ? index >= 5 : s.isArea ? isPointInsideHostArea(model, s.c.el.id, placedModel, view) === false : s.c.seg ? index >= s.onMemberCount + 2 : index >= 8;
@@ -727,6 +757,34 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
   }
   const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
   return { items: placed.sort(byOrder).map((p) => p.item), skipped: skipped.sort(byOrder).map(({ elementId, reason, code }) => ({ elementId, reason, ...(code ? { code } : {}) })), alreadyTagged };
+}
+
+/**
+ * After the passes: a placed tag that sits on words the plan prints on its own
+ * (a working space's name, an equipment mark, a member's size) moves to its
+ * first spot, near ones first and then, with a leader, further off, that is
+ * clear of the view, of those words and of every other tag of the run. Run
+ * order, no pushing: the set of tagged elements never changes, only where a
+ * crowded tag sits. One with no such spot stays and reports the words it
+ * crosses. Returns the slots that moved.
+ */
+function keepOffWords(slots: readonly (RunSlot & { readonly near: number; readonly c: { readonly seg: TagHost | null } })[], at: Map<number, number>, ours: RunTags, words: Obstacles, obstacles: Obstacles): Set<number> {
+  const moved = new Set<number>();
+  for (const s of slots) {
+    const now = at.get(s.order);
+    if (now === undefined || !words.hits(s.boxes[now]!)) continue;
+    const self = new Set([s.order]);
+    for (const [i, box] of s.boxes.entries()) {
+      if (i === now || words.hits(box) || ours.hits(box, self).length > 0) continue;
+      if (!(i < s.near ? s.clear[i] : !obstacles.hits(box, s.c.seg ?? undefined))) continue;
+      ours.remove(s.order);
+      at.set(s.order, i);
+      ours.add(s.order, box);
+      moved.add(s.order);
+      break;
+    }
+  }
+  return moved;
 }
 
 /** The wider ring room and space names try after the usual one (paper mm beyond the label's half size). */
