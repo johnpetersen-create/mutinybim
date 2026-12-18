@@ -1350,6 +1350,43 @@ export function loadExternalPbrMaps(
   return out;
 }
 
+const TEXTURE_URI_SLOTS = ["albedo", "normal", "roughness", "ao", "metalness", "emissive", "bump"] as const;
+
+/** How a material's tiling scales and turns its procedural pattern. */
+export interface ProceduralTileTransform {
+  readonly repeatX: number;
+  readonly repeatY: number;
+  readonly rotationRad: number;
+}
+
+const tileMm = (v: number | undefined): number | undefined => (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
+
+/**
+ * The repeat and turn a material's `textures` tiling asks of its procedural
+ * pattern, on the same scale external maps use (relative to the default
+ * 1500 mm box UV tile), or null when it asks for none. A material with image
+ * maps tiles those instead (`loadExternalPbrMaps`), so it gets null here.
+ */
+export function proceduralTileTransform(textures: MaterialTextureMaps | undefined): ProceduralTileTransform | null {
+  if (!textures || TEXTURE_URI_SLOTS.some((slot) => textures[slot] !== undefined)) return null;
+  const w = tileMm(textures.tileWidthMm);
+  const h = tileMm(textures.tileHeightMm);
+  const rotationDeg = textures.rotationDeg !== undefined && Number.isFinite(textures.rotationDeg) ? textures.rotationDeg : 0;
+  if (w === undefined && h === undefined && rotationDeg === 0) return null;
+  return { repeatX: DEFAULT_TILE_MM / (w ?? DEFAULT_TILE_MM), repeatY: DEFAULT_TILE_MM / (h ?? DEFAULT_TILE_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
+}
+
+/** A copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
+function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform): THREE.Texture {
+  const copy = texture.clone();
+  copy.wrapS = THREE.RepeatWrapping;
+  copy.wrapT = THREE.RepeatWrapping;
+  copy.repeat.set(tile.repeatX, tile.repeatY);
+  copy.rotation = tile.rotationRad;
+  copy.needsUpdate = true;
+  return copy;
+}
+
 /**
  * Build a `THREE.MeshStandardMaterial` or `THREE.MeshPhysicalMaterial` with
  * full procedural PBR maps (in physical mode), optional external texture map
@@ -1433,6 +1470,15 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.map = basicMaps.map;
     mat.bumpMap = basicMaps.bumpMap;
     mat.bumpScale = basicMaps.bumpScale;
+  }
+
+  // A material's own tiling (a project material's tile size) scales its procedural pattern.
+  const tile = pbrMaps || basicMaps ? proceduralTileTransform(matDef?.textures) : null;
+  if (tile) {
+    if (mat.map) mat.map = tiledCopy(mat.map, tile);
+    if (mat.normalMap) mat.normalMap = tiledCopy(mat.normalMap, tile);
+    if (mat.roughnessMap) mat.roughnessMap = tiledCopy(mat.roughnessMap, tile);
+    if (mat.bumpMap) mat.bumpMap = tiledCopy(mat.bumpMap, tile);
   }
 
   if (externalMaps.map) mat.map = externalMaps.map;

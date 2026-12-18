@@ -47,7 +47,7 @@ import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
-import { materialOf, parseHexColor } from "@permitzip/bim-kernel";
+import { materialFingerprint, materialIn, materialOf, parseHexColor } from "@permitzip/bim-kernel";
 import { readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
@@ -1948,14 +1948,21 @@ export class ModelViewer3D {
     }
   }
 
-  /** One material per group, system colour, physical mode, and registered material id (so instancing & wall batching still share materials). */
+  /**
+   * One material per group, system colour, physical mode, and material id (so
+   * instancing & wall batching still share materials). An add-on's material
+   * resolves by id; a model's own project material (a catalog record) is read
+   * from the drawn model and keyed by its definition too, so editing it redraws.
+   */
   private material(group: RenderGroup, tint?: number, materialId?: string): THREE.MeshStandardMaterial {
     const physical = this.visualStyle === "realistic";
-    const key = `${group}:${tint ?? ""}:${materialId ?? ""}:${physical ? "p" : "s"}`;
+    const registered = materialId ? materialOf(materialId) : null;
+    const own = materialId && !registered ? materialIn(this.lastAuthored?.view.elements, materialId) : null;
+    const key = `${group}:${tint ?? ""}:${materialId ?? ""}:${physical ? "p" : "s"}${own ? `:${materialFingerprint(own)}` : ""}`;
     let entry = this.materials.get(key);
     if (!entry) {
       const style = GROUP_STYLE[group];
-      const matDef = materialId ? materialOf(materialId) : null;
+      const matDef = registered ?? own;
       const matColor = matDef ? (parseHexColor(matDef.color) ?? style.color) : style.color;
       const color = tint ?? matColor;
       const roughness = matDef?.roughness ?? style.roughness;

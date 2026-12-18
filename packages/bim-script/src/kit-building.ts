@@ -46,7 +46,9 @@ import {
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
   loadValueOf,
-  materialOf,
+  layerSetIn,
+  materialIn,
+  projectMaterials,
   modelSpaceLocator,
   nearestLockableCategory,
   nearestWallFace,
@@ -141,7 +143,7 @@ export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyRes
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
-import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { placeValueRefusal } from "./place-values";
 
@@ -1123,6 +1125,40 @@ function phaseIdIn(model: ModelState, ref: string): string {
   throw new ScriptRunError(`There is no phase "${ref}". The phases, in order: ${org.phases.map((p) => `${p.entry.name} (${p.id})`).join(", ")}. Read them with reads: { kinds: ["organization"] } or { all: true }.`);
 }
 
+type ScriptAssemblyLayer = { readonly materialId: string; readonly thickness: Measure };
+type AssemblyThermalOptions = { readonly includeAirFilms?: boolean };
+
+/** `building.assemblyThermal`: layers alone (add-on materials), or the script's ctx first with layers or a layer set id. */
+interface AssemblyThermalFn {
+  (layers: readonly ScriptAssemblyLayer[], opts?: AssemblyThermalOptions): AssemblyThermalSummary;
+  (ctx: ScriptContext, layersOrLayerSetId: readonly ScriptAssemblyLayer[] | string, opts?: AssemblyThermalOptions): AssemblyThermalSummary;
+}
+
+function assemblyThermal(
+  first: ScriptContext | readonly ScriptAssemblyLayer[],
+  second?: readonly ScriptAssemblyLayer[] | string | AssemblyThermalOptions,
+  third?: AssemblyThermalOptions,
+): AssemblyThermalSummary {
+  const withCtx = !Array.isArray(first) && mayBeScriptContext(first);
+  const ctx = withCtx ? (first as ScriptContext) : undefined;
+  const subject = withCtx ? second : first;
+  const opts = (withCtx ? third : second) as AssemblyThermalOptions | undefined;
+  const elements = ctx ? onWorkingIfAny(ctx, (model) => model.elements) : undefined;
+  const thermalOpts = { ...(opts?.includeAirFilms !== undefined ? { includeAirFilms: opts.includeAirFilms } : {}), ...(elements ? { elements } : {}) };
+  if (typeof subject === "string") {
+    const set = ctx ? (onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, subject)) ?? layerSetIn(undefined, subject)) : layerSetIn(undefined, subject);
+    if (!set) {
+      throw new ScriptRunError(`building.assemblyThermal: unknown layer set "${subject}". List them with rendering.layerSets(ctx); save one with rendering.defineLayerSet(ctx, …).`);
+    }
+    return assemblyThermalSummary(set, thermalOpts);
+  }
+  if (!Array.isArray(subject)) {
+    throw new ScriptRunError("building.assemblyThermal takes layers ([{ materialId, thickness }]), or ctx then layers or a layer set id.");
+  }
+  const parsed: MaterialLayer[] = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
+  return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
+}
+
 export const building = {
   /** Measure only explicitly selected saved native levels; no current script edits. */
   levelAreaCoverage(ctx: ScriptContext, input: SavedLevelCoverageSpec): SavedLevelCoverage {
@@ -2051,8 +2087,11 @@ export const building = {
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
-  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties. */
-  materials(): readonly {
+  /**
+   * Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties.
+   * Pass the script's `ctx` to list the model's own materials too (`rendering.defineMaterial`), after the add-ons'.
+   */
+  materials(ctx?: ScriptContext): readonly {
     readonly id: string;
     readonly name: string;
     readonly category?: string;
@@ -2063,7 +2102,10 @@ export const building = {
     readonly specificHeatJPerKgK?: number;
     readonly shgc?: number;
   }[] {
-    return allMaterials().map((m) => ({
+    const list = ctx !== undefined && mayBeScriptContext(ctx)
+      ? (onWorkingIfAny(ctx, (model) => [...allMaterials(), ...projectMaterials(model)]) ?? allMaterials())
+      : allMaterials();
+    return list.map((m) => ({
       id: m.id,
       name: m.name,
       ...(m.category ? { category: m.category } : {}),
@@ -2075,11 +2117,13 @@ export const building = {
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
-  /** Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials. */
-  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary {
-    const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-    return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
-  },
+  /**
+   * Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities.
+   *
+   * `building.assemblyThermal(layers, opts)` reads the add-ons' materials. `building.assemblyThermal(ctx, layers, opts)` also reads
+   * the model's own (`project.…`), and `building.assemblyThermal(ctx, "project.stucco_cmu_ci")` reads a saved layer set by id.
+   */
+  assemblyThermal: assemblyThermal as AssemblyThermalFn,
   /**
    * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
    * roof, ceiling, opening, or `element_type` in the working model: authored
@@ -2124,7 +2168,7 @@ export const building = {
 
       const matPick = pickVal(MATERIAL_ID_KEY);
       const materialId = typeof matPick.value === "string" ? matPick.value : undefined;
-      const matDef = materialId ? materialOf(materialId) : undefined;
+      const matDef = materialId ? (materialIn(model.elements, materialId) ?? undefined) : undefined;
       const layerSetPick = pickVal(MATERIAL_LAYER_SET_KEY);
       const materialLayerSetId = typeof layerSetPick.value === "string" ? layerSetPick.value : undefined;
       const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);

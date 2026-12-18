@@ -492,6 +492,7 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
       "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
+      "a501-wall-s", "a501-wall-e", "a501-wall-n", "a501-wall-w", // The A-501 material sample pavilion, south of the A-1080 garage.
       // A-1077's partitions under their own slab at (300 m, 300 m), away from the campus.
       "showcase-heads-as-drawn", "showcase-heads-to-level", "showcase-heads-to-slab",
     ];

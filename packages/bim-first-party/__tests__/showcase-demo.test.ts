@@ -566,8 +566,9 @@ describe("createShowcaseDemoModel", () => {
     expect(count("opening")).toBeGreaterThanOrEqual(17);
     expect(count("space")).toBe(19);
     expect(count("grid")).toBe(17);
-    // Three building roofs, the small roof the P-001 air admittance valve detail's stack vent goes through, and the wing roof on M-212.
-    expect(count("architecture.roof")).toBe(5);
+    // Three building roofs, the small roof the P-001 air admittance valve detail's stack vent goes through, the wing roof on M-212
+    // and the A-501 material sample pavilion's cool roof.
+    expect(count("architecture.roof")).toBe(6);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -853,6 +854,7 @@ describe("createShowcaseDemoModel", () => {
       "A-201",
       "A-301",
       "A-302",
+      "A-501",
       "C-001",
       "C-100",
       "C-101",
@@ -1040,6 +1042,10 @@ describe("createShowcaseDemoModel", () => {
         // One small parking deck in plan beside the printed building-code results.
         expect(scene.primitives.length).toBeGreaterThan(20);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IBC 2021 GEOMETRY CHECK");
+      } else if (sh.number === "A-501") {
+        // A small sample pavilion in plan and in a realistic 3D view beside the assemblies' printed R and U.
+        expect(scene.primitives.length).toBeGreaterThan(40);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("PROJECT MATERIALS AND ENVELOPE ASSEMBLIES");
       } else if (sh.number === connectorSheet) {
         // This small plan must print both units and both downturned drains.
         const labels = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);

@@ -612,6 +612,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(slab?.kind === "slab" && slab.placement?.kind === "area" && slab.placement.holes?.[0]?.[1]?.x).toBe(4760);
   }, 120_000);
 
+  it("project-materials-assemblies saves project materials and assemblies, assigns them, and reports R/U against its declared targets", async () => {
+    const { model, report } = await run("project-materials-assemblies");
+    const assemblies = report?.find((r) => r.label === "Assemblies")?.value as { wall: { rImperial: number; missing: string[] }; roof: { rImperial: number; missing: string[] }; checks: Record<string, { meets: boolean }> };
+    expect(assemblies.wall.rImperial).toBeGreaterThan(10);
+    expect(assemblies.roof.rImperial).toBeGreaterThan(20);
+    expect(assemblies.wall.missing).toEqual([]);
+    expect(Object.values(assemblies.checks).every((c) => c.meets)).toBe(true);
+    const records = ofKind(model, "service_catalog").map((r) => (r as unknown as { entry: { type: string; id: string } }).entry).filter((e) => e.type === "material" || e.type === "material_layer_set");
+    expect(records.map((e) => e.id).sort()).toEqual([
+      "project.cool_roof_membrane", "project.cool_roof_polyiso", "project.fluid_air_barrier", "project.polyiso_roof", "project.stucco_cmu_ci", "project.white_stucco", "project.xps_ci",
+    ]);
+    expect(ofKind(model, "wall").every((w) => field<Record<string, unknown>>(w, "values")?.["material.layer_set"] === "project.stucco_cmu_ci")).toBe(true);
+    expect(field<Record<string, unknown>>(ofKind(model, "architecture.roof")[0]!, "values")?.["material.layer_set"]).toBe("project.cool_roof_polyiso");
+    const entry = report?.find((r) => r.label === "Library entry")?.value as Record<string, unknown>;
+    expect(entry).toMatchObject({ scope: "personal", license: "Apache-2.0", author: "Example designer" });
+    expect(JSON.stringify(entry)).not.toContain("project-materials-assemblies");
+  }, 120_000);
+
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
     const { model, report } = await run("wall-type-swap");
     expect(report).toEqual([{ label: "Wall type swap", value: {

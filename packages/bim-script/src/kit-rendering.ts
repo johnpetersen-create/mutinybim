@@ -13,6 +13,10 @@ import {
   MATERIAL_PLANAR_REFLECTION_OPACITY_KEY,
   MATERIAL_UV_SCALE_U_KEY,
   MATERIAL_UV_SCALE_V_KEY,
+  PROJECT_ASSET_ID_MAX_LENGTH,
+  PROJECT_ASSET_ID_PATTERN,
+  PROJECT_LAYER_SET_ENTRY_TYPE,
+  PROJECT_MATERIAL_ENTRY_TYPE,
   allMaterialLayerSets,
   allMaterials,
   allVisualAssets,
@@ -25,8 +29,19 @@ import {
   elementsOfKind,
   layerSetThicknessMm,
   listVisualAssets,
+  isProjectAssetRef,
+  layerSetIn,
+  materialIn,
   materialLayerSetOf,
   materialOf,
+  projectLayerSetEntrySchema,
+  libraryMaterialBody,
+  projectAssetProvenance,
+  projectLayerSets,
+  projectMaterialEntrySchema,
+  projectMaterialOf,
+  projectMaterials,
+  type ProjectAssetProvenance,
   partVisualAssetSchema,
   siteOf,
   siteOriginFromElement,
@@ -95,7 +110,7 @@ import {
   type ExportMeshScene,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
-import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -158,6 +173,101 @@ export interface RenderingMaterialInfo {
   readonly emissive?: string;
   readonly emissiveIntensity?: number;
   readonly textures?: MaterialTextureMaps;
+  /** Thermal conductivity, W/(m·K): what `building.assemblyThermal` reads for a layer of this material. */
+  readonly thermalConductivityWPerMK?: number;
+  readonly densityKgPerM3?: number;
+  readonly specificHeatJPerKgK?: number;
+  /** Solar reflectance, 0 to 1 (a cool-roof figure). */
+  readonly solarReflectance?: number;
+  /** Thermal emittance, 0 to 1. */
+  readonly thermalEmittance?: number;
+  /** `true` for a material saved in this model (`rendering.defineMaterial`); absent for an add-on's. */
+  readonly project?: true;
+}
+
+/**
+ * A model's own material for `rendering.defineMaterial(ctx, spec)`: how it renders
+ * (colour, roughness, metalness, a procedural pattern and its real-world size)
+ * and what the energy and drawing reads use (conductivity or R per inch,
+ * density, plan cut hatch). Saved as a record in the model, so it syncs,
+ * branches, merges and undoes like any other edit.
+ */
+export interface ProjectMaterialSpec {
+  /** `project.` then lower case letters, digits or underscores: `project.white_stucco`. Saving the same id again changes it. */
+  readonly id: string;
+  readonly name: string;
+  /** Free grouping word shown in pickers: `"finish"`, `"masonry"`, `"roofing"`, … */
+  readonly category?: string;
+  /** Base colour, `#rrggbb`. */
+  readonly color: string;
+  /** 0 (polished) to 1 (matte). */
+  readonly roughness?: number;
+  /** 0 (dielectric) to 1 (metal). */
+  readonly metalness?: number;
+  /** Above 0 up to 1 (opaque). */
+  readonly opacity?: number;
+  /** Procedural surface pattern the viewer draws (`"stucco"`, `"stone"`, `"tile"`, `"wood"`, …): see `MATERIAL_PATTERNS`. */
+  readonly pattern?: MaterialPattern;
+  /** Real-world size of one repeat of the pattern: one length (square) or `{ width, height }`. */
+  readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
+  /** Turn of the pattern on the surface, degrees (-360 to 360). */
+  readonly tileRotationDeg?: number;
+  /** Strength of the pattern's relief, 0 to 4 (1 as made). */
+  readonly relief?: number;
+  /** Thermal conductivity, W/(m·K). Give this or `rPerInch`, not both. */
+  readonly thermalConductivityWPerMK?: number;
+  /** R-value per inch of thickness (h·ft²·°F/Btu per in.), as product data sheets print it. Converted to conductivity. */
+  readonly rPerInch?: number;
+  readonly densityKgPerM3?: number;
+  readonly specificHeatJPerKgK?: number;
+  /** Visible reflectance, 0 to 1. */
+  readonly reflectance?: number;
+  /** Solar reflectance, 0 to 1 (cool-roof data). */
+  readonly solarReflectance?: number;
+  /** Thermal emittance, 0 to 1 (cool-roof data). */
+  readonly thermalEmittance?: number;
+  readonly clearcoat?: number;
+  readonly clearcoatRoughness?: number;
+  /** Plan cut fill: `#rrggbb` or a grey level 0 to 1. */
+  readonly planCutFill?: string | number;
+  /** Plan cut hatch (`MATERIAL_CUT_HATCHES`). */
+  readonly planCutHatch?: string;
+  /** Elevation surface hatch (`MATERIAL_SURFACE_HATCHES`). */
+  readonly surfaceHatch?: string;
+  /** Credit, licence (SPDX) and the library item this copies, kept on the record. Never a project's name. */
+  readonly provenance?: ProjectAssetProvenance;
+}
+
+/** One layer of `rendering.defineLayerSet(ctx, spec)`: exterior (or top) layer first. */
+export interface ProjectLayerSpec {
+  /** A material id: an add-on's (`rendering.materials(ctx)`) or this model's (`project.…`). */
+  readonly material: string;
+  /** Layer thickness (a length Measure; 0 for a membrane with no thermal value). */
+  readonly thickness: Measure;
+  /** `"finish"`, `"structure"`, `"insulation"`, `"air_barrier"`, `"vapor_retarder"`, `"membrane"`, `"substrate"`, `"air_gap"`, or an add-on's `<pack>.<word>`. */
+  readonly function?: string;
+}
+
+/** A model's own layered assembly for `rendering.defineLayerSet(ctx, spec)`. */
+export interface ProjectLayerSetSpec {
+  /** `project.` then lower case letters, digits or underscores: `project.stucco_cmu_ci`. Saving the same id again changes it. */
+  readonly id: string;
+  readonly name: string;
+  /** Exterior (or top) layer first. */
+  readonly layers: readonly ProjectLayerSpec[];
+  /** Credit, licence (SPDX) and the library item this copies, kept on the record. */
+  readonly provenance?: ProjectAssetProvenance;
+}
+
+/** Options for `rendering.libraryEntry(ctx, id, opts)`. */
+export interface LibraryEntryOptions {
+  /** `"personal"` (default): the person's own library, in all their projects. `"community"`: a proposal for the open library, reviewed by a maintainer. */
+  readonly scope?: "personal" | "community";
+  /** Credit line; defaults to the record's provenance author. Required for `"community"`. */
+  readonly author?: string;
+  /** SPDX licence; defaults to the record's provenance licence. `"community"` takes `"Apache-2.0"` only. */
+  readonly license?: string;
+  readonly tags?: readonly string[];
 }
 
 /** Optional filter for `rendering(ctx).materials(filter)`. */
@@ -320,6 +430,10 @@ export interface RenderingLayerSetInfo {
   readonly exteriorMaterialId?: string;
   readonly interiorMaterialId?: string;
   readonly layers: readonly MaterialLayer[];
+  /** Layer materials with no conductivity: the R-value leaves them out. */
+  readonly missingThermalMaterials?: readonly string[];
+  /** `true` for a layer set saved in this model (`rendering.defineLayerSet`); absent for an add-on's. */
+  readonly project?: true;
 }
 
 /** Optional filter for `rendering(ctx).layerSets(filter)`. */
@@ -454,6 +568,20 @@ export interface RenderingKit {
   material(id: string): RenderingMaterialInfo | null;
   /** Lists registered `kernel.material_layer_set` assemblies with total thickness, R-value, and exterior/interior finish ids. */
   layerSets(filter?: LayerSetFilter): readonly RenderingLayerSetInfo[];
+  /** Saves (or changes) a material of this model's own: render look plus thermal data. Returns its id. */
+  defineMaterial(spec: ProjectMaterialSpec): string;
+  /** Saves (or changes) a layered wall, floor or roof assembly of this model's own. Every layer's material must exist. Returns its id. */
+  defineLayerSet(spec: ProjectLayerSetSpec): string;
+  /**
+   * The library save body for one of this model's materials: the definition, credit and licence, never the
+   * project. Nothing is written: a person saves it from the editor's Material panel ("Save to my library"),
+   * and a `"community"` body is a proposal a maintainer reviews.
+   */
+  libraryEntry(id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>>;
+  /** Deletes a material of this model's own. Refused while an element, type, part or layer set names it. */
+  removeMaterial(id: string): void;
+  /** Deletes a layer set of this model's own. Refused while an element or type names it. */
+  removeLayerSet(id: string): void;
   /** Validates `materialId` against registered materials and assigns `values["material.id"]`. */
   setMaterial(elementIds: string | readonly string[], materialId: string): void;
   /** Validates `layerSetId` against registered `kernel.material_layer_set` assemblies and assigns (or clears with `null`) `values["material.layer_set"]`. */
@@ -718,6 +846,53 @@ const LAYER_SET_FILTER_OPTIONS = knownOptionKeys<LayerSetFilter>({
   query: true,
 });
 
+const PROJECT_MATERIAL_SPEC_OPTIONS = knownOptionKeys<ProjectMaterialSpec>({
+  id: true,
+  name: true,
+  category: true,
+  color: true,
+  roughness: true,
+  metalness: true,
+  opacity: true,
+  pattern: true,
+  tile: true,
+  tileRotationDeg: true,
+  relief: true,
+  thermalConductivityWPerMK: true,
+  rPerInch: true,
+  densityKgPerM3: true,
+  specificHeatJPerKgK: true,
+  reflectance: true,
+  solarReflectance: true,
+  thermalEmittance: true,
+  clearcoat: true,
+  clearcoatRoughness: true,
+  planCutFill: true,
+  planCutHatch: true,
+  surfaceHatch: true,
+  provenance: true,
+});
+
+const PROJECT_LAYER_SET_SPEC_OPTIONS = knownOptionKeys<ProjectLayerSetSpec>({
+  id: true,
+  name: true,
+  layers: true,
+  provenance: true,
+});
+
+const LIBRARY_ENTRY_OPTIONS = knownOptionKeys<LibraryEntryOptions>({
+  scope: true,
+  author: true,
+  license: true,
+  tags: true,
+});
+
+const PROJECT_LAYER_SPEC_OPTIONS = knownOptionKeys<ProjectLayerSpec>({
+  material: true,
+  thickness: true,
+  function: true,
+});
+
 const FACE_MATERIALS_OPTIONS = knownOptionKeys<FaceMaterialsSpec>({
   primary: true,
   exterior: true,
@@ -878,6 +1053,12 @@ function toMaterialInfo(m: MaterialDef): RenderingMaterialInfo {
     ...(m.emissive !== undefined ? { emissive: m.emissive } : {}),
     ...(m.emissiveIntensity !== undefined ? { emissiveIntensity: m.emissiveIntensity } : {}),
     ...(m.textures !== undefined ? { textures: { ...m.textures } } : {}),
+    ...(m.thermalConductivityWPerMK !== undefined ? { thermalConductivityWPerMK: m.thermalConductivityWPerMK } : {}),
+    ...(m.densityKgPerM3 !== undefined ? { densityKgPerM3: m.densityKgPerM3 } : {}),
+    ...(m.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: m.specificHeatJPerKgK } : {}),
+    ...(m.solarReflectance !== undefined ? { solarReflectance: m.solarReflectance } : {}),
+    ...(m.thermalEmittance !== undefined ? { thermalEmittance: m.thermalEmittance } : {}),
+    ...(isProjectAssetRef(m.id) ? { project: true as const } : {}),
   };
 }
 
@@ -890,12 +1071,111 @@ function normalizeElementIds(elementIds: string | readonly string[], helper: str
   return ids;
 }
 
+/** The add-ons' materials, then the model's own (`project.…`), as the script's working model has them. */
 function readRegisteredMaterials(ctx: ScriptContext): readonly MaterialDef[] {
-  return onWorkingIfAny(ctx, () => allMaterials()) ?? allMaterials();
+  return onWorkingIfAny(ctx, (model) => [...allMaterials(), ...projectMaterials(model)]) ?? allMaterials();
 }
 
+/** A material by id or name: an add-on's, or one saved in the script's working model. */
 function lookupMaterial(ctx: ScriptContext, ref: string): MaterialDef | null {
-  return onWorkingIfAny(ctx, () => materialOf(ref)) ?? materialOf(ref);
+  return onWorkingIfAny(ctx, (model) => materialIn(model.elements, ref)) ?? materialOf(ref);
+}
+
+/** The add-ons' layer sets, then the model's own. */
+function readLayerSets(ctx: ScriptContext): readonly MaterialLayerSet[] {
+  return onWorkingIfAny(ctx, (model) => [...allMaterialLayerSets(), ...projectLayerSets(model)]) ?? allMaterialLayerSets();
+}
+
+/** A layer set by id: an add-on's, or one saved in the script's working model. */
+function lookupLayerSet(ctx: ScriptContext, ref: string): MaterialLayerSet | null {
+  return onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, ref)) ?? materialLayerSetOf(ref);
+}
+
+/** The model's records, for a thermal read that should find its own materials. */
+function workingElements(ctx: ScriptContext): ModelState["elements"] | undefined {
+  return onWorkingIfAny(ctx, (model) => model.elements);
+}
+
+function projectIdOf(raw: unknown, what: string, helper: string): string {
+  if (typeof raw !== "string" || !PROJECT_ASSET_ID_PATTERN.test(raw.trim()) || raw.trim().length > PROJECT_ASSET_ID_MAX_LENGTH) {
+    throw new ScriptRunError(
+      `${helper}: a ${what} id is "project." then lower case letters, digits or underscores (at most ${PROJECT_ASSET_ID_MAX_LENGTH} characters), such as "project.white_stucco" (got ${JSON.stringify(raw)}).`,
+    );
+  }
+  return raw.trim();
+}
+
+function firstIssue(error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] }): string {
+  const issue = error.issues[0];
+  if (!issue) return "is not valid";
+  const path = issue.path.map(String).join(".");
+  return path ? `${path}: ${issue.message}` : issue.message;
+}
+
+/** W/(m·K) from an R-value per inch (h·ft²·°F/Btu per in.), through bim-units. */
+function conductivityFromRPerInch(rPerInch: number, helper: string): number {
+  if (typeof rPerInch !== "number" || !Number.isFinite(rPerInch) || rPerInch <= 0) {
+    throw new ScriptRunError(`${helper}: rPerInch must be a positive number (R per inch of thickness), got ${String(rPerInch)}.`);
+  }
+  const k = convert(1 / rPerInch, "Btu.in/h.ft2.degF", "W/m.K");
+  return Math.round(k * 1e6) / 1e6;
+}
+
+function tileTextures(spec: ProjectMaterialSpec, helper: string): MaterialTextureMaps | undefined {
+  const out: { tileWidthMm?: number; tileHeightMm?: number; rotationDeg?: number; normalScale?: number } = {};
+  if (spec.tile !== undefined) {
+    const tile = spec.tile;
+    if (tile !== null && typeof tile === "object" && "width" in tile) {
+      out.tileWidthMm = mm(tile.width, `${helper} tile.width`);
+      out.tileHeightMm = tile.height !== undefined ? mm(tile.height, `${helper} tile.height`) : out.tileWidthMm;
+    } else {
+      out.tileWidthMm = mm(tile as Measure, `${helper} tile`);
+      out.tileHeightMm = out.tileWidthMm;
+    }
+  }
+  if (spec.tileRotationDeg !== undefined) out.rotationDeg = spec.tileRotationDeg;
+  if (spec.relief !== undefined) out.normalScale = spec.relief;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The `save_catalog_entry` record for a project material, checked by the kernel's own writer first for a plain message. */
+function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown> {
+  const helper = "rendering.defineMaterial";
+  if (spec === null || typeof spec !== "object") throw new ScriptRunError(`${helper} takes a spec object: { id, name, color, … }.`);
+  assertKnownOptions(spec, PROJECT_MATERIAL_SPEC_OPTIONS, helper);
+  const id = projectIdOf(spec.id, "material", helper);
+  if (spec.thermalConductivityWPerMK !== undefined && spec.rPerInch !== undefined) {
+    throw new ScriptRunError(`${helper} ${id}: give thermalConductivityWPerMK or rPerInch, not both.`);
+  }
+  const conductivity = spec.rPerInch !== undefined ? conductivityFromRPerInch(spec.rPerInch, `${helper} ${id}`) : spec.thermalConductivityWPerMK;
+  const textures = tileTextures(spec, `${helper} ${id}`);
+  const entry: Record<string, unknown> = {
+    type: PROJECT_MATERIAL_ENTRY_TYPE,
+    id,
+    name: typeof spec.name === "string" ? spec.name.trim() : spec.name,
+    ...(spec.category !== undefined ? { category: spec.category } : {}),
+    color: spec.color,
+    ...(spec.roughness !== undefined ? { roughness: spec.roughness } : {}),
+    ...(spec.metalness !== undefined ? { metalness: spec.metalness } : {}),
+    ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
+    ...(spec.pattern !== undefined ? { pattern: spec.pattern } : {}),
+    ...(textures ? { textures } : {}),
+    ...(spec.planCutFill !== undefined ? { planCutFill: spec.planCutFill } : {}),
+    ...(spec.planCutHatch !== undefined ? { planCutHatch: spec.planCutHatch } : {}),
+    ...(spec.surfaceHatch !== undefined ? { surfaceHatch: spec.surfaceHatch } : {}),
+    ...(conductivity !== undefined ? { thermalConductivityWPerMK: conductivity } : {}),
+    ...(spec.densityKgPerM3 !== undefined ? { densityKgPerM3: spec.densityKgPerM3 } : {}),
+    ...(spec.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: spec.specificHeatJPerKgK } : {}),
+    ...(spec.reflectance !== undefined ? { reflectance: spec.reflectance } : {}),
+    ...(spec.solarReflectance !== undefined ? { solarReflectance: spec.solarReflectance } : {}),
+    ...(spec.thermalEmittance !== undefined ? { thermalEmittance: spec.thermalEmittance } : {}),
+    ...(spec.clearcoat !== undefined ? { clearcoat: spec.clearcoat } : {}),
+    ...(spec.clearcoatRoughness !== undefined ? { clearcoatRoughness: spec.clearcoatRoughness } : {}),
+    ...(spec.provenance !== undefined ? { provenance: spec.provenance } : {}),
+  };
+  const parsed = projectMaterialEntrySchema.safeParse(entry);
+  if (!parsed.success) throw new ScriptRunError(`${helper} ${id}: ${firstIssue(parsed.error)}.`);
+  return entry;
 }
 
 function suggestMaterials(query: string, catalog: readonly MaterialDef[], limit = 5): readonly string[] {
@@ -1183,8 +1463,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return found ? toMaterialInfo(found) : null;
   }
 
-  function toLayerSetInfo(set: MaterialLayerSet): RenderingLayerSetInfo {
-    const thermal = assemblyThermalSummary(set);
+  function toLayerSetInfo(set: MaterialLayerSet, elements: ModelState["elements"] | undefined): RenderingLayerSetInfo {
+    const thermal = assemblyThermalSummary(set, elements ? { elements } : undefined);
     const outer = set.layers[0]?.materialId;
     const inner = set.layers[set.layers.length - 1]?.materialId;
     return {
@@ -1196,6 +1476,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(outer ? { exteriorMaterialId: outer } : {}),
       ...(inner ? { interiorMaterialId: inner } : {}),
       layers: set.layers,
+      ...(thermal.missingThermalMaterials.length > 0 ? { missingThermalMaterials: thermal.missingThermalMaterials } : {}),
+      ...(isProjectAssetRef(set.id) ? { project: true as const } : {}),
     };
   }
 
@@ -1204,16 +1486,97 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       assertKnownOptions(filter, LAYER_SET_FILTER_OPTIONS, "rendering.layerSets");
     }
     const query = filter?.query?.trim().toLowerCase() ?? "";
-    const list = allMaterialLayerSets();
+    const list = readLayerSets(ctx);
+    const elements = workingElements(ctx);
     const out: RenderingLayerSetInfo[] = [];
     for (const set of list) {
       if (query) {
         const hay = `${set.id} ${set.name ?? ""} ${set.layers.map((l) => l.materialId).join(" ")}`.toLowerCase();
         if (!hay.includes(query)) continue;
       }
-      out.push(toLayerSetInfo(set));
+      out.push(toLayerSetInfo(set, elements));
     }
     return out;
+  }
+
+  function defineMaterial(spec: ProjectMaterialSpec): string {
+    const entry = projectMaterialEntry(spec);
+    const id = entry.id as string;
+    // An add-on's material keeps its id: the kernel refuses the same id in any case, say so before the edit.
+    const registered = onWorkingIfAny(ctx, () => materialOf(id)) ?? materialOf(id);
+    if (registered && !isProjectAssetRef(registered.id) && registered.id.toLowerCase() === id.toLowerCase()) {
+      throw new ScriptRunError(`rendering.defineMaterial: ${id} is an add-on's material; pick another id.`);
+    }
+    ctx.edit({ type: "save_catalog_entry", entry } as unknown as Command);
+    return id;
+  }
+
+  function defineLayerSet(spec: ProjectLayerSetSpec): string {
+    const helper = "rendering.defineLayerSet";
+    if (spec === null || typeof spec !== "object") throw new ScriptRunError(`${helper} takes a spec object: { id, name, layers }.`);
+    assertKnownOptions(spec, PROJECT_LAYER_SET_SPEC_OPTIONS, helper);
+    const id = projectIdOf(spec.id, "layer set", helper);
+    if (!Array.isArray(spec.layers) || spec.layers.length === 0) {
+      throw new ScriptRunError(`${helper} ${id}: give layers, exterior (or top) first: [{ material, thickness, function }].`);
+    }
+    const layers = spec.layers.map((layer, i) => {
+      const where = `${helper} ${id}, layer ${i + 1}`;
+      if (layer === null || typeof layer !== "object") throw new ScriptRunError(`${where}: give { material, thickness, function }.`);
+      assertKnownOptions(layer, PROJECT_LAYER_SPEC_OPTIONS, where);
+      const material = requireMaterial(ctx, layer.material, where);
+      return {
+        materialId: material.id,
+        thicknessMm: mm(layer.thickness, `${where} thickness`),
+        ...(layer.function !== undefined ? { function: layer.function } : {}),
+      };
+    });
+    const entry = {
+      type: PROJECT_LAYER_SET_ENTRY_TYPE,
+      id,
+      name: typeof spec.name === "string" ? spec.name.trim() : spec.name,
+      layers,
+      ...(spec.provenance !== undefined ? { provenance: spec.provenance } : {}),
+    };
+    const parsed = projectLayerSetEntrySchema.safeParse(entry);
+    if (!parsed.success) throw new ScriptRunError(`${helper} ${id}: ${firstIssue(parsed.error)}.`);
+    ctx.edit({ type: "save_catalog_entry", entry } as unknown as Command);
+    return id;
+  }
+
+  function libraryEntry(id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>> {
+    const helper = "rendering.libraryEntry";
+    if (opts !== undefined) assertKnownOptions(opts, LIBRARY_ENTRY_OPTIONS, helper);
+    const key = projectIdOf(id, "material", helper);
+    const scope = opts?.scope ?? "personal";
+    if (scope !== "personal" && scope !== "community") {
+      throw new ScriptRunError(`${helper}: scope is "personal" or "community" (got ${JSON.stringify(scope)}). Firm libraries are written by the host's library screen.`);
+    }
+    const found = onWorkingIfAny(ctx, (model) => {
+      const def = projectMaterialOf(model.elements, key);
+      return def ? { def, provenance: projectAssetProvenance(model.elements, key) } : null;
+    });
+    if (!found) throw new ScriptRunError(`${helper}: there is no project material ${key} in this model. Save it first with rendering.defineMaterial(ctx, …).`);
+    try {
+      return libraryMaterialBody(found.def, {
+        scope,
+        provenance: found.provenance,
+        ...(opts?.author !== undefined ? { author: opts.author } : {}),
+        ...(opts?.license !== undefined ? { license: opts.license } : {}),
+        ...(opts?.tags !== undefined ? { tags: opts.tags } : {}),
+      });
+    } catch (err) {
+      throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}.`);
+    }
+  }
+
+  function removeMaterial(id: string): void {
+    const key = projectIdOf(id, "material", "rendering.removeMaterial");
+    ctx.edit({ type: "delete_catalog_entry", entryType: PROJECT_MATERIAL_ENTRY_TYPE, name: key } as Command);
+  }
+
+  function removeLayerSet(id: string): void {
+    const key = projectIdOf(id, "layer set", "rendering.removeLayerSet");
+    ctx.edit({ type: "delete_catalog_entry", entryType: PROJECT_LAYER_SET_ENTRY_TYPE, name: key } as Command);
   }
 
   function setMaterial(elementIds: string | readonly string[], materialId: string): void {
@@ -1240,9 +1603,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (!trimmed) {
       throw new ScriptRunError("rendering.setLayerSet requires a non-empty layerSetId or null.");
     }
-    const found = materialLayerSetOf(trimmed);
+    const found = lookupLayerSet(ctx, trimmed);
     if (!found) {
-      const available = allMaterialLayerSets()
+      const available = readLayerSets(ctx)
         .slice(0, 12)
         .map((s) => s.id)
         .join(", ");
@@ -2202,6 +2565,11 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     materials,
     material,
     layerSets,
+    defineMaterial,
+    defineLayerSet,
+    libraryEntry,
+    removeMaterial,
+    removeLayerSet,
     setMaterial,
     setLayerSet,
     setFaceMaterials,
@@ -2234,6 +2602,11 @@ export interface RenderingNamespace {
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[];
   material(ctx: ScriptContext, id: string): RenderingMaterialInfo | null;
   layerSets(ctx: ScriptContext, filter?: LayerSetFilter): readonly RenderingLayerSetInfo[];
+  defineMaterial(ctx: ScriptContext, spec: ProjectMaterialSpec): string;
+  defineLayerSet(ctx: ScriptContext, spec: ProjectLayerSetSpec): string;
+  libraryEntry(ctx: ScriptContext, id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>>;
+  removeMaterial(ctx: ScriptContext, id: string): void;
+  removeLayerSet(ctx: ScriptContext, id: string): void;
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void;
   setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void;
   setFaceMaterials(ctx: ScriptContext, elementIds: string | readonly string[], faces: FaceMaterialsSpec): void;
@@ -2281,6 +2654,21 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   layerSets(ctx: ScriptContext, filter?: LayerSetFilter): readonly RenderingLayerSetInfo[] {
     return createRenderingKit(ctx).layerSets(filter);
+  },
+  defineMaterial(ctx: ScriptContext, spec: ProjectMaterialSpec): string {
+    return createRenderingKit(ctx).defineMaterial(spec);
+  },
+  defineLayerSet(ctx: ScriptContext, spec: ProjectLayerSetSpec): string {
+    return createRenderingKit(ctx).defineLayerSet(spec);
+  },
+  libraryEntry(ctx: ScriptContext, id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>> {
+    return createRenderingKit(ctx).libraryEntry(id, opts);
+  },
+  removeMaterial(ctx: ScriptContext, id: string): void {
+    createRenderingKit(ctx).removeMaterial(id);
+  },
+  removeLayerSet(ctx: ScriptContext, id: string): void {
+    createRenderingKit(ctx).removeLayerSet(id);
   },
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
     createRenderingKit(ctx).setMaterial(elementIds, materialId);

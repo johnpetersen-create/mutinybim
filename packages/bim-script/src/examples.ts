@@ -692,6 +692,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "vent", "vent sizing", "stack vent", "vent stack", "vent header", "header", "904.5", "906.1", "906.2", "table 906.1", "developed length", "dfu", "stack", "size system"],
   },
   {
+    name: "project-materials-assemblies",
+    title: "Project materials and assemblies",
+    builds: "Five project materials saved in the model (render look plus conductivity, density, solar reflectance and emittance), a white stucco on CMU wall with continuous insulation and a cool roof built from them as project layer sets, a sample pavilion that uses both, R and U for each against declared targets, and the library save body for the stucco with its credit and licence.",
+    topics: ["project material", "custom material", "define material", "layer set", "assembly", "wall assembly", "roof assembly", "continuous insulation", "ci", "cool roof", "solar reflectance", "emittance", "r-value", "u-value", "energy code", "stucco", "material library", "save to library", "promote material", "license", "provenance"],
+  },
+  {
     name: "presentation-flythrough",
     title: "Presentation flythrough video",
     builds: "A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.",

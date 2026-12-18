@@ -198,6 +198,10 @@ export interface MaterialDef {
   readonly reflectance?: number;
   /** Visible light transmittance (T_vis) in [0, 1] for glazing or translucent materials (0 = opaque). */
   readonly visibleTransmittance?: number;
+  /** Initial solar reflectance in [0, 1] (whole solar spectrum, as a roofing product is rated; 1 - solar absorptance). */
+  readonly solarReflectance?: number;
+  /** Thermal (infrared) emittance in [0, 1], as a roofing product is rated. */
+  readonly thermalEmittance?: number;
   /** Optional physical PBR clearcoat layer strength in [0, 1] (lacquered wood, polished stone, enamel). */
   readonly clearcoat?: number;
   /** Optional physical PBR clearcoat roughness in [0, 1]. */
@@ -278,6 +282,8 @@ export function materialRowProblems(items: readonly MaterialDef[]): string[] {
       out.push(`material ${item.id} visibleTransmittance must be in [0, 1]`);
     }
     for (const [label, val] of [
+      ["solarReflectance", item.solarReflectance],
+      ["thermalEmittance", item.thermalEmittance],
       ["clearcoat", item.clearcoat],
       ["clearcoatRoughness", item.clearcoatRoughness],
       ["transmission", item.transmission],

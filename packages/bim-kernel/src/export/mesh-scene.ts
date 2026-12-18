@@ -6,7 +6,7 @@ import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { materialOf, parseHexColor, resolveElementMaterial } from "../materials/registry";
+import { materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -807,7 +807,7 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
 }
 
 function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<ExportMaterial, "id"> & { key: string } {
-  const mat = resolveElementMaterial(model, el);
+  const mat = resolveElementSurfaceMaterial(model, el);
   if (mat) {
     const alpha = clamp01(mat.opacity ?? 1, 1);
     const [r, g, b] = hexToLinearRgb(mat.color);
@@ -828,7 +828,7 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
   if (partType?.kind === "part_type") {
     const typeMatId = partType.definition.typeValues["material_id"];
     if (typeof typeMatId === "string") {
-      const resolved = materialOf(typeMatId);
+      const resolved = materialIn(model.elements, typeMatId);
       if (resolved) {
         const alpha = clamp01(resolved.opacity ?? 1, 1);
         const [r, g, b] = hexToLinearRgb(resolved.color);
@@ -848,7 +848,7 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
     if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
       for (const f of defModel.features) {
         if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-          const resolved = materialOf(f.material);
+          const resolved = materialIn(model.elements, f.material);
           if (resolved) {
             const alpha = clamp01(resolved.opacity ?? 1, 1);
             const [r, g, b] = hexToLinearRgb(resolved.color);

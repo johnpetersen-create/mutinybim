@@ -5,6 +5,7 @@ import { isCoreElement } from "../elements/feature";
 import { assemblyThermalSummary, MATERIAL_LAYER_SET_KEY, type AssemblyThermalSummary } from "../elements/material-layers";
 import { elementTypeValue } from "../elements/types";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
+import { projectLayerSetOf } from "../materials/project";
 import { hostVoidsOf } from "../hosting/voids";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -909,6 +910,18 @@ function readFirstValue(elements: Elements, el: BimElement, keys: readonly strin
   return undefined;
 }
 
+/**
+ * The layer set an element names: the caller's catalogue first, else the
+ * model's own project layer set (`project.…`), so a project assembly reaches
+ * analytical surfaces and the EnergyPlus compiler with no catalogue passed.
+ * An add-on's registered set still needs the caller's catalogue, as before:
+ * authored R/U values on those types keep deciding the default compile.
+ */
+function layerSetFor(elements: Elements, id: string | undefined, opts?: AnalyticalBoundaryOptions): MaterialLayerSet | undefined {
+  if (!id) return undefined;
+  return opts?.materialLayerSets?.get(id) ?? projectLayerSetOf(elements, id) ?? undefined;
+}
+
 function materialLayerSetIdOf(elements: Elements, el: BimElement | undefined): string | undefined {
   if (!el || !isCoreElement(el)) return undefined;
   const v = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
@@ -1416,8 +1429,8 @@ function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyA
 
 function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?: AnalyticalBoundaryOptions) {
   const layerSetId = materialLayerSetIdOf(elements, host);
-  const layerSet = layerSetId && opts?.materialLayerSets ? opts.materialLayerSets.get(layerSetId) : undefined;
-  const assemblyThermal = layerSet ? assemblyThermalSummary(layerSet) : undefined;
+  const layerSet = layerSetFor(elements, layerSetId, opts);
+  const assemblyThermal = layerSet ? assemblyThermalSummary(layerSet, { elements }) : undefined;
   const rawU = host ? readFirstValue(elements, host, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const rawR = host ? readFirstValue(elements, host, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
   return {
@@ -1795,8 +1808,8 @@ function extractOutlineSurfaces(
   const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
   const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
   const floorLayerSetId = materialLayerSetIdOf(elements, floorSourceEl);
-  const floorLayerSet = floorLayerSetId && opts?.materialLayerSets ? opts.materialLayerSets.get(floorLayerSetId) : undefined;
-  const floorThermal = floorLayerSet ? assemblyThermalSummary(floorLayerSet) : undefined;
+  const floorLayerSet = layerSetFor(elements, floorLayerSetId, opts);
+  const floorThermal = floorLayerSet ? assemblyThermalSummary(floorLayerSet, { elements }) : undefined;
   const floorRawU = floorSourceEl ? readFirstValue(elements, floorSourceEl, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const floorRawR = floorSourceEl ? readFirstValue(elements, floorSourceEl, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
 
@@ -1856,8 +1869,8 @@ function extractOutlineSurfaces(
       : (topSurfaceElId ?? structAboveId);
   const topEl = topElId ? elements[topElId] : undefined;
   const topLayerSetId = materialLayerSetIdOf(elements, topEl);
-  const topLayerSet = topLayerSetId && opts?.materialLayerSets ? opts.materialLayerSets.get(topLayerSetId) : undefined;
-  const topThermal = topLayerSet ? assemblyThermalSummary(topLayerSet) : undefined;
+  const topLayerSet = layerSetFor(elements, topLayerSetId, opts);
+  const topThermal = topLayerSet ? assemblyThermalSummary(topLayerSet, { elements }) : undefined;
   const topRawU = topEl ? readFirstValue(elements, topEl, U_VALUE_KEYS, U_VALUE_SUFFIXES) : undefined;
   const topRawR = topEl ? readFirstValue(elements, topEl, R_VALUE_KEYS, R_VALUE_SUFFIXES) : undefined;
 

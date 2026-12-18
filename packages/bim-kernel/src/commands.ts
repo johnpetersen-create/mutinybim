@@ -65,6 +65,7 @@ import "./schema-version/edit-hook";
 import "./kinds/edit-hook";
 import "./kinds/records";
 import "./services/write-gate";
+import "./materials/gate";
 import "./validity/record-reliance";
 
 export * from "./command-core";

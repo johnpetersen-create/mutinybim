@@ -66,9 +66,10 @@ import {
   classSolidsOf,
   hasClassSolids,
   MATERIAL_ID_KEY,
+  materialIn,
   materialOf,
   resolveElementFaceMaterials,
-  resolveElementMaterial,
+  resolveElementSurfaceMaterial,
   type ClassSolidPart,
   type KindSolidShape,
   type Level,
@@ -482,7 +483,8 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
   return withModelPacks(model.modelId, () => {
     const raw = rawElementSolids(el, rules, model);
     if (raw.length === 0) return raw;
-    const mat = resolveElementMaterial(model, el);
+    // Its primary material, else (a roof or another add-on body carrying an assembly) its layer set's outer layer.
+    const mat = resolveElementSurfaceMaterial(model, el);
     if (!mat) return raw;
     // Distinguish an explicit instance-level `el.values["material.id"]` override
     // from default/type materials: when the user explicitly overrides a part, run,
@@ -495,7 +497,7 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
       el.kind !== "wall" &&
       el.kind !== "slab" &&
       typeof directRef === "string" &&
-      materialOf(directRef) !== null;
+      materialIn(model.elements, directRef) !== null;
     return raw.map((s) => {
       if (s.group === "glazing" || s.group === "insulation") return s;
       if (hasInstanceOverride) {
@@ -1708,7 +1710,7 @@ function fastMaterialId(model: ModelState, el: BimElement): string | undefined {
     const f = resolveElementFaceMaterials(model, el);
     return `${f.primary?.id ?? ""}|${f.exterior?.id ?? ""}|${f.interior?.id ?? ""}|${f.top?.id ?? ""}|${f.bottom?.id ?? ""}`;
   }
-  return resolveElementMaterial(model, el)?.id;
+  return resolveElementSurfaceMaterial(model, el)?.id;
 }
 
 function cachedElementSolids(

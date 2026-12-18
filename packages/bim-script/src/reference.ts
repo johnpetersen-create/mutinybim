@@ -57,8 +57,8 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "building.materials",
     {
       name: "building.materials",
-      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).",
-      signature: "materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
+      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`). Pass `ctx` to list the model's own project materials (`rendering.defineMaterial`) too, after the add-ons'.",
+      signature: "materials(ctx?: ScriptContext): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
       example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const mats = building.materials();\n    if (mats.length === 0) throw new Error("expected architectural materials");\n    ctx.report("Materials", { count: mats.length });\n  },\n});\n`,
       topics: ["material", "color", "texture", "poche", "thermal", "thermal mass", "specific heat", "density", "conductivity", "envelope", "architecture"],
     },
@@ -1023,7 +1023,7 @@ const ENVELOPE_AND_ENERGYPLUS_RECIPE: KitRecipe = {
     summary: "Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.",
     steps: [
       "Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.",
-      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.",
+      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.",
       "Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === \"air_boundary\"`), and multi-story Open-to-Below voids (`space.role: \"void_open_to_below\"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).",
       "Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).",
       "Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: \"energyplus_native\"` with provenance.",
@@ -5545,6 +5545,49 @@ export interface RenderingMaterialInfo {
   readonly clearcoat?: number; readonly clearcoatRoughness?: number; readonly ior?: number;
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
+  readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true for a material saved in this model (rendering.defineMaterial). */
+  readonly project?: true;
+}
+/** Credit, licence (SPDX) and the library item a project record copies. Never a project's name. */
+export interface RenderingAssetProvenance {
+  readonly author?: string; readonly license?: string;
+  readonly source?: { readonly scope: "personal" | "firm" | "community" | "builtin"; readonly itemId: string; readonly revision?: number };
+}
+/** A model's own material: render look (colour, roughness, procedural pattern at a real tile size) plus thermal data. */
+export interface RenderingProjectMaterialSpec {
+  /** "project." then lower case letters, digits or underscores. Saving the same id again changes it. */
+  readonly id: string; readonly name: string; readonly category?: string;
+  /** "#rrggbb" */
+  readonly color: string; readonly roughness?: number; readonly metalness?: number; readonly opacity?: number;
+  readonly pattern?: RenderingMaterialPattern;
+  /** One repeat of the pattern: one length (square) or { width, height }. */
+  readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
+  readonly tileRotationDeg?: number; readonly relief?: number;
+  /** W/(m·K). Give this or rPerInch, not both. */
+  readonly thermalConductivityWPerMK?: number;
+  /** R per inch of thickness (h·ft²·°F/Btu per in.), as data sheets print it. */
+  readonly rPerInch?: number;
+  readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly reflectance?: number; readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  readonly clearcoat?: number; readonly clearcoatRoughness?: number;
+  readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
+  readonly provenance?: RenderingAssetProvenance;
+}
+/** One layer, exterior (or top) first: an add-on's or a project material, a thickness, and a function. */
+export interface RenderingProjectLayerSpec {
+  readonly material: string; readonly thickness: Measure;
+  readonly function?: "structure" | "substrate" | "insulation" | "membrane" | "air_gap" | "finish" | "air_barrier" | "vapor_retarder" | string;
+}
+export interface RenderingProjectLayerSetSpec {
+  /** "project." then lower case letters, digits or underscores. */
+  readonly id: string; readonly name: string; readonly layers: readonly RenderingProjectLayerSpec[];
+  readonly provenance?: RenderingAssetProvenance;
+}
+export interface RenderingLibraryEntryOptions {
+  /** "personal" (default) or "community" (a proposal a maintainer reviews; needs author and Apache-2.0). */
+  readonly scope?: "personal" | "community"; readonly author?: string; readonly license?: string; readonly tags?: readonly string[];
 }
 /** A point in model mm (x east, y north, z above project zero). */
 export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
@@ -5590,6 +5633,10 @@ export interface RenderingLayerSetInfo {
   readonly rImperial: number; readonly uValueImperial: number;
   readonly exteriorMaterialId?: string; readonly interiorMaterialId?: string;
   readonly layers: readonly RenderingMaterialLayer[];
+  /** Layer materials with no conductivity: the R-value leaves them out. */
+  readonly missingThermalMaterials?: readonly string[];
+  /** true for a layer set saved in this model (rendering.defineLayerSet). */
+  readonly project?: true;
 }
 export interface RenderingFaceMaterialsSpec {
   readonly primary?: string; readonly exterior?: string; readonly interior?: string;

@@ -9,6 +9,7 @@ import {
   MATERIAL_EXTERIOR_ID_KEY,
   MATERIAL_ID_KEY,
   MATERIAL_INTERIOR_ID_KEY,
+  MATERIAL_LAYER_SET_KEY,
   MATERIAL_LAYER_SET_POINT,
   MATERIAL_PLANAR_REFLECTION_KEY,
   MATERIAL_PLANAR_REFLECTION_OPACITY_KEY,
@@ -22,6 +23,9 @@ import {
   type MaterialDef,
   type MaterialUvTransform,
 } from "./contract";
+import { projectLayerSetOf, projectMaterialOf } from "./project";
+
+type Elements = Readonly<Record<string, BimElement>>;
 
 interface MaterialLookupIndex {
   readonly byId: ReadonlyMap<string, MaterialDef>;
@@ -107,6 +111,38 @@ export function materialOf(ref: string | undefined | null, packSet: PackSet = ac
   );
 }
 
+/**
+ * A material as a model sees it: an add-on's row by exact id first, then the
+ * model's own project material (`project.<word>`, a catalog record), then
+ * the add-ons' rows by name or alias (`materialOf`). Pass the model's
+ * elements; without them this is `materialOf`.
+ */
+export function materialIn(elements: Elements | undefined | null, ref: string | undefined | null, packSet: PackSet = activePackSet()): MaterialDef | null {
+  if (!ref || typeof ref !== "string") return null;
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const exact = getMaterialIndex(packSet).byId.get(trimmed);
+  if (exact) return exact;
+  if (elements) {
+    const own = projectMaterialOf(elements, trimmed);
+    if (own) return own;
+  }
+  return materialOf(trimmed, packSet);
+}
+
+/** An add-on's material by its exact registered id (no name or suffix match), or null. */
+export function registeredMaterialById(id: string, packSet: PackSet = activePackSet()): MaterialDef | null {
+  return getMaterialIndex(packSet).byId.get(id.trim()) ?? null;
+}
+
+/** A layer set as a model sees it: an add-on's registered set by id, else the model's own project layer set. */
+export function layerSetIn(elements: Elements | undefined | null, ref: unknown, packSet: PackSet = activePackSet(), catalogue: ReadonlyMap<string, MaterialLayerSet> = materialLayerSetCatalogue(packSet)): MaterialLayerSet | null {
+  if (typeof ref !== "string") return null;
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  return catalogue.get(trimmed) ?? (elements ? projectLayerSetOf(elements, trimmed) : null);
+}
+
 /** Parse a #rrggbb string to a 24-bit integer color (0xRRGGBB). */
 export function parseHexColor(hex: string): number | null {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
@@ -140,14 +176,14 @@ export function resolveElementMaterial(
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const directId = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
   if (typeof directId === "string") {
-    const found = materialOf(directId, packSet ?? activePackSet());
+    const found = materialIn(model.elements, directId, packSet ?? activePackSet());
     if (found) return found;
   }
   if (el.kind === "part") {
     const pt = model.elements[el.typeId];
     const ptRef = pt?.kind === "part_type" ? (pt.definition.typeValues[MATERIAL_ID_KEY] ?? pt.definition.typeValues.material_id) : undefined;
     if (typeof ptRef === "string") {
-      const found = materialOf(ptRef, packSet ?? activePackSet());
+      const found = materialIn(model.elements, ptRef, packSet ?? activePackSet());
       if (found) return found;
     }
   }
@@ -158,7 +194,7 @@ export function resolveElementMaterial(
       if (isCoreElement(type)) ref = type.values?.[MATERIAL_ID_KEY];
     }
     if (typeof ref === "string") {
-      const found = materialOf(ref, packSet ?? activePackSet());
+      const found = materialIn(model.elements, ref, packSet ?? activePackSet());
       if (found) return found;
     }
   }
@@ -170,10 +206,36 @@ export function resolveElementMaterial(
     if (found) return found;
   }
   if (el.kind === "column" && typeof el.material === "string") {
-    const found = materialOf(el.material, packSet ?? activePackSet());
+    const found = materialIn(model.elements, el.material, packSet ?? activePackSet());
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * The one material a single-material body shows: its primary material
+ * (`resolveElementMaterial`), else the outer (exterior or top) solid layer of
+ * the layer set it or its type names. What a roof, a stair or another
+ * add-on's body draws in when it carries an assembly and no `material.id`.
+ */
+export function resolveElementSurfaceMaterial(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): MaterialDef | null {
+  const primary = resolveElementMaterial(model, el, packSet);
+  if (primary) return primary;
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
+  if (ref === undefined && isCoreElement(el) && el.typeId !== undefined) {
+    ref = elementTypeValue(model.elements, el, MATERIAL_LAYER_SET_KEY);
+    if (ref === undefined) {
+      const type = model.elements[el.typeId];
+      if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
+    }
+  }
+  if (typeof ref !== "string") return null;
+  return layerSetFaces(model.elements, ref, materialLayerSetCatalogue(packSet), packSet)?.first ?? null;
 }
 
 /** Resolved per-face PBR materials for layered or multi-finish elements (walls, slabs, roofs, ceilings). */
@@ -191,6 +253,7 @@ export interface ElementFaceMaterials {
 }
 
 function resolveDirectKeyedMaterial(
+  elements: Elements,
   el: BimElement,
   key: string,
   packSet: PackSet,
@@ -198,7 +261,7 @@ function resolveDirectKeyedMaterial(
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const direct = directValues?.[key];
   if (typeof direct === "string") {
-    const found = materialOf(direct, packSet);
+    const found = materialIn(elements, direct, packSet);
     if (found) return found;
   }
   return null;
@@ -217,7 +280,7 @@ function resolveTypeKeyedMaterial(
       if (isCoreElement(type)) ref = type.values?.[key];
     }
     if (typeof ref === "string") {
-      const found = materialOf(ref, packSet);
+      const found = materialIn(model.elements, ref, packSet);
       if (found) return found;
     }
   }
@@ -225,18 +288,19 @@ function resolveTypeKeyedMaterial(
 }
 
 function layerSetFaces(
+  elements: Elements,
   setRef: unknown,
   catalogue: ReadonlyMap<string, MaterialLayerSet>,
   packSet: PackSet,
 ): { readonly first: MaterialDef | null; readonly last: MaterialDef | null } | null {
-  const set = typeof setRef === "string" ? catalogue.get(setRef) : undefined;
+  const set = layerSetIn(elements, setRef, packSet, catalogue);
   if (!set || set.layers.length === 0) return null;
   const solidLayers = set.layers.filter((l) => l.thicknessMm > 0);
   const first = solidLayers[0] ?? set.layers[0];
   const last = solidLayers[solidLayers.length - 1] ?? set.layers[set.layers.length - 1];
   return {
-    first: first ? materialOf(first.materialId, packSet) : null,
-    last: last ? materialOf(last.materialId, packSet) : null,
+    first: first ? materialIn(elements, first.materialId, packSet) : null,
+    last: last ? materialIn(elements, last.materialId, packSet) : null,
   };
 }
 
@@ -259,15 +323,16 @@ export function resolveElementFaceMaterials(
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const catalogue = layerCatalogue ?? materialLayerSetCatalogue(packSet);
 
+  const elements = model.elements;
   // Tier 1: Instance per-face overrides
-  let exterior = resolveDirectKeyedMaterial(el, MATERIAL_EXTERIOR_ID_KEY, packSet);
-  let interior = resolveDirectKeyedMaterial(el, MATERIAL_INTERIOR_ID_KEY, packSet);
-  let top = resolveDirectKeyedMaterial(el, MATERIAL_TOP_ID_KEY, packSet);
-  let bottom = resolveDirectKeyedMaterial(el, MATERIAL_BOTTOM_ID_KEY, packSet);
+  let exterior = resolveDirectKeyedMaterial(elements, el, MATERIAL_EXTERIOR_ID_KEY, packSet);
+  let interior = resolveDirectKeyedMaterial(elements, el, MATERIAL_INTERIOR_ID_KEY, packSet);
+  let top = resolveDirectKeyedMaterial(elements, el, MATERIAL_TOP_ID_KEY, packSet);
+  let bottom = resolveDirectKeyedMaterial(elements, el, MATERIAL_BOTTOM_ID_KEY, packSet);
 
-  // Tier 2: Instance layered assembly
-  if (catalogue.size > 0) {
-    const instSet = layerSetFaces(directValues?.["material.layer_set"], catalogue, packSet);
+  // Tier 2: Instance layered assembly (an add-on's registered set or the model's own project set)
+  {
+    const instSet = layerSetFaces(elements, directValues?.["material.layer_set"], catalogue, packSet);
     if (instSet) {
       if (!exterior && instSet.first) exterior = instSet.first;
       if (!interior && instSet.last) interior = instSet.last;
@@ -278,7 +343,7 @@ export function resolveElementFaceMaterials(
 
   // Tier 3: Explicit instance primary material override beats all type-level defaults
   const directPrimaryRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-  const instancePrimary = typeof directPrimaryRef === "string" ? materialOf(directPrimaryRef, packSet) : null;
+  const instancePrimary = typeof directPrimaryRef === "string" ? materialIn(elements, directPrimaryRef, packSet) : null;
   if (instancePrimary) {
     return {
       primary,
@@ -296,13 +361,13 @@ export function resolveElementFaceMaterials(
   if (!bottom) bottom = resolveTypeKeyedMaterial(model, el, MATERIAL_BOTTOM_ID_KEY, packSet);
 
   // Tier 5: Type layered assembly default
-  if (catalogue.size > 0 && isCoreElement(el)) {
+  if (isCoreElement(el)) {
     let typeSetRef: unknown = elementTypeValue(model.elements, el, "material.layer_set");
     if (typeSetRef === undefined && el.typeId !== undefined) {
       const type = model.elements[el.typeId];
       if (isCoreElement(type)) typeSetRef = type.values?.["material.layer_set"];
     }
-    const typeSet = layerSetFaces(typeSetRef, catalogue, packSet);
+    const typeSet = layerSetFaces(elements, typeSetRef, catalogue, packSet);
     if (typeSet) {
       if (!exterior && typeSet.first) exterior = typeSet.first;
       if (!interior && typeSet.last) interior = typeSet.last;

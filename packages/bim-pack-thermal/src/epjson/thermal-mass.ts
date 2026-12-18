@@ -3,7 +3,8 @@
 import {
   MATERIAL_ID_KEY,
   lengthText,
-  materialOf,
+  materialIn,
+  projectLayerSetOf,
   unitSystemOf,
   type AnalyticalSurface,
   type BimElement,
@@ -162,6 +163,23 @@ export function energyPlusRoughnessOf(roughness?: number): EnergyPlusRoughness {
   return (roughness ?? 0.8) > 0.7 ? "MediumRough" : "MediumSmooth";
 }
 
+const absorptance = (reflectance: number | undefined, fallback: number): number =>
+  reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - reflectance)), 3) : fallback;
+
+/**
+ * EnergyPlus surface absorptances of a material: solar from its solar
+ * reflectance (a cool roof's rated figure) when it has one, else from its
+ * visible reflectance; visible from its visible reflectance; thermal from
+ * its rated thermal emittance, else 0.9. A material with none of these keeps
+ * the earlier defaults (0.7 / 0.7 / 0.9).
+ */
+function surfaceAbsorptances(mat: MaterialDef): { readonly solarAbs: number; readonly visibleAbs: number; readonly thermalAbs: number } {
+  const visibleAbs = absorptance(mat.reflectance, 0.7);
+  const solarAbs = mat.solarReflectance !== undefined ? absorptance(mat.solarReflectance, 0.7) : visibleAbs;
+  const thermalAbs = mat.thermalEmittance !== undefined ? roundN(Math.max(0.05, Math.min(0.99999, mat.thermalEmittance)), 3) : 0.9;
+  return { solarAbs, visibleAbs, thermalAbs };
+}
+
 /**
  * Extract validated mass-bearing thermal properties from a kernel `MaterialDef`.
  * Returns null unless the material specifies all three physical properties needed
@@ -176,15 +194,15 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
   if (k === null || rho === null || cp === null || cp < MIN_SPECIFIC_HEAT_J_PER_KG_K) {
     return null;
   }
-  const solarAbs = mat.reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - mat.reflectance)), 3) : 0.7;
+  const { solarAbs, visibleAbs, thermalAbs } = surfaceAbsorptances(mat);
   return {
     material: mat,
     conductivityWPerMK: roundN(k, 4),
     densityKgPerM3: roundN(rho, 1),
     specificHeatJPerKgK: roundN(cp, 1),
     solarAbsorptance: solarAbs,
-    visibleAbsorptance: solarAbs,
-    thermalAbsorptance: 0.9,
+    visibleAbsorptance: visibleAbs,
+    thermalAbsorptance: thermalAbs,
     roughness: energyPlusRoughnessOf(mat.roughness),
   };
 }
@@ -220,6 +238,15 @@ export function resolveSurfaceAuthoredMaterialId(
 }
 
 /**
+ * The caller's catalogue first, else the model's own project layer set
+ * (`project.…`). An add-on's registered set still needs the catalogue, as
+ * before, so authored R/U values on those types keep deciding the default compile.
+ */
+function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, layerSets?: ReadonlyMap<string, MaterialLayerSet>): MaterialLayerSet | undefined {
+  return layerSets?.get(id) ?? projectLayerSetOf(model.elements, id) ?? undefined;
+}
+
+/**
  * Resolve structural thickness (mm) for an analytical surface from:
  * 1. Its `MaterialLayerSet` total layer thickness (when provided)
  * 2. Direct `surface.thicknessMm` (if present)
@@ -232,8 +259,8 @@ export function resolveSurfaceThicknessMm(
   surface: AnalyticalSurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
 ): number | null {
-  if (surface.materialLayerSetId && layerSets) {
-    const set = layerSets.get(surface.materialLayerSetId);
+  if (surface.materialLayerSetId) {
+    const set = layerSetOfSurface(model, surface.materialLayerSetId, layerSets);
     if (set && set.layers.length > 0) {
       let sum = 0;
       for (const l of set.layers) {
@@ -410,8 +437,8 @@ export function resolveSurfaceThermalAssembly(
   const warnings: string[] = [];
 
   // 1. Explicit MaterialLayerSet
-  if (surface.materialLayerSetId && opts?.layerSets) {
-    const set = opts.layerSets.get(surface.materialLayerSetId);
+  if (surface.materialLayerSetId) {
+    const set = layerSetOfSurface(model, surface.materialLayerSetId, opts?.layerSets);
     if (set && set.layers.length > 0) {
       const layers: ResolvedThermalMassLayer[] = [];
       let totalMaterialR = 0;
@@ -422,16 +449,16 @@ export function resolveSurfaceThermalAssembly(
 
       for (const layer of set.layers) {
         if (layer.thicknessMm <= 0) continue;
-        const mat = materialOf(layer.materialId);
+        const mat = materialIn(model.elements, layer.materialId);
         if (mat && typeof mat.thermalConductivityWPerMK === "number" && mat.thermalConductivityWPerMK > 0) {
-          const solarAbs = mat.reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - mat.reflectance)), 3) : 0.7;
+          const { solarAbs, visibleAbs, thermalAbs } = surfaceAbsorptances(mat);
           const resolvedLayer = buildEpMaterialLayer(layer.materialId, layer.thicknessMm, {
             conductivityWPerMK: roundN(mat.thermalConductivityWPerMK, 4),
             densityKgPerM3: roundN(mat.densityKgPerM3 ?? 1600, 1),
             specificHeatJPerKgK: roundN(Math.max(MIN_SPECIFIC_HEAT_J_PER_KG_K, mat.specificHeatJPerKgK ?? 1000), 1),
             solarAbsorptance: solarAbs,
-            visibleAbsorptance: solarAbs,
-            thermalAbsorptance: 0.9,
+            visibleAbsorptance: visibleAbs,
+            thermalAbsorptance: thermalAbs,
             roughness: energyPlusRoughnessOf(mat.roughness),
           });
           layers.push(resolvedLayer);
@@ -473,7 +500,7 @@ export function resolveSurfaceThermalAssembly(
 
   // 2. Authored material.id with full physical thermal-mass properties + known thickness
   const authoredMatId = resolveSurfaceAuthoredMaterialId(model, surface);
-  const catalogMat = authoredMatId ? materialOf(authoredMatId) : null;
+  const catalogMat = authoredMatId ? materialIn(model.elements, authoredMatId) : null;
   const massProps = extractMassBearingMaterialProps(catalogMat);
   const thicknessMm = massProps ? resolveSurfaceThicknessMm(model, surface, opts?.layerSets) : null;
 
