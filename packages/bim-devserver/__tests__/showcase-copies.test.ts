@@ -1,7 +1,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { SHOWCASE_COPIES, seedShowcaseCopies } from "../src/showcase-copies";
 
 /**
@@ -68,8 +68,10 @@ describe("Showcase working copies", () => {
     const who = { actorId: "firm:mep-eor", canWrite: true };
     const preview = await service.options.branches.handle({ type: "branch_merge_into", requestId: "p", source: tradeRow.lineage.id, target: unifiedRow.lineage.id, preview: true }, who);
     expect(preview).toMatchObject({ type: "branch_merge_into_result", status: "preview", edits: ["dc-crah-1"] });
+    // The unified set also drew the G-708 mezzanine wall after the levels branch started (#1402).
+    const unifiedNow = (await (await host.open(unified.modelId))!.sequencer.head()).revision;
     const merged = await service.options.branches.handle({ type: "branch_merge_into", requestId: "m", source: tradeRow.lineage.id, target: unifiedRow.lineage.id }, who);
-    expect(merged).toMatchObject({ status: "merged", revision: unified.revision + 1 });
+    expect(merged).toMatchObject({ status: "merged", revision: unifiedNow + 1 });
     const crah = (await (await host.open(unified.modelId))!.sequencer.head()).elements["dc-crah-1"] as { values?: Record<string, unknown> };
     // Both edits: the unified set's "serves" and the trade branch's "chw_loop" (different fields, merged cleanly).
     expect(crah.values).toMatchObject({ serves: "Data Hall 01 (unified construction set)", chw_loop: "Primary CHW (condensate to floor sink, plumbing)" });
@@ -77,6 +79,30 @@ describe("Showcase working copies", () => {
 
     const intoMain = await service.options.branches.handle({ type: "branch_merge_into", requestId: "x", source: unifiedRow.lineage.id, target: "main" }, who);
     expect(intoMain.type).toBe("request_refused");
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+
+  test("G-708 step 7: merging the levels branch is a conflict on the mezzanine, never an orphaned wall (#1402)", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-levels-merge-test"));
+    const before = await host.main.sequencer.head();
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const unified = made.find((c) => c.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const levels = made.find((c) => c.name === SHOWCASE_LEVELS_BRANCH)!;
+    const unifiedHead = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(unifiedHead.elements[SHOWCASE_MEZZANINE_WALL]).toBeDefined();
+    expect((await (await host.open(levels.modelId))!.sequencer.head()).elements[SHOWCASE_MEZZANINE_LEVEL]).toBeUndefined();
+
+    const rows = await host.registry.rows(before.modelId);
+    const id = (name: string) => rows.find((r) => r.lineage.name === name)!.lineage.id;
+    const service = host.main.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<{ type: string; status?: string; deletes?: readonly string[]; conflicts?: readonly { elementId: string; kind?: string; dependentIds?: readonly string[] }[] }> } } };
+    const who = { actorId: "firm:architect", canWrite: true };
+    const preview = await service.options.branches.handle({ type: "branch_merge_into", requestId: "p", source: id(SHOWCASE_LEVELS_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH), preview: true }, who);
+    expect(preview).toMatchObject({ status: "conflict", deletes: [], conflicts: [{ elementId: SHOWCASE_MEZZANINE_LEVEL, kind: "deleted_on_branch", dependentIds: [SHOWCASE_MEZZANINE_WALL] }] });
+    const applied = await service.options.branches.handle({ type: "branch_merge_into", requestId: "a", source: id(SHOWCASE_LEVELS_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH) }, who);
+    expect(applied.status).toBe("conflict");
+    const after = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(after.revision).toBe(unifiedHead.revision);
+    expect(after.elements[SHOWCASE_MEZZANINE_LEVEL]).toBeDefined();
     expect((await host.main.sequencer.head()).revision).toBe(before.revision);
   });
 });

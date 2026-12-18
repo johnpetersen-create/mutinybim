@@ -808,6 +808,20 @@ if (endpoint) describe("private S3 bucket", () => {
   });
   describeObjectStore("S3", () => scopedObjectStore(store, valueOrThrow(parseObjectKey(randomBytes(8).toString("hex")))));
 
+  test("a direct upload cannot overspend, overwrite or escape into assistant files", async () => {
+    const files = valueOrThrow(await openBucket(settings, "uploads"));
+    const key = randomBytes(16).toString("hex");
+    const { url, headers } = valueOrThrow(await files.signPutUrl!(key, 4, 60));
+    const put = (body: string) => fetch(url, { headers, method: "PUT", body });
+    expect((await put("12345")).ok).toBe(false);
+    expect((await put("1234")).ok).toBe(true);
+    expect([409, 412]).toContain((await put("5678")).status);
+    expect(valueOrThrow(await store.head(key))).toBeNull();
+    const slice = valueOrThrow(await files.getRange!(key, { start: 1, end: 2, total: 4 }));
+    expect(await new Response(slice?.body).text()).toBe("23");
+    valueOrThrow(await files.delete(key));
+  });
+
   test("an interrupted issue retains its original capture in a bucket", () => checkIssueRecovery(store), 120_000);
 
   test("two simultaneous calls publish one set and only authorized readers get its bytes or signed link", async () => {

@@ -72,6 +72,7 @@
       "@permitzip/bim-first-party/seed": ["./bim-first-party/src/seed/index.ts"],
       "@permitzip/bim-calc": ["./bim-calc/src/index.ts"],
       "@permitzip/bim-library": ["./bim-library/src/index.ts"],
+      "@permitzip/bim-script/model-files": ["./bim-script/src/model-files.ts"],
       "@permitzip/bim-script": ["./bim-script/src/index.ts"],
       "@permitzip/bim-mcp": ["./bim-mcp/src/index.ts"],
       "@permitzip/bim-mcp/local": ["./bim-mcp/src/local/index.ts"],

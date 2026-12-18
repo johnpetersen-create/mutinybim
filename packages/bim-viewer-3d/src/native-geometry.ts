@@ -56,6 +56,7 @@ import {
   elementEntries, elementTypeValue, elementsOfKind,
   levelOf as kernelLevelOf,
   asCeiling,
+  ceilingThicknessMm,
   hostSolidBlocks,
   lineJoinsOf,
   wallBaseAtMm,
@@ -1087,14 +1088,16 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (!c) return [];
       const baseZ = level?.kind === "level" ? level.elevationMm : floor;
       const z = baseZ + c.heightMm;
-      const blocks: PrismBlock[] = [{ outline: c.outline, holes: c.holes ?? [], z0: z, z1: z + CEILING_THICKNESS_MM }];
+      // From its underside up, as thick as it is (an imported ceiling keeps the file's; else 20 mm as before).
+      const thick = ceilingThicknessMm(c);
+      const blocks: PrismBlock[] = [{ outline: c.outline, holes: c.holes ?? [], z0: z, z1: z + thick }];
       // Architectural soffit ceiling (`form: "soffit"`): close the drop edge vertically up to the underside of structure above.
       if (c.form === "soffit" && c.outline.length >= 3) {
         const nextLevelZ = nextLevelAboveMm(model, baseZ) ?? baseZ + rules.floorToFloorMm;
         const cx = c.outline.reduce((s, p) => s + p.x, 0) / c.outline.length;
         const cy = c.outline.reduce((s, p) => s + p.y, 0) / c.outline.length;
         const undersideZ = overheadSlabUndersideMm(model, rules, cx, cy, nextLevelZ);
-        const skirtTop = Math.max(z + CEILING_THICKNESS_MM, undersideZ);
+        const skirtTop = Math.max(z + thick, undersideZ);
         const skirtThick = 75;
         for (let i = 0; i < c.outline.length; i++) {
           const a = c.outline[i]!;
@@ -1532,7 +1535,6 @@ function stairDetails(el: BimElement, floor: number, model: ModelState): { topRi
 }
 
 /** A ceiling's board, drawn up from its height. */
-const CEILING_THICKNESS_MM = 20;
 
 function isAxisRectangle(outline: readonly Vec2[]): boolean {
   if (outline.length !== 4) return false;

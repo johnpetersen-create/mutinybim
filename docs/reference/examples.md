@@ -4,6 +4,45 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Link and reload a model drawing
+
+Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.
+
+Run it: `npm run example -- cad-file-link`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cad-file-link.ts`](../../packages/bim-script/examples/cad-file-link.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Synthetic file ids and digests for a self-contained example. In a real
+// job use the bytes returned by the authorized model-files client.
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { all: true },
+  run(ctx) {
+    ctx.note({ publicNote: "Link a sample CAD grid and reload its revised 4.8 m line in place to verify the drawing stays calibrated." });
+    const level = building.level(ctx, { name: "CAD coordination", elevation: units.mm(0) });
+    const vectors = (x: number) => ({
+      cadUnit: "mm" as const,
+      layers: [{ name: "Grid", visible: true }],
+      segments: [[0, 0, x, 0, 0]] as const,
+      bounds: { minX: 0, minY: 0, maxX: x, maxY: 0 },
+    });
+    const expectedDigest = "sha256:" + "a".repeat(64);
+    const id = documents.linkCad(ctx, {
+      modelFileId: "sample-v1", sourceFileDigest: expectedDigest, name: "Grid.dxf",
+      host: { kind: "level", level }, format: "dxf", vectors: vectors(4000),
+    });
+    documents.reloadCad(ctx, id, {
+      expectedDigest, modelFileId: "sample-v2", name: "Grid-revised.dxf",
+      sourceFileDigest: "sha256:" + "b".repeat(64), format: "dxf", vectors: vectors(4800),
+    });
+    ctx.report("Linked drawing", documents.underlays(ctx).find(u => u.id === id));
+  },
+});
+```
+
 ## Check the Showcase hinge door
 
 Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.
@@ -1552,6 +1591,94 @@ export default defineScript({
 });
 ```
 
+## Short duct leg on a smooth elbow
+
+Routes a 10 in. round outside-air duct that jogs 24 in. north. Two of its system's 5-gore r/D 1.5 elbows don't fit that leg, so the refusal names the gentlest elbow that does: fittings.elbow_round = { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } }, which the route then names. Shorter legs step to r/D 0.75; rectangular duct steps from r/W 1 to 0.75, then turning vanes. An unvaned mitred elbow is named only as a last resort, with why, and making one puts a last-resort warning in the preview. The radius parameter is r_over_w (r/D on round duct); r_over_d or any parameter the family lacks is refused in words. Lists the round duct elbows (routes.fittingTypes).
+
+Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/short-leg-elbows.ts`](../../packages/bim-script/examples/short-leg-elbows.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A short duct leg on the gentlest elbow that fits, not an unvaned mitred one.
+ *
+ * A 10 in. round outside-air duct runs east, jogs 24 in. north and runs on.
+ * Its system's round elbow is a 5-gore elbow at r/D 1.5: two of them need
+ * 2'-6" of that leg, so the kernel refuses the route and names the gentlest
+ * elbow that leaves room, with its slot and parameters: here
+ * `fittings.elbow_round = { family: "duct.elbow.round_smooth", params: {
+ * r_over_w: 1 } }`. A shorter leg steps down to r/D 0.75. Rectangular duct
+ * steps from the radius elbow at r/W 1 to 0.75, then to turning vanes.
+ *
+ * Every duct elbow's radius parameter is `r_over_w`; on round duct it is the
+ * centreline radius over the diameter (r/D). A parameter the family doesn't
+ * have, such as `r_over_d`, is refused in words rather than ignored.
+ *
+ * An unvaned mitred elbow is named if no listed option fits, and then the
+ * refusal says it is a last resort and why. Making one anyway is never silent:
+ * the preview carries a "Warning: step N ... made a last-resort fitting"
+ * report. Try `elbow: "mitred"` to read it, or `elbow: "system"` to read the
+ * refusal itself.
+ *
+ * Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant
+ * connected to the MutinyBIM tool server. Showcase sheet M-209 draws the same
+ * jog (A) beside the 16 in. round, and the two rectangular jogs.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Clear of the building in the Showcase demo, north of the M-209 sheet's own copy.
+const X = 420_000;
+const Y = 265_000;
+const at = (dxFt: number, dyIn: number) => ({ x: units.mm(X + dxFt * 304.8), y: units.mm(Y + dyIn * 25.4) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    elbow: {
+      type: "choice", label: "Round elbow for the 24 in. leg", default: "smooth",
+      choices: [
+        { value: "smooth", label: "Smooth round elbow at r/D 1 (what the refusal names)" },
+        { value: "system", label: "The system's own (5-gore, r/D 1.5): refused, naming the elbow that fits" },
+        { value: "mitred", label: "Unvaned mitred elbow: fits, with a last-resort warning" },
+      ],
+    },
+  },
+  run(ctx, { elbow }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const oa = { id: ctx.id("short-leg-oa"), kind: "outside_air", name: "Outside air (short leg example)" } as const;
+
+    const roundElbows = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("elbow") && f.shapes.includes("round"));
+    ctx.report("Round duct elbows", roundElbows.map((f) => ({ id: f.id, name: f.name })));
+
+    const fittings = elbow === "smooth"
+      ? { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }
+      : elbow === "mitred"
+        ? { elbow_round: { family: "duct.elbow.mitred" } }
+        : undefined;
+    const run = routes.along(ctx, {
+      id: "oa-jog",
+      level,
+      domain: "duct",
+      size: routes.round(inch(10)),
+      system: oa,
+      height: ft(9),
+      points: [at(0, 0), at(6, 0), at(6, 24), at(12, 24)],
+      ...(fittings ? { fittings } : {}),
+    });
+
+    const placed = ctx.model.ofKind("run_fitting")
+      .filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow")
+      .map((f) => ({ id: f.id, family: f.family, r_over_d: f.params?.r_over_w }));
+    ctx.report("Elbows placed", placed);
+    ctx.note({ publicNote: "Route a short round outside-air jog on the gentlest elbow that fits its leg." });
+    ctx.label(elbow === "mitred" ? "OA jog on unvaned mitred elbows (last resort)" : "OA jog on smooth round elbows at r/D 1");
+  },
+});
+```
+
 ## DWV fitting rules
 
 Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance. Then joins two back-to-back lavatories to one 2 in. riser: the second routes.branch, opposite the first at the same height, makes the sanitary tee a double sanitary tee (or, with long_turn, the double fixture fitting); routes.hostedOn shows the one fitting with both openings, and the trap-arm-length and common-vent rules see both lavatories on it.
@@ -2232,6 +2359,71 @@ export default defineScript({
 });
 ```
 
+## Pipe square to a turned unit
+
+Places a synthetic fan coil unit on a 7 ft stand, turned 6° off the model's axes, reads its condensate connector with parts.connectorAt (plan x and y, z above the level, elevation, facing and heading, size and the unit's base height) and routes the drain out along the facing and 90° square to the unit with points from ahead(), every leg on the unit's own frame.
+
+Run it: `npm run example -- connector-square-route`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/connector-square-route.ts`](../../packages/bim-script/examples/connector-square-route.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Pipe a unit set a few degrees off the building's axes, square to the unit.
+ *
+ * parts.connectorAt reads the condensate connector in model terms: where it
+ * is (plan x and y, z above the level and elevation above project zero),
+ * which way it faces, its size, and the unit's base height. Its ahead()
+ * gives route points out along that facing and to either side of it, so the
+ * drain leaves the connector straight and turns 90° square to the unit, with
+ * no hand-turned offsets. The kernel takes pipe legs square to what a run
+ * joins, as well as to east-west and the working angle. The synthetic unit
+ * sits on a stand, turned 6° by default.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Unit turned by, degrees counter-clockwise", default: 6 },
+  },
+  run(ctx, { turn_deg }) {
+    const typeId = "example.cassette-unit";
+    if (ctx.model.find(typeId)) throw new Error("Choose a fresh type ID before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const body = parts.part("Fan coil unit", { category: "mechanical_equipment", type: "Synthetic, condensate on the side" });
+    body.box({ length: units.in(36), width: units.in(24), height: units.in(14) });
+    body.connectorAt({
+      id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75),
+      at: [units.in(18), units.in(-6), units.in(3)], facing: [1, 0, 0], flowDirection: "out", role: "source",
+    });
+    ctx.note({ publicNote: "Synthetic fan coil unit turned off the model's axes, with its condensate drain routed square to it." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic fan coil unit", types: [{ typeId, definition: body.build() }] });
+    const unit = equipment.place(ctx, {
+      level, type: typeId, mark: "FCU-1", at: { x: units.ft(-40), y: units.ft(-40) },
+      height: units.ft(7), rotationDeg: turn_deg,
+    });
+
+    // The connector where the kernel has it: the unit's rotation and base height already applied.
+    const drain = parts.connectorAt(ctx, unit.id, "condensate");
+    ctx.report("Condensate connector", {
+      xFt: units.in_(drain.x, "ft"), yFt: units.in_(drain.y, "ft"), zAboveLevelFt: units.in_(drain.z, "ft"),
+      headingDeg: drain.headingDeg, direction: drain.direction, unitBaseFt: units.in_(drain.part.base, "ft"),
+    });
+
+    // Out 2 ft along its facing, 90° left for 4 ft, then on square to the unit for 6 ft: every leg on the unit's own frame.
+    routes.along(ctx, {
+      id: "cd-fcu-1", level, domain: "pipe", size: routes.pipe(units.in(0.75), "pvc"),
+      system: { id: "cd-example", kind: "condensate", name: "Condensate (example)" },
+      // The unit supplies condensate by gravity, without a lift pump.
+      pumped: false,
+      from: unit.connector("condensate"),
+      points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(4)), drain.ahead(units.ft(8), units.ft(4))],
+    });
+  },
+});
+```
+
 ## Pipe plan offset
 
 Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.
@@ -2861,6 +3053,58 @@ export default defineScript({
     ctx.report("Selections to review with the saved snapshot", variants);
     ctx.note({ publicNote: "Draft a synthetic source plan for two review variants. No PDF is issued or approved." });
     ctx.label("Build a synthetic source for two issue variants");
+  },
+});
+```
+
+## Check insulated pipes between two parallel walls
+
+Check two wrapped runs against one named pair of walls with a 150 mm clear gap. Only the offset pipe lacks the 10 mm reserve.
+
+Run it: `npm run example -- service-chase`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/service-chase.ts`](../../packages/bim-script/examples/service-chase.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Compare two straight runs inside a named service chase.
+ * Check openings, structure, fittings and other interferences separately. */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Check insulated pipes between two walls");
+    ctx.note({ publicNote: "Compare a centered run and an offset run to reserve space for insulation between a pair of parallel walls." });
+    const level = building.level(ctx, { name: "Service chase sample", elevation: units.mm(0) });
+    const xy = (x: number, y: number) => ({ x: units.mm(225_000 + x), y: units.mm(25_000 + y) });
+    const wall = (y: number) => building.wall(ctx, {
+      level, from: xy(0, y), to: xy(5000, y), thickness: units.mm(100), height: units.mm(3000),
+    });
+    const first = wall(0);
+    const second = wall(250);
+    const system = { id: ctx.id("sample"), kind: "domestic_cold_water", name: "Clearance sample" };
+    const sample = (offset: number, height: number) => {
+      const run = routes.along(ctx, {
+        level, domain: "pipe", system, size: routes.pipe(units.in(1), "copper"),
+        height: units.mm(height), points: [xy(500, offset), xy(4500, offset)],
+      });
+      const elementId = run.segment(1);
+      ctx.edit({ type: "set_run_insulation", elementId, scope: "piece", insulation: { kind: "wrap", thicknessMm: 12.7 } });
+      return elementId;
+    };
+    // Inner faces at 50 and 200 mm. The 28.575 mm product OD plus wrap
+    // gives a 26.9875 mm radius. The offset pipe would project past the face.
+    const centered = sample(125, 900);
+    const offset = sample(175, 1500);
+    const report = checks.routingZones(ctx, {
+      segmentIds: [centered, offset], onlyRuleIds: ["sample.chase"],
+      rules: [{ id: "sample.chase", label: "Leave 10 mm around the wrapped pipe", severity: "warning",
+        appliesTo: { domains: ["pipe"] }, citation: { source: "Sample coordination allowance" },
+        allowedZones: ["service_chase"],
+        serviceChases: [{ wallIds: [first, second], maxGapMm: 150, clearanceMm: 10 }] }],
+    });
+    ctx.report("Service chase (mm)", { centered, offset, ...report });
   },
 });
 ```
@@ -4974,6 +5218,59 @@ export default defineScript({
 });
 ```
 
+## Which branches wait for merge approval
+
+Reports every hosted branch on the model, none hidden: open, merge proposed and awaiting approval (with the proposal's id and state from branches.list), merged and closed. A branch awaiting approval stays open and its changes are not on Main yet. Changes nothing.
+
+Run it: `npm run example -- branch-proposals`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-proposals.ts`](../../packages/bim-script/examples/branch-proposals.ts).
+
+```ts
+/**
+ * Where is every hosted branch? Open, merge proposed and awaiting approval,
+ * merged, or closed.
+ *
+ * A branch whose merge into Main is proposed stays `state: "open"` until a
+ * person approves the merge: its changes are not on Main yet, and it has
+ * not been lost. `branches.list(ctx)` gives each branch its `proposal`
+ * (`{ id, state }` while the merge waits for approval, `null` when there is
+ * none, absent when this host can't tell: a standalone server knows only the
+ * proposals made through it), so the report below says which branches wait
+ * on a reviewer instead of reading them all as "open".
+ *
+ * It changes nothing, so it also runs on a model server without branches.
+ *
+ * On Showcase (`npm run demo`), sheet G-709 walks through it, and the
+ * Branch menu marks the seeded "Mechanical · West hall · Condensate and
+ * chilled water coordination" branch "Merge proposed, awaiting approval".
+ *
+ * Read-only: npm run example -- branch-proposals
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Report every hosted branch with its state and any merge waiting for approval." },
+  run(ctx) {
+    const all = branches.list(ctx);
+    const current = branches.current(ctx);
+    const ended = (state: string) => state === "merged" || state === "closed";
+    const waits = (b: (typeof all)[number]) => !ended(b.state) && (!!b.proposal || b.state === "merge_proposed");
+    // proposal: { id, state } waiting; null: none; absent (undefined): this host can't tell for that branch.
+    const approval = (b: (typeof all)[number]) => (waits(b) ? "awaiting approval" : b.proposal === undefined && !ended(b.state) ? "not known here" : "none waiting");
+    const row = (b: (typeof all)[number]) => ({ id: b.id, name: b.name, state: b.state, baseRevision: b.baseRevision, merge: approval(b) });
+    ctx.report("Branches", {
+      current: current ? row(current) : "Main",
+      awaitingApproval: all.filter(waits).map((b) => ({ ...row(b), proposal: b.proposal ?? null, note: "Not on Main yet: a person approves the merge." })),
+      open: all.filter((b) => !ended(b.state) && !waits(b)).map(row),
+      merged: all.filter((b) => b.state === "merged").map(row),
+      closed: all.filter((b) => b.state === "closed").map(row),
+      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : `${all.length} branches; none is hidden.`,
+    });
+  },
+});
+```
+
 ## Merge one branch into another
 
 Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). Main is never a target: it only changes through proposeMerge.
@@ -5001,8 +5298,14 @@ Run it: `npm run example -- branch-merge-into`, or paste it to an assistant conn
  * Main is never a target: it only changes through `branches.proposeMerge`,
  * reviewed by the engineer of record.
  *
+ * A source that removes a level (or any host) the target's newer records
+ * still use comes back as a conflict on the removed record, with the ids of
+ * the records that use it in `dependentIds`; nothing lands, and `ours` keeps
+ * it. A merge never leaves walls or slabs on a level that is gone.
+ *
  * On Showcase (`npm run demo`), sheet G-708 walks through merging
- * "Plumbing (condensate interface)" into "Unified construction set".
+ * "Plumbing (condensate interface)" into "Unified construction set", and
+ * (step 7) "Levels rework (per building)" into it, which conflicts.
  *
  * Read-only start: npm run example -- branch-merge-into
  */
@@ -5135,6 +5438,7 @@ export default defineScript({
       proposals: open.flatMap((b) => {
         const p = b.proposal;
         if (!p) return [];
+        if (!p.checks) return [{ id: p.id, branch: b.name, words: "The host confirms a waiting proposal but supplied no checks." }];
         return [{
           id: p.id,
           branch: b.name,
@@ -5149,7 +5453,7 @@ export default defineScript({
           blocking: p.checks.blocking,
         }];
       }),
-      note: open.length === 0 ? 'No open merge proposals here. On a branch, run step "propose" to propose it into Main.' : "Checks inform the review; a merge is never blocked by them.",
+      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "Checks inform the review; a merge is never blocked by them.",
     });
   },
 });
@@ -9731,6 +10035,36 @@ export default defineScript({
 });
 ```
 
+## Ceiling thickness
+
+Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.
+
+Run it: `npm run example -- ceiling-thickness`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ceiling-thickness.ts`](../../packages/bim-script/examples/ceiling-thickness.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["ceiling", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000 + y) });
+    const room = (x: number) => [p(x, 0), p(x + 4000, 0), p(x + 4000, 3000), p(x, 3000)];
+    // A ceiling's height is its underside; its thickness grows up from there.
+    building.ceiling(ctx, { level, outline: room(0), height: units.mm(2700), thickness: units.mm(52), material: "architecture.act_ceiling" });
+    // No thickness: drawn 20 mm thick, as before.
+    const gypsum = building.ceiling(ctx, { level, outline: room(5000), height: units.mm(2700), material: "architecture.gypsum_partition" });
+    // Make the gypsum ceiling two layers of board; its underside stays at 2,700 mm.
+    building.setCeilingThickness(ctx, gypsum, units.mm(32));
+    ctx.note({ publicNote: "Draw an acoustic tile ceiling 52 mm thick, and give a gypsum ceiling its own 32 mm thickness with its underside kept in place." });
+    ctx.label("Ceilings at their own thickness");
+  },
+});
+```
+
 ## Opening effective sill
 
 Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.
@@ -9801,6 +10135,64 @@ export default defineScript({
     ctx.report("Sleeve hosts", { wall, floor });
     ctx.note({ publicNote: "Coordinate the service openings in the demonstration wall and slab." });
     ctx.label("Cut a wall opening and two floor openings");
+  },
+});
+```
+
+## Ducts through wall openings
+
+A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.
+
+Run it: `npm run example -- duct-through-wall-opening`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-through-wall-opening.ts`](../../packages/bim-script/examples/duct-through-wall-opening.ts).
+
+```ts
+/**
+ * Ducts through openings made for them in an exterior wall. A 6 in. round
+ * outside-air duct ends inside the wall at a 7 in. round opening (where its
+ * wall cap goes), and a 12 x 8 in. exhaust duct passes through a 13 x 9 in.
+ * louver opening: each is listed as a `penetration` to sleeve and seal, not a
+ * `clash-hard`. A third 6 in. duct meets a 5 in. opening, so it is still a
+ * hard clash, and the message says the opening is too small for it.
+ *
+ * Run locally with `npm run example -- duct-through-wall-opening`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: ft(400 + x), y: ft(y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const wall = building.wall(ctx, { level, from: p(0, 0), to: p(30, 0), thickness: inch(8), height: ft(12) });
+    // Centre each opening on its duct: `sill` is the opening's bottom above the wall's base.
+    const centreIn = 10.85 * 12;
+    const centre = inch(centreIn);
+    const sill = (height: number) => inch(centreIn - height / 2);
+    const intake = building.wallOpening(ctx, { wall, along: ft(5), diameter: inch(7), sill: sill(7), mark: "OA-1" });
+    const louver = building.wallOpening(ctx, { wall, along: ft(12), width: inch(13), height: inch(9), sill: sill(9), mark: "L-1" });
+    const small = building.wallOpening(ctx, { wall, along: ft(20), diameter: inch(5), sill: sill(5), mark: "OA-2" });
+
+    const duct = (name: string, kind: "outside_air" | "exhaust_air", size: ReturnType<typeof routes.round>, x: number, endY: number) =>
+      routes.along(ctx, {
+        level, domain: "duct", size, height: centre,
+        system: { id: `wall-opening-${name}`, kind, name: `${name} duct` },
+        points: [p(x, -6), p(x, endY)],
+      }).segment(1);
+    // Ends 2 in. past the wall line, inside the 8 in. wall, where the wall cap goes.
+    const outsideAir = duct("Outside air", "outside_air", routes.round(inch(6)), 5, 2 / 12);
+    const exhaust = duct("Exhaust", "exhaust_air", routes.rect(inch(12), inch(8)), 12, 3);
+    const tooBig = duct("Undersized", "outside_air", routes.round(inch(6)), 20, 3);
+
+    const found = checks.clashes(ctx, { ids: [outsideAir, exhaust, tooBig], onlyRules: ["clash-hard", "penetration"], scope: "all" })
+      .map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message, ...(f.fix?.hint ? { hint: f.fix.hint } : {}) }));
+    ctx.report("Openings", { intake, louver, small });
+    ctx.report("Ducts", { outsideAir, exhaust, tooBig });
+    ctx.report("Wall findings", found);
+    ctx.label(`Ducts through wall openings: ${found.filter((f) => f.rule === "penetration").length} penetration(s), ${found.filter((f) => f.rule === "clash-hard").length} hard clash(es)`);
   },
 });
 ```

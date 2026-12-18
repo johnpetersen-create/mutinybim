@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
@@ -10,9 +10,9 @@ import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import { CEILING_CLASS_ID, CEILINGS_NOT_YET, ceilingsWritable } from "./feature";
 import { checkCeilingHole, checkCeilingOutline } from "./outline";
-import { ceilingForm, ceilingLabel, ceilingSlope, defaultRoleForForm, isCeiling, surfaceRoles } from "./read";
+import { ceilingForm, ceilingLabel, ceilingSlope, defaultRoleForForm, isCeiling, storedCeilingThicknessMm, surfaceRoles } from "./read";
 import { ceilingStructureProblem } from "./structure";
-import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, KNOWN_CEILING_FORMS, type Ceiling, type CeilingForm, type CeilingGrid, type CeilingSlope } from "./types";
+import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_THICKNESS_MAX_MM, CEILING_OUTLINE_MAX_POINTS, KNOWN_CEILING_FORMS, type Ceiling, type CeilingForm, type CeilingGrid, type CeilingSlope } from "./types";
 
 /**
  * Ceiling edits: the one path the ceiling plan's Ceiling tool, "Make a
@@ -29,6 +29,8 @@ const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number()
 const outline = z.array(vec2).min(3).max(CEILING_OUTLINE_MAX_POINTS);
 /** Heights above the level, mm (up to about 330 ft). */
 const heightMm = z.number().finite().positive().max(CEILING_HEIGHT_MAX_MM);
+/** How thick, mm, up from the underside (up to 2 m). */
+const thicknessMm = z.number().finite().positive().max(CEILING_THICKNESS_MAX_MM);
 const slope = z
   .object({
     /** Degrees counter-clockwise from east: the direction the plane rises toward. */
@@ -61,6 +63,8 @@ const ceilingInput = z
     /** Absent: sloped when a slope is given, else flat. */
     form: form.optional(),
     heightMm,
+    /** How thick it is, up from its underside. Absent: its type's thickness, else drawn 20 mm thick. */
+    thicknessMm: thicknessMm.optional(),
     /** Where the height is measured on a sloped plane. Absent: the outline's first corner. */
     reference: vec2.optional(),
     slope: slope.optional(),
@@ -88,6 +92,8 @@ export const ceilingCommandSchemas = [
       holes: z.array(outline).max(CEILING_HOLES_MAX).nullable().optional(),
       form: form.optional(),
       heightMm: heightMm.optional(),
+      /** `null`: no thickness of its own, drawn 20 mm thick. Absent: kept, or the new type's when `typeId` changes. */
+      thicknessMm: thicknessMm.nullable().optional(),
       reference: vec2.nullable().optional(),
       /** `null` makes it flat. */
       slope: slope.nullable().optional(),
@@ -234,6 +240,20 @@ function requireType(e: Edit, typeId: string): ElementId {
   return t.id;
 }
 
+/** The thickness a ceiling type states (`size.thicknessMm`), when it states one a ceiling can take. */
+function typeThicknessMm(e: Edit, typeId: ElementId): number | undefined {
+  const t = e.working[typeId] ?? e.reader.find(typeId);
+  const mm = t?.kind === "element_type" ? t.size?.thicknessMm : undefined;
+  return mm !== undefined && Number.isFinite(mm) && mm > 0 && mm <= CEILING_THICKNESS_MAX_MM ? mm : undefined;
+}
+
+/** A thickness as stored: rounded to 0.1 mm. Refused when it rounds to 0, which a reader would take as none. */
+function storedThickness(mm: number, what: string, units: UnitSystem): number {
+  const t = Math.round(mm * 10) / 10;
+  if (!(t > 0)) refuse("invalid_value", `${what} thickness rounds to 0. The smallest stored thickness is ${fineLengthText(0.1, units)}.`);
+  return t;
+}
+
 function partitionOn(level: Level): Partition {
   return { level: level.name, zone: "Z1", discipline: "architecture" };
 }
@@ -252,7 +272,9 @@ function describe(c: Ceiling, units: UnitSystem): string {
   const s = ceilingSlope(c);
   const rise = s ? `, rising ${Math.round(Math.abs(s.pitch) * 12 * 10) / 10} in 12` : "";
   const holes = c.holes?.length ? ` less ${plural(c.holes.length, "opening")}` : "";
-  return `${f.replace(/_/g, " ")}, ${lengthText(c.heightMm, units)}${rise}, ${sqft(outlineAreaMm2(c.outline))}${holes}`;
+  const own = storedCeilingThicknessMm(c);
+  const thick = own !== null ? `, ${fineLengthText(own, units)} thick` : "";
+  return `${f.replace(/_/g, " ")}, ${lengthText(c.heightMm, units)}${rise}${thick}, ${sqft(outlineAreaMm2(c.outline))}${holes}`;
 }
 
 /** The ceiling a create input makes (shared with "Make a ceiling from this height"). */
@@ -267,6 +289,9 @@ export function newCeiling(e: Edit, input: CeilingInput): Ceiling {
   const f: CeilingForm = input.form ?? (s ? "sloped" : "flat");
   checkFormAndSlope(f, s);
   const role = input.role !== undefined ? requireRole(input.role) : undefined;
+  const typeId = input.typeId !== undefined ? requireType(e, input.typeId) : undefined;
+  const sentThickness = input.thicknessMm ?? (typeId ? typeThicknessMm(e, typeId) : undefined);
+  const thickness = sentThickness !== undefined ? storedThickness(sentThickness, "A ceiling", unitSystemOf(e.reader.model)) : undefined;
   return {
     id: cid,
     kind: "ceiling",
@@ -274,13 +299,14 @@ export function newCeiling(e: Edit, input: CeilingInput): Ceiling {
     authoredRev: {},
     partition: partitionOn(level),
     classId: input.classId !== undefined ? requireClass(input.classId) : CEILING_CLASS_ID,
-    ...(input.typeId !== undefined ? { typeId: requireType(e, input.typeId) } : {}),
+    ...(typeId !== undefined ? { typeId } : {}),
     levelId: level.id,
     ...(spaceId ? { spaceId } : {}),
     outline: o,
     ...(holes.length > 0 ? { holes } : {}),
     form: f,
     heightMm: input.heightMm,
+    ...(thickness !== undefined ? { thicknessMm: thickness } : {}),
     ...(input.reference ? { reference: input.reference } : {}),
     ...(s ? { slope: s } : {}),
     ...(role !== undefined && role !== defaultRoleForForm(f) ? { role } : {}),
@@ -339,7 +365,11 @@ function editCeiling(model: ModelState, command: Extract<CeilingCommand, { type:
   const reference = keep(command.reference, c.reference);
   const typeId = command.typeId === null ? undefined : command.typeId !== undefined ? requireType(e, command.typeId) : c.typeId;
   const nextGrid: CeilingGrid | undefined = keep(command.grid, c.grid);
-  const { spaceId: _s, holes: _h, slope: _sl, role: _r, reference: _ref, typeId: _t, grid: _g, classSource: priorClassSource, ...base } = c;
+  // Its own thickness: sent (null clears it), else a newly named type's, else kept.
+  const newType = command.typeId !== undefined && command.typeId !== null && typeId !== c.typeId && typeId ? typeThicknessMm(e, typeId) : undefined;
+  const sentThickness = command.thicknessMm === null ? null : (command.thicknessMm ?? newType);
+  const thickness = sentThickness === null ? undefined : sentThickness !== undefined ? storedThickness(sentThickness, ceilingLabel(c), unitSystemOf(model)) : c.thicknessMm;
+  const { spaceId: _s, holes: _h, slope: _sl, role: _r, reference: _ref, typeId: _t, grid: _g, thicknessMm: _th, classSource: priorClassSource, ...base } = c;
   // A class set by hand is the person's own, no longer the recognised one.
   const classSource = command.classId !== undefined ? undefined : priorClassSource;
   const next: Ceiling = {
@@ -353,6 +383,7 @@ function editCeiling(model: ModelState, command: Extract<CeilingCommand, { type:
     ...(holes.length > 0 ? { holes } : {}),
     form: f,
     heightMm: command.heightMm ?? c.heightMm,
+    ...(thickness !== undefined ? { thicknessMm: thickness } : {}),
     ...(reference ? { reference } : {}),
     ...(s ? { slope: s } : {}),
     ...(role !== undefined && role !== defaultRoleForForm(f) ? { role } : {}),

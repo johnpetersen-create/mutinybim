@@ -498,7 +498,7 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
               <ItemContent>
                 <ItemTitle className="text-xs">{ref.label}</ItemTitle>
                 {current && isUsable(current) && displayControl?.(ref)}
-                <ItemDescription className="text-xs">
+                <ItemDescription className="line-clamp-none break-words text-xs">
                   {ref.isProjectModel ? "This project's Revit model" : linkedDisciplinesLabel(disciplinesOf(ref), disciplines)}
                   {!ref.isProjectModel && linkedContributorLabel(ref.contributor ?? null) ? ` · from ${linkedContributorLabel(ref.contributor ?? null)}` : ''}
                   {current ? ` · version ${current.number}` : ''}

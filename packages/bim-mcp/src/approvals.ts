@@ -51,7 +51,20 @@ export interface ApprovalProposal {
   readonly previewBinding?: string;
   /** Existing approval gate retry binding for an exact, staged model action. */
   readonly reviewedActionReceipt?: string;
+  /**
+   * The ids this result changes and the ids its script read explicitly (at
+   * most MAX_TOUCHED_IDS; absent when there are more). A host that keeps an
+   * approval waiting compares them with what landed since
+   * `outputEvidence.baseRevision` to tell a disjoint later change (still
+   * approvable) from a conflicting one.
+   */
+  readonly touchedIds?: readonly string[];
+  /** Set when the model moved past the previewed revision and the same output re-checked cleanly on this later head. */
+  readonly rebasedOnto?: number;
 }
+
+/** Touched ids an approval carries at most; past this a host treats any later change as stale. */
+export const MAX_TOUCHED_IDS = 5000;
 
 /** Human feedback about the exact output they returned without approval. An optional pin gives the plan review coordinates and its approximate point in model millimetres. */
 export interface ScriptReviewFeedback {
@@ -75,6 +88,15 @@ export interface ApprovalGate {
   readonly mode: "host_decided" | "elicitation" | "auto";
   /** When true, approvals are bound to the exact previewed base_revision (e.g. deferred retry approvals), so advancing HEAD returns stale_preview instead of rebasing disjoint previews. */
   readonly pinBaseRevision?: boolean;
+  /**
+   * With pinBaseRevision: a pinned script result whose model moved on still
+   * lands when it is the same work (#1401): the script re-runs at the new
+   * head, makes the same output, passes the checks and touches nothing that
+   * changed since the preview. The approval stays bound to the previewed
+   * revision (`outputEvidence.baseRevision`) and says `rebasedOnto`. Any
+   * overlap is still stale_preview, with the conflicting ids.
+   */
+  readonly rebaseUnchangedOutput?: boolean;
   decide(extra: unknown, proposal: ApprovalProposal, io: ApprovalIo): Promise<ApprovalDecision>;
 }
 
@@ -92,7 +114,8 @@ export function elicitationApproval(): ApprovalGate {
   return {
     mode: "elicitation",
     async decide(_extra, proposal, io) {
-      const lines = [proposal.summary, ...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])].join("\n");
+      const rebased = proposal.rebasedOnto !== undefined && proposal.outputEvidence ? [rebasedWords(proposal.outputEvidence.baseRevision, proposal.rebasedOnto)] : [];
+      const lines = [proposal.summary, ...(proposal.reasons ?? []), ...rebased, ...(proposal.exportDetails ?? [])].join("\n");
       let answer: Awaited<ReturnType<ApprovalIo["confirm"]>>;
       try {
         answer = await io.confirm(`MutinyBIM wants to ${lines}\nApprove?`);
@@ -107,6 +130,11 @@ export function elicitationApproval(): ApprovalGate {
       return { approved: false, message: "Not applied: you declined it. Nothing changed." };
     },
   };
+}
+
+/** What a person reads when a waiting change was re-checked on a later head (#1401). */
+export function rebasedWords(previewed: number, onto: number): string {
+  return `Rebased onto Rev ${onto}: the changes since the previewed Rev ${previewed} touch nothing this change touches or reads, and the script makes the same output there.`;
 }
 
 export const AUTO_APPROVAL_NOTE = "Landed without asking: this server runs with --approve auto (a local demo).";

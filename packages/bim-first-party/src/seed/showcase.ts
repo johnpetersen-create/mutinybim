@@ -137,6 +137,7 @@ import { actionReviewShowcaseCommands } from "./action-review-showcase";
 import { branchCloseShowcaseCommands } from "./branch-close-showcase";
 import { branchMergeIntoShowcaseCommands } from "./branch-merge-into-showcase";
 import { mergeChecksShowcaseCommands } from "./merge-checks-showcase";
+import { branchProposalsShowcaseCommands } from "./branch-proposals-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_COFFEE_TABLE,
@@ -182,7 +183,9 @@ import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffShe
 import { showcaseCrossBusLineup } from "./showcase-cross-bus";
 import { showcaseDualRatedUnit } from "./showcase-dual-rated";
 import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
+import { showcaseWallOpeningRuns, showcaseWallOpeningSheet, WALL_OPENINGS_SYSTEM_EA, WALL_OPENINGS_SYSTEM_OA } from "./showcase-wall-openings";
 import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
+import { showcaseConnectorFrameRuns, showcaseConnectorFrameSheet, showcaseConnectorFrameUnits } from "./showcase-connector-frame";
 import { REJOIN_GROUP, REJOIN_SYSTEM, showcaseTypicalFloorRejoinCopy, showcaseTypicalFloorRejoinSheet, showcaseTypicalFloorRejoinUnit } from "./showcase-typical-floor-rejoin";
 import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, showcasePrecastTags } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
@@ -190,6 +193,7 @@ import { showcaseFootingBodies, showcaseFootingBodiesSheet } from "./showcase-fo
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet } from "./showcase-duct-riser-takeoffs";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
+import { SHORT_LEG_OA_SYSTEM, SHORT_LEG_SA_SYSTEM, showcaseShortLegRuns, showcaseShortLegSheet } from "./showcase-short-leg-elbows";
 import { DWV_RULES_SYSTEM, showcaseDwvFittingRuleRuns, showcaseDwvFittingRuleSheet } from "./showcase-dwv-fitting-rules";
 import { AAV_SYSTEMS, showcaseAavTrapArmRuns, showcaseAavTrapArmSheet } from "./showcase-aav-trap-arm";
 import { DOUBLE_FITTINGS_SYSTEM, showcaseDoubleFittingRuns, showcaseDoubleFittingSheet } from "./showcase-double-fittings";
@@ -199,6 +203,7 @@ import { VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_DEAD_LEG_SYSTEM, showcaseVentDeadLegRu
 import { CLEANOUT_SYSTEMS, CLEANOUT_VENT_SYSTEM, showcaseCleanoutProposal, showcaseCleanoutRuns, showcaseCleanoutSheet, showcaseCleanoutTubVent } from "./showcase-cleanouts";
 import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
+import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_GROUP, VENT_HEADER_SYSTEM, showcaseVentHeaderDrains, showcaseVentHeaderFixtures, showcaseVentHeaderHeader, showcaseVentHeaderNames, showcaseVentHeaderSheet, showcaseVentHeaderSize, showcaseVentHeaderSizing, showcaseVentHeaderStackVents } from "./showcase-vent-header";
 import { VENT_HEADER_SLOPE_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, showcaseVentHeaderRegrade, showcaseVentHeaderRuns, showcaseVentHeaderSheet as showcaseVentHeaderSlopeSheet } from "./showcase-vent-header-slope";
 import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } from "./showcase-riser-datum";
@@ -244,7 +249,11 @@ const STANDALONE_AIR_SYSTEMS = [
   NECK_SWAP_SYSTEM,
   TYPICAL_FLOOR_SYSTEM,
   REJOIN_SYSTEM,
+  WALL_OPENINGS_SYSTEM_OA,
+  WALL_OPENINGS_SYSTEM_EA,
   CHANGE_HEIGHT_SYSTEM,
+  SHORT_LEG_OA_SYSTEM,
+  SHORT_LEG_SA_SYSTEM,
 ];
 
 const EXT_T = Math.round(10 * IN);
@@ -1136,12 +1145,15 @@ function buildShowcase(modelId: string): ModelState {
           ceilingId: "clg-l1-studio",
           levelId: "L1",
           heightMm: Math.round(9.5 * FT),
+          // Its own thickness, up from the 9'-6" underside: a 3/4" tile resting in a 1-1/2" grid.
+          thicknessMm: Math.round(1.5 * IN * 10) / 10,
           form: "cloud",
           outline: [pt(36.0 * FT, 2.0 * FT), pt(54.0 * FT, 2.0 * FT), pt(54.0 * FT, 20.0 * FT), pt(36.0 * FT, 20.0 * FT)],
           grid: { spacingXMm: TILE_4FT_MM, spacingYMm: TILE_2FT_MM, origin: pt(36.0 * FT, 2.0 * FT), rotationDeg: 0 },
         },
         { ceilingId: "clg-l1-reception", levelId: "L1", heightMm: Math.round(9.5 * FT), form: "soffit", outline: [pt(W_WEST + 4 * IN, 13.5 * FT), pt(26.5 * FT, 13.5 * FT), pt(26.5 * FT, 19.8 * FT), pt(W_WEST + 4 * IN, 19.8 * FT)] },
-        { ceilingId: "clg-l1-restroom", levelId: "L1", heightMm: Math.round(9.0 * FT), form: "flat", outline: [pt(6 * IN, Y_WET + 4 * IN), pt(W_WEST - 4 * IN, Y_WET + 4 * IN), pt(W_WEST - 4 * IN, D_ALL - 6 * IN), pt(6 * IN, D_ALL - 6 * IN)] },
+        // One 5/8" gypsum board, thinner than the usual 20 mm; the Reception soffit keeps the usual thickness.
+        { ceilingId: "clg-l1-restroom", levelId: "L1", heightMm: Math.round(9.0 * FT), thicknessMm: Math.round((5 / 8) * IN * 10) / 10, form: "flat", outline: [pt(6 * IN, Y_WET + 4 * IN), pt(W_WEST - 4 * IN, Y_WET + 4 * IN), pt(W_WEST - 4 * IN, D_ALL - 6 * IN), pt(6 * IN, D_ALL - 6 * IN)] },
       ],
     },
     { type: "set_element_values", elementIds: ["clg-l1-studio"], values: { "material.id": "architecture.act_ceiling" } },
@@ -3340,6 +3352,7 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "PRINT / PLOTTER 105", bold: true }] },
         { runs: [{ text: "Join the west and south partitions at the southwest corner." }] },
+        { runs: [{ text: "CAD reference · A-101_Arch_Floor_Plan.dwg" }] },
       ],
     },
 
@@ -7339,6 +7352,7 @@ function buildShowcase(modelId: string): ModelState {
     ...branchCloseShowcaseCommands(),
     ...branchMergeIntoShowcaseCommands(),
     ...mergeChecksShowcaseCommands(),
+    ...branchProposalsShowcaseCommands(),
     ...showcaseSpaceRegionReview(m),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
@@ -7531,14 +7545,24 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseTypicalFloorRejoinUnit(m));
   m = runCmds(m, showcaseTypicalFloorRejoinCopy(m));
   m = runCmds(m, showcaseTypicalFloorRejoinSheet(m));
+  // M-210: condensate drains routed square to fan coil units turned 6° and 0.41° off the model's axes (parts.connectorAt).
+  m = runCmds(m, showcaseConnectorFrameUnits());
+  m = runCmds(m, showcaseConnectorFrameRuns(m));
+  m = runCmds(m, showcaseConnectorFrameSheet(m));
   // M-208 (#1377): a unit supply tree lowered 250 mm with its tee and registers; its riser shrinks.
   m = runCmds(m, showcaseChangeHeightRuns());
   m = runCmds(m, showcaseChangeHeight(m));
   m = runCmds(m, showcaseChangeHeightSheet(m));
+  // M-209: short duct legs on the gentlest elbow that fits; an unvaned mitred elbow only as a last resort.
+  m = runCmds(m, showcaseShortLegRuns());
+  m = runCmds(m, showcaseShortLegSheet(m));
   // M-206 (#1345): open duct riser feet capped in place, at the tap's end clearance and at a chosen height.
   m = runCmds(m, showcaseDuctRiserCapRuns());
   m = runCmds(m, showcaseDuctRiserCap(m));
   m = runCmds(m, showcaseDuctRiserCapSheet(m));
+  // M-211: ducts through wall openings made for them are penetrations, not hard clashes, even ending inside the wall.
+  m = runCmds(m, showcaseWallOpeningRuns());
+  m = runCmds(m, showcaseWallOpeningSheet(m));
   m = runCmds(m, showcaseDwvFittingRuleRuns());
   m = runCmds(m, showcaseDwvFittingRuleSheet(m));
   m = runCmds(m, showcaseAavTrapArmRuns());
@@ -7558,6 +7582,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePipeIsoSheet(m));
   m = runCmds(m, showcaseDoorClearance(m));
   m = runCmds(m, showcaseDoorClearanceSheet(m));
+  // M-212: rooftop condensers against the modeled footprint; the coordination check reads the wing's roof, not only slabs.
+  m = runCmds(m, showcaseRooftopFootprint());
+  m = runCmds(m, showcaseRooftopFootprintSheet());
   m = runCmds(m, showcaseVentHeaderRuns(m));
   m = runCmds(m, showcaseVentHeaderRegrade(m));
   m = runCmds(m, showcaseVentHeaderSlopeSheet(m));
@@ -8078,6 +8105,19 @@ function buildShowcase(modelId: string): ModelState {
       citation: { source: "Showcase coordination example" }, appliesTo: { domains: ["pipe"] },
       allowedZones: ["wall_cavity"], wallFaceClearanceMm: 5 }],
   });
+  // Compare the same header against a hypothetical pair in a disposable
+  // model snapshot. These walls never become part of the campus.
+  const headerY = Math.round(20.6 * FT);
+  const option = runCmds(m, [
+    wall("option-a", "L1", 0, headerY - 125, 6000, headerY - 125, 100, 3000, "type-wall-interior"),
+    wall("option-b", "L1", 0, headerY + 125, 6000, headerY + 125, 100, 3000, "type-wall-interior"),
+  ]);
+  const chaseCheck = evaluateRoutingZones(option, {
+    segmentIds: [headerId], onlyRuleIds: ["sample.chase"],
+    rules: [{ id: "sample.chase", label: "Two-wall chase", severity: "warning",
+      citation: { source: "Showcase coordination example" }, appliesTo: { domains: ["pipe"] },
+      allowedZones: ["service_chase"], serviceChases: [{ wallIds: ["option-a", "option-b"], maxGapMm: 150, clearanceMm: 10 }] }],
+  });
   // Sheet G-027 (#1128): the project's own check rule settings, kept in the model as the "Project"
   // `lint_settings` record, so every check of the Showcase (the Coordination pane, a script, the tool
   // server) starts from them. The sheet prints the same settings the record holds.
@@ -8103,6 +8143,10 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "WET WALL   /   L1 COLD WATER HEADER AT SETUP", bold: true }] },
         { runs: [{ text: `${headerId}   •   ${headerCheck.checkedSegments === 0 ? "Unchecked" : headerCheck.violations.length ? "Review route" : "Fits"}   •   Sample allowance of 5 mm from the outside surface to each wall face.` }] },
         { runs: [{ text: "Run checks.routingZones with wallFaceClearanceMm set to 5. Review fittings and framing separately." }] },
+        { runs: [{ text: "" }] },
+        { runs: [{ text: "SERVICE CHASE   /   TWO-WALL OPTION FOR THE SAME HEADER", bold: true }] },
+        { runs: [{ text: `${chaseCheck.checkedSegments === 0 ? "Unchecked" : chaseCheck.violations.length ? "Review route" : "Fits"}   •   Hypothetical walls centered around the header, 150 mm clear between faces, with 10 mm reserved around the pipe.` }] },
+        { runs: [{ text: "Use the service-chase script example to compare centered and offset insulated pipes." }] },
       ],
     },
   ]);

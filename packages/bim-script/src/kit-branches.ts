@@ -147,8 +147,10 @@ export const branches = {
   },
 
   /**
-   * Returns all hosted branches known on this model slice (empty when on a server without branches or when none exist).
-   * A branch proposed into Main carries `proposal`: its id, summary, who proposed it and when, and `checks`, the
+   * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
+   * when none exist). `proposal` is a branch's merge proposal still waiting for approval (`null`: none; absent: the
+   * host can't tell). A branch awaiting approval stays `open`; its changes are not on Main yet.
+   * A branch proposed into Main may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
    * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each
    * check (clash, validation, sheet) and the top findings. Checks inform the reviewer and never block the merge.
    */

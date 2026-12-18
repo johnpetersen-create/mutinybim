@@ -608,6 +608,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const approvalsGate: ApprovalGate = {
       mode: "elicitation",
       pinBaseRevision: true,
+      // #1401: a waiting approval survives disjoint work by others on the same model or branch; overlaps stay stale.
+      rebaseUnchangedOutput: true,
       async decide(extra, proposal) {
         const modelId = proposal.modelId ?? "";
         if (cli && (!await db.assistantGrantExists(grant.grantId) || cli.kind === "read" || modelId !== cli.target || !proposal.outputEvidence || proposal.exportDetails)) {
@@ -651,7 +653,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const asked = await askPerson(server(), extra, person, grant.clientName, {
           modelId, modelName: where, summary: proposal.summary, details: [...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])],
           ...(proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}), kind: "retry", key,
-          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId } } : {}),
+          ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId, ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}) } } : {}),
           includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli,
         });
         if (cli && !await db.assistantGrantExists(grant.grantId)) {

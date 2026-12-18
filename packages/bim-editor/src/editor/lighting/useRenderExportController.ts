@@ -57,8 +57,10 @@ export function useRenderExportController(
   viewer: ModelViewer3D | null,
   model: ModelState | null,
   openViewName: string | undefined,
+  saveRender?: (file: File, signal: AbortSignal) => Promise<void>,
 ): Pick<
   RenderExportDialogProps,
+  | 'canSaveRender'
   | 'savedViews'
   | 'cameraPaths'
   | 'defaultFilename'
@@ -243,7 +245,8 @@ export function useRenderExportController(
             setStillProgress({ sample: p.sample, totalSamples: p.totalSamples, phase: p.phase })
           },
         })
-        triggerBlobDownload(result.blob, result.filename)
+        if (request.saveToModel && saveRender) await saveRender(new File([result.blob], result.filename, { type: result.blob.type }), ctrl.signal)
+        else triggerBlobDownload(result.blob, result.filename)
         const sec = (result.durationMs / 1000).toFixed(1)
         setStillStatus(`Saved ${result.filename} (${result.width}×${result.height}, ${result.samples} spp in ${sec}s).`)
         toast.success(`Rendered still: ${result.filename}`)
@@ -260,7 +263,7 @@ export function useRenderExportController(
         setStillProgress(null)
       }
     },
-    [viewer],
+    [viewer, saveRender],
   )
 
   const onBuildPathFromViews = useCallback((): CameraPath | undefined => {
@@ -387,7 +390,8 @@ export function useRenderExportController(
         const slug = request.path.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flythrough'
         if (result.mode === 'video' && result.blob) {
           const filename = `${slug}.webm`
-          triggerBlobDownload(result.blob, filename)
+          if (request.saveToModel && saveRender) await saveRender(new File([result.blob], filename, { type: result.blob.type }), ctrl.signal)
+          else triggerBlobDownload(result.blob, filename)
           const extras = [
             result.overlayBurnedIn ? 'captions burned in' : null,
             (result.audioTrackCount ?? 0) > 0 ? 'with soundtrack' : null,
@@ -415,10 +419,11 @@ export function useRenderExportController(
         setFlythroughProgress(null)
       }
     },
-    [flythroughFor, onStopPreviewFlythrough, viewer],
+    [flythroughFor, onStopPreviewFlythrough, viewer, saveRender],
   )
 
   return {
+    canSaveRender: !!saveRender,
     savedViews,
     cameraPaths,
     defaultFilename: openViewName || 'mutinybim-render',

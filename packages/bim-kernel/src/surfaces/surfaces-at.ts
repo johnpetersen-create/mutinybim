@@ -8,7 +8,7 @@ import { spaceAt } from "../spaces/space-index";
 import { hostTopMm, partBaseMm } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
-import { surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./faces";
+import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type SurfaceFaceRow } from "./faces";
 
 /**
  * What is under and over a point (ROADMAP S3, NEXT-BATCH 5b-4): the floor or
@@ -330,20 +330,25 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   const notes: string[] = [];
   const faces = linked.flatMap((s) => linkedFaceGrid(s).at(point));
 
-  // Floor: the part's stated host, else the highest surface under the probe (our slabs, linked slabs and roofs, the level's floor).
+  // Floor: the part's stated host, else the highest surface under the probe (our slabs and roofs, linked slabs and roofs, the level's floor).
   type Candidate = { readonly elevationMm: number; readonly source: SurfaceOrigin; readonly roof: boolean };
   const under: Candidate[] = [];
   if (probe.level) under.push({ elevationMm: probe.level.elevationMm, source: { kind: "level", id: probe.level.id, name: probe.level.name }, roof: false });
   const nativeAbove: Candidate[] = [];
   let nativeRoof: Candidate | null = null;
+  /** One of our roofs the probe is set in (its base between the roof's underside and top): the roof it stands on, even under a stated host. */
+  let roofSetIn: Candidate | null = null;
   for (const f of nativeFaceGrid(model).at(point)) {
     if (f.el.kind === "slab" && inSlabOpening(f.el, point)) continue;
     const face = f.row.faceAt(f.el, model.elements, point);
     if (!face) continue;
     const source = faceOrigin(f);
     const isRoof = f.row.role === "roof";
-    if (face.top <= z + STAND_TOLERANCE_MM) under.push({ elevationMm: face.top, source, roof: isRoof });
-    else {
+    // A roof holds what is set from its underside up (its level's datum), so a unit placed on the roof's level stands on it.
+    if (faceHoldsUp(f.row.role, face, z, STAND_TOLERANCE_MM)) {
+      under.push({ elevationMm: face.top, source, roof: isRoof });
+      if (isRoof && face.top > z + STAND_TOLERANCE_MM && (!roofSetIn || face.top > roofSetIn.elevationMm)) roofSetIn = { elevationMm: face.top, source, roof: true };
+    } else {
       const c: Candidate = { elevationMm: face.underside, source, roof: isRoof };
       nativeAbove.push(c);
       if (isRoof && (!nativeRoof || c.elevationMm < nativeRoof.elevationMm)) nativeRoof = c;
@@ -367,6 +372,7 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   // Roof: the roof it stands on, else the lowest roof over it.
   let roof: SurfaceAt | null = null;
   if (floorPick?.roof) roof = { role: "roof", elevationMm: floorPick.elevationMm, aboveFloorMm: 0, source: floorPick.source };
+  else if (roofSetIn) roof = { role: "roof", elevationMm: roofSetIn.elevationMm, aboveFloorMm: above(roofSetIn.elevationMm), source: roofSetIn.source };
   else {
     let best: LinkedFace | null = null;
     for (const f of faces) if (f.kind === "roof" && f.bottom > z && (!best || f.bottom < best.bottom)) best = f;

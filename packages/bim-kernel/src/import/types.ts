@@ -97,7 +97,14 @@ export interface ImportGeometry {
    * one). "circle": a solid circle profile, given as `extrusions[0].circle`. The kernel still has to
    * match it to the box, prism or cylinder it would store.
    */
-  readonly boxEvidence?: "extrusion" | "circle" | { readonly faces: readonly (readonly ImportPoint[])[] };
+  readonly boxEvidence?: "extrusion" | "circle" | {
+    readonly faces: readonly (readonly ImportPoint[])[];
+    /**
+     * The precision the file states for its model (mm), when it states one. The kernel uses it only to tell which
+     * corners are on a shape's bottom or top level, capped (`MAX_LEVEL_TOLERANCE_MM`); never for sizes or places.
+     */
+    readonly precisionMm?: number;
+  };
 }
 
 /** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */

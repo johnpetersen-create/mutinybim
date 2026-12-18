@@ -16,7 +16,9 @@
  * - "Unified construction set" is a branch of Main, and "Plumbing (condensate
  *   interface)" a branch started from it (#1339). Sheet G-708 merges the
  *   plumbing branch into the unified set with `branches.mergeInto`; Main only
- *   changes through the reviewed merge.
+ *   changes through the reviewed merge. "Levels rework (per building)", a
+ *   branch of the unified set, removes a mezzanine the unified set drew a
+ *   wall on afterwards: merging it is a conflict, never an orphan (#1402).
  * - "Merge checks demo (CRAH relocation)" places a second CRAH on top of
  *   CRAH-1 and adds a sheet whose client line can't fit its title block.
  *   Sheet G-711 proposes it: the automated checks attach a clash and a Print
@@ -29,7 +31,7 @@
 import { forkLineage, lineageModelId, ROOT_LINEAGE_ID, type LineageRoleId } from "@permitzip/bim-kernel/lineages";
 import { asRevision, type Command } from "@permitzip/bim-kernel";
 import type { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 
 export interface ShowcaseCopy {
   readonly name: string;
@@ -38,6 +40,8 @@ export interface ShowcaseCopy {
   readonly edits: readonly Command[];
   /** The copy it starts from, by name (absent: Main). Listed earlier in SHOWCASE_COPIES. */
   readonly parent?: string;
+  /** Edits the parent makes after this copy starts (so they are on the parent only). */
+  readonly parentEditsAfterFork?: readonly Command[];
 }
 
 export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
@@ -78,7 +82,11 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
     name: SHOWCASE_UNIFIED_BRANCH,
     role: "proposal",
     party: "firm:mep-eor",
-    edits: [{ type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { serves: "Data Hall 01 (unified construction set)" } } as Command],
+    edits: [
+      { type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { serves: "Data Hall 01 (unified construction set)" } } as Command,
+      // #1402: the mezzanine the levels branch removes (G-708 step 7).
+      { type: "create_level", levelId: SHOWCASE_MEZZANINE_LEVEL, name: "G-708 Mezzanine (merge demo)", elevationMm: 2200 } as Command,
+    ],
   },
   {
     name: SHOWCASE_TRADE_BRANCH,
@@ -86,6 +94,20 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
     party: "firm:mep-eor",
     parent: SHOWCASE_UNIFIED_BRANCH,
     edits: [{ type: "set_parameters", id: "dc-crah-1", scope: "instance", values: { chw_loop: "Primary CHW (condensate to floor sink, plumbing)" } } as Command],
+  },
+  {
+    name: SHOWCASE_LEVELS_BRANCH,
+    role: "proposal",
+    party: "firm:architect",
+    parent: SHOWCASE_UNIFIED_BRANCH,
+    edits: [{ type: "delete_elements", ids: [SHOWCASE_MEZZANINE_LEVEL], policy: "refuse" } as Command],
+    // After this branch starts, the unified set draws a wall on the mezzanine: merging the removal is a conflict (#1402).
+    parentEditsAfterFork: [
+      {
+        type: "create_element", kind: "wall", elementId: SHOWCASE_MEZZANINE_WALL, levelId: SHOWCASE_MEZZANINE_LEVEL,
+        placement: { kind: "line", start: { x: 0, y: -6000 }, end: { x: 6000, y: -6000 } }, size: { thicknessMm: 150 },
+      } as Command,
+    ],
   },
   {
     name: SHOWCASE_CHECKS_BRANCH,
@@ -165,6 +187,23 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
       revision = outcome.revision;
     }
     made.push({ name: spec.name, modelId, revision });
+    if (spec.parentEditsAfterFork?.length && parentRow) {
+      const parentModelId = lineageModelId(base, parentRow.lineage);
+      const parentServed = await host.open(parentModelId);
+      if (!parentServed) throw new Error(`showcase copies: ${spec.parent} did not open`);
+      let parentRevision: number = (await parentServed.sequencer.head()).revision;
+      for (const [i, command] of spec.parentEditsAfterFork.entries()) {
+        const outcome = await parentServed.sequencer.submit({
+          idempotencyKey: `showcase-copy-${row.lineage.id}-parent-${i}`,
+          baseRevision: asRevision(parentRevision),
+          actor: { id: spec.party, name: spec.party, kind: "human" },
+          clientSessionId: "showcase-seed",
+          command,
+        });
+        if (outcome.status !== "committed") throw new Error(`showcase copies: ${spec.parent} edit after ${spec.name} started was not saved (${outcome.error.message})`);
+        parentRevision = outcome.revision;
+      }
+    }
   }
   return made;
 }
