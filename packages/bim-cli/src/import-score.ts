@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { hostLineOf, type ModelState } from "@permitzip/bim-kernel";
 import { modelSolids, type Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { UsageError } from "./options";
 import type { MutinyIo, Parsed } from "./cli";
@@ -54,8 +54,23 @@ class Grower {
   private readonly along: Mutable2 = [Infinity, -Infinity];
   private readonly across: Mutable2 = [Infinity, -Infinity];
 
+  /** Set once, before any point: the one plan direction to measure along (a door's or window's host wall), whatever way its pieces face. */
+  private fixed = false;
+
+  get isAlongWall(): boolean {
+    return this.fixed;
+  }
+
+  /** Measure along this plan direction, radians, and ignore the pieces' own. */
+  alongWall(yaw: number): void {
+    this.yaw = ((yaw % Math.PI) + Math.PI) % Math.PI;
+    this.fixed = true;
+    this.angled = !quarterTurn(yaw);
+  }
+
   /** The plan direction of the piece about to be added (its local length). */
   facing(yaw: number): void {
+    if (this.fixed) return;
     const y = ((yaw % Math.PI) + Math.PI) % Math.PI;
     if (this.yaw === undefined) this.yaw = y;
     else if (this.yaw !== null) {
@@ -191,12 +206,30 @@ const quarterTurn = (yaw: number) => {
   return Math.min(deg, 90 - deg) <= 0.5;
 };
 
+/** The plan direction, radians, of the wall a door or window (an opening record) is in; null for anything else. */
+function hostWallYaw(model: ModelState, elementId: string): number | null {
+  const el = model.elements?.[elementId];
+  if (!el || el.kind !== "opening") return null;
+  const host = model.elements[el.hostId];
+  const line = host ? hostLineOf(host, model.elements) : null;
+  if (!line) return null;
+  const dx = line.end.x - line.start.x, dy = line.end.y - line.start.y;
+  return dx === 0 && dy === 0 ? null : Math.atan2(dy, dx);
+}
+
 /** What the 3D view draws for each record, by element id: millimetres, Z up. */
 export function measureNativeSolids(model: ModelState, solids: readonly Solid[] = modelSolids(model)): Map<string, IfcShapeMeasure> {
   const growers = new Map<string, Grower>();
   for (const s of solids) {
-    const grower = growers.get(s.elementId) ?? new Grower();
-    growers.set(s.elementId, grower);
+    let grower = growers.get(s.elementId);
+    if (!grower) {
+      grower = new Grower();
+      // A door's or window's body is drawn in model coordinates, so its pieces' yaw says nothing about where its wall
+      // runs: measure it along its host wall, which may run any way.
+      const wallYaw = hostWallYaw(model, s.elementId);
+      if (wallYaw !== null) grower.alongWall(wallYaw);
+      growers.set(s.elementId, grower);
+    }
     const cy = Math.cos(s.yaw ?? 0), sy = Math.sin(s.yaw ?? 0), cp = Math.cos(s.pitch ?? 0), sp = Math.sin(s.pitch ?? 0);
     // Local scene metres (x along, y up, z across) -> pitch about z, yaw about up -> scene -> model mm.
     const place = (x: number, y: number, z: number): number[] => {
@@ -204,7 +237,7 @@ export function measureNativeSolids(model: ModelState, solids: readonly Solid[] 
       const X = x1 * cy + z * sy + s.center[0], Z = -x1 * sy + z * cy + s.center[2], Y = y1 + s.center[1];
       return [X * 1000, -Z * 1000, Y * 1000];
     };
-    if (!quarterTurn(s.yaw ?? 0)) grower.angled = true;
+    if (!quarterTurn(s.yaw ?? 0) && !grower.isAlongWall) grower.angled = true;
     // Model plan direction of the piece's local X: scene (cos, 0, -sin) -> model (cos, sin).
     grower.facing(s.yaw ?? 0);
     const [a, b, c] = s.size;

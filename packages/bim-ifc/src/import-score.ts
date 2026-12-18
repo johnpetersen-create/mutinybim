@@ -56,9 +56,9 @@ export interface IfcShapeMeasure {
   /** A native body set at an angle that is not a multiple of 90° in plan: its box width mixes width and depth. */
   readonly angled?: boolean;
   /**
-   * A native body whose pieces all face one way in plan: `along` is that unit direction (the pieces' own
-   * length), and the body's extent along it and across it, mm. Lets a door or window in an angled wall be
-   * judged along the wall. Absent when the pieces disagree.
+   * A native body's plan direction: for a door or window, its host wall's; else the one way all its pieces
+   * face (their own length). `along` is that unit direction, with the body's extent along it and across it, mm.
+   * Lets a door or window in a wall running any way be judged along the wall. Absent when the pieces disagree.
    */
   readonly plan?: { readonly along: readonly [number, number]; readonly alongMm: readonly [number, number]; readonly acrossMm: readonly [number, number] };
 }
@@ -106,7 +106,7 @@ export interface IfcImportScoreObject {
   /**
    * Native: largest gap between the two boxes' faces, mm (size and position).
    * Redrawn: how far it is moved, mm: the plan centre and the bottom. Doors and windows: along the wall
-   * (our body's own direction, also in an angled wall), the bottom, and how far the original's centre lies
+   * (the host wall's direction, also in an angled wall), the bottom, and how far the original's centre lies
    * outside our body's depth in the wall.
    */
   readonly offMm?: number;
@@ -443,7 +443,7 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
         judge(round(Math.max(Math.abs(centre(a, 0) - centre(n, 0)), Math.abs(centre(a, 1) - centre(n, 1)), bottom)));
         continue;
       }
-      // A door or window is placed along its wall, in our body's own direction. Our body fills the wall's
+      // A door or window is placed along its wall, in its host wall's direction (`IfcShapeMeasure.plan`). Our body fills the wall's
       // thickness and a file's is often only the frame, so across the wall it is off only when the original's
       // centre lies outside our body's depth; how far the two centres are apart there is reported as depth.
       const frame = n.plan ?? (n.angled ? null : axisFrame(n));

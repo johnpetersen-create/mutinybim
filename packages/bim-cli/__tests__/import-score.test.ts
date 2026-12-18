@@ -203,4 +203,44 @@ describe("measureNativeSolids", () => {
     expect(one.plan!.acrossMm[1] - one.plan!.acrossMm[0]).toBeCloseTo(200, 6);
     expect(measureNativeSolids({} as ModelState, [piece(yaw, [0, 1.05, 0]), piece(yaw * 2, [0, 1.05, 0])]).get("door")!.plan).toBeUndefined();
   });
+
+  // A door or window's body is drawn in model coordinates, its pieces with no turn of their own, as the 3D view draws one.
+  const wallModel = (deg: number): ModelState => {
+    const a = (deg * Math.PI) / 180;
+    const wall = { id: "w", kind: "wall", version: 1, authoredRev: {}, levelId: "L1", start: { x: 0, y: 0 }, end: { x: 6000 * Math.cos(a), y: 6000 * Math.sin(a) }, thickness: 200, height: 3000 };
+    const door = { id: "door", kind: "opening", version: 1, authoredRev: {}, levelId: "L1", openingType: "door", mark: "D1", hostId: "w", offset: 1500, width: 900, height: 2100, position: { x: 1500 * Math.cos(a), y: 1500 * Math.sin(a) } };
+    return { elements: { w: wall, door } } as unknown as ModelState;
+  };
+  /** A 900 x 200 x 2100 mm door body centred 1500 mm along a wall at `deg`, as a mesh in model coordinates (scene metres: x, y up, z = -model y). */
+  const meshDoor = (deg: number): Solid => {
+    const a = (deg * Math.PI) / 180;
+    const u = [Math.cos(a), Math.sin(a)], n = [-Math.sin(a), Math.cos(a)];
+    const positions: number[] = [];
+    for (const s of [-450, 450]) for (const t of [-100, 100]) for (const z of [0, 2100]) {
+      const x = 1500 * u[0]! + s * u[0]! + t * n[0]!, y = 1500 * u[1]! + s * u[1]! + t * n[1]!;
+      positions.push(x / 1000, z / 1000, -y / 1000);
+    }
+    const indices = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+    return { elementId: "door", version: 1, group: "door", shape: "mesh", center: [0, 0, 0], size: [1, 1, 1], yaw: 0, mesh: { positions, indices } } as unknown as Solid;
+  };
+
+  it("measures a door along its host wall when the wall runs north-south, though its pieces carry no turn", () => {
+    const m = measureNativeSolids(wallModel(90), [meshDoor(90)]).get("door")!;
+    expect(m.angled).toBeUndefined();
+    expect(Math.abs(m.plan!.along[0])).toBeCloseTo(0, 9);
+    expect(Math.abs(m.plan!.along[1])).toBeCloseTo(1, 9);
+    expect(m.plan!.alongMm[1] - m.plan!.alongMm[0]).toBeCloseTo(900, 3);
+    expect(m.plan!.acrossMm[1] - m.plan!.acrossMm[0]).toBeCloseTo(200, 3);
+  });
+
+  it("measures a door along its host wall when the wall is at an angle, and says it is at one", () => {
+    const m = measureNativeSolids(wallModel(30), [meshDoor(30)]).get("door")!;
+    expect(m.angled).toBe(true);
+    expect(m.plan!.along[0]).toBeCloseTo(Math.cos(Math.PI / 6), 9);
+    expect(m.plan!.along[1]).toBeCloseTo(Math.sin(Math.PI / 6), 9);
+    expect(m.plan!.alongMm[1] - m.plan!.alongMm[0]).toBeCloseTo(900, 3);
+    expect(m.plan!.acrossMm[1] - m.plan!.acrossMm[0]).toBeCloseTo(200, 3);
+    // Something that is not in a wall keeps its pieces' own direction.
+    expect(measureNativeSolids(wallModel(30), [{ ...meshDoor(0), elementId: "w" } as Solid]).get("w")!.plan!.along).toEqual([1, 0]);
+  });
 });
