@@ -8,7 +8,7 @@ export const BATCH_5C: readonly Row[] = [
   ["clash-hard", "error", "coordination", 1, undefined, "Solids overlap by more than the tolerance (ours against ours, or a linked model)"],
   ["clash-self", "error", "coordination", 1, undefined, "A run crosses another run of the same system"],
   ["clash-soft", "warning", "coordination", 1, undefined, "Closer than the clearance distance"],
-  ["outside-building", "error", "placement", 1, undefined, "Equipment outside every slab, roof, space or room on its level"],
+  ["outside-building", "error", "placement", 2, undefined, "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building"],
   ["floating-equipment", "warning", "placement", 2, undefined, "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it"],
   ["buried-equipment", "warning", "placement", 1, undefined, "Standing equipment sunk into the surface under it"],
   ["no-host", "warning", "placement", 1, undefined, "A ceiling air terminal with no ceiling at its height"],

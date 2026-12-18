@@ -58,6 +58,7 @@ export default defineScript({
       proposals: open.flatMap((b) => {
         const p = b.proposal;
         if (!p) return [];
+        if (!p.checks) return [{ id: p.id, branch: b.name, words: "The host confirms a waiting proposal but supplied no checks." }];
         return [{
           id: p.id,
           branch: b.name,
@@ -72,7 +73,7 @@ export default defineScript({
           blocking: p.checks.blocking,
         }];
       }),
-      note: open.length === 0 ? 'No open merge proposals here. On a branch, run step "propose" to propose it into Main.' : "Checks inform the review; a merge is never blocked by them.",
+      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "Checks inform the review; a merge is never blocked by them.",
     });
   },
 });

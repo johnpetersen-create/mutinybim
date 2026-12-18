@@ -7,10 +7,12 @@
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
+import { StorageCard, StorageLink, UploadCard } from "./upload-views";
+import type { Usage, Upload } from "./uploads";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence } from "./approval-plan";
+import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
@@ -702,7 +704,7 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
   );
 }
 
-export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = []): string {
+export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
   return page(
@@ -775,7 +777,7 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
         <CardHeader>
           <CardTitle>Yours</CardTitle>
           <CardDescription>
-            {models.length} of {config.modelLimit} on a free account.
+            {models.length} of {config.modelLimit} on a free account.{usage && <StorageLink usage={usage} />}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -928,7 +930,7 @@ export function notePublicationPage(config: WebConfig, user: UserRow, model: Mod
 }
 
 /** A model's stored files (#30): its printed and issued sets, for everyone who can open the model. */
-export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }): string {
+export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }, uploads?: { items: Upload[]; usage: Usage; page: number }): string {
   return page(
     <>
       <div className="flex flex-col gap-3">
@@ -943,8 +945,9 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
             Files
           </span>
         </nav>
-        <PageTitle lede={copy ? "Saved exports from this exact copy. Only people who can open the copy can download them." : access === "view" ? "This model’s printed and issued drawing sets. You can download them with view-only access." : "This model’s printed and issued drawing sets. Anyone the model is shared with can download them."}>Files of “{copy?.name ?? model.name}”</PageTitle>
+        <PageTitle lede={uploads ? "Shared uploads and drawing sets for this model." : copy ? "Saved exports from this exact copy. Only people who can open the copy can download them." : access === "view" ? "This model’s printed and issued drawing sets. You can download them with view-only access." : "This model’s printed and issued drawing sets. Anyone the model is shared with can download them."}>Files of “{copy?.name ?? model.name}”</PageTitle>
       </div>
+      {uploads && <UploadCard {...uploads} model={model.id} writable={access !== "view"} />}
       <Card>
         <CardHeader>
           <CardTitle>{copy ? "Saved copy exports" : "Drawing sets"}</CardTitle>
@@ -952,7 +955,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
         </CardHeader>
         <CardContent>
           {files.length === 0 ? (
-            <ModelEmpty title="No files yet">
+            <ModelEmpty title={uploads ? "No drawing sets yet" : "No files yet"}>
               {copy ? "An export appears here once it has been prepared from a saved revision of this copy." : <>Sheets you draw in the editor stay in the model. A set is listed here once it is printed or issued, which an assistant connected to your account does for you. See <a href="/connect">Connect an assistant</a>.</>}
             </ModelEmpty>
           ) : (
@@ -1024,7 +1027,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
         </CardFooter>
       </Card>
     </>,
-    { title: `Files of ${model.name}`, user: frameUser(user), quote: config.quote, current: "models" },
+    { title: `Files of ${model.name}`, scripts: uploads && access !== "view" ? ["/static/uploads.js"] : [], user: frameUser(user), quote: config.quote, current: "models" },
   );
 }
 
@@ -1321,6 +1324,7 @@ export function settingsPage(
   linked: readonly string[],
   options: {
     flash?: Flash;
+    usage?: Usage;
     passwordFree?: boolean;
     mail?: boolean;
     linkedModels?: readonly { readonly provider: LinkedProvider; readonly state: LinkedSwitch }[];
@@ -1478,6 +1482,7 @@ export function settingsPage(
           </div>
         </form>
       </Card>
+      {options.usage && <StorageCard usage={options.usage} />}
       <Card id="ai">
         <CardHeader>
           <CardTitle>Your AI</CardTitle>
@@ -1705,8 +1710,10 @@ export function assistantConsentPage(_config: WebConfig, user: UserRow, consent:
                 : "The CLI can read and download any model you can access."}
               {cli.target && <code className="block break-all">{cli.target}</code>}
             </li>
+            {cli.kind === "links" && <li>It can link, replace, reposition and unlink shared IFC references immediately, without further approval.</li>}
+            {(cli.kind === "files" || cli.kind === "links") && <li>It can download model files and upload files using your storage allowance. Uploads are immediately shared with everyone on this model.</li>}
             <li>{cli.kind === "read" ? "It can’t make changes."
-              : <>It can propose edits to {cli.kind === "member" ? "Main" : "this copy"}. You approve each edit in your browser.</>}</li>
+              : <>It can propose edits to {cli.kind === "branch" ? "this copy" : "Main"}. You approve each edit in your browser.</>}</li>
           </>
         ) : <>
         <li>
@@ -1842,7 +1849,7 @@ export function hostedApprovalPage(config: WebConfig, user: UserRow, item: Hoste
   </Card>, { title: item.title, user: frameUser(user), quote: config.quote, current: "approvals" });
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
   const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
@@ -1866,7 +1873,16 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
         </pre>
       ) : null}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
-      {stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
+      {item.state === "waiting" && standing?.state === "rebased" ? (
+        <Alert role="status" data-testid="approval-rebased">
+          Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
+        </Alert>
+      ) : null}
+      {stale && standing?.state === "conflict" ? (
+        <Alert variant="destructive" role="status" data-testid="approval-conflict">
+          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
+        </Alert>
+      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}

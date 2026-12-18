@@ -285,8 +285,10 @@ function floorOf(model: ModelState, el: BimElement): number {
   return levelOf(model.elements, el)?.elevationMm ?? viewFloorMm(model, el.partition?.level) ?? 0;
 }
 
-/** World bounds of some elements' bodies (plan outline at their floor when they have no body); null when none can be measured. */
-export function elementsAabb(model: ModelState, ids: readonly string[]): Aabb3 | null {
+/** World bounds, or null if nothing can be measured. View framing includes
+ * centrelines and plan outlines at the floor. Physical studies can request
+ * solid bodies only, so a symbol or path never stands in for a solid. */
+export function elementsAabb(model: ModelState, ids: readonly string[], options?: { readonly solidOnly?: boolean }): Aabb3 | null {
   const points: Point3[] = [];
   for (const id of ids) {
     const el = model.elements[id];
@@ -295,8 +297,9 @@ export function elementsAabb(model: ModelState, ids: readonly string[]): Aabb3 |
     const solid = elementSolid(model, el, floor);
     const before = points.length;
     for (const piece of solid?.pieces ?? []) points.push(...piece.r0, ...piece.r1);
-    for (const [a, b] of solid?.centerline ?? []) points.push(a, b);
     if (solid?.mesh) points.push(...meshAabbCorners(solid.mesh.positions));
+    if (options?.solidOnly) continue;
+    for (const [a, b] of solid?.centerline ?? []) points.push(a, b);
     if (points.length === before) for (const q of planPointsOf(el)) points.push(p(q.x, q.y, floor));
   }
   return points.length === 0 ? null : aabbOf(points);

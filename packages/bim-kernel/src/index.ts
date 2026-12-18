@@ -86,6 +86,7 @@ export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamilie
 export * from "./routing/topology";
 export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
+export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";
@@ -346,6 +347,7 @@ export * from "./coordination/federation-scene";
 export * from "./coordination/native-subsystems";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
+export * from "./sightline";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";

@@ -21,6 +21,7 @@ import {
   withPackParameters,
   buildClassIndex,
   ceilingRole,
+  ceilingThicknessMm,
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
@@ -198,9 +199,6 @@ function isProductKind(kind: string): boolean {
   const row = kindRowOf(kind);
   return row !== undefined && kindNatureOf(row) === "physical";
 }
-
-/** A ceiling's board, drawn up from its height: the thickness the 3D view draws (the kernel states none). */
-const CEILING_BOARD_MM = 20;
 
 /** A run's section as a swept profile: a rectangle for rect and oval duct, a circle for round duct, pipe and conduit. */
 function sectionOf(s: RunSize): Section {
@@ -1430,10 +1428,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         shapelessInsulation.add(el.id);
       }
     } else if (el.kind === "ceiling") {
-      // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
+      // The board the 3D view draws: its outline, less its holes, from its underside up, as thick as it is. In its room when it has one.
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
       if (ceilingSlope(el)) warn(`${el.id}: a sloped ceiling is written flat at its stated height, so its body is only right where that height is measured`);
-      product = writeElement(el, cls, ceilingRole(el).label, null, placement, geo.prism(el.outline, el.heightMm, CEILING_BOARD_MM, Array.isArray(el.holes) ? el.holes : []));
+      product = writeElement(el, cls, ceilingRole(el).label, null, placement, geo.prism(el.outline, el.heightMm, ceilingThicknessMm(el), Array.isArray(el.holes) ? el.holes : []));
       hostSpace = el.spaceId && spaceRefs.has(el.spaceId) ? el.spaceId : null;
     } else if (el.kind === "column") {
       const baseLevel = levelId ? els[levelId] : undefined;

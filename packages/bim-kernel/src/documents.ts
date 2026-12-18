@@ -1,3 +1,4 @@
+import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
@@ -877,6 +878,8 @@ export interface DrawingItem {
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;
+  /** For a generated caption, text remains the editable fallback for older readers. */
+  readonly lengthLabel?: LengthLabel;
   /** Cap height, paper mm (a rich note's default run size). */
   readonly textSize?: number;
   /** Rich text: a wrapping box of styled paragraphs (`annotation/rich-text`). Its point is the box's top-left. */

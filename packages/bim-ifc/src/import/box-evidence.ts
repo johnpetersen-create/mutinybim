@@ -43,7 +43,8 @@ function simpleTarget(geo: GeometryReader, ref: StepToken | undefined): boolean 
  */
 export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, shape: StepToken | undefined, maps: StepToken | undefined): ImportProduct["geometry"]["boxEvidence"] {
   const fromType = shape?.kind === "null";
-  const ref = fromType ? mapItem(geo, single(list(maps))) : single(geo.bodyItems(shape));
+  const body = fromType ? null : geo.bodyRepresentation(shape);
+  const ref = fromType ? mapItem(geo, single(list(maps))) : single(list(body?.args[3]));
   const item = geo.entity(ref);
   if (!item) return;
   if (item.type === "IFCMAPPEDITEM") {
@@ -54,7 +55,24 @@ export function boxEvidence(geo: GeometryReader, frame: Frame, scale: number, sh
   if (fromType) return;
   const faces = item.type === "IFCTRIANGULATEDFACESET" || item.type === "IFCPOLYGONALFACESET"
     ? faceSet(geo, frame, scale, item) : shell(geo, frame, item);
-  return faces ? { faces } : undefined;
+  if (!faces) return;
+  const precisionMm = bodyPrecisionMm(geo, body?.args[0], scale);
+  return precisionMm === undefined ? { faces } : { faces, precisionMm };
+}
+
+/**
+ * Only the Body's own 3D model context can establish its precision. A subcontext inherits
+ * Precision from ParentContext. Unrelated representations can have different tolerances.
+ */
+function bodyPrecisionMm(geo: GeometryReader, ref: StepToken | undefined, scale: number): number | undefined {
+  const context = geo.entity(ref);
+  const model = context?.type === "IFCGEOMETRICREPRESENTATIONSUBCONTEXT" ? geo.entity(context.args[6]) : context;
+  if (model?.type !== "IFCGEOMETRICREPRESENTATIONCONTEXT") return;
+  const [, type, dimension, precision] = model.args;
+  if (type?.kind !== "string" || type.value.toUpperCase() !== "MODEL" || dimension?.kind !== "number" || dimension.value !== 3) return;
+  if (precision?.kind !== "number") return;
+  const mm = precision.value * scale;
+  return Number.isFinite(mm) && mm > 0 ? mm : undefined;
 }
 
 /** Read one simple oriented loop per face, with no inner boundaries or missing coordinates. */

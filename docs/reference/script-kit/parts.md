@@ -18,6 +18,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+- [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size`, `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
+- [`parts.placement`](#partsplacement): Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`.
 - [`parts.setConnectorDisposition`](#partssetconnectordisposition): Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
 
 ## parts.previewTypeReload
@@ -377,6 +379,110 @@ export default defineScript({
   run(ctx) {
     const updated = parts.refreshBuiltins(ctx);
     ctx.report("refreshed", updated.length);
+  },
+});
+```
+
+</details>
+
+## parts.connectorAt
+
+Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size`, `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level). It is the kernel's own connector read (the one `route_run` uses for a `from`/`to` on a part), so the part's rotation, mount and values are already applied: no hand-turning of the type's local offsets. `ahead(distance, left?)` returns a plan point out along the facing (and to its left; negative for right) for route points square to a turned part. Pipe legs may sit square to what the run joins as well as to east-west and the working angle, so a drain leaves a unit turned a few degrees and runs on square to it (example `connector-square-route`). Not `PartBuilder.connectorAt`, which adds a connector to a part type.
+
+```ts
+connectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead
+```
+
+Topics: connector position, connector world position, connector location, connector direction, connector facing, connector heading, connector height, connector elevation, where is the connector, rotated part connector, turned unit, square to the unit, base height, offset above level, hook up pipe, connect pipe to rotated equipment, condensate, ahead, leg runs at, skewed building
+
+Search phrases: connector world position, where is a part's connector, pipe a rotated unit, connector position and direction
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Pipe a unit set a few degrees off the building's axes, square to the unit.
+ *
+ * parts.connectorAt reads the condensate connector in model terms: where it
+ * is (plan x and y, z above the level and elevation above project zero),
+ * which way it faces, its size, and the unit's base height. Its ahead()
+ * gives route points out along that facing and to either side of it, so the
+ * drain leaves the connector straight and turns 90° square to the unit, with
+ * no hand-turned offsets. The kernel takes pipe legs square to what a run
+ * joins, as well as to east-west and the working angle. The synthetic unit
+ * sits on a stand, turned 6° by default.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Unit turned by, degrees counter-clockwise", default: 6 },
+  },
+  run(ctx, { turn_deg }) {
+    const typeId = "example.cassette-unit";
+    if (ctx.model.find(typeId)) throw new Error("Choose a fresh type ID before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const body = parts.part("Fan coil unit", { category: "mechanical_equipment", type: "Synthetic, condensate on the side" });
+    body.box({ length: units.in(36), width: units.in(24), height: units.in(14) });
+    body.connectorAt({
+      id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75),
+      at: [units.in(18), units.in(-6), units.in(3)], facing: [1, 0, 0], flowDirection: "out", role: "source",
+    });
+    ctx.note({ publicNote: "Synthetic fan coil unit turned off the model's axes, with its condensate drain routed square to it." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic fan coil unit", types: [{ typeId, definition: body.build() }] });
+    const unit = equipment.place(ctx, {
+      level, type: typeId, mark: "FCU-1", at: { x: units.ft(-40), y: units.ft(-40) },
+      height: units.ft(7), rotationDeg: turn_deg,
+    });
+
+    // The connector where the kernel has it: the unit's rotation and base height already applied.
+    const drain = parts.connectorAt(ctx, unit.id, "condensate");
+    ctx.report("Condensate connector", {
+      xFt: units.in_(drain.x, "ft"), yFt: units.in_(drain.y, "ft"), zAboveLevelFt: units.in_(drain.z, "ft"),
+      headingDeg: drain.headingDeg, direction: drain.direction, unitBaseFt: units.in_(drain.part.base, "ft"),
+    });
+
+    // Out 2 ft along its facing, 90° left for 4 ft, then on square to the unit for 6 ft: every leg on the unit's own frame.
+    routes.along(ctx, {
+      id: "cd-fcu-1", level, domain: "pipe", size: routes.pipe(units.in(0.75), "pvc"),
+      system: { id: "cd-example", kind: "condensate", name: "Condensate (example)" },
+      // The unit supplies condensate by gravity, without a lift pump.
+      pumped: false,
+      from: unit.connector("condensate"),
+      points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(4)), drain.ahead(units.ft(8), units.ft(4))],
+    });
+  },
+});
+```
+
+</details>
+
+## parts.placement
+
+Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`. A part not placed yet is refused with words. For a connector's own position and facing use `parts.connectorAt`.
+
+```ts
+placement(ctx: ScriptContext, partId: string): PartPlacementRead
+```
+
+Topics: part placement, base height, offset above level, height above level, part elevation, part position, part rotation, rotationDeg, offsetMm, where is the part
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const unit = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.in(18), rotationDeg: 30, mark: "RTU-1" });
+    const at = parts.placement(ctx, unit.id);
+    ctx.report("RTU-1 base above level, ft", units.in_(at.base, "ft"));
+    ctx.report("RTU-1 rotation", at.rotationDeg);
   },
 });
 ```

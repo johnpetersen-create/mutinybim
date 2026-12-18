@@ -174,6 +174,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL` | `off` | `smtp` enables address confirmation emails and, in local-account mode, password reset emails. |
 | `MUTINYBIM_WEB_MAIL_URL` | none | The SMTP server, with its sign-in: `smtps://user:password@smtp.example.com:465`, or `smtp://…:587`, which must upgrade with STARTTLS unless the server is this computer. It holds a password, so set it as a secret (for example `fly secrets set`), never in a file. Required when mail is on. |
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
+| `MUTINYBIM_WEB_UPLOAD_BACKEND` | unset | Stable backend ID for [optional hosted uploads](#optional-hosted-uploads). |
 | `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
 
 ### Supabase Auth & Google sign-in
@@ -571,6 +572,174 @@ Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MU
 | `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` | Set both as secrets. Use a dedicated key limited to the app's bucket and `assistant-files/` prefix. Signed links include the key ID. Disabling the old key during rotation invalidates its outstanding links. |
 | `REGION`, `PATH_STYLE` | Region defaults to `us-east-1`. Set `PATH_STYLE=1` if the bucket name goes in the path. |
 | `DOWNLOADS` | Defaults to `stream` through the app. Use `signed` only if the service honors attachment headers. Anyone with the link can download for five minutes, even after access is revoked. |
+
+### Optional hosted uploads
+
+Leave `MUTINYBIM_WEB_UPLOAD_BACKEND` unset to keep the existing library and
+drawing-set configuration. A host can also supply its own optional `WebStorage.uploads`
+implementation. An embedded host remains responsible for admission, quotas,
+retention and removal in its own backend.
+
+#### Managed storage and IFC references
+
+The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
+Apply the web migrations through `20261218000001_ifc_references.sql` before
+deploying. Configure Supabase Postgres and Auth as above. The server uses its
+existing Supabase secret to provision and verify a private `mutinybim-files`
+bucket at startup and retry on first write. No client receives this secret. Do not grant direct
+access through Storage policies. File transfers pass through the authenticated
+host in 6 MiB parts with create-only REST writes. Allow at least 16 MiB per
+object for library assets. Existing issued files keep their original backend.
+If a disk library index exists, the host retains that library and logs a
+warning until its objects, catalog and uploader claims have been migrated.
+
+Open **Display → Linked models → Link** on Main to upload an IFC. The source
+remains in Files even if conversion fails. The converter runs in a separate
+process with a ten-minute timeout, one conversion at a time. Only successful
+conversions update the shared reference. A model can have 50 references and
+50 versions per reference. All branches see the same references. Unlinking
+clears converted views while retaining the uploaded sources.
+
+For personal storage, configure the linked-host encryption key. Under
+**Settings → Storage → Bring your own bucket**, connect a private AWS S3,
+Cloudflare R2 or Supabase S3 bucket. Grant read, write and delete within
+`uploads/` and allow browser PUT from your web origin with Content-Type
+and If-None-Match. The connection test requires create-only writes and byte
+ranges. Arbitrary endpoints are disabled. Personal buckets cover model files.
+Library uploads use the included store. Earlier destinations remain readable
+while their credentials work. For rotation, keep the previous link key until
+all records including inactive destinations have been re-sealed. The cleanup
+timer processes up to 100 stale keys per minute.
+
+#### Operator-configured S3 uploads
+
+To try direct signed uploads on a **fresh, disposable** installation:
+
+1. Apply the [web migrations](db/migrations) in order and configure Supabase
+   records and a private S3 bucket as above. Use an endpoint that enforces
+   create-only PUTs, signed Content-Length, and byte ranges. Startup refuses
+   a service that ignores conditional writes. Test the specific provider
+   before switching. Local Supabase Storage v1.67.20 failed that check over S3.
+   Supabase Postgres and the bucket can be from different providers.
+2. In addition to `assistant-files/`, grant the host access to `uploads/`
+   and `library-blobs/`. Keep public access off. Allow browser PUT from the
+   exact web origin with `Content-Type` and `If-None-Match` in bucket CORS.
+   Set provider size limits to match the files you plan to accept.
+3. Set `MUTINYBIM_WEB_UPLOAD_BACKEND=included-v1`. Use a unique, permanent
+   ID for that bucket. Start the app, open a model's Files page, upload a
+   small OGG file, seek through it, download it and check Settings → Storage.
+   The default host resolves one backend ID. Hosts retaining multiple stores
+   can pass earlier bindings to `createUploads`. Never reuse an ID for a
+   different location.
+4. Before any existing deployment switches, copy and verify its objects,
+   migrate its JSON library catalog and uploader entitlements, and rehearse
+   rollback. There is no automatic import. Removing the option hides uploaded
+   files and returns to the disk catalog. Keep the database and bucket together.
+
+A model owner or editor spends their own quota. Readers can download only
+while they have access to the model. Private copies have separate file lists.
+The account is created on the first reservation. Each account starts with
+10 GiB. Uploaded IFC files are limited to 150 MiB and other model files to
+512 MiB. Personal library blobs use the same balance, once per uploader and
+hash, with their existing format and size checks. Native models, versions,
+branches, issued sheets and generated exports are outside this allowance.
+These limits do not change the disk-only library policy.
+
+The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
+to the returned URL with the returned headers and posts to
+`/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
+expires in 15 minutes. The host rechecks length and access before publishing.
+A cancelled PUT can finish, so cancellation prevents publication immediately
+and the reservation expires after 30 minutes. A periodic worker releases
+expired reservations and deletes stale model objects after a grace period.
+Deleting a model removes its upload rows and releases their charges. Library
+objects are shared by hash and have separate retention.
+
+GET the collection with `?page=0` for the first 100 entries and a `more`
+flag. The stable URL for playback is `/api/models/<model>/uploads/<id>`.
+Use `?download` for an attachment. An IFC upload preserves the source file.
+Conversion and linking are separate operations. The CAD dialog can read
+drawings up to 150 MiB from the most recent page through its vector parser.
+Saving a render to model files is opt-in. Sharing it grants all current model
+readers access.
+
+Run the database checks against a disposable database with the migrations
+applied, from the repository root:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+```
+
+Run the provider contract with the test endpoint and disposable credentials
+from the [CI service configuration](../../.github/workflows/ci.yml). It
+creates a temporary test bucket. Give the provider enough file descriptors
+for the existing 1,001-object pagination check.
+
+```sh
+npx jest --runInBand apps/mutinybim-web/__tests__/{uploads,model-files}.test.ts
+```
+
+### Agent and CLI file access
+
+On an upload-enabled host, open **Files** on the model and upload a drawing.
+In the editor, search for **Spaces**, choose **Add drawing**, then choose a file
+in **Link CAD / Vector PDF**. Pick a level or plane, check units or scale, and
+link. To refresh a link, upload a new revision and choose **Reload** in the same
+dialog. The model keeps the vector drawing, source id and original file digest.
+It never follows a changing file path. A reload keeps the existing position
+and scale and refuses a stale digest, different units, format or PDF page.
+A replacement cannot erase linework with an empty or text-only scan. A
+drawing without labels still works, and a text-only underlay can receive
+revised text. Check parser warnings for omitted or truncated content.
+References to other files in a CAD drawing are not opened.
+
+For hosted IFCs, use `mutiny auth login --model "$MODEL" --links` to authorize
+immediate reference management on this model. Use `files put` first, then
+`mutiny files ifc-link "$FILE" --model "$MODEL"`. Supply `--reference "$REF"`
+to add a version. Use `files ifc-list` to inspect reference and version IDs,
+`files ifc-update "$REF" --patch '{"currentVersionId":"..."}'` to switch
+versions, or `files ifc-unlink "$REF"` to unlink. Include `--model "$MODEL"`
+on every command. The host-side `@permitzip/bim-script/model-files` client
+exposes `linkedIfc`, `linkIfc`, `updateIfc`, `unlinkIfc` and `fragments`.
+Use `updateIfc` with `adjustment: {x, y, z, rotationDeg}` in metres and degrees.
+Keep file access tokens outside the isolated script. Reference changes are
+shared host operations. Native drawing edits still go through approval.
+
+A CLI file grant covers a single Main model. It permits downloads and, with
+edit access, immediate uploads shared with model readers. Each model edit still
+needs approval. Ordinary read, member, branch and assistant grants have no
+access to the file endpoints. Revoke access from **Connect an assistant**.
+For a self-hosted server set `MUTINYBIM_SERVER` to its origin first.
+
+```sh
+mutiny auth login --model "$MODEL" --files
+mutiny files put plan.dxf --model "$MODEL" --json
+mutiny files list --model "$MODEL" --page 0 --json
+# Use the id returned by put for FILE.
+mutiny files get "$FILE" --model "$MODEL" --out original.dxf --json
+mutiny files link "$FILE" --model "$MODEL" --level "Level 1" --unit mm
+# Review the preview, then request application using the same options and --apply.
+mutiny files link "$FILE" --model "$MODEL" --level "Level 1" --unit mm --apply
+# Use the current underlay id and sourceFileDigest from documents.underlays(ctx).
+mutiny files reload "$REVISION_FILE" --model "$MODEL" --underlay "$UNDERLAY" --expected "$DIGEST" --unit mm
+```
+
+For vector PDFs use `--page 1 --scale 1:100` instead of a CAD unit when linking.
+When approval is pending, approve the exact proposal and repeat the same
+command. A script may link to other planes with `documents.linkCad`. See the
+runnable `cad-file-link` example in `bim_script_reference`. The CLI parses files
+locally and refuses a generated script larger than 200,000 characters. The
+runner's slice, output and time budgets also apply. Use the editor for larger
+drawings. Upload and download work for every supported file type.
+
+Trusted automation can import `modelFiles` from `@permitzip/bim-script/model-files`.
+Call `modelFiles(origin, modelId, token)` with the scoped file grant, then
+`list(page)`, `metadata(id)`, `upload(name, blob)` or `download(id)`. The last
+returns a streaming Response. Run this code on the client. The sealed script
+receives only the parsed drawing and its reference. Keep credentials, storage
+URLs and network access outside the script. The host checks file access.
+A source id or digest reported inside a script is a provenance claim and
+does not prove the script's vectors were derived from those bytes.
 
 ## Getting back in
 

@@ -120,11 +120,29 @@ export interface CallerBranchActions {
    * proposed (a script reads them on the branch's `proposal` in `branches.list`). Optional: a host that keeps
    * no proposals leaves it out.
    */
-  proposals?(input: { readonly session: AgentSession }): Promise<readonly MergeProposalRecord[]>;
+  proposals?(input: { readonly session: AgentSession; readonly branches?: readonly BranchRef[] }): Promise<readonly MergeProposalRecord[] | BranchProposalsRead>;
 }
 
 /** A merge proposal a host keeps: the branch's proposal as scripts read it, and which branch it is. */
-export type MergeProposalRecord = SliceBranchProposal & { readonly branchId: string; readonly branchName: string };
+export type MergeProposalRecord = Omit<SliceBranchProposal, "state"> & {
+  readonly state?: string;
+  readonly branchId: string;
+  readonly branchName: string;
+  readonly proposedBy: string;
+  readonly proposedAt: string;
+  readonly branchHead: number;
+  readonly checks: MergeProposalChecks;
+};
+
+/** A host can supply waiting status without making detailed findings available. */
+export type BranchProposalInfo = SliceBranchProposal & { readonly branchId: string };
+export interface BranchProposalsRead {
+  readonly waiting: readonly BranchProposalInfo[];
+  /** True only for a complete review store. Standalone servers only see the proposals they made. */
+  readonly complete: boolean;
+}
+
+type Proposals = readonly MergeProposalRecord[] | BranchProposalsRead;
 
 /** Merge proposals a host keeps, by base model (the standalone servers keep them in memory). */
 export interface MergeProposalStore {
@@ -325,35 +343,47 @@ export async function listSessionBranches(session: AgentSession): Promise<readon
 }
 
 /** Converts a kernel `BranchRef` to the script slice's branch metadata shape. */
-export function toSliceBranchInfo(ref: BranchRef, proposals: readonly MergeProposalRecord[] = []): SliceBranchInfo {
+export function toSliceBranchInfo(ref: BranchRef, proposals: Proposals = []): SliceBranchInfo {
   // Only an open branch has an open proposal: one merged or closed since has nothing left to review.
-  const record = branchAcceptsEdits(ref.state) ? proposals.find((p) => p.branchId === ref.branchId) : undefined;
+  const waiting = "waiting" in proposals ? proposals.waiting : proposals;
+  const record = branchAcceptsEdits(ref.state) ? waiting.find((p) => p.branchId === ref.branchId) : undefined;
   const proposal: SliceBranchProposal | undefined = record
     ? {
         id: record.id,
+        state: record.state ?? "open",
         ...(record.summary ? { summary: record.summary } : {}),
-        proposedBy: record.proposedBy,
-        proposedAt: record.proposedAt,
-        branchHead: record.branchHead,
+        ...(record.proposedBy !== undefined ? { proposedBy: record.proposedBy } : {}),
+        ...(record.proposedAt !== undefined ? { proposedAt: record.proposedAt } : {}),
+        ...(record.branchHead !== undefined ? { branchHead: record.branchHead } : {}),
         ...(record.mainHead !== undefined ? { mainHead: record.mainHead } : {}),
-        checks: record.checks,
+        ...(record.checks ? { checks: record.checks } : {}),
       }
     : undefined;
+  const known = !branchAcceptsEdits(ref.state) || proposal || ("complete" in proposals && proposals.complete);
   return {
     id: ref.branchId,
     name: ref.name,
     state: ref.state,
     baseRevision: ref.baseRevision,
     parentId: ref.parentBranchId ?? null,
-    ...(proposal ? { proposal } : {}),
+    ...(known ? { proposal: proposal ?? null } : {}),
   };
 }
 
 /** Only branches returned by the latest authorized list may carry derived findings.
  * A cached welcome still identifies the current copy when the list is unavailable.
  */
-export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals: readonly MergeProposalRecord[]) {
-  const branches = visible.map((b) => toSliceBranchInfo(b, proposals));
+export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals: Proposals = []) {
+  const complete = "complete" in proposals && proposals.complete;
+  const byBranch = new Map<string, BranchProposalInfo>();
+  // The newest record comes first. Index once, including on large hosted branch lists.
+  for (const record of "waiting" in proposals ? proposals.waiting : proposals) {
+    if (!byBranch.has(record.branchId)) byBranch.set(record.branchId, { ...record, state: record.state ?? "open" });
+  }
+  const branches = visible.map((b) => {
+    const found = byBranch.get(b.branchId);
+    return toSliceBranchInfo(b, { waiting: found ? [found] : [], complete });
+  });
   const index = current ? visible.findIndex((b) => b.modelId === current.modelId) : -1;
   return { branches, branch: current ? branches[index] ?? toSliceBranchInfo(current) : null };
 }

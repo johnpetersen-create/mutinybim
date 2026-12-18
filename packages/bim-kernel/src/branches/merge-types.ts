@@ -42,6 +42,8 @@ export interface MergeConflict {
   readonly fields?: readonly MergeFieldConflict[];
   /** On `duplicate_document` conflicts, the existing Main element id that this branch element duplicates or overlaps. */
   readonly duplicateOfElementId?: ElementId;
+  /** On a removal that would leave records pointing at nothing (#1402): the records that still use it, or the removed records a carried record uses. */
+  readonly dependentIds?: readonly ElementId[];
 }
 
 /** One explicit resolution supplied by a person or AI agent to settle a merge conflict. */

@@ -566,8 +566,8 @@ describe("createShowcaseDemoModel", () => {
     expect(count("opening")).toBeGreaterThanOrEqual(17);
     expect(count("space")).toBe(19);
     expect(count("grid")).toBe(17);
-    // Three building roofs and the small roof the P-001 air admittance valve detail's stack vent goes through.
-    expect(count("architecture.roof")).toBe(4);
+    // Three building roofs, the small roof the P-001 air admittance valve detail's stack vent goes through, and the wing roof on M-212.
+    expect(count("architecture.roof")).toBe(5);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -833,7 +833,9 @@ describe("createShowcaseDemoModel", () => {
 
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
+    const wallOpeningSheet = "M-211";
     const regionSheet = "G-907";
+    const connectorSheet = "M-210";
     expect(sheets.map((s) => s.number).sort()).toEqual([
       "A-101",
       "A-102",
@@ -844,6 +846,7 @@ describe("createShowcaseDemoModel", () => {
       "A-107",
       "A-1076",
       "A-1080",
+      "A-1090",
       "A-151",
       "A-201",
       "A-301",
@@ -882,6 +885,7 @@ describe("createShowcaseDemoModel", () => {
       "G-706",
       "G-707",
       "G-708",
+      "G-709",
       "G-710",
       "G-711",
       "G-721",
@@ -901,6 +905,8 @@ describe("createShowcaseDemoModel", () => {
       "M-206",
       "M-207",
       "M-208",
+      "M-209",
+      "M-212",
       "M-301",
       "M-302",
       "M-303",
@@ -938,7 +944,9 @@ describe("createShowcaseDemoModel", () => {
       "S-505",
       "S-506",
       "S-601",
+      wallOpeningSheet,
       regionSheet,
+      connectorSheet,
     ].sort());
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
@@ -970,7 +978,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
-      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-710" || sh.number === "G-711") {
+      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708" || sh.number === "G-709" || sh.number === "G-710" || sh.number === "G-711") {
         expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === regionSheet) {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -989,6 +997,12 @@ describe("createShowcaseDemoModel", () => {
         expect(verticalExtents("showcase-sill-inherited")).toEqual([1100, 2600]);
         expect(scene.primitives.length).toBeGreaterThan(10);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO INSTANCE SILL OVERRIDE");
+      } else if (sh.number === "A-1090") {
+        // Two sightline sections, two eye-level views and the verdict table of the line-of-sight study.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("LINE-OF-SIGHT STUDY");
+        expect(text).toContain("PARTLY VISIBLE");
       } else if (sh.number === "P-109") {
         // One plan of two short walls, two doors and the demo pipes and sinks, with its note: a sparse sheet.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -999,10 +1013,19 @@ describe("createShowcaseDemoModel", () => {
         // One small parking deck in plan beside the printed building-code results.
         expect(scene.primitives.length).toBeGreaterThan(20);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IBC 2021 GEOMETRY CHECK");
+      } else if (sh.number === connectorSheet) {
+        // This small plan must print both units and both downturned drains.
+        const labels = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+        expect(labels).toEqual(expect.arrayContaining(["FCU-A", "FCU-B"]));
+        expect(labels.filter((label) => /PVC\s+DN$/.test(label))).toHaveLength(2);
       } else if (sh.number === "M-203") {
         // One small riser plan (#1247): the riser, three takeoffs and their caps, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OPPOSED TAKEOFFS ON A SHAFT RISER");
+      } else if (sh.number === "M-212") {
+        // One small roof plan: the wing roof, a shaft cap and two condensers, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("ROOFTOP EQUIPMENT AND THE MODELED FOOTPRINT");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -1146,6 +1169,13 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("INTEGRATE TRADES ON A SHARED BRANCH BEFORE MAIN");
         expect(plainSvg).toContain("Plumbing (condensate interface)");
         expect(plainSvg).toContain("A merge into Main is refused");
+      }
+      if (sh.number === "G-709") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("A BRANCH AWAITING MERGE APPROVAL IS NEVER LOST");
+        expect(plainSvg).toContain("Review the merge proposal under it.");
+        expect(plainSvg).toContain("Merged or closed, each with its state");
+        expect(plainSvg).toContain("run the branch-proposals example");
       }
       if (sh.number === "G-706") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

@@ -180,7 +180,7 @@ describe("merge proposal evidence belongs to one project and one branch snapshot
     const stored = await west.proposals?.({ session }) ?? [];
     expect(sliceBranchContext(ref, [ref], stored).branch?.proposal).toBeDefined();
     expect(sliceBranchContext(ref, [], stored).branch?.proposal).toBeUndefined();
-    expect(sliceBranchContext(ref, [{ ...ref, state: "closed" }], stored).branch?.proposal).toBeUndefined();
+    expect(sliceBranchContext(ref, [{ ...ref, state: "closed" }], stored).branch?.proposal).toBeNull();
   });
 
   it("replaces earlier checks with a visible incomplete result if history is unavailable", async () => {

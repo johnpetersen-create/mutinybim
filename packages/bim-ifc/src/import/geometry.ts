@@ -411,17 +411,21 @@ export class GeometryReader {
     return label?.kind === "string" && label.value.toLowerCase() === "body" && items?.kind === "list" && items.items.length > 0;
   }
 
-  /** Direct items of a single Body representation, in the order readShape visits them. */
-  bodyItems(t: StepToken | undefined): readonly StepToken[] {
+  /** The single Body representation owns both its geometry and its coordinate context. */
+  bodyRepresentation(t: StepToken | undefined): ReadEntity | null {
     const shape = this.entity(t);
-    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return [];
+    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return null;
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
       const label = rep?.args[1];
       return label?.kind === "string" && label.value.toLowerCase() === "body";
     });
     const [rep] = bodies;
-    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return [];
-    const items = rep.args[3];
+    return bodies.length === 1 && rep?.type === "IFCSHAPEREPRESENTATION" ? rep : null;
+  }
+
+  /** Direct items of a single Body representation, in the order readShape visits them. */
+  bodyItems(t: StepToken | undefined): readonly StepToken[] {
+    const items = this.bodyRepresentation(t)?.args[3];
     return items?.kind === "list" ? items.items : [];
   }
 

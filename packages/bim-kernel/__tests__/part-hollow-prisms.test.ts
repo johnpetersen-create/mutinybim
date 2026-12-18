@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { exampleFloorDrain, partHollowPrisms, type PartTypeDefinition, type Sketch } from "../src";
+import { exampleFloorDrain, exampleFoldingLeaves, partClashPrisms, partHollowPrisms, type PartTypeDefinition, type Sketch } from "../src";
 
 function bore(end: number, offset = 0): PartTypeDefinition {
   const circle = (id: string, radius: number, u: number): Sketch => ({
@@ -40,4 +40,19 @@ it("defers a blind pocket, an edge cut and a non-extrusion to general geometry",
   expect(partHollowPrisms(bore(99))).toBeNull();
   expect(partHollowPrisms(bore(101, 15))).toBeNull();
   expect(partHollowPrisms(exampleFloorDrain())).toBeNull();
+});
+
+it("keeps posed bodies separate and never grants a tunnel through an assembly", () => {
+  const door = exampleFoldingLeaves();
+  const flat = partClashPrisms(door, { fold_q: 0 });
+  const folded = partClashPrisms(door, { fold_q: 1 });
+  expect(flat).toHaveLength(3);
+  expect(folded).toHaveLength(3);
+  expect(folded).toBe(partClashPrisms(door, { fold_q: 1 }));
+  const extentY = (pieces: NonNullable<typeof flat>) => Math.max(...pieces.flat(2).map(p => p[1]));
+  expect(extentY(flat!)).toBeCloseTo(40);
+  expect(extentY(folded!)).toBeCloseTo(1200);
+  expect(partHollowPrisms(door)).toBeNull();
+  expect(partClashPrisms(bore(99))).toBeNull();
+  expect(partClashPrisms(exampleFloorDrain())).toBeNull();
 });

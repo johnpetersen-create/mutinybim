@@ -11,6 +11,9 @@ import { Toaster } from 'sonner'
 import { Badge, Button, Card, CardDescription, CardTitle, MutinyThemeProvider, Spinner, Textarea, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme } from '@permitzip/bim-ui'
 import { Ellipsis, Sparkles } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@permitzip/bim-editor/ui/dropdown-menu'
+import { hostedReferences } from './ifc-references'
+import { uploadFile } from './upload'
+import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
 import { createLocalEditorHost, createLocalShellHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
@@ -30,6 +33,8 @@ interface PageData {
   readonly userId: string
   readonly displayName: string
   readonly quoteLabel: string | null
+  readonly ifc: boolean
+  readonly uploads: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -56,6 +61,8 @@ function readPageData(): PageData {
     userId: text('userId'),
     displayName: text('displayName'),
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
+    ifc: p.ifc === true,
+    uploads: p.uploads === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     owner: typeof p.owner === 'string' ? p.owner : null,
@@ -68,14 +75,54 @@ const params = new URLSearchParams(window.location.search)
 const viewParam = params.get('view')
 const initialView: BuildingModelView = viewParam === '3d' || viewParam === 'sheet' ? viewParam : 'plan'
 const authorityUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`
-const localHost = createLocalEditorHost({
+const editor = createLocalEditorHost({
   authorityUrl,
+  linked: data.ifc ? hostedReferences(data.modelId, data.access !== 'view') : undefined,
   userId: data.userId,
   partPreview: true,
   displayName: data.displayName,
   token: 'session',
   connectHint: 'Connect your own AI assistant to this model: Connect an assistant, in the bar above.',
 })
+const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
+const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
+  saveRender: data.access === 'view' ? undefined : async (file, signal) => {
+    await uploadFile(data.modelId, file, signal)
+  },
+  drawingFiles: {
+    async list(_project, signal) {
+      const reply = await fetch(filesBase.slice(0, -1), { signal })
+      if (!reply.ok) throw new Error('Unable to list model drawings.')
+      const { files } = await reply.json() as { files: { id: string; name: string; category: string; sizeBytes: number }[] }
+      return files.filter(f => f.category === 'drawing' && f.sizeBytes <= 150 * 1024 ** 2)
+    },
+    async read(_project, id) {
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
+      const reply = await fetch(filesBase + id)
+      if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
+      return reply.blob()
+    },
+  },
+  sheetImages: {
+    async link({ fileId }) {
+      return /^[0-9a-f-]{36}$/.test(fileId) ? Response.json({ download_url: filesBase + fileId }) : Response.json({}, { status: 404 })
+    },
+    async bytes({ url }) {
+      if (!url.startsWith(filesBase) || !/^[0-9a-f-]{36}$/.test(url.slice(filesBase.length))) return new Response(null, { status: 404 })
+      return fetch(url)
+    },
+    async upload({ file }) {
+      if (!(file instanceof File) || new URLSearchParams(location.search).has('branch')) return Response.json({ error: 'Add pictures on the main model.' }, { status: 403 })
+      try {
+        const id = await uploadFile(data.modelId, file, new AbortController().signal)
+        return Response.json({ results: [{ ok: true, id }] })
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : 'Upload failed.' }, { status: 409 })
+      }
+    },
+  },
+} : {}
+const localHost = { ...editor, data: { ...editor.data, ...uploadPorts } }
 const host = {
   ...localHost,
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),

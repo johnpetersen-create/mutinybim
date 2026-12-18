@@ -1282,7 +1282,7 @@ export function nearNamespaceNames(guess: string, limit = 5): readonly string[] 
   return spelledNear(guess, namespaces).slice(0, limit);
 }
 
-export { COMPACT_NAMESPACE_THRESHOLD, type KitNamespaceFunctionFull, type KitNamespaceFunctionCompact,
+export { COMPACT_NAMESPACE_THRESHOLD, REFERENCE_TOPIC_LIMIT, type KitNamespaceFunctionFull, type KitNamespaceFunctionCompact,
   type KitNamespaceRecipeFull, type KitNamespaceRecipeCompact, type KitNamespaceQueryResult } from "./namespace-page";
 
 /** Match against complete source text before projecting any results for discovery. */
@@ -1615,8 +1615,8 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its open merge proposal into Main, with the automated checks. */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal }
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its merge proposal still waiting for approval (state "open" or "partly_merged"), null when none, absent when the host can't tell. A branch awaiting approval stays state "open": its changes are not on Main yet. */
+export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
@@ -1635,9 +1635,9 @@ export interface MergeProposalChecks {
 }
 /** A branch's open merge proposal into Main, with the automated checks run when it was proposed. */
 export interface SliceBranchProposal {
-  readonly id: string; readonly summary?: string;
-  readonly proposedBy: string; readonly proposedAt: string; readonly branchHead: number; readonly mainHead?: number;
-  readonly checks: MergeProposalChecks;
+  readonly id: string; readonly state: string; readonly summary?: string;
+  readonly proposedBy?: string; readonly proposedAt?: string; readonly branchHead?: number; readonly mainHead?: number;
+  readonly checks?: MergeProposalChecks;
 }
 export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
@@ -2145,6 +2145,19 @@ export interface ImportedBodyRef { fileId: string; format: string; contentHash: 
 export type ConnectorRole = "source" | "load" | "passthrough";
 export type ConnectorDispositionStatus = "open_as_designed" | "capped" | "future";
 export interface ConnectorDisposition { readonly status: ConnectorDispositionStatus; readonly reason?: string }
+/** A placed part's placement (parts.placement): insertion point, base height above its level, rotation. */
+export interface PartPlacementRead { readonly id: string; readonly typeId: string; readonly mark: string; readonly levelId: string; readonly levelElevation: Measure; readonly x: Measure; readonly y: Measure; readonly base: Measure; readonly baseElevation: Measure; readonly rotationDeg: number }
+/** One connector of a placed part in model terms (parts.connectorAt): z is above the part's level, elevation above project zero. */
+export interface PartConnectorRead {
+  readonly partId: string; readonly connectorId: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly levelId: string;
+  readonly x: Measure; readonly y: Measure; readonly z: Measure; readonly elevation: Measure;
+  readonly direction: { readonly x: number; readonly y: number; readonly z: number }; readonly headingDeg: number | null;
+  readonly size: { readonly shape: "round"; readonly diameter: Measure } | { readonly shape: "rect"; readonly width: Measure; readonly height: Measure } | { readonly shape: "none" };
+  readonly joinedTo: { readonly elementId: string; readonly port: string } | null;
+  readonly part: PartPlacementRead;
+  /** A plan point out along the facing (and to its left by left); route points square to a turned part. */
+  ahead(distance: Measure, left?: Measure): PlanPoint;
+}
 export interface ConnectorSpec { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly shape: "rect" | "round" | "none"; readonly width?: Length; readonly height?: Length; readonly diameter?: Length; readonly flow?: number | Dim; readonly flowDirection?: "in" | "out" | "bidirectional"; readonly role?: ConnectorRole; readonly openAsDesigned?: boolean; readonly endType?: string; readonly widthAxis?: readonly [number, number, number]; readonly intake?: "hood" | "louver" | "screen"; readonly values?: Record<string, number | string | boolean>; readonly voltage?: Dim | readonly number[]; readonly poles?: 1 | 2 | 3; readonly loadClass?: string; readonly continuous?: boolean; readonly motorHp?: Dim }
 export interface ConnectorOnFace extends ConnectorSpec { readonly offset?: readonly [Length, Length] }
 export interface ConnectorAtSpec extends ConnectorSpec { readonly at: readonly [Length, Length, Length]; readonly facing: Face | readonly [number, number, number] }
@@ -2491,6 +2504,7 @@ export interface Level extends BimElement { readonly kind: "level"; readonly nam
 export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; undo?: number | true }
 /** The library owns stored parameter shapes. Only quantity bounds also accept authoring measures. */
 type StoredScriptParameter = ${jsonSchemaToTs(jsonSchemaOf(scriptParameterSchema))};
+/** A declared parameter: a type (quantity, number, choice, boolean, text, part_type; text for words, never "string") and a label; choices are { value, label } objects. Values arrive as run(ctx, values): values.<name>; ctx has no params or parameters. */
 export type ParameterDecl =
   | (Omit<Extract<StoredScriptParameter, { type: "quantity" }>, "default" | "min" | "max"> & { default?: Measure | number; min?: Measure | number; max?: Measure | number })
   | Exclude<StoredScriptParameter, { type: "quantity" }>;
@@ -3285,7 +3299,7 @@ export interface OpenEndsReport {
   readonly byDomain: Readonly<Record<string, number>>;
   readonly summary: string;
 }
-export type RoutingZoneKind = "wall_cavity" | "ceiling_plenum" | "under_slab" | "shaft" | "service_space";
+export type RoutingZoneKind = "wall_cavity" | "service_chase" | "ceiling_plenum" | "under_slab" | "shaft" | "service_space";
 export type DetectedRoutingZone = RoutingZoneKind | "exposed";
 export interface RoutingZoneRule {
   readonly id: string; readonly label: string; readonly severity: "error" | "warning" | "info";
@@ -3295,6 +3309,8 @@ export interface RoutingZoneRule {
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
   /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
   readonly wallFaceClearanceMm?: number;
+  /** For service_chase, name each parallel pair, its maximum clear gap and the reserve outside the wrapped radius on all sides. */
+  readonly serviceChases?: readonly { readonly wallIds: readonly [string, string]; readonly maxGapMm: number; readonly clearanceMm: number }[];
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";
@@ -3313,7 +3329,7 @@ export interface RuleSettingSpec { readonly enabled?: boolean | null; readonly s
 /** checks.configureRules: settings by rule id (null removes the layer's setting for that rule), for the project (default) or the firm. */
 export interface ConfigureRulesSpec { readonly layer?: "project" | "firm"; readonly rules: Readonly<Record<string, RuleSettingSpec | null>>; readonly replace?: boolean; readonly note?: string; }
 export interface ConfigureRulesResult { readonly layer: "project" | "firm"; readonly changed: readonly string[]; readonly rules: readonly CheckRuleInfo[]; }
-export interface RoutingZonesSpec { readonly rules?: readonly RoutingZoneRule[]; readonly firmRules?: readonly RoutingZoneRule[]; readonly domains?: readonly string[]; readonly onlyRuleIds?: readonly string[]; readonly cellSizeMm?: number; }
+export interface RoutingZonesSpec { readonly segmentIds?: readonly string[]; readonly rules?: readonly RoutingZoneRule[]; readonly firmRules?: readonly RoutingZoneRule[]; readonly domains?: readonly string[]; readonly onlyRuleIds?: readonly string[]; readonly cellSizeMm?: number; }
 export interface SetRoutingZoneRulesResult { readonly ruleCount: number; readonly ruleIds: readonly string[]; }
 export interface ModelSettings {
   readonly minStraightMm: number;
@@ -3483,7 +3499,19 @@ export interface UnderlayVectorData {
   readonly sourceVersion?: string;
   readonly externalDrawingCount?: number;
 }
+export interface ReloadCadSpec {
+  readonly expectedDigest: string;
+  readonly modelFileId: string;
+  readonly name: string;
+  readonly format: "dwg" | "dxf" | "pdf";
+  readonly page?: number;
+  readonly sourceFileDigest: string;
+  readonly vectors: UnderlayVectorData;
+}
+
 export interface LinkCadUnderlaySpec {
+  /** Opaque uploaded file id. Never pass a signed URL. */
+  readonly modelFileId?: string;
   readonly id?: string;
   readonly name: string;
   readonly format?: "dwg" | "dxf" | "pdf";
@@ -3516,6 +3544,8 @@ export interface EditCadUnderlayPatch {
   readonly rotationDeg?: number;
 }
 export interface UnderlaySummary {
+  readonly modelFileId?: string;
+  readonly page?: number;
   readonly id: string;
   readonly name: string;
   readonly format: "pdf" | "image" | "dxf" | "dwg";
@@ -5485,6 +5515,39 @@ export interface RenderingMaterialInfo {
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
 }
+/** A point in model mm (x east, y north, z above project zero). */
+export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
+export type SightlineVerdict = "hidden" | "partly_visible" | "visible";
+/** An eye: plan point, and the ground under it as a length or a level (default 0); eye 5'-6" above it unless eyeHeight or z is given. */
+export interface SightlineViewpointSpec { readonly name: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly ground?: Measure; readonly level?: string; readonly eyeHeight?: Measure; readonly z?: Measure }
+/** What to test: element ids, part marks, part categories or kinds, or the parts on one system (any mix). */
+export interface SightlineTargetsSpec { readonly ids?: readonly string[]; readonly marks?: readonly string[]; readonly category?: string | readonly string[]; readonly system?: string }
+export interface SightlineVisibilitySpec { readonly viewpoint: SightlineViewpointSpec; readonly targets: SightlineTargetsSpec; readonly ignore?: readonly string[]; readonly occluders?: readonly string[]; readonly samplesPerSide?: number }
+export interface SightlineStudySpec { readonly viewpoints: readonly SightlineViewpointSpec[]; readonly targets: SightlineTargetsSpec; readonly ignore?: readonly string[]; readonly occluders?: readonly string[]; readonly samplesPerSide?: number }
+export interface SightlineBlocker { readonly id: string; readonly samples: number }
+/** The critical sightline: from the eye to the target's top at its near edge, and the lowest clear line over the screen it grazes. */
+export interface SightlineCritical {
+  readonly target: SightlinePoint; readonly distanceMm: number; readonly occluderId: string | null; readonly occluderLabel: string | null;
+  readonly grazing: SightlinePoint | null; readonly grazingDistanceMm: number | null; readonly lineAtTargetMm: number | null;
+  /** Positive: the target's top is that far under the line (screened); negative: exposed by that much; null with nothing between or no clear line. */
+  readonly clearanceMm: number | null;
+}
+export interface SightlineTargetVerdict {
+  readonly id: string; readonly mark: string | null; readonly verdict: SightlineVerdict; readonly visibleFraction: number;
+  readonly samples: number; readonly visibleSamples: number; readonly blockers: readonly SightlineBlocker[];
+  readonly box: { readonly min: SightlinePoint; readonly max: SightlinePoint }; readonly critical: SightlineCritical;
+  readonly clearance: Measure | null; readonly clearanceText: string;
+}
+export interface SightlineVisibilityResult {
+  readonly phaseId: string;
+  readonly viewpoint: string; readonly eye: SightlinePoint; readonly groundMm: number; readonly targets: readonly SightlineTargetVerdict[];
+  readonly unmeasured: readonly string[]; readonly verdict: SightlineVerdict | "unmeasured"; readonly occludersTested: number; readonly rays: number;
+}
+export interface SightlineStudyRow { readonly viewpoint: string; readonly target: string; readonly verdict: SightlineVerdict; readonly samplesSeen: string; readonly screen: string | null; readonly screenId: string | null; readonly clearanceText: string }
+export interface SightlineStudyResult { readonly viewpoints: readonly SightlineVisibilityResult[]; readonly rows: readonly SightlineStudyRow[]; readonly summary: Readonly<Record<SightlineVerdict, number>> }
+export interface SightlineViewpointViewsSpec { readonly study: SightlineStudyResult; readonly target?: string; readonly fovDeg?: number; readonly nameSuffix?: string }
+export interface SightlineSectionKitSpec { readonly result: SightlineVisibilityResult; readonly target?: string; readonly name?: string; readonly scale?: number; readonly level?: string; readonly discipline?: string; readonly id?: string }
+export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; }
 export interface RenderingLayerSetFilter { readonly query?: string; }
 export interface RenderingMaterialLayer {

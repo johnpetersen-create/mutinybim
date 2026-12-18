@@ -62,7 +62,8 @@ export interface SupabaseStoreOptions {
   readonly fetchImpl?: Fetch;
 }
 
-export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
+export type WebRest = ReturnType<typeof webRest>;
+export function webRest(options: SupabaseStoreOptions) {
   const baseUrl = options.url.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
 
@@ -127,6 +128,11 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
     return data;
   }
 
+  return { request, selectRows, selectOne, countRows, rpc };
+}
+
+export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
+  const { request, selectRows, selectOne, countRows, rpc } = webRest(options);
   const userById = async (id: string) => toUser(await selectOne("users", { select: "*", id: eq(id) }));
 
   return {

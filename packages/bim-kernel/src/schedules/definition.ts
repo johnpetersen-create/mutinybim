@@ -1,3 +1,4 @@
+import { lengthLabelSchema, type LengthLabel } from "../length-label";
 import { z } from "zod";
 import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
 import type { SheetTableGraphics } from "../drawing/table-graphics";
@@ -135,7 +136,7 @@ export interface ScheduleScope {
 }
 
 export type StaticScheduleAlign = "left" | "center" | "right";
-export type StaticScheduleCellValue = string | number | boolean | null;
+export type StaticScheduleCellValue = string | number | boolean | LengthLabel | null;
 
 export interface StaticScheduleColumn {
   readonly key: string;
@@ -162,6 +163,7 @@ export const staticScheduleColumnSchema = z
   .strict();
 
 export const staticScheduleCellValueSchema = z.union([
+  lengthLabelSchema,
   z.string().max(2000),
   z.number().finite(),
   z.boolean(),

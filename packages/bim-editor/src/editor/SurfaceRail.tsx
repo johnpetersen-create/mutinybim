@@ -26,6 +26,7 @@ import { LoadingLine } from './LoadingLine'
 import { selectModel, selectModelForZones, selectNothing, type ModelStore } from './model-store'
 import { stablePropsEqual } from './stable-props'
 import { useModelSelector } from './use-model-selector'
+import { convertedSources } from '@permitzip/bim-viewer-3d/light'
 import { AddonComponent } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
 import { RAIL_SECTION } from './contributions/slots'
@@ -114,6 +115,27 @@ export interface SurfaceRailProps {
   readonly onWidthChange?: (px: number) => void
 }
 
+const NO_SOURCES: ReadonlySet<string> = new Set()
+
+/** The linked versions the open model has converted elements from, read again only when its elements change. */
+function selectConvertedSources(): (s: Parameters<typeof selectModel>[0]) => ReadonlySet<string> {
+  let elements: unknown = null
+  let last = NO_SOURCES
+  return (s) => {
+    const model = s.model
+    if (!model) return NO_SOURCES
+    if (model.elements !== elements) {
+      elements = model.elements
+      last = convertedSources(model)
+    }
+    return last
+  }
+}
+
+function sameSourceSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a === b || (a.size === b.size && [...a].every((x) => b.has(x)))
+}
+
 /**
  * The surface's left rail: side tools, views and sheets, what shows, linked
  * models. Memoised over `useStableHandlers` props and reading the model
@@ -127,6 +149,8 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
   // One selector per rail: each remembers the last snapshot version it saw. The surface creates its store once and never replaces it.
   const [documentsSelector] = useState(() => selectModelForZones(DOCUMENT_ZONES))
   const documents = useModelSelector(store, documentsSelector)
+  const [convertedSelector] = useState(selectConvertedSources)
+  const converted = useModelSelector(store, convertedSelector, sameSourceSet)
   const prefs = useLayoutPrefs()
   const [page, setPage] = useState(props.open.kind === 'hub' ? 'project' : 'drawings')
   const [expandNonce, setExpandNonce] = useState(0)
@@ -219,6 +243,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
                 onCanEditChange={props.onCanEditChange}
                 fixtureReferences={props.fixtureReferences}
                 onInspectProposalObject={props.onInspectProposalObject}
+                convertedSources={converted}
                 displayControl={(ref) => <LinkedModelDisplaySelect display={linkedDisplay} referenceId={ref.id} label={ref.label} />}
                 disciplineSet={() => openModelPackSet(props.store)}
               />

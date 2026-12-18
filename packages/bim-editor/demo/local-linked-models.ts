@@ -76,6 +76,7 @@ function isReferenceInfo(v: unknown): v is EditorReferenceInfo {
   return isObject(v) && typeof v.id === 'string' && typeof v.label === 'string' && (v.discipline === 'architecture' || v.discipline === 'mep')
     && typeof v.bytes === 'number' && typeof v.url === 'string' && v.url.startsWith(ROUTE)
     && (v.ifcPlacement === null || (Array.isArray(v.ifcPlacement) && v.ifcPlacement.length === 4))
+    && (v.versionIds === undefined || (Array.isArray(v.versionIds) && v.versionIds.every((id) => typeof id === 'string')))
 }
 
 export function createDemoLinkedModels(name: string, fetcher: typeof fetch = fetch, uploader?: LinkedUploader): DemoLinkedModels {

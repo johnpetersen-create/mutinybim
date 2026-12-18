@@ -2275,7 +2275,19 @@ export interface LinkCadVectorInput {
   readonly unit?: CadUnit;
 }
 
+export interface ReloadCadSpec {
+  readonly expectedDigest: string;
+  readonly modelFileId: string;
+  readonly name: string;
+  readonly format: "dwg" | "dxf" | "pdf";
+  readonly page?: number;
+  readonly sourceFileDigest: string;
+  readonly vectors: UnderlayVectorData;
+}
+
 export interface LinkCadUnderlaySpec {
+  /** Opaque uploaded file id. Never pass a signed URL. */
+  readonly modelFileId?: string;
   /** Optional explicit underlay element id (deterministic `ctx.id(...)` used when omitted). */
   readonly id?: string;
   /** Display name (usually the file name, e.g. `"A-101_Arch_Background.dwg"`). */
@@ -2330,6 +2342,8 @@ export interface EditCadUnderlayPatch {
 }
 
 export interface UnderlaySummary {
+  readonly modelFileId?: string;
+  readonly page?: number;
   readonly id: string;
   readonly name: string;
   readonly format: DrawingUnderlay["source"]["format"];
@@ -5423,6 +5437,8 @@ export const documents = {
         const frame = resolveUnderlayFrame(model.elements, u);
         return {
           id: u.id,
+          ...(u.source.provider === "model.files" ? { modelFileId: u.source.ref } : {}),
+          ...(u.source.page ? { page: u.source.page } : {}),
           name: u.source.name,
           format: u.source.format,
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
@@ -5450,6 +5466,8 @@ export const documents = {
    * Reference Plane, Section/Elevation View Plane, or explicit 3D Plane.
    */
   linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): string {
+    if (spec.modelFileId !== undefined && (spec.ref !== undefined || !spec.sourceFileDigest || !/^[a-zA-Z0-9_-]{1,128}$/.test(spec.modelFileId)))
+      throw new ScriptRunError("Supply a model file id with its original digest and omit ref.");
     const underlayId = spec.id ?? ctx.id("cad-underlay");
     const resolved = onWorking(ctx, "documents.linkCad", (model) => {
       const findLevelId = (ref: string): ElementId => {
@@ -5579,8 +5597,8 @@ export const documents = {
       levelId: resolved.levelId,
       source: {
         format,
-        provider: "local.cad",
-        ref: spec.ref?.trim() || `${underlayId}.${format}`,
+        provider: spec.modelFileId ? "model.files" : "local.cad",
+        ref: spec.modelFileId ?? (spec.ref?.trim() || `${underlayId}.${format}`),
         ...(format === "pdf" ? { page: spec.page ?? 1 } : {}),
         name: spec.name.trim(),
         ...(spec.sourceFileDigest !== undefined ? { sourceFileDigest: spec.sourceFileDigest } : {}),
@@ -5598,6 +5616,12 @@ export const documents = {
       locked: spec.locked ?? true,
     });
     return underlayId;
+  },
+  /** Replace one pinned source in place. The previous digest prevents stale reloads. */
+  reloadCad(ctx: ScriptContext, underlayId: string, spec: ReloadCadSpec): void {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(spec.modelFileId)) throw new ScriptRunError("Supply an opaque model file id.");
+    const { modelFileId, vectors, ...source } = spec;
+    ctx.edit({ type: "edit_underlay", underlayId, vectors, replacement: { ...source, provider: "model.files", ref: modelFileId } });
   },
   /** Updates a linked CAD/PDF underlay's 3D host plane, layer visibility, display mode, color mode, opacity, lock, or offset. */
   editUnderlay(ctx: ScriptContext, underlayRef: string, patch: EditCadUnderlayPatch): void {

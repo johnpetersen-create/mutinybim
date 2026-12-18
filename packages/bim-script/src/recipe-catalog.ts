@@ -81,6 +81,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
   "Steel members with their own section": { stage: "model", packs: ["struct"] },
+  "Line-of-sight study": { stage: "check" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */

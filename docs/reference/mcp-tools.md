@@ -18,7 +18,7 @@ Input: `example`?, `namespace`?, `offset`?, `search`?, `stage`?, `target_add_ons
 
 ### bim_check_output
 
-Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.
+Check syntax, kit calls, parameters, commands and reads (with model_id: strict-provenance notes) or validate output against the kernel. No run or save. Reuse script_id as script.id.
 
 Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `selection`?, `output`?
 

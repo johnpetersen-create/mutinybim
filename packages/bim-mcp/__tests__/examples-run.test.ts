@@ -565,6 +565,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("duct-through-wall-opening: ducts in openings made for them are penetrations; a duct at a too-small opening is still a hard clash", async () => {
+    const { report, label } = await run("duct-through-wall-opening");
+    const ducts = report?.find((r) => r.label === "Ducts")?.value as { outsideAir: string; exhaust: string; tooBig: string };
+    const found = report?.find((r) => r.label === "Wall findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(ducts.outsideAir)).toEqual(["penetration"]);
+    expect(of(ducts.exhaust)).toEqual(["penetration"]);
+    expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
+    expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
+  }, 120_000);
+
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
     const { model, report } = await run("pipe-iso-in-context");
     const { view, fitted, leftOut } = report?.[0]?.value as { view: string; fitted: string[]; leftOut: string[] };
@@ -885,6 +897,21 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value.opposedTakeoffWarnings).toBe(1);
     expect(value.messages?.[0]).toMatch(/^Opposed takeoffs 0'-0" apart on .*12"x8" exhaust air duct/);
     expect(r.label).toBe(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; 1 opposed-takeoff warning(s) on the level main`);
+  }, 120_000);
+
+  it("short-leg-elbows: a short round jog on smooth r/D 1 elbows; the system's own elbows are refused naming them; unvaned mitred elbows carry a preview warning", async () => {
+    const r = await run("short-leg-elbows");
+    const placed = r.report?.find((x) => x.label === "Elbows placed")?.value;
+    expect(placed).toEqual([{ id: "oa-jog-f1", family: "duct.elbow.round_smooth", r_over_d: 1 }, { id: "oa-jog-f2", family: "duct.elbow.round_smooth", r_over_d: 1 }]);
+    expect(r.report?.some((x) => x.label.startsWith("Warning"))).toBe(false);
+    const source = KIT_EXAMPLE_SOURCES["short-leg-elbows"] ?? "";
+    const system = await runScriptThroughCoreTools(starterModel("short-leg-system"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "system" } });
+    expect(JSON.stringify(system.preview)).toContain(`fittings.elbow_round = { family: \\"duct.elbow.round_smooth\\", params: { r_over_w: 1 } } (Smooth round elbow) leaves room.`);
+    const mitred = await runScriptThroughCoreTools(starterModel("short-leg-mitred"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "mitred" } });
+    expect(mitred.preview).toMatchObject({ status: "previewed" });
+    const warning = (mitred.preview?.report as readonly { label: string; value: unknown }[] | undefined)?.find((x) => x.label.startsWith("Warning"));
+    expect(warning?.label).toBe("Warning: step 1 (route_run) made a last-resort fitting");
+    expect(warning?.value).toMatch(/^Warning: oa-jog-f1 and oa-jog-f2 are Mitred elbow, no vanes, a last resort: an unvaned mitred elbow can have high pressure loss at 90°/);
   }, 120_000);
 
   it("cap-open-duct-riser: an open riser foot capped in place, a dead leg capped at its tap's end clearance, one trimmed to a height and capped (#1345)", async () => {

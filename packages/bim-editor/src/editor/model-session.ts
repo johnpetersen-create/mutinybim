@@ -54,6 +54,8 @@ export interface ReferenceInfo {
   readonly source?: 'fixture' | 'linked'
   /** Key for this reference's Revit parameters; absent when it has none to offer. */
   readonly parametersSource?: string
+  /** Every version id of this link (`EditorReferenceInfo.versionIds`). */
+  readonly versionIds?: readonly string[]
 }
 
 /** Two link placements (row-major, or none) put a reference in the same place. */
@@ -1043,7 +1045,7 @@ export class ModelSession {
         const placement = ref.ifcPlacement && viewerModule.isMat4Rows(ref.ifcPlacement) ? ref.ifcPlacement : undefined
         let info: LoadedReference
         try {
-          info = await viewer.addReference({ id: ref.id, label: ref.label, discipline: ref.discipline, bytes, ifcPlacement: placement })
+          info = await viewer.addReference({ id: ref.id, label: ref.label, discipline: ref.discipline, bytes, ifcPlacement: placement, ...(ref.versionIds ? { versionIds: ref.versionIds } : {}) })
         } catch (err: unknown) {
           if (this.disposed || this.referencesSuspended || sessionAbort.signal.aborted) return
           if (refAbort.signal.aborted || !this.isReferenceVisible(ref.id)) continue

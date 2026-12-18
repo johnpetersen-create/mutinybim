@@ -45,7 +45,7 @@ export function LinkedModelDisplaySelect({ display, referenceId, label, disabled
   const { preset } = display.entry(referenceId)
   const id = `linked-display-${referenceId}`
   return (
-    <Field orientation="horizontal" className="gap-2" data-testid="linked-model-display">
+    <Field className="min-w-0 gap-1" data-testid="linked-model-display">
       <FieldLabel htmlFor={id} className="shrink-0 text-xs font-normal text-muted-foreground">
         In {display.targetLabel}
       </FieldLabel>
@@ -56,8 +56,8 @@ export function LinkedModelDisplaySelect({ display, referenceId, label, disabled
           if (isPreset(value)) display.setPreset(referenceId, label, value)
         }}
       >
-        <SelectTrigger id={id} size="sm" className="h-7 min-w-32 text-xs" aria-label={`How ${label} draws in ${display.targetLabel}`} title={disabledReason ?? PRESET_HINT[preset]}>
-          <SelectValue />
+        <SelectTrigger id={id} size="sm" className="h-8 w-full min-w-0 text-xs" aria-label={`How ${label} draws in ${display.targetLabel}`} title={disabledReason ?? PRESET_HINT[preset]}>
+          <SelectValue>{REFERENCE_PRESET_LABEL[preset]}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>

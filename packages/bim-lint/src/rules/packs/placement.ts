@@ -1,6 +1,6 @@
 import { elementsOfKind, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
-import type { Surface } from "../../index-state";
+import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
 import { hostFinding } from "./spatial";
 import type { RuleContext, RuleDef } from "../registry";
@@ -8,8 +8,10 @@ import type { RuleContext, RuleDef } from "../registry";
 /**
  * Where equipment sits against the building: inside it, on something, not
  * sunk into it (bug log #27). Surfaces are linked slabs, roofs and spaces
- * plus our own slabs and rooms. With no surfaces near a part's height there
- * is nothing to compare with, and these rules stay quiet rather than guess.
+ * plus our own slabs, rooms and the roofs and decks add-ons draw (read through
+ * their `kernel.surface_face` rows, as `surfacesAt` reads them). With no
+ * surfaces near a part's height there is nothing to compare with, and these
+ * rules stay quiet rather than guess.
  */
 
 const MM_PER_IN = 25.4;
@@ -140,8 +142,9 @@ function at(ctx: RuleContext, p: Placed) {
 
 /**
  * The surface a standing part rests on: the highest one under its centre
- * whose top is at or below its base (within tolerance), on the part's own
- * level. "lower" when everything under it is on a level below.
+ * that holds it up (a top at or below its base, within tolerance; one of our
+ * roofs from its underside up), on the part's own level. "lower" when
+ * everything under it is on a level below.
  */
 function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   const tol = ctx.config.tolerance_in * MM_PER_IN;
@@ -151,7 +154,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   let lower = false;
   for (const s of ctx.surfacesAt(p.cx, p.cy)) {
     const top = standsOn(s);
-    if (top > p.bottom + tol) continue;
+    if (!surfaceHoldsUp(s, p.bottom, tol)) continue;
     if (onLowerLevel(s, own, levels, tol)) {
       lower = true;
       continue;
@@ -164,10 +167,10 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
 export const placementRules: readonly RuleDef[] = [
   {
     id: "outside-building",
-    version: 1,
+    version: 2,
     pack: "placement",
     severity: "error",
-    title: "Equipment outside every slab, roof, space or room on its level",
+    title: "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building",
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
@@ -175,7 +178,9 @@ export const placementRules: readonly RuleDef[] = [
       if (!p || isSite(p.part, p.type)) return;
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
-      const inside = ctx.surfacesAt(p.cx, p.cy).some((s) => inBand(s, p.bottom) && !isSiteSurface(s));
+      // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.
+      // A rooftop unit over our own roof, or over the floors below it with no roof drawn, is inside; the site's slabs are not the building.
+      const inside = ctx.surfacesAt(p.cx, p.cy).some((s) => !isSiteSurface(s));
       if (inside) return;
       // Slabs and traced rooms can both be partial. Their nearest edge measures
       // the gap in modeled coverage, not the distance to a safe placement.
@@ -255,7 +260,9 @@ export const placementRules: readonly RuleDef[] = [
       if (!p || isSite(p.part, p.type) || mountingOf(p.part, p.type) !== "standing") return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       for (const s of ctx.surfacesAt(p.cx, p.cy)) {
-        if (s.kind === "space" || s.kind === "room") continue;
+        // Our roofs and decks: a unit set on a roof from its underside up stands on it (`faceHoldsUp`), so its thickness
+        // is not a pit. This rule keeps to slabs and linked surfaces, as before roofs and decks were read.
+        if (s.kind === "space" || s.kind === "room" || s.faceRole) continue;
         const sunk = s.top - p.bottom;
         if (sunk <= tol || sunk > BURIED_MAX_MM || s.bottom >= p.bottom + sunk) continue;
         const name = ctx.name(el.id);

@@ -4,6 +4,12 @@ import type { ImportGeometry, ImportPoint } from "./types";
 
 // As in box-evidence: only the noise of transforming between frames (mm).
 const EPS_MM = 1e-6;
+/**
+ * The most a file's stated precision may widen recognising a level (its bottom and top) in faces: a hundredth of a
+ * millimetre, and never more than 1/200 of the shape's height, at its bottom and at its top, so a stored height is off by under 1%. A precision that
+ * is missing, not a number, zero, negative or below `EPS_MM` leaves it at `EPS_MM`.
+ */
+export const MAX_LEVEL_TOLERANCE_MM = 0.01;
 /** The most corners a part's extrusion keeps (`primitiveSchema`). */
 export const MAX_PRISM_CORNERS = 64;
 
@@ -56,11 +62,11 @@ export function prismFromEvidence(geometry: ImportGeometry, hintDeg = 0): Eviden
     return seated(ring, bottom, height, hintDeg);
   }
   if (geometry.extrusions.length) return null;
-  return prismFromFaces(evidence.faces, hintDeg);
+  return prismFromFaces(evidence.faces, hintDeg, evidence.precisionMm);
 }
 
 /** A prism from faces: its outline is the bottom's edge, and then every face must lie on that prism, facing out. */
-function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number): EvidencePrism | string | null {
+function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
   if (faces.length < 5) return null;
   // A mesh can have more corners than a function call accepts as arguments.
   let z0 = Infinity, z1 = -Infinity;
@@ -72,12 +78,16 @@ function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: num
       z1 = Math.max(z1, p.z);
     }
   }
-  if (!(z1 - z0 > EPS_MM) || faces.some((face) => face.some((p) => Math.abs(p.z - z0) > EPS_MM && Math.abs(p.z - z1) > EPS_MM))) return null;
+  if (!(z1 - z0 > EPS_MM)) return null;
+  // Corners the file puts within its own stated precision of the bottom or the top are on that level. Only heights: where
+  // a corner is in plan is checked as strictly as before.
+  const tol = levelTolerance(precisionMm, z1 - z0);
+  if (faces.some((face) => face.some((p) => Math.abs(p.z - z0) > tol && Math.abs(p.z - z1) > tol))) return null;
   // The bottom's outline: the edges of the bottom faces that no other bottom face shares, run round in order.
   const key = (p: Vec2) => `${p.x},${p.y}`;
   const directed = new Map<string, { from: Vec2; to: Vec2 }>();
   for (const face of faces) {
-    if (!face.every((p) => Math.abs(p.z - z0) <= EPS_MM)) continue;
+    if (!face.every((p) => Math.abs(p.z - z0) <= tol)) continue;
     for (const [i, p] of face.entries()) {
       const q = face[(i + 1) % face.length]!;
       const [a, b] = [{ x: p.x, y: p.y }, { x: q.x, y: q.y }];
@@ -103,7 +113,13 @@ function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: num
   const ring = simpleRing(loop);
   if (typeof ring === "string" || !ring) return ring;
   const prism = seated(ring, z0, z1 - z0, hintDeg);
-  return matchesPrismFaces(faces, prism) ? prism : null;
+  return matchesPrismFaces(faces, prism, tol) ? prism : null;
+}
+
+/** How far a corner may sit off a level and still be on it: the file's precision, between `EPS_MM` and the cap. */
+export function levelTolerance(precisionMm: number | undefined, height: number): number {
+  if (precisionMm === undefined || !Number.isFinite(precisionMm) || !(precisionMm > EPS_MM)) return EPS_MM;
+  return Math.max(EPS_MM, Math.min(precisionMm, MAX_LEVEL_TOLERANCE_MM, height / 200));
 }
 
 /** The prism at the hint's turn: its insertion point the middle of the bottom of its plan box in that turn. */
@@ -126,7 +142,7 @@ function seated(ring: readonly Vec2[], bottom: number, height: number, hintDeg: 
  * out of it; every edge is met once each way (closed); and each of its faces is covered exactly once (the faces on
  * it add up to its area, none reaching outside it). A "closed" flag or a right volume alone can hide a missing face.
  */
-export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], prism: EvidencePrism): boolean {
+export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], prism: EvidencePrism, levelTol = EPS_MM): boolean {
   if (prism.shape.kind !== "extrusion") return false;
   const profile = prism.shape.profile;
   const n = profile.length;
@@ -144,7 +160,7 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
     // A retraced spike can cancel in both the area and paired-edge checks.
     if (new Set(keys).size !== keys.length) return false;
     const pts = face.map(local);
-    const zAt = (z: number) => (Math.abs(z) <= EPS_MM ? 0 : Math.abs(z - h) <= EPS_MM ? 1 : -1);
+    const zAt = (z: number) => (Math.abs(z) <= levelTol ? 0 : Math.abs(z - h) <= levelTol ? 1 : -1);
     const levels = pts.map((p) => zAt(p.z));
     if (levels.includes(-1)) return false;
     const plan = pts.map((p) => ({ x: p.x, y: p.y }));
@@ -180,14 +196,16 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
     const [from, to] = edge.split(">");
     if (!edges.has(`${to}>${from}`)) return false;
   }
-  // Each corner may sit `EPS_MM` off the stored one (rounding, frames), which moves an area by at most that along its edge.
+  // Each corner may sit `EPS_MM` off the stored one (rounding, frames), which moves an area by at most that along its edge;
+  // a side's corners may also sit `levelTol` off its bottom or top (no more than `EPS_MM` unless the file states a
+  // coarser precision), which moves its area by at most that along its length.
   const twiceArea = area(profile);
   const perimeter = profile.reduce((sum, p, i) => sum + dist(p, profile[(i + 1) % n]!), 0);
   const same = (got: number, want: number, edge: number) => Math.abs(got - want) <= 1e-9 * want + 4 * EPS_MM * edge;
   return same(cover.bottom, twiceArea, perimeter) && same(cover.top, twiceArea, perimeter)
     && profile.every((p, i) => {
       const length = dist(p, profile[(i + 1) % n]!);
-      return same(cover.sides[i]!, 2 * length * h, length + h);
+      return Math.abs(cover.sides[i]! - 2 * length * h) <= 2e-9 * length * h + 4 * EPS_MM * (length + h) + 4 * (levelTol - EPS_MM) * length;
     });
 }
 

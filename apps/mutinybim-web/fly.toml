@@ -22,6 +22,7 @@ kill_timeout = "30s"
   MUTINYBIM_WEB_PORT = "3100"
   MUTINYBIM_WEB_DATA = "/data"
   MUTINYBIM_WEB_SIGNUP = "open"
+  MUTINYBIM_WEB_UPLOAD_BACKEND = "managed-v1"
   # Pinned rather than left to the default: the start-up log must say "the script box is sealed".
   MUTINYBIM_WEB_SCRIPTS = "sealed"
   MUTINYBIM_WEB_SCRIPT_RUNS = "2"

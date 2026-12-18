@@ -34,6 +34,7 @@ import { runProjectIntake } from "./project-intake";
  */
 
 export interface MutinyIo {
+  readBlob?(path: string): Promise<Blob>;
   readFile(path: string): Promise<Uint8Array>;
   /** A file's bytes, or null when there is no such file. */
   readFileIfExists(path: string): Promise<Uint8Array | null>;
@@ -56,6 +57,14 @@ export interface MutinyIo {
 
 export const USAGE = `usage: mutiny <command> [options]   (add --json to any command for one JSON answer on stdout)
 
+  auth login --model <id> --links              also allow immediate IFC link changes
+  files ifc-list | ifc-link <file> [--reference <id>] | ifc-update <id> --patch <json> | ifc-unlink <id>
+  auth login --model <id> --files              allow Main file access and proposed edits
+  files list --model <id> [--page <n>]         list uploaded sources and media
+  files put <path> --model <id>                upload to shared model files
+  files get <file-id> --model <id> --out <new path>
+  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--apply]
+  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--apply]
   auth login [--model <id> [--branch <id> | --member]]  browser sign-in, read only by default
   auth login --native --member --server <origin>  standalone account, use --native on each command
   auth token --model <id> [--branch <id>]       authorize a short-lived token for a pipe
@@ -112,7 +121,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native", "no-shapes"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
@@ -584,10 +593,10 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json || text === undefined ? JSON.stringify(body, null, 2) : text);
-    if (command === "auth" || command === "model" ||
+    if (command === "auth" || command === "files" || command === "model" ||
         (["info", "query", "check", "export"].includes(command) && parsed.named.has("model")) ||
         parsed.named.has("server") || parsed.named.has("branch") || parsed.on.has("main") || parsed.on.has("native") || parsed.on.has("member")) {
-      if (!["auth", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
+      if (!["auth", "files", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
       try {
         const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed));
         if (typeof result === "object" && "modelId" in result) {
