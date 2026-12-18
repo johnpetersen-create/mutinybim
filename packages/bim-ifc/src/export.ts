@@ -89,7 +89,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { beamDimensions, elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, elementTypeOf, elementTypeValue, memberSectionOutline } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -1444,7 +1444,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       if (topStorey) bag.set("MutinyBIM_Placement", { kind: "text", name: "TopStorey", value: topStorey.guid });
       const rotation = el.placement?.kind === "point" && el.placement.rotationDeg ? el.placement.rotationDeg : 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: span.baseZMm - floorMm }, rotation));
-      const body = el.size.x > 0 && el.size.y > 0 && span.heightMm > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
+      // A column with its own section (an I or H from a file) writes that outline, in its own turned frame.
+      const own = memberSectionOutline(el);
+      const body = !(span.heightMm > 0)
+        ? null
+        : own
+          ? geo.prism(own, 0, span.heightMm)
+          : el.size.x > 0 && el.size.y > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? (typeof el.values?.["struct.section"] === "string" ? el.values["struct.section"] : null) ?? el.material;
       product = writeElement(el, cls, name, mark, placement, body);
@@ -1488,11 +1494,22 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const meshes = classParts && len > 1e-3 ? classParts.flatMap((part) => (part.shape.form === "mesh" ? [part.shape] : [])) : [];
       // Its corners are in the storey's frame (plan x, y; z above the storey), so it is placed at the storey's origin.
       const meshBody = meshes.length > 0 && meshes.length === classParts?.length ? geo.meshes(meshes.map((m) => ({ positions: m.positionsMm, indices: m.indices })), false) : null;
-      const placement = isSloped || meshBody
+      // A beam with its own section (an I, L or angle from a file) writes that outline swept along its line, named.
+      const own = memberSectionOutline(el);
+      const ownSection = (() => {
+        const field = elementTypeValue(els, el, "struct.section");
+        return (typeof field === "string" ? field.trim() : "") || el.sectionName.trim();
+      })();
+      const ownBody = own && len > 1e-3
+        ? geo.sweepOutline({ x: el.start.x, y: el.start.y, z: startOff + zShift }, { x: el.end.x, y: el.end.y, z: endOff + zShift }, own, ownSection || undefined)
+        : null;
+      const placement = isSloped || meshBody || ownBody
         ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
         : geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: startOff + zShift - depth }, (Math.atan2(dy, dx) * 180) / Math.PI));
-      const body = meshBody
-        ? meshBody
+      const body = ownBody
+        ? ownBody
+        : meshBody
+          ? meshBody
         : len > 0
           ? isSloped
             ? geo.plumbSweep(

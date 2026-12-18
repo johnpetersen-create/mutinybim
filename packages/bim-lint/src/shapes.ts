@@ -1,6 +1,8 @@
 import {
   activeClassRegistry,
   beamDimensions,
+  beamSectionPieces,
+  columnSectionPieces,
   classSolidsOf,
   columnVerticalSpan,
   slabTop,
@@ -622,6 +624,12 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const named = levelElevationByName(el.partition?.level ?? "");
       const floor = named ?? 0;
       const span = columnVerticalSpan(elements, el, floor, DEFAULT_WALL_HEIGHT_MM);
+      // A column with its own section (an imported I or H) clashes as that outline, not its box.
+      const own = columnSectionPieces(el, span.baseZMm, span.topZMm);
+      if (own && own.length > 0) {
+        const pieces = own.map((q) => loftConvex([...q.r0], [...q.r1]));
+        return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
+      }
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       if (Math.abs(rad) > 1e-6) {
         const cos = Math.cos(rad);
@@ -644,6 +652,12 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const baseLvl = p ? elements[p.levelId] : undefined;
       const named = baseLvl?.kind === "level" ? baseLvl.elevationMm : levelElevationByName(el.partition?.level ?? "");
       const floor = named ?? 0;
+      // A beam with its own section (an imported I, L or angle) clashes as that outline, whatever its class draws.
+      const own = beamSectionPieces(el, floor);
+      if (own && own.length > 0) {
+        const pieces = own.map((q) => loftConvex([...q.r0], [...q.r1]));
+        return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
+      }
       const classParts = classSolidsOf(el, { elements, floorMm: floor }, activeClassRegistry());
       if (classParts && classParts.length > 0) {
         const pieces = classSolidConvexes(classParts);
