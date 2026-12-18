@@ -161,6 +161,37 @@ describe("a member's own section outline", () => {
     expect(memberSectionOutline(beam(m, "t"))).not.toBeNull();
   });
 
+  it("gives any beam or column its catalogue section when one is chosen, plain or unclassed, on it or on its type", () => {
+    const m = twoLevels("member-outline-any-class");
+    const line = (y: number) => ({ kind: "line", start: { x: 0, y }, end: { x: LEN, y } }) as const;
+    m.ok({ type: "create_element_type", typeId: "zz.type.beam", name: "I 200x300", forKinds: ["beam"], size: { widthMm: 200, depthMm: 300 } });
+    m.ok({ type: "create_element_type", typeId: "zz.type.col", name: "H 250x260", forKinds: ["column"], size: { widthMm: 250, depthMm: 260 } });
+    const beamAt = (id: string, y: number, extra: Record<string, unknown>) =>
+      m.ok({ type: "create_element", elementId: id, levelId: "L1", kind: "beam", placement: line(y), baseOffsetMm: 3000, sectionOutline: I_SHAPE, ...extra } as never);
+    const columnAt = (id: string, x: number, extra: Record<string, unknown>) =>
+      m.ok({ type: "create_element", elementId: id, levelId: "L1", kind: "column", placement: { kind: "point", position: { x, y: 9000 } }, size: { heightMm: 3500 }, sectionOutline: H_PLAN, ...extra } as never);
+    beamAt("plain", 0, { classId: "struct.beam" });
+    beamAt("bare", 2000, {});
+    columnAt("col", 0, {});
+    beamAt("plain-t", 4000, { classId: "struct.beam", typeId: "zz.type.beam" });
+    beamAt("bare-t", 6000, { typeId: "zz.type.beam" });
+    columnAt("col-t", 3000, { typeId: "zz.type.col" });
+    const outlined = (id: string) => (element(m.head, id) as Beam | Column).sectionOutline !== undefined;
+    expect(["plain", "bare", "col", "plain-t", "bare-t", "col-t"].every(outlined)).toBe(true);
+    // On the member: a plain beam, an unclassed beam and an unclassed column.
+    const pick = m.ok({ type: "set_element_values", elementIds: ["plain", "bare", "col"], values: { "struct.section": "W14X22" } });
+    expect(["plain", "bare", "col"].some(outlined)).toBe(false);
+    expect(["plain-t", "bare-t", "col-t"].every(outlined)).toBe(true);
+    m.ok({ type: "undo", revision: pick.revision });
+    expect(["plain", "bare", "col"].every(outlined)).toBe(true);
+    // On their types.
+    const typed = m.ok({ type: "set_element_values", elementIds: ["zz.type.beam", "zz.type.col"], values: { "struct.section": "W14X22" } });
+    expect(["plain-t", "bare-t", "col-t"].some(outlined)).toBe(false);
+    expect(["plain", "bare", "col"].every(outlined)).toBe(true);
+    m.ok({ type: "undo", revision: typed.revision });
+    expect(["plain-t", "bare-t", "col-t"].every(outlined)).toBe(true);
+  });
+
   it("keeps the outline when the member is moved or lengthened", () => {
     const m = members();
     const b = beam(m);

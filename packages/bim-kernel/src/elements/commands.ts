@@ -536,19 +536,23 @@ function withoutSectionOutline<T extends CoreElement>(el: T): T {
 }
 
 /**
- * True when `values` sets the catalogue section of a beam or column that has its own outline: the field its class
- * names its section with (`ifc.import.options.sectionNameField`, as the importer reads it).
+ * True when `values` sets the catalogue section of a beam or column that has its own outline: a field a class names
+ * its section with (`ifc.import.options.sectionNameField`, as the importer reads it), whatever class the member is.
+ * A plain or unclassed member reads that section too (its weight), so choosing one replaces the outline on any.
  */
 function choosesCatalogueSection(el: BimElement, values: Readonly<Record<string, ParamValue | null>>): boolean {
-  const field = outlinedSectionField(el);
-  return field !== null && typeof values[field] === "string";
+  return outlinedSectionFields(el).some((field) => typeof values[field] === "string");
 }
 
-/** The field a beam or column with its own outline names a catalogue section in, from its class; null when it has none. */
-function outlinedSectionField(el: BimElement): string | null {
-  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined || el.classId === undefined) return null;
-  const field = activeClassRegistry().getClass(el.classId)?.ifc?.import?.options?.sectionNameField;
-  return typeof field === "string" ? field : null;
+/** The fields that name a catalogue section for a beam or column with its own outline; none when it has no outline. */
+function outlinedSectionFields(el: BimElement): readonly string[] {
+  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined) return [];
+  const fields = new Set<string>();
+  for (const cls of activeClassRegistry().listClasses()) {
+    const field = cls.ifc?.import?.options?.sectionNameField;
+    if (typeof field === "string") fields.add(field);
+  }
+  return [...fields];
 }
 
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
@@ -1014,8 +1018,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         if (typeValueEdits.size > 0) {
           for (const member of [...elementsOfKind(working, "beam"), ...elementsOfKind(working, "column")]) {
             const edit = member.typeId === undefined ? undefined : typeValueEdits.get(member.typeId);
-            const field = edit ? outlinedSectionField(member) : null;
-            if (!edit || field === null || typeof edit[field] !== "string" || member.values?.[field] !== undefined) continue;
+            // A member that names its own section keeps it: the type's choice isn't its.
+            if (!edit || !outlinedSectionFields(member).some((field) => typeof edit[field] === "string" && member.values?.[field] === undefined)) continue;
             reader.find(member.id);
             writable(member);
             write(member, withoutSectionOutline(current(member)));
