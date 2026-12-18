@@ -12,6 +12,7 @@ import {
   type PartTravelContact,
   dependsOn,
   directTouchedIdsOf,
+  lastResortFittingWords,
   elementsOfKind,
   executeCommand,
   isEditBatchCommand,
@@ -927,6 +928,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : {}),
         ...(step.type === "undo" ? undoContext(input.slice, step.revision, n) : {}),
       };
+      const priorElements = working.elements;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
         const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
@@ -981,6 +983,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
+      // A last-resort fitting (an unvaned mitred elbow) the step made is a warning in the preview, never silent.
+      const lastResort = withPackSet(input.packs, () => lastResortFittingWords(priorElements, result.model.elements, directTouchedIdsOf(result) ?? result.changedIds));
+      if (lastResort.length > 0) ctx.report(`Warning: step ${n} (${step.type}) made a last-resort fitting`, lastResort.join(" "));
     },
     parts: {
       define(typeId, def) {

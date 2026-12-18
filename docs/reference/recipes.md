@@ -332,6 +332,18 @@ Read the concrete volume of beams drawn as plain beams (cast-in-place, or precas
 
 Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
 
+## Footing concrete volume
+
+Task: footing concrete volume
+
+Read the concrete volume of footings of every kind (pad, strip or wall footings, footings imported from IFC) from a schedule of struct.footing with qto.volume in cubic yards and a total. A footing is drawn in 3D and sections and measured as its plan size × its thickness (struct.footing_thickness_mm, its own or its type's) below its top of footing. A pad footing with no thickness assumes 18 in.; any other footing with none has no body and no volume (a blank cell, never zero). An IfcFooting that is one level rectangular block comes in with the file's depth as its thickness; any other shape stays linked with the reason.
+
+1. building.footing with width, depth, thickness and baseOffset (top of footing below the level); classId: "struct.footing" for a strip or wall footing, the default struct.footing_pad for a pad under a column.
+2. documents.schedule with classes ["struct.footing"] and columns thickness and { path: "qto.volume", unit: "yd3", total: true }; totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when a footing other than a pad states no thickness); totals["qto.volume"] is the sum.
+
+Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
+
 ## Precast concrete framing and its concrete volume
 
 Task: precast concrete
@@ -345,6 +357,19 @@ Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double t
 5. cost.price with the estimator's own CostSourceDef (rates by classId, measure qto.volume, per yd3). Money stays in the script's process, never in the model.
 
 Uses: `building.column`, `building.footing`, `building.beam`, `cost.takeoff`, `cost.price`
+
+## Schematic development pro forma from the model
+
+Task: pro forma
+
+Turn the model's floor areas, dwelling units and parking stalls into development cost, NOI, yield on cost, value and residual land value per phase, construction stage or building, with the party's own assumptions kept in the script.
+
+1. Tag each floor with its use (building.floor occupancy, stored as struct.occupancy): "residential", "parking_garage", "retail_sales"… Optionally tag rooms or spaces with development.unit_type (one unit each), decks or bays with development.parking_stalls, and any element with development.building.
+2. Give floors a phase (set_element_phases) or a construction stage (schedule.addStage with elementIds) so each gets its own column.
+3. cost.proForma(ctx, { currency, columns, uses: { residential: { hardCost, rent, units? }, parking_garage: { hardCost, stalls? } }, capRate, vacancy, opex, softCostShare, land, targetProfit }). Rates are { amount: { minor, currency }, per: "ft2" | "m2" | "unit" | "stall" } (rent and opex add period). Needs reads: { all: true }.
+4. Read report.sources (model or input for each count) and report.warnings (untagged floors, unmapped uses, counts in conflict) before the figures; print report.table on a sheet with create_text_note if the person wants it. Nothing financial is written to the model.
+
+Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `documents.sheet`
 
 ## IFC export
 

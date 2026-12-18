@@ -5,7 +5,7 @@ import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
-import { siteOf } from "../site";
+import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
 import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
@@ -3000,10 +3000,77 @@ export function drawView(
   blocks: TextBlock[] = [],
   clipRegions?: Record<string, SheetClipRegion>,
   linked3d: readonly LinkedSurfaceSource[] = [],
+  images?: SheetImage[],
 ): void {
   const view = resolveViewElement(model.elements, rawView);
   // A print carries the linked elements its dimensions name: they resolve from those, not only the page's loaded links.
-  withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d));
+  withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d, images));
+}
+
+/** Paper mm the site imagery credit line sits in from the crop's lower-left corner. */
+const SITE_IMAGERY_CREDIT_INSET_MM = 1.5;
+/** Default screening of a plan's site aerial (`ViewSiteImagery.opacityPct`). */
+const SITE_IMAGERY_DEFAULT_OPACITY_PCT = 60;
+
+function imageMimeOf(uri: string): SheetImage["mime"] {
+  const data = /^data:(image\/[a-z+]+)[;,]/i.exec(uri);
+  if (data) return data[1]!.toLowerCase() === "image/png" ? "image/png" : "image/jpeg";
+  return /\.png(?:$|[?#])/i.test(uri) ? "image/png" : "image/jpeg";
+}
+
+/**
+ * A floor plan that switches on `siteImagery` draws the site's aerial under
+ * its linework: placed by the drape's plan corners, turned with the view,
+ * cut to the view's crop, screened by its opacity and, as a halftone, greyed.
+ * The picture's credit prints at the crop's lower-left, as a site plan's does.
+ */
+function drawSiteImagery(model: ModelState, view: ViewElement, p: Painter, frame: ViewFrame, images: SheetImage[]): void {
+  const shown = view.props?.siteImagery;
+  if (!shown?.show) return;
+  const drape = siteOf(model).visualContext?.imageryDrape;
+  if (!drape) return;
+  const b = drape.boundsMm;
+  if (!(b.maxX > b.minX && b.maxY > b.minY)) return;
+  const corners = siteImageryCorners(drape);
+  const tl = p.toPaper(corners.tl);
+  const tr = p.toPaper(corners.tr);
+  const bl = p.toPaper(corners.bl);
+  const br = p.toPaper(corners.br);
+  const region = modelClipRegionFor(p, frame);
+  const clip = region.polygon ?? [region.min, { x: region.max.x, y: region.min.y }, region.max, { x: region.min.x, y: region.max.y }];
+  const xs = [tl.x, tr.x, bl.x, br.x];
+  const ys = [tl.y, tr.y, bl.y, br.y];
+  const at = { x: Math.min(...xs), y: Math.min(...ys) };
+  const size = { x: Math.max(...xs) - at.x, y: Math.max(...ys) - at.y };
+  // Off the crop entirely: nothing to draw.
+  if (at.x > region.max.x || at.y > region.max.y || at.x + size.x < region.min.x || at.y + size.y < region.min.y) return;
+  const opacity = Math.max(0.1, Math.min(1, ((shown.opacityPct ?? SITE_IMAGERY_DEFAULT_OPACITY_PCT) / 100) * (drape.opacity ?? 1)));
+  const square = Math.abs(tl.y - tr.y) < 1e-6 && Math.abs(tl.x - bl.x) < 1e-6 && tr.x > tl.x && bl.y > tl.y;
+  images.push({
+    itemId: `site-imagery:${view.id}`,
+    fileId: `site-imagery:${view.id}`,
+    name: drape.attribution ?? "Site aerial",
+    mime: imageMimeOf(drape.uri),
+    uri: drape.uri,
+    at,
+    size,
+    ...(square ? {} : { corners: { tl, tr, bl } }),
+    clip,
+    ...(opacity < 0.999 ? { opacity: Math.round(opacity * 1000) / 1000 } : {}),
+    ...(shown.halftone ? { grayscale: true } : {}),
+  });
+  const credit = [drape.attribution, drape.capturedOn && !drape.attribution?.includes(drape.capturedOn) ? drape.capturedOn : undefined].filter(Boolean).join(", ");
+  if (credit) {
+    p.prims.push({
+      kind: "text",
+      at: { x: region.min.x + SITE_IMAGERY_CREDIT_INSET_MM, y: region.max.y - SITE_IMAGERY_CREDIT_INSET_MM },
+      text: `Imagery: ${credit}`,
+      size: 1.6,
+      anchor: "start",
+      // Paper-white behind it so the credit reads over a dark photo.
+      mask: true,
+    });
+  }
 }
 
 function drawViewBody(
@@ -3016,6 +3083,7 @@ function drawViewBody(
   blocks: TextBlock[],
   clipRegions?: Record<string, SheetClipRegion>,
   linked3d: readonly LinkedSurfaceSource[] = [],
+  images?: SheetImage[],
 ): void {
   const body: Primitive[] = [];
   const fills: Primitive[] = [];
@@ -3044,6 +3112,7 @@ function drawViewBody(
   switch (view.viewType) {
     case "floor_plan":
     case "ceiling_plan": {
+      if (images && view.viewType === "floor_plan") drawSiteImagery(model, view, p, frame, images);
       const shownParts = new Map<string, PartInstance>();
       const takenPartBoxes = new PartLabelIndex(frame.scale);
       const firstPartIdx = drawPlan(model, view, p, frame, display, shownParts, takenPartBoxes, planJunctions);
@@ -3332,6 +3401,8 @@ export function sheetDependsOn(
     if (el.kind === "view") return referenced.has(elementId);
     // Circuit lines and home-run tags draw from links; typicals' copies from their group; vector underlays from CAD/PDF links.
     if (el.kind === "service_link" || el.kind === "organization" || el.kind === "drawing_underlay") return true;
+    // A plan's site aerial and its turn to true north come from the site element.
+    if (el.kind === "site") return true;
     if (!(allLevels || levels.has((el.partition ?? DEFAULT_PARTITION).level))) return false;
     // Another discipline's runs are skipped by `leftOutOfDisciplineView`, so editing them
     // must not invalidate this sheet's cached scene or trigger PrintedPdfLayer rebuilds.
@@ -3552,6 +3623,8 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   const prims: Primitive[] = [];
   const tags: TagPlacement[] = [];
   const blocks: TextBlock[] = [];
+  /** Pictures: plan site aerials (drawn with their viewports), then pictures placed on the sheet. */
+  const images: SheetImage[] = [];
   const row = sheet.props?.titleBlockRow;
   // A library title block draws its own border (binding margin on the left) with its strip.
   if (!row) prims.push({ kind: "rect", at: { x: 12.7, y: 12.7 }, size: { x: paper.x - 25.4, y: paper.y - 25.4 }, pen: "heavy" });
@@ -3566,7 +3639,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       maxX: frame.center.x + frame.size.x / 2,
       maxY: frame.center.y + frame.size.y / 2,
     });
-    drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? []);
+    drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images);
     // A schedule carries its own title row.
     if (view.viewType === "schedule") continue;
     const shown = viewportTitleShows(viewport.title);
@@ -3607,7 +3680,6 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
     }
   }
 
-  const images: SheetImage[] = [];
   const itemBounds: Record<string, SheetItemBox> = {};
   const graphicsByItemId: Record<string, SheetTableGraphics> = {};
   const docIndex = documentIndex(model);
@@ -3857,7 +3929,8 @@ export function buildViewScene(model: ModelState, viewId: string, backgrounds: r
   const tags: TagPlacement[] = [];
   const blocks: TextBlock[] = [];
   const clipRegions: Record<string, SheetClipRegion> = {};
-  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? []);
+  const images: SheetImage[] = [];
+  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? [], images);
   const broken = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
   return {
     scene: {
@@ -3869,6 +3942,7 @@ export function buildViewScene(model: ModelState, viewId: string, backgrounds: r
       details: [],
       schedule: [],
       textBlocks: blocks,
+      ...(images.length > 0 ? { images } : {}),
       ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
       ...(broken ? { crossingsBroken: true } : {}),
     },

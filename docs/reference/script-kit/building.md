@@ -47,7 +47,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setGlazingDividers`](#buildingsetglazingdividers): Divide the glass in a glazed single swing door.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
-- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`.
+- [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening) meets no wall; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses (`office_space`, `conference_meeting`, `restaurant_dining`, `toilet_public`, …) with default occupant density per 1,000 ft² where defined.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
@@ -1408,13 +1408,13 @@ const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
 
 ## building.wallOpening
 
-A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
+A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening) meets no wall; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`). Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.
 
 ```ts
 wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
 ```
 
-Topics: round wall bore, core drill wall, opening, sleeve, penetration, wall opening, pipe through wall, duct through wall, architecture, coordination
+Topics: round wall bore, core drill wall, opening, sleeve, penetration, wall opening, pipe through wall, duct through wall, louver opening, wall cap, opening too small, architecture, coordination
 
 <details><summary>Example script</summary>
 
@@ -2536,7 +2536,7 @@ export default defineScript({
 
 ## building.surfacesAt
 
-The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm). The model's own surfaces; linked models' slabs are the host's.
+The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm). The model's own surfaces; linked models' slabs are the host's. A part set on one of the model's roofs (from the roof's underside, its level's datum, up) stands on that roof: its floor and roof are the roof's top. The coordination check's placement rules (outside-building, floating-equipment) read roofs the same way.
 
 ```ts
 surfacesAt(ctx: ScriptContext, target: { element: string } | { at: PlanPoint; level?: string; elevation?: Measure }): SurfacesAt

@@ -1282,7 +1282,7 @@ export function nearNamespaceNames(guess: string, limit = 5): readonly string[] 
   return spelledNear(guess, namespaces).slice(0, limit);
 }
 
-export { COMPACT_NAMESPACE_THRESHOLD, type KitNamespaceFunctionFull, type KitNamespaceFunctionCompact,
+export { COMPACT_NAMESPACE_THRESHOLD, REFERENCE_TOPIC_LIMIT, type KitNamespaceFunctionFull, type KitNamespaceFunctionCompact,
   type KitNamespaceRecipeFull, type KitNamespaceRecipeCompact, type KitNamespaceQueryResult } from "./namespace-page";
 
 /** Match against complete source text before projecting any results for discovery. */
@@ -1615,12 +1615,30 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). */
-export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null }
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its merge proposal still waiting for approval (state "open" or "partly_merged"), null when none, absent when the host can't tell. A branch awaiting approval stays state "open": its changes are not on Main yet. */
+export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
 export interface BranchProposeMergeSpec { readonly summary?: string }
+export interface MergeCheckCounts { readonly error: number; readonly warning: number; readonly info: number }
+/** ran: false when the check couldn't run (note says why). */
+export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: boolean; readonly note?: string }
+/** check: "clash" (coordination lint), "validation" (model invariants, routing zones) or "sheet" (Print Proof). rule: the lint rule id, validation code or Print Proof kind. */
+export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
+/** Automated checks over what a branch changed, run when it is proposed. blocking is always false: checks inform the review. */
+export interface MergeProposalChecks {
+  readonly version: 1; readonly revision: number; readonly checked: number; readonly removed: number; readonly sheets: readonly string[];
+  readonly counts: MergeCheckCounts; readonly total: number; readonly complete: boolean;
+  readonly checks: { readonly clash: MergeCheckSummary; readonly validation: MergeCheckSummary; readonly sheet: MergeCheckSummary };
+  readonly top: readonly MergeCheckFinding[]; readonly blocking: false; readonly words: string;
+}
+/** A branch's open merge proposal into Main, with the automated checks run when it was proposed. */
+export interface SliceBranchProposal {
+  readonly id: string; readonly state: string; readonly summary?: string;
+  readonly proposedBy?: string; readonly proposedAt?: string; readonly branchHead?: number; readonly mainHead?: number;
+  readonly checks?: MergeProposalChecks;
+}
 export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** onto: "parent" (default, the branch it was started from) or "main" (only for a branch started from Main). ours = the line rebased onto, theirs = this branch. */
@@ -2751,6 +2769,8 @@ export interface ViewChanges {
   viewTop?: Measure | null; viewTopRef?: "associated_level" | "level_above" | "unlimited" | null;
   browserGroup?: string | null; sortOrder?: number | null;
   viewBottom?: Measure | null; viewDepth?: Measure; showFloorUnderlay?: boolean;
+  /** Floor plans: the site aerial under the linework, printed on sheets. true: 60% colour; { opacityPct 10–100, halftone }; false/null: off. */
+  siteImagery?: boolean | { opacityPct?: number; halftone?: boolean } | null;
   detailLevel?: "coarse" | "medium" | "fine";
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
@@ -3265,7 +3285,7 @@ export interface OpenEndsReport {
   readonly byDomain: Readonly<Record<string, number>>;
   readonly summary: string;
 }
-export type RoutingZoneKind = "wall_cavity" | "ceiling_plenum" | "under_slab" | "shaft" | "service_space";
+export type RoutingZoneKind = "wall_cavity" | "service_chase" | "ceiling_plenum" | "under_slab" | "shaft" | "service_space";
 export type DetectedRoutingZone = RoutingZoneKind | "exposed";
 export interface RoutingZoneRule {
   readonly id: string; readonly label: string; readonly severity: "error" | "warning" | "info";
@@ -3275,6 +3295,8 @@ export interface RoutingZoneRule {
   readonly exemptSpacePatterns?: readonly string[]; readonly plenumClearanceMm?: number; readonly wallCavityToleranceMm?: number;
   /** Require continuous coverage and this gap in mm between the wrapped run and modeled side faces. Zero accepts a flush fit. */
   readonly wallFaceClearanceMm?: number;
+  /** For service_chase, name each parallel pair, its maximum clear gap and the reserve outside the wrapped radius on all sides. */
+  readonly serviceChases?: readonly { readonly wallIds: readonly [string, string]; readonly maxGapMm: number; readonly clearanceMm: number }[];
 }
 export interface RoutingZoneViolation {
   readonly code: "routing_zone_violation" | "routing_zone_disallowed_wall"; readonly severity: "error" | "warning" | "info";
@@ -3293,7 +3315,7 @@ export interface RuleSettingSpec { readonly enabled?: boolean | null; readonly s
 /** checks.configureRules: settings by rule id (null removes the layer's setting for that rule), for the project (default) or the firm. */
 export interface ConfigureRulesSpec { readonly layer?: "project" | "firm"; readonly rules: Readonly<Record<string, RuleSettingSpec | null>>; readonly replace?: boolean; readonly note?: string; }
 export interface ConfigureRulesResult { readonly layer: "project" | "firm"; readonly changed: readonly string[]; readonly rules: readonly CheckRuleInfo[]; }
-export interface RoutingZonesSpec { readonly rules?: readonly RoutingZoneRule[]; readonly firmRules?: readonly RoutingZoneRule[]; readonly domains?: readonly string[]; readonly onlyRuleIds?: readonly string[]; readonly cellSizeMm?: number; }
+export interface RoutingZonesSpec { readonly segmentIds?: readonly string[]; readonly rules?: readonly RoutingZoneRule[]; readonly firmRules?: readonly RoutingZoneRule[]; readonly domains?: readonly string[]; readonly onlyRuleIds?: readonly string[]; readonly cellSizeMm?: number; }
 export interface SetRoutingZoneRulesResult { readonly ruleCount: number; readonly ruleIds: readonly string[]; }
 export interface ModelSettings {
   readonly minStraightMm: number;
@@ -3764,6 +3786,7 @@ export interface ViewSettingsReport {
   readonly viewTemplateId: string | null; readonly viewTemplateName: string | null; readonly lockedGroups: readonly ViewTemplateLockKey[];
   readonly level: string | null; readonly discipline: string | null; readonly scale: number | null;
   readonly browserGroup: string | null; readonly sortOrder: number | null;
+  readonly siteImagery: { readonly opacityPct: number; readonly halftone: boolean } | null;
   readonly viewRange: {
     readonly viewTopRef: "associated_level" | "level_above" | "unlimited" | null; readonly viewTopMm: number | null;
     readonly cutHeightMm: number | null; readonly viewBottomMm: number | null; readonly viewDepthMm: number | null; readonly showFloorUnderlay: boolean;
@@ -4910,6 +4933,66 @@ export interface PricedTakeoff {
   readonly noRate: readonly Record<string, unknown>[]; readonly total: Money; readonly coverage: PricingCoverage;
   readonly breakdownTotals?: PricedBreakdownTotals; readonly breakdownGaps?: readonly RateBreakdownGap[]; readonly totalProvenance: Record<string, unknown>;
 }
+export type ProFormaColumnBy = "phase" | "stage" | "building" | "none";
+/** amount per area unit ("ft2", "m2"), per dwelling "unit" or per parking "stall". */
+export interface ProFormaRate { readonly amount: Money; readonly per: string; }
+export interface ProFormaIncomeRate extends ProFormaRate { readonly period: "month" | "year"; }
+export type ProFormaOpex = { readonly shareOfIncome: number } | ProFormaIncomeRate;
+/** A total (spread over the columns by the use's floor area) or one count per column key. */
+export type ProFormaCountInput = number | Readonly<Record<string, number>>;
+export interface ProFormaUseInput {
+  readonly label?: string; readonly hardCost?: ProFormaRate; readonly rent?: ProFormaIncomeRate;
+  /** Rentable ÷ gross area for a rent per area, 0 to 1. */
+  readonly efficiency?: number; readonly vacancy?: number; readonly opex?: ProFormaOpex;
+  readonly units?: ProFormaCountInput; readonly stalls?: ProFormaCountInput;
+}
+export interface ProFormaInput {
+  readonly currency: string; readonly columns?: ProFormaColumnBy;
+  /** Assumptions per use tag ("residential", "parking_garage"); only floors with these tags count. */
+  readonly uses: Readonly<Record<string, ProFormaUseInput>>;
+  readonly capRate: number; readonly vacancy?: number; readonly opex?: ProFormaOpex; readonly softCostShare?: number;
+  readonly land?: Money | Readonly<Record<string, Money>>;
+  readonly targetProfit?: { readonly share: number; readonly of: "cost" | "value" };
+  readonly ignore?: readonly string[]; readonly groups?: readonly string[]; readonly areaUnit?: string;
+  readonly occupancyKey?: string; readonly unitTypeKey?: string; readonly stallCountKeys?: readonly string[];
+}
+export type ProFormaSourceKind = "model" | "input" | "input_allocated" | "none";
+export interface ProFormaSource {
+  readonly quantity: "gsf" | "units" | "stalls" | "land"; readonly column: string; readonly use?: string;
+  readonly source: ProFormaSourceKind; readonly count?: number; readonly area?: Measure;
+  readonly elementIds?: readonly string[]; readonly elementCount?: number; readonly note?: string;
+}
+export interface ProFormaWarning {
+  readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count";
+  readonly message: string; readonly ids?: readonly string[];
+}
+export interface ProFormaAreaRow {
+  readonly column: string; readonly building: string; readonly level: { readonly id: string; readonly name: string } | null;
+  readonly use: string; readonly area: Measure; readonly floors: number; readonly elementIds: readonly string[];
+}
+export interface ProFormaUseLine {
+  readonly use: string; readonly label: string; readonly gsf: Measure; readonly units: number; readonly stalls: number;
+  readonly hardCost: Money; readonly grossPotentialRent: Money; readonly vacancy: Money; readonly effectiveGrossIncome: Money;
+  readonly operatingExpenses: Money; readonly noi: Money;
+}
+export interface ProFormaFigures {
+  readonly gsf: Measure; readonly units: number; readonly stalls: number;
+  readonly hardCost: Money; readonly softCost: Money; readonly land: Money; readonly totalDevelopmentCost: Money;
+  readonly grossPotentialRent: Money; readonly vacancy: Money; readonly effectiveGrossIncome: Money; readonly operatingExpenses: Money;
+  readonly noi: Money; readonly yieldOnCost: number | null; readonly stabilizedValue: Money; readonly profit: Money;
+  readonly margin: number | null; readonly residualLandValue: Money;
+}
+export interface ProFormaColumn extends ProFormaFigures {
+  readonly key: string; readonly label: string; readonly byUse: readonly ProFormaUseLine[]; readonly unitMix: Readonly<Record<string, number>>;
+}
+export interface ProFormaReport {
+  readonly basis: { readonly modelId: string; readonly revision: number }; readonly currency: string; readonly columnBy: ProFormaColumnBy;
+  readonly columns: readonly ProFormaColumn[];
+  readonly total: ProFormaFigures & { readonly byUse: readonly ProFormaUseLine[]; readonly unitMix: Readonly<Record<string, number>> };
+  readonly areas: readonly ProFormaAreaRow[]; readonly sources: readonly ProFormaSource[]; readonly warnings: readonly ProFormaWarning[];
+  readonly assumptions: { readonly capRate: number; readonly vacancy: number; readonly softCostShare: number; readonly targetProfit: { readonly share: number; readonly of: "cost" | "value" } | null };
+  readonly table: { readonly header: readonly string[]; readonly rows: readonly (readonly string[])[] };
+}
 export interface PricedDeltaLine {
   readonly group: string; readonly measure: string; readonly label: string;
   readonly quantity: number; readonly per: string; readonly unitRate: Money; readonly amount: Money;
@@ -5507,8 +5590,19 @@ export interface ImportSiteDemGridOptions {
   readonly origin?: SiteGeoOrigin; readonly id?: string; readonly name?: string;
   readonly role?: "existing" | "proposed"; readonly maxGridDim?: number;
 }
-export interface SiteImageryGeoBoundsSpec {
-  readonly uri: string; readonly boundsWgs84: GeoBoundingBoxWgs84;
+export interface SiteImageryCreditSpec {
+  /** Printed on plans: "USDA NAIP 2019 via USGS US Topo, public domain". */
+  readonly attribution?: string; readonly provider?: string; readonly capturedOn?: string; readonly license?: string;
+}
+export interface SiteImageryGeoBoundsSpec extends SiteImageryCreditSpec {
+  /** https:// (served with CORS), /-relative, or data:image/png|jpeg;base64 (at most 200 000 characters). */
+  readonly uri: string;
+  /** North-up lat/lon box. Give this or boundsProjected. */
+  readonly boundsWgs84?: GeoBoundingBoxWgs84;
+  /** Grid-north-up box in the site CRS's linear unit (State Plane ftUS, UTM m). */
+  readonly boundsProjected?: { readonly minEasting: number; readonly minNorthing: number; readonly maxEasting: number; readonly maxNorthing: number; readonly unit?: "m" | "ft" | "ftUS" };
+  /** CRS coordinates of model (0, 0) when the site's shared coordinates aren't set. */
+  readonly projectedOrigin?: { readonly easting: number; readonly northing: number };
   readonly opacity?: number; readonly origin?: SiteGeoOrigin;
 }
 export type SurfaceDecalKind = "signage" | "artwork" | "marking" | "pavement" | "custom";
@@ -5615,6 +5709,8 @@ export interface SiteContextSpec {
   readonly imageryDrape?: {
     readonly uri: string; readonly minX: Measure; readonly minY: Measure;
     readonly maxX: Measure; readonly maxY: Measure; readonly opacity?: number;
+    readonly rotationDeg?: number; readonly attribution?: string; readonly provider?: string;
+    readonly capturedOn?: string; readonly license?: string;
   } | null;
   readonly surroundingMassing?: readonly {
     readonly id: string; readonly label?: string;
@@ -5632,8 +5728,12 @@ export interface SiteContextSpec {
 }
 export interface SiteImageryDrape {
   readonly uri: string;
+  /** The picture's rectangle before rotationDeg: centre and true ground size. */
   readonly boundsMm: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly opacity?: number;
+  /** Counter-clockwise turn about the bounds' centre (a north-up ortho turns by -trueNorthDeg). */
+  readonly rotationDeg?: number;
+  readonly attribution?: string; readonly provider?: string; readonly capturedOn?: string; readonly license?: string;
 }
 export interface SiteVisualContext {
   readonly imageryDrape?: SiteImageryDrape;

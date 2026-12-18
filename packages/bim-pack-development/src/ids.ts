@@ -17,6 +17,12 @@ export const DEVELOPMENT_VALUE = {
   assumption: "development.assumption",
   /** A fraction assumption's amount (vacancy, cap rate, soft cost), 0 to 1. Money is never stored here. */
   fraction: "development.fraction",
+  /** On a room or space: one dwelling unit of this type ("Studio", "1BR"). Text. Read by the schematic pro forma. */
+  unitType: "development.unit_type",
+  /** On a parking deck, bay or zone: how many parking stalls it holds. A count. Read by the schematic pro forma. */
+  parkingStalls: "development.parking_stalls",
+  /** On any element: which building of a multi-building site it belongs to ("Building 1"). Text. Absent: its group's name. */
+  building: "development.building",
 } as const;
 
 /**

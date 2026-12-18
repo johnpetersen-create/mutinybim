@@ -1404,6 +1404,12 @@ export interface ViewChanges {
   readonly viewDepth?: Measure;
   /** Ceiling plans: draw floor-level doors, swings, fixtures, and casework below the cut plane screened for coordination. */
   readonly showFloorUnderlay?: boolean;
+  /**
+   * Floor plans: draw the site's aerial/ortho imagery (`rendering.setSiteImageryGeoBounds`) under the
+   * linework and print it on the sheets the plan is placed on. `true` shows it at 60% opacity in colour;
+   * `{ opacityPct, halftone }` screens it (10–100) and greys it; `false` or `null` hides it.
+   */
+  readonly siteImagery?: boolean | { readonly opacityPct?: number; readonly halftone?: boolean } | null;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
@@ -2199,6 +2205,8 @@ export interface ViewSettingsReport {
   readonly scale: number | null;
   readonly browserGroup: string | null;
   readonly sortOrder: number | null;
+  /** Floor plans: the site aerial drawn under the linework (`setView({ siteImagery })`), or null when off. */
+  readonly siteImagery: { readonly opacityPct: number; readonly halftone: boolean } | null;
   readonly viewRange: {
     readonly viewTopRef: ViewTopRef | null;
     readonly viewTopMm: number | null;
@@ -2343,6 +2351,16 @@ export interface UnderlaySummary {
   readonly textCount: number;
   /** External drawings declared by the primary CAD file. Their bytes were not opened. */
   readonly externalDrawingCount?: number;
+}
+
+/** `ViewChanges.siteImagery` as the stored `ViewProps.siteImagery` patch (`null` switches it off). */
+function viewSiteImageryPatch(v: NonNullable<ViewChanges["siteImagery"]> | null): { show: boolean; opacityPct?: number; halftone?: boolean } | null {
+  if (v === null || v === false) return null;
+  if (v === true) return { show: true };
+  if (v.opacityPct !== undefined && (!Number.isFinite(v.opacityPct) || v.opacityPct < 10 || v.opacityPct > 100)) {
+    throw new ScriptRunError(`documents.setView: siteImagery.opacityPct must be 10–100 (got ${v.opacityPct}).`);
+  }
+  return { show: true, ...(v.opacityPct !== undefined ? { opacityPct: v.opacityPct } : {}), ...(v.halftone !== undefined ? { halftone: v.halftone } : {}) };
 }
 
 /** Proposed source-reviewed metadata and an optional fresh native publication draft. */
@@ -2951,6 +2969,7 @@ export const documents = {
         ...(changes.viewBottom !== undefined ? { viewBottomMm: changes.viewBottom === null ? null : mm(changes.viewBottom, "View bottom") } : {}),
         ...(changes.viewDepth !== undefined ? { viewDepthMm: mm(changes.viewDepth, "View depth") } : {}),
         ...(changes.showFloorUnderlay !== undefined ? { showFloorUnderlay: changes.showFloorUnderlay } : {}),
+        ...(changes.siteImagery !== undefined ? { siteImagery: viewSiteImageryPatch(changes.siteImagery) } : {}),
         ...(changes.detailLevel !== undefined ? { detailLevel: changes.detailLevel } : {}),
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
@@ -3130,6 +3149,7 @@ export const documents = {
         scale: props.scale ?? null,
         browserGroup: props.browserGroup ?? null,
         sortOrder: props.sortOrder ?? null,
+        siteImagery: props.siteImagery?.show ? { opacityPct: props.siteImagery.opacityPct ?? 60, halftone: props.siteImagery.halftone === true } : null,
         viewRange: {
           viewTopRef: props.viewTopRef ?? null,
           viewTopMm: props.viewTopMm ?? null,

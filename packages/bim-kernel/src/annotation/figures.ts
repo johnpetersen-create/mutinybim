@@ -56,8 +56,23 @@ export interface SheetImage {
   readonly fileId: string;
   readonly name: string;
   readonly mime: (typeof SHEET_IMAGE_MIMES)[number];
+  /** Top-left of the picture's paper-axis bounding box. */
   readonly at: Vec2;
   readonly size: Vec2;
+  /**
+   * A picture the model points at directly (a site aerial: `https://`, `/...`
+   * or a `data:image/...` URI) instead of a host workspace file. Screens show
+   * it as is; print reads its bytes from the URI.
+   */
+  readonly uri?: string;
+  /** A turned picture's paper corners (top-left, top-right, bottom-left of the picture). Absent: it fills `at`/`size` square to the paper. */
+  readonly corners?: { readonly tl: Vec2; readonly tr: Vec2; readonly bl: Vec2 };
+  /** Paper-mm polygon the picture is cut to (a plan viewport's crop). Absent: not cut. */
+  readonly clip?: readonly Vec2[];
+  /** 0.1–1. Absent: 1. A screened picture over white paper prints lighter. */
+  readonly opacity?: number;
+  /** Print and show it in greys (a halftone site aerial). */
+  readonly grayscale?: boolean;
 }
 
 /** A figure's frame from its two points, top-left and size. */

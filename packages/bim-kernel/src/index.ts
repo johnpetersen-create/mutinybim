@@ -86,6 +86,7 @@ export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamilie
 export * from "./routing/topology";
 export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
+export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";

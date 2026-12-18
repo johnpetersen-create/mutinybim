@@ -39,6 +39,7 @@ import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
+import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { prismFromEvidence } from "./prism-evidence";
@@ -919,7 +920,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
       name: (group.name?.trim() || "Imported system").slice(0, 120),
       systemKind: best.id,
       domain,
-      provenance: { ifcGlobalId: groupId, source: ctx.provenance(p).source },
+      provenance: { ...ctx.provenance(p), ifcGlobalId: groupId },
       ...(stated ? { classId: stated.classId } : {}),
       ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
       ...(slopes?.success && slopes.data ? { design: { pipe: { slopes: slopes.data } } } : {}),
@@ -2172,6 +2173,7 @@ const component: ImportRuleDef = {
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
     const b = readableBounds(p);
     if (!b) return fail(SIZE_UNREAD);
+    if (category === "footing") return footingRecord(p, ctx, level, b);
     // A standing component exports as a solid. The complete body must match that box,
     // including any turn inside the product's own frame. A plan envelope is insufficient.
     const standing = keepsOwnHeight(category);
@@ -2181,14 +2183,12 @@ const component: ImportRuleDef = {
     const height = box ? steady(box.size.z) : null;
     if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
     const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    const footing = category === "footing";
-    const prism = footing ? verticalPrism(p.geometry) : null;
-    const turn = box ? { size: { x: steady(box.size.x), y: steady(box.size.y) }, rotationDeg: box.rotationDeg } : (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
+    const turn = box ? { size: { x: steady(box.size.x), y: steady(box.size.y) }, rotationDeg: box.rotationDeg } : uprightTurn(p);
     const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
     if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
-    const z = footing ? b.max.z : box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
+    const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
+      ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
@@ -2201,6 +2201,33 @@ const component: ImportRuleDef = {
     return { ok: true, records: [record] };
   },
 };
+
+/**
+ * A footing as the level block its shape proves to be (`footing-block.ts`), placed at its top; its depth goes to the
+ * field its class names (`depthField`), where its body, quantity and export read it.
+ */
+function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
+  if ("reason" in found) return fail(found.reason);
+  const { origin, size } = found.block;
+  const position = roundPlan(origin);
+  const deg = Math.round(found.block.rotationDeg * 1000) / 1000;
+  const rotationDeg = ((deg % 360) + 360) % 360;
+  const depthField = ctx.options[DEPTH_FIELD_OPTION];
+  const record = memberBase(ctx, p, level);
+  const component: Component = {
+    ...record,
+    ...(typeof depthField === "string" ? { values: { ...record.values, [depthField]: steady(size.z) } } : {}),
+    kind: "component",
+    category: "footing",
+    typeName: typeNameOf(p, nameOf(p)),
+    position,
+    size: { x: steady(size.x), y: steady(size.y) },
+    rotationDeg,
+    placement: { kind: "point", levelId: level.id, position, offsetMm: round(origin.z + size.z - level.elevationMm), rotationDeg },
+  };
+  return { ok: true, records: [component] };
+}
 
 /**
  * Furniture or casework the file names as a user-defined kind (IFC export writes casework as user-defined furniture

@@ -803,6 +803,8 @@ export interface RoutingZonesSpec {
   readonly firmRules?: readonly RoutingZoneRule[];
   /** Restrict evaluation to specific run domains (e.g. `["pipe"]`, `["duct", "conduit"]`). */
   readonly domains?: readonly string[];
+  /** Restrict evaluation to these run segments. Omit to check all matching segments. */
+  readonly segmentIds?: readonly string[];
   /** Restrict evaluation to specific rule IDs. */
   readonly onlyRuleIds?: readonly string[];
   /** Optional uniform 2D spatial grid cell size in mm (default 2000). */
@@ -988,7 +990,10 @@ export const checks = {
    * `addon -> firm -> project` plus any ad-hoc `rules` passed here) across matching
    * run segments using an O(N) 2D spatial grid over walls, ceilings, slabs and spaces.
    * Set wallFaceClearanceMm on a rule to check the outside width including wrap
-   * along the entire segment. Check framing, openings and fittings separately.
+   * along the entire segment. For a service_chase, name both parallel wall
+   * IDs, maxGapMm and clearanceMm in serviceChases. Read both walls and levels.
+   * The pair must stand throughout the run's lifetime.
+   * Check framing, openings and fittings separately.
    */
   routingZones(ctx: ScriptContext, options: RoutingZonesSpec = {}): RoutingZoneReport {
     return onWorking(ctx, "checks.routingZones", (model) =>
@@ -996,6 +1001,7 @@ export const checks = {
         ...(options.rules ? { rules: options.rules } : {}),
         ...(options.firmRules ? { firmRules: options.firmRules } : {}),
         ...(options.domains ? { domains: options.domains } : {}),
+        ...(options.segmentIds ? { segmentIds: options.segmentIds } : {}),
         ...(options.onlyRuleIds ? { onlyRuleIds: options.onlyRuleIds } : {}),
         ...(options.cellSizeMm !== undefined ? { cellSizeMm: options.cellSizeMm } : {}),
       }),

@@ -37,6 +37,7 @@ import {
   TITLE_BLOCK_TYPES,
   VIEW_CATEGORIES,
   VIEW_FLOOR_UNDERLAY_FEATURE,
+  VIEW_SITE_IMAGERY_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -368,6 +369,9 @@ const categoryOverrideSchema = z
 /** At most this many categories carry overrides in one view (the registry lists a few hundred). */
 const MAX_CATEGORY_OVERRIDES = 500;
 
+/** A floor plan's site aerial setting as stored (`ViewSiteImagery`). */
+const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().finite().min(10).max(100).optional(), halftone: z.boolean().optional() }).strict();
+
 const viewPropsPatchObject = z
   .object({
     level: z.string().min(1).max(40),
@@ -383,6 +387,8 @@ const viewPropsPatchObject = z
     viewTopRef: z.enum(VIEW_TOP_REFS).nullable(),
     /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. */
     showFloorUnderlay: z.boolean(),
+    /** Floor plans: the site's aerial/ortho imagery under the linework; null switches it off again. */
+    siteImagery: siteImagerySchema.nullable(),
     /** null: detach any bound view template. */
     viewTemplateId: id.nullable(),
     /** null: clear explicit browser group. */
@@ -502,7 +508,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -511,7 +517,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile"])).max(8).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), atmosphere: viewAtmosphereSchema }).partial(),
+    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -1045,8 +1051,21 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, diagramHints, hiddenDrafting, hideDrafting, ...rest } = patch;
+  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
+  if (siteImagery !== undefined) {
+    const { siteImagery: _oldImagery, ...withoutImagery } = merged;
+    merged = siteImagery === null || !siteImagery.show
+      ? withoutImagery
+      : {
+          ...withoutImagery,
+          siteImagery: {
+            show: true,
+            ...(siteImagery.opacityPct !== undefined ? { opacityPct: Math.round(siteImagery.opacityPct) } : {}),
+            ...(siteImagery.halftone ? { halftone: true } : {}),
+          },
+        };
+  }
   if (atmosphere !== undefined) {
     const { atmosphere: _oldAtm, ...withoutAtm } = merged;
     merged = atmosphere === null ? withoutAtm : { ...withoutAtm, atmosphere };
@@ -1287,6 +1306,12 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (props.showFloorUnderlay !== undefined && viewType !== "ceiling_plan") {
     fail("Floor underlay is only available on reflected ceiling plans.", [viewId]);
+  }
+  if (props.siteImagery != null && !peerReads(VIEW_SITE_IMAGERY_FEATURE)) {
+    fail("Site imagery on plans can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  if (props.siteImagery != null && viewType !== "floor_plan") {
+    fail("Site imagery shows on floor plans only (a site plan). Sections, ceiling plans and 3D views keep their own background; 3D drapes it on the terrain.", [viewId]);
   }
   if (props.viewTemplateId !== undefined && !peerReads(VIEW_TEMPLATES_FEATURE)) {
     fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);

@@ -1505,6 +1505,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
+  // Bumped when the Propose merge dialog closes, so the branch list reads its "awaiting approval" badges again.
+  const [proposalsRefreshKey, setProposalsRefreshKey] = useState(0)
   const [startFrom, setStartFrom] = useState<{ readonly key: string; readonly nonce: number } | null>(null)
   const [proposalFocus, setProposalFocus] = useState<{ readonly projectId: string; readonly startingBranch: string | null; readonly request: ProposalObjectFocus } | null>(null)
   const openBranch = useCallback((branchId: string | null) => router.replace(withBranch(`${pathname}?${searchParams.toString()}`, branchId)), [pathname, router, searchParams])
@@ -4374,6 +4376,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onPersonChose={personChose}
               onBranchesLoaded={setKnownBranches}
               projectName={projectName}
+              projectId={projectId}
+              proposalsRefreshKey={proposalsRefreshKey}
+              onReviewProposal={() => setCoordinationOpen(true)}
               mergeBlocked={mergeBlocked}
               onProposeMerge={() => setHistoryDialog('propose_merge')}
               railWidth={studio ? 264 : railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
@@ -6159,7 +6164,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             key={onBranch.branchId}
             open
             model={live}
-            onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)}
+            onOpenChange={(isOpen) => {
+              if (isOpen) return
+              setHistoryDialog(null)
+              setProposalsRefreshKey((k) => k + 1)
+            }}
             projectId={projectId}
             branchId={onBranch.branchId}
             targetName={mergeTarget.name}

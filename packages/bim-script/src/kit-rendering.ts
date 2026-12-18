@@ -30,7 +30,9 @@ import {
   partVisualAssetSchema,
   siteOf,
   siteOriginFromElement,
+  SITE_IMAGERY_MAX_URI_CHARS,
   buildSiteImageryDrapeFromGeoBounds,
+  buildSiteImageryDrapeFromProjectedBounds,
   ingestDemGridToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
@@ -400,14 +402,31 @@ export interface SiteContextScatterGroupSpec {
   readonly instances: readonly SiteContextScatterInstanceSpec[];
 }
 
+/** Pictures a site drape may point at (the kernel's `set_site_visual_context` rule, raster formats only). */
+const SITE_IMAGERY_URI_RE = /^(?:https:\/\/[^\s]+|\/(?!\/)[^\s]+|data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+)$/;
+
 /** Typed-unit aerial/satellite imagery drape for `rendering.setSiteContext(...)`. */
-export interface SiteContextImageryDrapeSpec {
+export interface SiteContextImageryDrapeSpec extends SiteImageryCreditSpec {
   readonly uri: string;
   readonly minX: Measure;
   readonly minY: Measure;
   readonly maxX: Measure;
   readonly maxY: Measure;
   readonly opacity?: number;
+  /** Counter-clockwise turn of the picture about the centre of its bounds, plan degrees. */
+  readonly rotationDeg?: number;
+}
+
+/** Credit and source facts carried with site imagery (printed on plans, kept with the model). */
+export interface SiteImageryCreditSpec {
+  /** Credit line printed on the plan ("USDA NAIP 2019 via USGS US Topo, public domain"). */
+  readonly attribution?: string;
+  /** Provider id (`usgs.naip`, `county.ortho`, `upload`; a future `google.map_tiles` needs the firm's own key and Google's terms). */
+  readonly provider?: string;
+  /** When it was flown, ISO 8601 (`2019-11`). */
+  readonly capturedOn?: string;
+  /** Licence it is used under (`public-domain`, `CC-BY-4.0`). */
+  readonly license?: string;
 }
 
 /** Input for `rendering.setSiteContext(ctx, spec)`. */
@@ -527,11 +546,30 @@ export interface ImportSiteDemGridOptions {
   readonly maxGridDim?: number;
 }
 
-export interface SiteImageryGeoBoundsSpec {
+export interface SiteImageryGeoBoundsSpec extends SiteImageryCreditSpec {
+  /**
+   * The picture: an `https://` URL (served with CORS so 3D and print can read it), a `/`-relative
+   * path, or a `data:image/png|jpeg;base64,...` URI (up to 200 000 characters, about 145 KB).
+   */
   readonly uri: string;
-  readonly boundsWgs84: GeoBoundingBoxWgs84;
+  /** A north-up (equirectangular) image's WGS84 bounding box. Give this or `boundsProjected`. */
+  readonly boundsWgs84?: GeoBoundingBoxWgs84;
+  /**
+   * A grid-north-up image's bounding box in the site's projected CRS (State Plane, UTM), in the CRS's
+   * linear unit (`unit`, else the site CRS's `linearUnit`, else metres). Placed through the site's
+   * shared coordinates, or `projectedOrigin` when the model has none.
+   */
+  readonly boundsProjected?: {
+    readonly minEasting: number;
+    readonly minNorthing: number;
+    readonly maxEasting: number;
+    readonly maxNorthing: number;
+    readonly unit?: "m" | "ft" | "ftUS";
+  };
+  /** The projected CRS coordinates (in `boundsProjected`'s unit) of model (0, 0), when the site's shared coordinates aren't set. */
+  readonly projectedOrigin?: { readonly easting: number; readonly northing: number };
   readonly opacity?: number;
-  /** Override site georeference origin (defaults to `site.location` + `site.trueNorthDeg`). */
+  /** Override site georeference origin for `boundsWgs84` (defaults to `site.location` + `site.trueNorthDeg`). */
   readonly origin?: SiteGeoOrigin;
 }
 
@@ -1603,15 +1641,21 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (spec.imageryDrape === null) {
       imageryDrape = undefined;
     } else if (spec.imageryDrape !== undefined) {
+      const d = spec.imageryDrape;
       imageryDrape = {
-        uri: spec.imageryDrape.uri,
+        uri: d.uri,
         boundsMm: {
-          minX: measureIn(spec.imageryDrape.minX, "mm"),
-          minY: measureIn(spec.imageryDrape.minY, "mm"),
-          maxX: measureIn(spec.imageryDrape.maxX, "mm"),
-          maxY: measureIn(spec.imageryDrape.maxY, "mm"),
+          minX: measureIn(d.minX, "mm"),
+          minY: measureIn(d.minY, "mm"),
+          maxX: measureIn(d.maxX, "mm"),
+          maxY: measureIn(d.maxY, "mm"),
         },
-        ...(spec.imageryDrape.opacity !== undefined ? { opacity: spec.imageryDrape.opacity } : {}),
+        ...(d.opacity !== undefined ? { opacity: d.opacity } : {}),
+        ...(d.rotationDeg !== undefined && d.rotationDeg !== 0 ? { rotationDeg: d.rotationDeg } : {}),
+        ...(d.attribution ? { attribution: d.attribution } : {}),
+        ...(d.provider ? { provider: d.provider } : {}),
+        ...(d.capturedOn ? { capturedOn: d.capturedOn } : {}),
+        ...(d.license ? { license: d.license } : {}),
       };
     }
 
@@ -2026,25 +2070,49 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   }
 
   function setSiteImageryGeoBounds(spec: SiteImageryGeoBoundsSpec): SiteImageryDrape {
-    const origin = resolveGeoOrigin(spec.origin, "rendering.setSiteImageryGeoBounds");
-    const drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, spec.boundsWgs84, origin, {
+    const caller = "rendering.setSiteImageryGeoBounds";
+    if (!spec || typeof spec.uri !== "string" || spec.uri.trim() === "") throw new ScriptRunError(`${caller}: give the picture's uri.`);
+    if (!SITE_IMAGERY_URI_RE.test(spec.uri)) {
+      throw new ScriptRunError(`${caller}: the uri must be https://, /-relative or a data:image/png|jpeg|webp;base64 URI (Google Maps/Earth imagery can't be copied in: use the Map Tiles API under the firm's own key and terms, or public-domain imagery such as USDA NAIP).`);
+    }
+    if (spec.uri.length > SITE_IMAGERY_MAX_URI_CHARS) {
+      throw new ScriptRunError(`${caller}: the data URI is ${spec.uri.length} characters; at most ${SITE_IMAGERY_MAX_URI_CHARS} (about 145 KB) sync with the model. Crop or recompress it, or host it at an https URL.`);
+    }
+    if ((spec.boundsWgs84 === undefined) === (spec.boundsProjected === undefined)) {
+      throw new ScriptRunError(`${caller}: give exactly one of boundsWgs84 (north-up lat/lon box) or boundsProjected (grid-north-up box in the site CRS).`);
+    }
+    const credit = {
       opacity: spec.opacity,
-    });
-    const existing = onWorking(
-      ctx,
-      "rendering.setSiteImageryGeoBounds",
-      (model) => siteOf(model).visualContext ?? {},
-    );
-    ctx.edit({
-      type: "set_site_visual_context",
-      imageryDrape: drape,
-      surroundingMassing: existing.surroundingMassing
-        ? existing.surroundingMassing.map((m) => ({ ...m, outline: [...m.outline] }))
-        : [],
-      scatterGroups: existing.scatterGroups
-        ? existing.scatterGroups.map((g) => ({ ...g, instances: [...g.instances] }))
-        : [],
-    });
+      attribution: spec.attribution,
+      provider: spec.provider,
+      capturedOn: spec.capturedOn,
+      license: spec.license,
+    };
+    let drape: SiteImageryDrape;
+    if (spec.boundsWgs84) {
+      const b = spec.boundsWgs84;
+      if (!(b.north > b.south) || !(b.east > b.west)) throw new ScriptRunError(`${caller}: boundsWgs84 needs north > south and east > west.`);
+      drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, b, resolveGeoOrigin(spec.origin, caller), credit);
+    } else {
+      const b = spec.boundsProjected!;
+      if (!(b.maxEasting > b.minEasting) || !(b.maxNorthing > b.minNorthing)) {
+        throw new ScriptRunError(`${caller}: boundsProjected needs maxEasting > minEasting and maxNorthing > minNorthing.`);
+      }
+      const site = onWorking(ctx, caller, (model) => siteOf(model));
+      const unit = b.unit ?? (site.crs?.linearUnit === "ft" || site.crs?.linearUnit === "ftUS" ? site.crs.linearUnit : "m");
+      const k = unit === "m" ? 1000 : unit === "ft" ? 304.8 : 1_200_000 / 3937;
+      const frame = spec.projectedOrigin
+        ? { basePoint: { x: 0, y: 0 }, basePointShared: { eastWest: spec.projectedOrigin.easting * k, northSouth: spec.projectedOrigin.northing * k }, trueNorthDeg: site.trueNorthDeg }
+        : site;
+      // A box hundreds of km from the model's shared origin means the site's shared coordinates were never set.
+      const offKm = Math.hypot((b.minEasting * k - frame.basePointShared.eastWest) / 1e6, (b.minNorthing * k - frame.basePointShared.northSouth) / 1e6);
+      if (offKm > 50) {
+        throw new ScriptRunError(`${caller}: boundsProjected is ${Math.round(offKm)} km from the model's shared coordinates. Set the project origin's shared coordinates, or pass projectedOrigin: { easting, northing } (the CRS coordinates of model 0,0).`);
+      }
+      drape = buildSiteImageryDrapeFromProjectedBounds(spec.uri, { ...b, unit }, frame, credit);
+    }
+    // Only the drape changes; surrounding massing, scatter and decals stay as they are.
+    ctx.edit({ type: "set_site_visual_context", imageryDrape: drape });
     return drape;
   }
 

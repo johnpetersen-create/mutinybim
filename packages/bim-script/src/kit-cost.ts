@@ -34,8 +34,9 @@ import {
   type TakeoffTotal,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 export type {
   AuditPricingIntegrityOptions,
@@ -83,6 +84,23 @@ export type {
   TakeoffTotal,
 } from "@permitzip/bim-kernel";
 export type { MoneyAmount } from "@permitzip/bim-units";
+export type {
+  ProFormaAreaRow,
+  ProFormaColumn,
+  ProFormaColumnBy,
+  ProFormaCountInput,
+  ProFormaFigures,
+  ProFormaIncomeRate,
+  ProFormaInput,
+  ProFormaOpex,
+  ProFormaRate,
+  ProFormaReport,
+  ProFormaSource,
+  ProFormaSourceKind,
+  ProFormaUseInput,
+  ProFormaUseLine,
+  ProFormaWarning,
+} from "@permitzip/bim-pack-development";
 
 /**
  * Unified 5D cost, bid-leveling & pricing-integrity kit for scripts and agents.
@@ -127,6 +145,30 @@ export const cost = {
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }
+  },
+  /**
+   * A schematic development pro forma of the working model, per design phase, construction stage or building:
+   * gross floor area by use from the floors' use tags (the takeoff's own floor areas), dwelling units and parking
+   * stalls from the model when modelled (else from `input`), then hard and soft cost, land, total development cost,
+   * rent, vacancy, NOI, yield on cost, value at the cap rate, profit and residual land value. The assumptions are the
+   * script's own and are never written to the model; `sources` says where each count came from. Reads the whole model.
+   */
+  proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport {
+    if (Array.isArray(ctx) || !input || typeof input !== "object") {
+      throw new ScriptRunError("cost.proForma(ctx, input) takes your script's ctx, then the assumptions: { currency, uses, capRate, … }.");
+    }
+    return onCompleteWorking(
+      ctx,
+      "cost.proForma",
+      (model) => {
+        try {
+          return schematicProForma(model, input);
+        } catch (err) {
+          throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+        }
+      },
+      "cost.proForma counts every floor, unit and stall in the model: set reads: { all: true } and run the script again.",
+    );
   },
   /** Capture an immutable estimator-owned `PricingBaseline` from the working model and a `PricedTakeoff`. */
   captureBaseline(ctx: ScriptContext, priced: PricedTakeoff): PricingBaseline {

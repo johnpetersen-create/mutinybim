@@ -3,6 +3,9 @@ import { jsonBytes } from "./output";
 /** Above this many functions in a namespace response, omit full example/signature blobs until narrowed by `search` or `topic`. */
 export const COMPACT_NAMESPACE_THRESHOLD = 12;
 
+/** Match the exact-topic input bound when offering a continuation by name. */
+export const REFERENCE_TOPIC_LIMIT = 120;
+
 export interface KitNamespaceFunctionFull {
   readonly name: string;
   readonly signature: string;
@@ -42,6 +45,8 @@ export interface KitNamespaceQueryResult {
   readonly read_more?: string;
   /** Offset in the ranked functions followed by the ranked recipes. */
   readonly next_offset?: number;
+  /** Exact topic names after this page, only when the complete list fits. */
+  readonly remaining_topics?: readonly string[];
 }
 
 /** Discovery is strictly below this size, including escaped text and non-ASCII characters. */
@@ -79,7 +84,7 @@ export function namespacePage(
   if (!Number.isSafeInteger(reservedBytes) || reservedBytes < 0) throw new RangeError("Invalid reserved byte count.");
   const limit = NAMESPACE_LIMIT - reservedBytes;
   const details = `Pass { namespace: "${header.namespace}", search: "<keyword>" } or { topic: "<name>" } for full signatures and worked examples.`;
-  const more = "Repeat this lookup with offset set to next_offset for the next page.";
+  const more = "Repeat with offset = next_offset. Missing offset? Refresh tools.";
 
   function collect(compact: boolean): KitNamespaceQueryResult | null {
     const fns: (KitNamespaceFunctionCompact | KitNamespaceFunctionFull)[] = [];
@@ -98,11 +103,24 @@ export function namespacePage(
         ? { name, task: entry.task, summary, ...(compact ? {} : { steps: entry.steps, example: entry.example }) }
         : { name, summary, ...(compact ? {} : { signature: entry.signature, example: entry.example }) };
       const length = "task" in row ? tasks.length : fns.length;
-      remaining -= jsonBytes(row) + (length ? 1 : 0);
-      if (remaining <= 0) {
+      const cost = jsonBytes(row) + (length ? 1 : 0);
+      if (cost >= remaining) {
         if (i === offset || (!compact && header.matched === undefined)) return null;
-        return { ...page, ...continuation, next_offset: i };
+        const partial = { ...page, ...continuation, next_offset: i };
+        // A client with a cached schema may only have topic. Use spare bytes
+        // for exact names, never displacing a row or exposing a partial index.
+        const read_more = continuation.read_more + " Or pass a name from remaining_topics as topic with the same target_add_ons.";
+        const names: string[] = [];
+        let spare = remaining + jsonBytes(continuation) - jsonBytes({ read_more, next_offset: i, remaining_topics: names });
+        for (let j = i; j < count; j++) {
+          const topic = (j < functions.length ? functions[j]! : recipes[j - functions.length]!).name;
+          spare -= jsonBytes(topic) + (names.length ? 1 : 0);
+          if (spare <= 0 || topic.length > REFERENCE_TOPIC_LIMIT) return partial;
+          names.push(topic);
+        }
+        return { ...partial, read_more, remaining_topics: names };
       }
+      remaining -= cost;
       if ("task" in row) tasks.push(row);
       else fns.push(row);
     }

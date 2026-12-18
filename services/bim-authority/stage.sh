@@ -27,6 +27,7 @@ copy packages/bim-pack-mechanical
 copy packages/bim-pack-thermal
 copy packages/bim-pack-structural
 copy packages/bim-pack-civil
+copy packages/bim-pack-development
 copy packages/bim-pack-architecture
 copy packages/bim-ifc
 mkdir -p "${BUILD}/services/bim-authority"

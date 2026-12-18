@@ -188,7 +188,8 @@ describe("an imported element takes a subclass only when the file says it is one
       () => {
         m.ok({ type: "create_element", elementId: "col-concrete", levelId: "L1", kind: "column", material: "concrete", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 400, depthMm: 400 } });
         m.ok({ type: "create_element", elementId: "col-steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: { x: 4000, y: 0 } }, size: { widthMm: 254, depthMm: 254 }, values: { "struct.section": "W10x33" } });
-        m.ok({ type: "create_element", elementId: "ftg-plain", levelId: "L1", kind: "component", category: "footing", placement: { kind: "point", position: { x: 0, y: 3000 } }, size: { widthMm: 1500, depthMm: 1500 } });
+        // Model the plain block explicitly so the foreign file has a body to classify.
+        m.ok({ type: "create_element", elementId: "ftg-plain", levelId: "L1", kind: "component", category: "footing", placement: { kind: "point", position: { x: 0, y: 3000 } }, size: { widthMm: 1500, depthMm: 1500 }, values: { "struct.footing_thickness_mm": 450 } });
         m.ok({ type: "create_element", elementId: "slab-plain", levelId: "L2", kind: "slab", placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 3000 }, { x: 0, y: 3000 }] }, size: { thicknessMm: 200 } });
       },
     );

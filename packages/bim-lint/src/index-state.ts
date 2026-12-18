@@ -1,4 +1,4 @@
-import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type Component, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, modelLevels, normalizeLevelName, recordsOfKinds, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, levelElevation, placedFloor, type BodyRole } from "./shapes";
@@ -8,7 +8,7 @@ import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./t
 /**
  * What the engine keeps between edits: a body per element (ours and linked)
  * in one broad-phase grid, the surfaces equipment can stand on or be inside
- * (slabs, roofs, spaces, rooms) in a second grid, which run elements belong
+ * (slabs, roofs, decks, spaces, rooms) in a second grid, which run elements belong
  * to each system, and the clash measurements already made. `apply` updates
  * only the elements an edit changed.
  *
@@ -49,11 +49,36 @@ export interface Surface {
   readonly bottom: number;
   readonly top: number;
   readonly level: string | null;
+  /**
+   * Set for one of our own elements read through its `kernel.surface_face`
+   * row (an add-on's roof or deck): its role. `bottom` and `top` are then the
+   * range over its whole footprint; a point query reads its faces at the point.
+   */
+  readonly faceRole?: SurfaceFaceRole;
+}
+
+/**
+ * Whether a surface holds up what stands at `z` (within `tol`): a room or
+ * space from its floor, one of our roofs or decks by its face row's rule
+ * (`faceHoldsUp`: a roof from its underside up, as `surfacesAt` reads it),
+ * anything else from its top. Read a point's surface (`surfacesAt`) for a
+ * sloped roof's faces there.
+ */
+export function surfaceHoldsUp(s: Surface, z: number, tol: number): boolean {
+  if (s.kind === "room" || s.kind === "space") return s.bottom <= z + tol;
+  if (s.faceRole) return faceHoldsUp(s.faceRole, { top: s.top, underside: s.bottom }, z, tol);
+  return s.top <= z + tol;
 }
 
 /** Linked kinds other work has to clear. Spaces, openings, ceilings, doors, windows and furniture are not clash obstacles. */
 const LINKED_OBSTACLES: ReadonlySet<LinkedKind> = new Set(["slab", "roof", "wall", "column", "beam", "stair", "mep"]);
 const NATIVE_SURFACE_KINDS = new Set(["slab", "room"]);
+
+/** Kinds whose faces are read through their face row (an add-on's roof or deck); slabs and rooms are indexed as before, ceilings are not surfaces here. */
+function facedSurfaceKinds(): readonly string[] {
+  return surfaceFaceKinds().filter((k) => !NATIVE_SURFACE_KINDS.has(k) && surfaceFaceRow(k)?.role !== "ceiling");
+}
+
 const ROOM_HEIGHT_MM = 3048;
 const KINDS: readonly BodyKind[] = ["mep", "equipment", "architecture", "structure", "linked_obstacle", "linked_other"];
 const KIND_CODE = new Map<BodyKind, number>(KINDS.map((k, i) => [k, i]));
@@ -569,6 +594,13 @@ export class IndexState {
       const slabLevel = el.kind === "slab" ? el.placement?.levelId : undefined;
       if ((slabLevel && movedIds.has(slabLevel)) || (name && nameMoved(name))) out.push(el);
     }
+    // An add-on's roof or deck stands on its level (its datum plus base offset).
+    for (const el of recordsOfKinds(next, facedSurfaceKinds())) {
+      if (changed.has(el.id)) continue;
+      const levelId = elementLevel(next, el)?.id;
+      const name = el.partition?.level;
+      if ((levelId && movedIds.has(levelId)) || (name && nameMoved(name))) out.push(el);
+    }
     // A door or window stands where its host wall does.
     const walls = new Set<string>();
     for (const el of out) if (el.kind === "wall") walls.add(el.id);
@@ -759,7 +791,10 @@ export class IndexState {
   }
 
   private putSurface(el: BimElement): void {
-    if (!NATIVE_SURFACE_KINDS.has(el.kind)) return;
+    if (!NATIVE_SURFACE_KINDS.has(el.kind)) {
+      this.putFacedSurface(el);
+      return;
+    }
     const id = el.id as string;
     const levelName = el.partition?.level ?? null;
     if (el.kind === "slab" && el.outline.length >= 3) {
@@ -773,6 +808,33 @@ export class IndexState {
       return;
     }
     this.dropSurface(id);
+  }
+
+  /**
+   * An add-on's roof or deck, read through its `kernel.surface_face` row (the
+   * rows `surfacesAt` reads): gridded by its footprint and face range, its
+   * exact faces read at a point by `surfaceAtPoint`.
+   */
+  private putFacedSurface(el: BimElement): void {
+    const row = surfaceFaceRow(el.kind);
+    if (!row || row.role === "ceiling") return;
+    const id = el.id as string;
+    const extent = faceExtent(row, el, this.elements);
+    if (!extent) {
+      this.dropSurface(id);
+      return;
+    }
+    const levelName = el.partition?.level ?? null;
+    this.setSurface({ key: id, elementId: id, linked: null, name: `${row.label.toLowerCase()} ${id}`, kind: row.role === "roof" ? "roof" : "slab", outline: extent.outline, bottom: extent.underside, top: extent.top, level: levelName, faceRole: row.role });
+  }
+
+  /** A surface as it stands at a plan point: a faced roof or deck read there (a sloped roof's height under the point); any other as indexed. */
+  surfaceAtPoint(s: Surface, x: number, y: number): Surface {
+    if (!s.faceRole || !s.elementId) return s;
+    const el = this.elements[s.elementId];
+    const row = el ? surfaceFaceRow(el.kind) : null;
+    const face = el && row ? row.faceAt(el, this.elements, { x, y }) : null;
+    return face ? { ...s, bottom: face.underside, top: face.top } : s;
   }
 
   private ensureSurface(slot: number): void {

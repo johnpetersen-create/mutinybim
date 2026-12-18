@@ -6,8 +6,8 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+- [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
+- [`branches.list`](#brancheslist): Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch and switching this thread onto it. `from` starts it from another branch (id or exact name) or `"main"`; absent, it starts from the current branch (Main when on Main).
 - [`branches.checkout`](#branchescheckout): Requests switching this thread onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## branches.current
 
-Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId }`: `parentId` is the branch it was started from, `null` when started from Main), or `null` when running on Main.
+Returns the current hosted branch metadata for this script run (`{ id, name, state, baseRevision, parentId, proposal }`: `parentId` is the branch it was started from, `null` when started from Main; `proposal` is its merge proposal waiting for approval, `null` when none, absent when the host can't tell), or `null` when running on Main.
 
 ```ts
 current(ctx: ScriptContext): SliceBranchInfo | null
@@ -47,13 +47,15 @@ export default defineScript({
 
 ## branches.list
 
-Returns all hosted branches known on this model slice (`readonly SliceBranchInfo[]`), each with `parentId` (the branch it was started from, `null` for Main) and `baseRevision` on that parent.
+Returns every hosted branch on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its merge proposal still waiting for approval (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. These checks never block merging. A branch awaiting approval stays `state: "open"` and its changes are not on Main yet; it hasn't been lost or merged.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
 ```
 
-Topics: branch, branches, list branches, hosted branch
+Topics: branch, branches, list branches, hosted branch, merge proposal, awaiting approval, merged, closed, proposal checks, pull request, ci
+
+Search phrases: merge proposed awaiting approval, pending merge proposal, did my branch merge, branch disappeared, lost branch, which branches wait for approval, branch proposal status, merge proposal checks, checks on a merge proposal, ci on a pull request, automated checks before review, what did the merge checks find, pull request checks
 
 <details><summary>Example script</summary>
 
@@ -64,7 +66,12 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    ctx.report("Hosted branches", branches.list(ctx));
+    const all = branches.list(ctx);
+    ctx.report("Hosted branches", {
+      awaitingApproval: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),
+      open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
+      ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),
+    });
   },
 });
 ```
@@ -129,7 +136,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Requests proposing a merge of the current hosted branch into Main (a person approves the merge). Run in its own script without model edits.
+Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is proposed the host runs the automated checks over what the branch changed, like CI on a pull request: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed. The result carries them as `checks` (counts by severity and the top findings); read them later on the branch's `proposal` in `branches.list` or `branches.current`. Checks inform the reviewer and never block the merge. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -189,7 +196,7 @@ export default defineScript({
 
 ## branches.mergeInto
 
-Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
+Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.
 
 ```ts
 mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
@@ -197,7 +204,7 @@ mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
 
 Topics: into another branch, branch to branch, integrate, coordination, parent branch, resolutions, conflicts
 
-Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch
+Search phrases: into another branch, merge into another branch, merge branch into branch, combine branches, integrate trade branches, trade branch into unified branch, merge deleted level conflict, orphaned elements after merge
 
 <details><summary>Example script</summary>
 

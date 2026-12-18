@@ -50,6 +50,21 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+### Continue a reference search
+
+For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.
+If the reply includes `next_offset`, keep the namespace, search and any
+`target_add_ons` unchanged and set `offset` to that number. Repeat until
+`next_offset` is absent.
+
+If a connector cannot send `offset`, refresh its tool definitions. Check
+`tools/list` on a fresh connection for an optional integer `offset` on
+`bim_script_reference`. A connector may still hold an older schema. When
+the complete list fits, `remaining_topics` gives the names beyond the
+current page in order. Pass one name as `topic` on its own, keeping any
+`target_add_ons`. If that list is absent on a partial page, narrow the
+search or refresh the connector before continuing.
+
 For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
 shape and `owner_id`. The first point is in paper mm on a sheet or model mm
 in a view, including plans, sections, elevations and details. For a computed

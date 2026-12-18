@@ -25,11 +25,14 @@ export {
   type ModelSlice,
   type ScriptAddOn,
   type SliceBranchInfo,
+  type SliceBranchProposal,
   type SliceModelOptions,
   type SliceReader,
   type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
+// Automated checks on a merge proposal (the host runs them when a branch is proposed; `branches.list` carries them on the branch).
+export { mergeProposalChecks, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "@permitzip/bim-lint";
 export * from "./context";
 export * from "./check";
 export * from "./provenance";

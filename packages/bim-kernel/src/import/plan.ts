@@ -557,7 +557,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       },
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
-      provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
+      provenance: (p) => ({ ifcGlobalId: p.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
       note,
       hostFromShape,
       openingsIn,
@@ -584,8 +584,14 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       continue;
     }
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
-    for (const r of made.records) push(r);
     const own = made.records[made.records.length - 1];
+    // Keep the rule's exact part identities on a single converted whole. When a rule
+    // splits the product into separate records each retains just its own source.
+    if (result.madeOf?.length && made.records.length === 1 && own && "provenance" in own && own.provenance?.ifcGlobalId === product.sourceId) {
+      push({ ...own, provenance: { ...own.provenance, ifcPartGlobalIds: result.madeOf } });
+    } else {
+      for (const r of made.records) push(r);
+    }
     if (own) converted.set(product.sourceId, own.id);
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
@@ -651,7 +657,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       record: planned,
       connectorOf: (productSourceId, portId) => importedPartPortId(joinedTo, productSourceId, portId) ?? null,
       written: (g, command) => writtenValues(cls, g, command),
-      provenance: (g) => ({ ifcGlobalId: g.sourceId, source: source.id }),
+      provenance: (g) => ({ ifcGlobalId: g.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
       note,
     };
     let result;

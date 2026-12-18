@@ -1,0 +1,109 @@
+/**
+ * @jest-environment node
+ *
+ * Automated checks on a merge proposal: clashes around what the branch
+ * changed, validation issues naming it, and Print Proof on the sheets it
+ * changed. They inform the review and never block it.
+ */
+import { changedSheets, mergeProposalChecks } from "../src";
+import { FT, Model, RETURN, SUPPLY } from "./fixtures";
+
+const LONG_CLIENT = "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division";
+
+function seg(m: Model, ids: readonly string[]): string {
+  return ids.find((id) => m.head.elements[id]?.kind === "run_segment") as string;
+}
+
+describe("mergeProposalChecks", () => {
+  it("reports the clash a changed duct makes and leaves out an old clash it didn't touch", () => {
+    const m = new Model();
+    // An old clash far away, on Main already.
+    m.duct("old-sa", SUPPLY, [[300, 10], [340, 10]], 9);
+    m.duct("old-ra", RETURN, [[320, 0], [320, 30]], 9);
+    m.duct("sa1", SUPPLY, [[10, 10], [50, 10]], 9);
+    // The branch's change: a return duct across the supply duct.
+    const changed = m.duct("ra1", RETURN, [[30, 0], [30, 30]], 9);
+    const ra = seg(m, changed);
+
+    const checks = mergeProposalChecks(m.head, changed);
+    expect(checks.blocking).toBe(false);
+    expect(checks.checks.clash.ran).toBe(true);
+    const clashes = checks.top.filter((f) => f.check === "clash" && f.rule === "clash-hard");
+    expect(clashes).toHaveLength(1);
+    expect(clashes[0]?.elementIds).toContain(ra);
+    expect(checks.top.every((f) => !f.elementIds.some((id) => id.startsWith("old-")))).toBe(true);
+    expect(checks.counts.error + checks.counts.warning + checks.counts.info).toBe(checks.total);
+    expect(checks.words).toMatch(/clash/);
+  });
+
+  it("checks placed equipment when only its shared type changes", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 20 * FT, y: 20 * FT });
+    m.placeRtu("rtu-2", { x: 25 * FT, y: 20 * FT });
+    const changed = m.ok({
+      type: "set_part_clearances", id: "rtu-1", scope: "type",
+      zones: [{ id: "service", name: "Service access", purpose: "service_access", face: "front", depth: 4 * FT }],
+    });
+    expect(changed.map((id) => m.head.elements[id]?.kind)).toEqual(["part_type"]);
+    const checks = mergeProposalChecks(m.head, changed);
+    expect(checks.checked).toBe(1);
+    expect(checks.top.some((f) => f.rule === "clearance-intrusion")).toBe(true);
+    expect(mergeProposalChecks(m.head, changed, { maxClashIds: 1 }).complete).toBe(false);
+  });
+
+  it("proofs a sheet the branch created and reports a title block value that can't fit", () => {
+    const m = new Model();
+    const ok = m.ok({ type: "create_sheet", sheetId: "sheet-fit", number: "A-101", name: "PLAN" });
+    const bad = m.ok({ type: "create_sheet", sheetId: "sheet-long", number: "A-102", name: "PLAN", fields: { client: LONG_CLIENT } });
+    expect(changedSheets(m.head, [...ok, ...bad])).toEqual(["sheet-fit", "sheet-long"]);
+
+    const checks = mergeProposalChecks(m.head, bad);
+    expect(checks.sheets).toEqual(["A-102"]);
+    const overflow = checks.top.find((f) => f.check === "sheet" && f.rule === "title_block_overflow");
+    expect(overflow).toMatchObject({ severity: "error", sheet: "A-102" });
+    expect(checks.checks.sheet.error).toBeGreaterThan(0);
+  });
+
+  it("counts removed elements, checks nothing for an empty change, and caps the top list", () => {
+    const m = new Model();
+    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2"]);
+    expect(checks).toMatchObject({ checked: 0, removed: 2, total: 0, sheets: [], blocking: false });
+    expect(checks.words).toBe("Checked 0 changed elements: no findings.");
+
+    const busy = new Model();
+    const changed: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      changed.push(...busy.duct(`sa${i}`, SUPPLY, [[10, 10 + i * 40], [50, 10 + i * 40]], 9));
+      changed.push(...busy.duct(`ra${i}`, RETURN, [[30, i * 40], [30, 30 + i * 40]], 9));
+    }
+    const capped = mergeProposalChecks(busy.head, changed, { top: 2 });
+    expect(capped.total).toBeGreaterThan(2);
+    expect(capped.top).toHaveLength(2);
+  });
+
+  it("does not clear a proposal when a sheet was skipped", () => {
+    const m = new Model();
+    const first = m.ok({ type: "create_sheet", sheetId: "a", number: "A-101", name: "PLAN" });
+    const second = m.ok({ type: "create_sheet", sheetId: "b", number: "A-102", name: "PLAN", fields: { client: LONG_CLIENT } });
+    const checks = mergeProposalChecks(m.head, [...first, ...second], { maxSheets: 1 });
+    expect(checks).toMatchObject({ total: 0, complete: false, blocking: false });
+    expect(checks.words).toContain("Proofed 1 of 2");
+    expect(checks.words).not.toMatch(/no findings/i);
+    expect(mergeProposalChecks(m.head, [...first, ...second])).toMatchObject({ complete: true, counts: { error: 1 } });
+  });
+
+  it("reports a check that couldn't run and still runs the others", () => {
+    const m = new Model();
+    const changed = m.ok({ type: "create_sheet", sheetId: "sheet-a", number: "A-101", name: "PLAN" });
+    m.ok({ type: "create_sheet", sheetId: "sheet-b", number: "A-102", name: "PLAN" });
+    // A malformed record on another sheet stops Print Proof from finding the changed sheets.
+    const broken = { ...m.head, elements: { ...m.head.elements, "sheet-b": { ...m.head.elements["sheet-b"], viewIds: null } } } as unknown as typeof m.head;
+    const checks = mergeProposalChecks(broken, changed);
+    expect(checks.checks.clash.ran).toBe(true);
+    expect(checks.checks.sheet.ran).toBe(false);
+    expect(checks).toMatchObject({ complete: false });
+    expect(checks.words).not.toMatch(/no findings/i);
+    expect(checks.checks.sheet.note).toMatch(/^Couldn't run/);
+    expect(checks.words).toMatch(/sheet checks? couldn.t run/);
+  });
+});
