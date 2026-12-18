@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
 import { proceduralMaterialMaps } from "./procedural-textures";
+import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 
 /**
  * Physically based 4-map procedural texture synthesis (albedo, tangent-space
@@ -40,6 +41,8 @@ export interface BuildPbrMaterialOptions {
   readonly opacity?: number;
   readonly matDef?: MaterialDef | null;
   readonly materialId?: string;
+  /** Vertical extent in scene metres for a volume with optical attenuation. */
+  readonly depthM?: number;
   readonly physical: boolean;
   readonly doubleSide?: boolean;
   readonly polygonOffset?: { readonly factor: number; readonly units: number };
@@ -1111,6 +1114,7 @@ export function clearPbrTextureCache(): void {
     entry.release();
   }
   PBR_CACHE.clear();
+  clearWaterTextureCache();
 
   for (const entry of EXTERNAL_CACHE.values()) {
     entry.listeners.clear();
@@ -1123,7 +1127,7 @@ export function clearPbrTextureCache(): void {
  * Synthesize an LRU-cached 4-map procedural PBR texture set (`map`, `normalMap`,
  * `roughnessMap`, `aoMap`) for any architectural material pattern.
  *
- * Returns `null` for `"solid"` / `"glass"` / `undefined`, or in headless Node
+ * Returns `null` for `"solid"` / `"glass"` / `"water"` / `undefined`, or in headless Node
  * environments where `document` is absent.
  */
 export function proceduralPbrMaps(
@@ -1131,7 +1135,7 @@ export function proceduralPbrMaps(
   colorHex: string,
   materialId?: string,
 ): PbrTextureSet | null {
-  if (!pattern || pattern === "solid" || pattern === "glass") return null;
+  if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   if (typeof document === "undefined") return null;
 
   const constrained = getDeviceBudgets().tier === "constrained";
@@ -1350,6 +1354,43 @@ export function loadExternalPbrMaps(
   return out;
 }
 
+const TEXTURE_URI_SLOTS = ["albedo", "normal", "roughness", "ao", "metalness", "emissive", "bump"] as const;
+
+/** How a material's tiling scales and turns its procedural pattern. */
+export interface ProceduralTileTransform {
+  readonly repeatX: number;
+  readonly repeatY: number;
+  readonly rotationRad: number;
+}
+
+const tileMm = (v: number | undefined): number | undefined => (v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined);
+
+/**
+ * The repeat and turn a material's `textures` tiling asks of its procedural
+ * pattern, on the same scale external maps use (relative to the default
+ * 1500 mm box UV tile), or null when it asks for none. A material with image
+ * maps tiles those instead (`loadExternalPbrMaps`), so it gets null here.
+ */
+export function proceduralTileTransform(textures: MaterialTextureMaps | undefined): ProceduralTileTransform | null {
+  if (!textures || TEXTURE_URI_SLOTS.some((slot) => textures[slot] !== undefined)) return null;
+  const w = tileMm(textures.tileWidthMm);
+  const h = tileMm(textures.tileHeightMm);
+  const rotationDeg = textures.rotationDeg !== undefined && Number.isFinite(textures.rotationDeg) ? textures.rotationDeg : 0;
+  if (w === undefined && h === undefined && rotationDeg === 0) return null;
+  return { repeatX: DEFAULT_TILE_MM / (w ?? DEFAULT_TILE_MM), repeatY: DEFAULT_TILE_MM / (h ?? DEFAULT_TILE_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
+}
+
+/** A copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
+function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform): THREE.Texture {
+  const copy = texture.clone();
+  copy.wrapS = THREE.RepeatWrapping;
+  copy.wrapT = THREE.RepeatWrapping;
+  copy.repeat.set(tile.repeatX, tile.repeatY);
+  copy.rotation = tile.rotationRad;
+  copy.needsUpdate = true;
+  return copy;
+}
+
 /**
  * Build a `THREE.MeshStandardMaterial` or `THREE.MeshPhysicalMaterial` with
  * full procedural PBR maps (in physical mode), optional external texture map
@@ -1358,6 +1399,19 @@ export function loadExternalPbrMaps(
  */
 export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshStandardMaterial {
   const matDef = options.matDef ?? null;
+  // Water owns its look: refractive with ripples in realistic, a flat colour in every other style.
+  if (matDef?.pattern === "water") {
+    return buildWaterMaterial({
+      color: options.color,
+      roughness: options.roughness,
+      ...(options.opacity !== undefined ? { opacity: options.opacity } : {}),
+      matDef,
+      ...(options.depthM !== undefined ? { depthM: options.depthM } : {}),
+      physical: options.physical,
+      ...(options.polygonOffset ? { polygonOffset: options.polygonOffset } : {}),
+      toNormalCanvas: heightFieldToNormalCanvas,
+    });
+  }
   const hasPhysicalProps =
     matDef !== null &&
     (matDef.clearcoat !== undefined ||
@@ -1433,6 +1487,15 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.map = basicMaps.map;
     mat.bumpMap = basicMaps.bumpMap;
     mat.bumpScale = basicMaps.bumpScale;
+  }
+
+  // A material's own tiling (a project material's tile size) scales its procedural pattern.
+  const tile = pbrMaps || basicMaps ? proceduralTileTransform(matDef?.textures) : null;
+  if (tile) {
+    if (mat.map) mat.map = tiledCopy(mat.map, tile);
+    if (mat.normalMap) mat.normalMap = tiledCopy(mat.normalMap, tile);
+    if (mat.roughnessMap) mat.roughnessMap = tiledCopy(mat.roughnessMap, tile);
+    if (mat.bumpMap) mat.bumpMap = tiledCopy(mat.bumpMap, tile);
   }
 
   if (externalMaps.map) mat.map = externalMaps.map;

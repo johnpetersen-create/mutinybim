@@ -115,8 +115,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | --- | --- |
 | Add-on library rows | 5 |
 | Block tables | 6 |
-| Built-in part types | 29 |
-| Calculations | 12 |
+| Built-in part types | 41 |
+| Calculations | 14 |
 | Clearance purposes | 1 |
 | Commands | 6 |
 | Connector end types | 6 |
@@ -179,7 +179,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Element classes | 11 |
 | Element kinds | 4 |
 | Field providers | 1 |
-| IFC import rules | 2 |
+| IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 13 |
@@ -233,14 +233,15 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | --- | --- |
 | Add-on library rows | 11 |
 | Calculations | 16 |
-| Commands | 5 |
-| Element classes | 45 |
-| Element kinds | 3 |
+| Commands | 6 |
+| Element classes | 48 |
+| Element kinds | 4 |
 | Existing conditions | 2 |
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 25 |
-| Materials | 13 |
+| Materials | 17 |
+| Measure rules | 3 |
 | Network adapters | 1 |
 | Pack reads | 12 |
 | Parameter sets | 11 |

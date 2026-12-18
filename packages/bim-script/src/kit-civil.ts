@@ -211,6 +211,21 @@ export interface CivilGradingSpotSpec {
   readonly priority?: number;
 }
 
+export interface CivilSpotElevationSpec {
+  readonly id: string;
+  /** Finished grade, meet existing, or top of curb. */
+  readonly role: "grade" | "meet" | "top_of_curb";
+  readonly x: Measure | number;
+  readonly y: Measure | number;
+  /** Model elevation; the plan prints it on the site's vertical datum. */
+  readonly elevation: Measure | number;
+  /** Where the elevation came from. */
+  readonly basis: "survey" | "design";
+  /** Printed code. Absent: FG, ME or TC by role. */
+  readonly label?: string;
+  readonly level?: string;
+}
+
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string;
   readonly name: string;
@@ -218,6 +233,8 @@ export interface CivilBuildGradingSurfaceSpec {
   readonly linearUnit?: "ft" | "m" | "mm" | "in";
   readonly featureLineIds?: readonly string[];
   readonly spotPoints?: readonly CivilGradingSpotSpec[];
+  /** Spot elevations placed with `civil.spotElevation`; each becomes a TIN vertex. */
+  readonly spotElevationIds?: readonly string[];
   readonly padExclusions?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
   readonly outerBoundary?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
   readonly hideBoundaries?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
@@ -552,6 +569,24 @@ export const civil = {
     return id;
   },
 
+  /** Places a spot elevation (`civil.spot_elevation`): a grade, meet or top-of-curb point a TIN can take as a vertex; returns its id. */
+  spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string {
+    const id = spec.id.trim();
+    const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
+    ctx.edit({
+      type: "civil.create_spot_elevation",
+      id,
+      role: spec.role,
+      xMm: lengthMm(spec.x, `Spot elevation ${id} x`),
+      yMm: lengthMm(spec.y, `Spot elevation ${id} y`),
+      elevationMm: lengthMm(spec.elevation, `Spot elevation ${id} elevation`),
+      basis: spec.basis,
+      ...(spec.label !== undefined ? { label: spec.label } : {}),
+      ...(levelId !== undefined ? { levelId } : {}),
+    } as unknown as Command);
+    return id;
+  },
+
   /** Names the terrain expected at one face of a wall, between two plan points along it. */
   terrainWallContact(ctx: ScriptContext, spec: CivilTerrainWallContactSpec): string {
     const id = spec.id.trim();
@@ -594,6 +629,7 @@ export const civil = {
             })),
           }
         : {}),
+      ...(spec.spotElevationIds !== undefined ? { spotElevationIds: [...spec.spotElevationIds] } : {}),
       ...(spec.padExclusions !== undefined ? { padExclusions: spec.padExclusions.map((poly, i) => mapPoly(poly, `Pad exclusion ${i + 1}`)) } : {}),
       ...(spec.outerBoundary !== undefined ? { outerBoundary: mapPoly(spec.outerBoundary, "Outer boundary") } : {}),
       ...(spec.hideBoundaries !== undefined ? { hideBoundaries: spec.hideBoundaries.map((poly, i) => mapPoly(poly, `Hide boundary ${i + 1}`)) } : {}),

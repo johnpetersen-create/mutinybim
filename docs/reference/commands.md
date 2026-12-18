@@ -27,6 +27,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
+| [`civil.create_spot_elevation`](#civilcreate_spot_elevation) | add-on |
 | [`civil.create_terrain_wall_contact`](#civilcreate_terrain_wall_contact) | add-on |
 | [`civil.import_landxml_pipe_networks`](#civilimport_landxml_pipe_networks) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
@@ -188,6 +189,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_parameters`](#set_parameters) | kernel |
 | [`set_part_clearances`](#set_part_clearances) | kernel |
 | [`set_part_host`](#set_part_host) | kernel |
+| [`set_part_level`](#set_part_level) | kernel |
 | [`set_part_position`](#set_part_position) | kernel |
 | [`set_part_type`](#set_part_type) | kernel |
 | [`set_pipe_insulation`](#set_pipe_insulation) | add-on |
@@ -305,7 +307,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## add_field_block
 
@@ -414,6 +416,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - linearUnit?: "ft"|"m"|"mm"|"in"
 - featureLineIds?: string[]
 - spotPoints?: { id?: string; xMm: number; yMm: number; elevationMm: number; priority?: number }[]
+- spotElevationIds?: string[]
 - padExclusions?: { x: number; y: number }[][]
 - outerBoundary?: { x: number; y: number }[]
 - hideBoundaries?: { x: number; y: number }[][]
@@ -434,6 +437,17 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - targetSurfaceId?: string
 - stageId?: string
 - levelId?: string
+
+## civil.create_spot_elevation
+
+- id: string
+- levelId?: string
+- role: "grade"|"meet"|"top_of_curb"
+- label?: string
+- xMm: number
+- yMm: number
+- elevationMm: number
+- basis: "survey"|"design"
 
 ## civil.create_terrain_wall_contact
 
@@ -1661,6 +1675,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - curbMm?: number | null
 - seat?: boolean
 
+## set_part_level
+
+- ids: string[]
+- levelId: string
+- keep?: "offset"|"elevation"
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | null
+
 ## set_part_position
 
 - ids: string[]
@@ -2028,7 +2049,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## update_group
 

@@ -537,6 +537,7 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   let writing: Promise<void> = Promise.resolve();
   const server = startInMemoryModelServer({
     seededModelsOnly: true,
+    readSavedFile: () => readModel(io, file),
     onCommit: (head) => {
       const saved = (async () => {
         if (!backedUp) {

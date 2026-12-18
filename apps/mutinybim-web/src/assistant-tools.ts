@@ -662,7 +662,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const returned = await reviewReturned();
         if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
-        if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
+        if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
     };
@@ -710,6 +710,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reads: { includePrivateNotes },
       ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
+      // Script approval does not submit a proposal to the editor's review queue.
+      branchProposalRefusal: cli ? undefined : (branch, parent) => {
+        const action = parent ? `“Propose merge to ${parent}”` : "the Propose merge action for its parent";
+        return `No proposal was submitted. An editor with access to both copies can open “${branch}” and choose ${action} in the branch header.`;
+      },
       renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport

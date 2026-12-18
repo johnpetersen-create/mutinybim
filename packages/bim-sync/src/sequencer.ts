@@ -34,6 +34,8 @@ export type WriteGate = () => string | null;
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
 type SubmissionContext = ServerCommandContext & {
   readonly readOnlyReason?: string;
+  /** Server-only authority check after entering the decision queue. No client input. */
+  readonly recheck?: () => Promise<string | null>;
   /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
   readonly managerRequired?: true;
 };
@@ -264,6 +266,7 @@ export class Sequencer {
   private submitSerial(request: CommandRequest, digest: string, server: SubmissionContext): Promise<CommitOutcome> {
     const run = this.queue.then(async () => {
       const earlier = await this.earlierFor(request);
+      if (server.recheck) server = { ...server, readOnlyReason: server.readOnlyReason ?? await server.recheck() ?? undefined };
       const result = await this.store.transact(this.generation, request.idempotencyKey, request.baseRevision, this.plan(request, earlier, server), request.actor.id, digest);
       if (result.changeset) this.publish(result.changeset, true);
       return result.outcome;
@@ -283,6 +286,7 @@ export class Sequencer {
     if (this.broken) throw this.broken;
     const key = request.idempotencyKey;
     const earlier = await this.earlierFor(request);
+    if (server.recheck) server = { ...server, readOnlyReason: server.readOnlyReason ?? await server.recheck() ?? undefined };
     let local = store.decideLocal(this.generation, key, request.baseRevision, this.plan(request, earlier, server), request.actor.id, history, digest);
     if (local.kind === "fallback" && local.reason === "history_gap") {
       // More than the kept history committed while the read before the queue was out. Inside the queue

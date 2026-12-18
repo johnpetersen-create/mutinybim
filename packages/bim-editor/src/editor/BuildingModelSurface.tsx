@@ -200,7 +200,7 @@ import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
 import { captureAssistantSelection } from './connect-agent/selection-context'
-import { ASSISTANT_SELECTION_MAX, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
+import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
 import { besidePropertiesRight, propertiesSurfaceClass } from './layout/properties-cover'
@@ -315,6 +315,8 @@ interface Props {
   onClosePublishedReview?: () => void
   onPublishedReviewDetails?: () => void
   publishedReviewDetailsLabel?: string
+  /** Compare the merge preview against the parent through authorized history reads. */
+  compareMergeItems?: boolean
   /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
   onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
 }
@@ -372,7 +374,7 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -977,9 +979,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useEffect(() => {
     // The hub and part workspace also cover the project renderer completely.
     const is2d = showDrawing || scheduleGridOpen || open.kind === 'hub'
-    viewer?.setPaused(is2d || partPage)
     const session = sessionRef.current
     if (!session) return
+    session.setCanvasCovered(is2d || partPage)
     session.set2dDrawingActive(is2d)
     if (!is2d) {
       if (awaitingInitialViewRestore) return
@@ -2699,7 +2701,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       size: routeSizeOrReason,
       system: existing ? { id: existing.id, kind } : { id: newSystemId, kind, name: routeChoices.systemName.trim() || proposedSystemName(kind, systems) },
       riseStyle: routeChoices.riseStyle,
-      fittings: routeFittings(routeChoices, pipeTypes),
+      fittings: routeFittings(routeChoices, pipeTypes, kind),
       ...(routeChoices.tapFace && routeChoices.tapFace !== 'side' ? { tapFace: routeChoices.tapFace } : {}),
       ...(insulation !== undefined ? { insulation } : {}),
       ...routeSlope(routeChoices, kind),
@@ -4565,11 +4567,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   hasSelectedLayerHost={hasLayerHost}
                   disabledReason={!canEdit ? (blockedReason ?? 'Read-only view') : null}
                   onApplyMaterial={(material) => {
-                    if (!canEdit || selectedIds.length === 0) return
+                    if (!canEdit || selectedIds.length === 0 || !model) return
                     const label = `Apply material ${material.name}`
-                    const err = submitWithUndo({ type: 'set_element_values', elementIds: [...selectedIds], values: { 'material.id': material.id } }, label)
+                    // A library material is copied into the model first (a project material naming the library item),
+                    // so every client, the renderer and the energy model read the same definition.
+                    const plan = applyLibraryMaterialCommand(model.elements, material, selectedIds, { label })
+                    if (!plan) {
+                      toast.error(`${material.name} can't be used: it has no name or colour.`)
+                      return
+                    }
+                    const err = submitWithUndo(plan.command, label)
                     if (err) toast.error(err)
-                    else toast.success(`Applied ${material.name}.`)
+                    else toast.success(plan.copied ? `Applied ${material.name} (saved in this model as ${plan.materialId}).` : `Applied ${material.name}.`)
                   }}
                   onApplyLayerSet={(layerSet) => {
                     if (!canEdit || selectedIds.length === 0) return
@@ -5760,6 +5769,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     submit={(command, label) => submitWithUndo(command, label)}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
                     onClose={() => setCoordinationOpen(false)}
+                    onReviewMerge={connectedBranch && !mergeBlocked ? () => {
+                      setCoordinationOpen(false)
+                      setHistoryDialog('propose_merge')
+                    } : undefined}
                     questions={{
                       model: shown,
                       projectName,
@@ -6172,6 +6185,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             projectId={projectId}
             branchId={onBranch.branchId}
             targetName={mergeTarget.name}
+            targetId={compareMergeItems ? mergeTarget.id : undefined}
+            branchChannel={compareMergeItems && connectedBranch && !mergeBlocked ? syncChannel : null}
             blockedReason={mergeBlocked}
             requestPreview={requestMergePreview}
             requestApply={requestMergeApply}

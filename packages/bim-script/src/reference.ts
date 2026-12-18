@@ -57,8 +57,8 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "building.materials",
     {
       name: "building.materials",
-      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).",
-      signature: "materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
+      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`). Pass `ctx` to list the model's own project materials (`rendering.defineMaterial`) too, after the add-ons'.",
+      signature: "materials(ctx?: ScriptContext): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
       example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const mats = building.materials();\n    if (mats.length === 0) throw new Error("expected architectural materials");\n    ctx.report("Materials", { count: mats.length });\n  },\n});\n`,
       topics: ["material", "color", "texture", "poche", "thermal", "thermal mass", "specific heat", "density", "conductivity", "envelope", "architecture"],
     },
@@ -188,8 +188,8 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
 const EXTRA_MECHANICAL_ENTRIES: readonly KitEntry[] = [
   {
     name: "mechanical.linkSystems",
-    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata.",
-    topics: ["mechanical", "hvac", "link", "service_link", "doas", "ahu", "chiller", "boiler", "bms", "controls", "hydronic", "schematic", "topology", "coupling"],
+    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or link it from a controller with `design: { kind: \"control\" }`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked.",
+    topics: ["mechanical", "hvac", "link", "service_link", "doas", "ahu", "chiller", "boiler", "bms", "controls", "hydronic", "schematic", "topology", "coupling", "erv", "ventilation", "served by", "wall cap", "intake hood", "no mechanical connector to serve", "link member", "air source"],
     signature: "linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult",
     example: `import { defineScript, equipment, mechanical, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@1", at: { x: units.ft(25), y: units.ft(10) }, mark: "VAV-1" });\n    mechanical.linkSystems(ctx, { sourceId: rtu.id, sourcePort: "supply", members: [{ elementId: vav.id, connector: "inlet" }], description: "Primary air feed", design: { kind: "flow", service: "supply_air", flowCfm: 1200, label: "SA" } });\n  },\n});\n`,
   },
@@ -1023,7 +1023,7 @@ const ENVELOPE_AND_ENERGYPLUS_RECIPE: KitRecipe = {
     summary: "Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.",
     steps: [
       "Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.",
-      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.",
+      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.",
       "Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === \"air_boundary\"`), and multi-story Open-to-Below voids (`space.role: \"void_open_to_below\"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).",
       "Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).",
       "Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: \"energyplus_native\"` with provenance.",
@@ -1615,7 +1615,7 @@ export interface SourceDocumentPin { readonly id: string; readonly revision: str
 export interface MoneyAmount { readonly minor: number; readonly currency: string }
 export interface CostReportScope { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string }
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
-/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its merge proposal still waiting for approval (state "open" or "partly_merged"), null when none, absent when the host can't tell. A branch awaiting approval stays state "open": its changes are not on Main yet. */
+/** parentId: the branch it was started from, or null when started from Main. baseRevision: the revision of that parent it started from (or last rebased onto). proposal: its pending merge (state "open" or "partly_merged"), null when none, absent when the host can't tell. Open proposals may already be approved. */
 export interface SliceBranchInfo { readonly id: string; readonly name: string; readonly state: string; readonly baseRevision: number; readonly parentId?: string | null; readonly proposal?: SliceBranchProposal | null }
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
@@ -1643,7 +1643,7 @@ export interface BranchRebaseResolution { readonly elementId: string; readonly f
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** onto: "parent" (default, the branch it was started from) or "main" (only for a branch started from Main). ours = the line rebased onto, theirs = this branch. */
 export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
-/** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source. */
+/** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source; ours on a whole element also keeps the target's copy of an element without a conflict (e.g. one locked on the target: a locked_on_target conflict). */
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[]; readonly closeSource?: boolean }
 /** branches.close target: a branch id, composite <model>~<branch id>, or exact name (never "main"), and an optional reason shown on the approval. */
 export interface BranchCloseSpec { readonly target: string; readonly reason?: string }
@@ -2616,7 +2616,7 @@ export interface RouteSelectionReview {
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
-  riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; fittings?: Extract<EditCommand, { type: "route_run" }>["fittings"]; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
+  riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; /** Per slot { family, params? }, or the family id alone as shorthand for { family }. */ fittings?: { [slot in keyof NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>]?: NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>[slot] | string }; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export interface RiserCollection {
@@ -2811,7 +2811,11 @@ export interface SheetSummary {
   readonly discipline: string | null;
   readonly group: string | null;
   readonly sortOrder: number | null;
+  /** The title block the sheet prints with: a library or custom title block's name, else the built-in id. */
   readonly titleBlock: string | null;
+  readonly titleBlockSource: "library" | "built_in";
+  readonly titleBlockRow: { readonly id: string; readonly revision: number } | null;
+  readonly paperMm: { readonly x: number; readonly y: number };
   readonly fields: Readonly<Record<string, string>>;
   readonly viewportCount: number;
 }
@@ -3162,7 +3166,9 @@ export interface OrphanRunsReport { readonly system: string | null; readonly see
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];
+  /** The lowest severity kept. A severity, not a clash type: "hard" goes in types. */
   readonly minSeverity?: "error" | "warning" | "info";
+  /** "touched": what this script edited (and what depends on it); "level"; "all". */
   readonly scope?: "touched" | "level" | "all";
   readonly level?: string;
   /** Only findings within the scope radius (10 ft) of each id, or that depend on one. Scattered ids never check the span between them. */
@@ -3913,6 +3919,11 @@ export interface SheetLayoutItemBox {
   readonly id: string; readonly kind: "viewport" | "legend" | "calc" | "block" | "note"; readonly label: string;
   readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
 }
+/** The size a view prints at, paper mm; scale null for a live diagram or schedule (it prints at its own size). placed.box: its printed frame on its sheet. */
+export interface PrintedSize {
+  readonly viewId: string; readonly widthMm: number; readonly heightMm: number; readonly scale: number | null;
+  readonly placed: { readonly viewportId: string; readonly sheetId: string; readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number } } | null;
+}
 export interface SheetLayoutInspection {
   readonly sheetId: string; readonly sheetNumber: string; readonly paper: { readonly widthMm: number; readonly heightMm: number };
   readonly drawingArea: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number };
@@ -3927,12 +3938,29 @@ export interface TitleBlockGraphicSlotSpec {
   readonly rects?: readonly { readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly width: TitleBlockLength; readonly height: TitleBlockLength; readonly fill?: string; readonly stroke?: string; readonly weightMm?: number }[];
   readonly polygons?: readonly { readonly points: readonly { readonly x: TitleBlockLength; readonly y: TitleBlockLength }[]; readonly fill?: string; readonly stroke?: string; readonly weightMm?: number }[];
   readonly texts?: readonly { readonly text?: string; readonly field?: string; readonly template?: string; readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly capMm?: number; readonly cap?: TitleBlockLength; readonly anchor?: "start" | "middle" | "end"; readonly font?: "display" | "displayBold" | "body"; readonly color?: string; readonly bold?: boolean; readonly maxWidthMm?: number; readonly maxWidth?: TitleBlockLength; readonly uppercase?: boolean }[];
+  /** Pictures (PNG/JPEG data: URIs of at most 64,000 characters), at most 4: top-left in mm from the slot's top-left (y down); give width and/or height (the other follows the picture's shape; both: fit inside, or stretch with keepAspect: false). Cut to the slot. */
+  readonly images?: readonly TitleBlockGraphicImageSpec[];
 }
+export interface TitleBlockGraphicImageSpec { readonly uri: string; readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly width?: TitleBlockLength; readonly height?: TitleBlockLength; readonly keepAspect?: boolean; readonly name?: string }
+/** A title block font face the host serves (documents.titleBlockFonts), ready for a title block definition's fonts. */
+export interface TitleBlockFontFace { readonly family: string; readonly weight: number; readonly file: string; readonly capHeight: number }
+/** A picture for documents.placeImage: a PNG/JPEG data: URI (at most 200,000 characters; SVG refused), its top-left corner on the sheet (paper mm, y down), and a width and/or height. */
+export interface SheetImageSpec {
+  readonly uri: string; readonly at: SheetPoint; readonly width?: Measure; readonly height?: Measure;
+  /** With both width and height: fit inside from the top-left (default true), or stretch (false). */
+  readonly keepAspect?: boolean; readonly name?: string; readonly id?: string;
+}
+/** What documents.placeImage placed; dpi is its resolution at the printed size (300+ prints crisp). */
+export interface PlacedSheetImage { readonly id: string; readonly widthMm: number; readonly heightMm: number; readonly widthPx: number; readonly heightPx: number; readonly dpi: number }
+export interface PictureInfo { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number }
 export interface TitleBlockDefinitionSpec {
   readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
   readonly margins?: { readonly top?: TitleBlockLength; readonly right?: TitleBlockLength; readonly bottom?: TitleBlockLength; readonly left?: TitleBlockLength };
   readonly orientation?: "right" | "bottom"; readonly stripWidth?: TitleBlockLength; readonly stripWidthMm?: number; readonly stripHeight?: TitleBlockLength; readonly stripHeightMm?: number;
   readonly colors?: { readonly ink?: string; readonly label?: string; readonly accent?: string; readonly tint?: string };
+  /** Faces from documents.titleBlockFonts (only faces the host serves print). */
+  readonly fonts?: { readonly display?: TitleBlockFontFace; readonly displayBold?: TitleBlockFontFace; readonly body?: TitleBlockFontFace };
+  readonly lines?: { readonly borderMm?: number; readonly dividerMm?: number; readonly ruleMm?: number; readonly accentRuleMm?: number };
   readonly slots: readonly (TitleBlockGraphicSlotSpec | Record<string, unknown>)[];
 }
 export type TitleBlockDefinitionRef = Record<string, unknown>;
@@ -4584,6 +4612,8 @@ export interface MechanicalDesignDayBasis {
 }
 
 export interface BuildingEnvelopeScheduleSpec {
+  /** Retain source precision for net assembly areas and U-values in SI and for air flows used in later calculations. */
+  readonly sourcePrecision?: boolean;
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
@@ -4691,10 +4721,15 @@ export interface CivilGradingSpotSpec {
   readonly id?: string; readonly x: Measure | number; readonly y: Measure | number;
   readonly elevation: Measure | number; readonly priority?: number;
 }
+export interface CivilSpotElevationSpec {
+  readonly id: string; readonly role: "grade" | "meet" | "top_of_curb";
+  readonly x: Measure | number; readonly y: Measure | number; readonly elevation: Measure | number;
+  readonly basis: "survey" | "design"; readonly label?: string; readonly level?: string;
+}
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string; readonly name: string; readonly role?: "existing" | "proposed" | "unassigned";
   readonly linearUnit?: "ft" | "m" | "mm" | "in"; readonly featureLineIds?: readonly string[];
-  readonly spotPoints?: readonly CivilGradingSpotSpec[];
+  readonly spotPoints?: readonly CivilGradingSpotSpec[]; readonly spotElevationIds?: readonly string[];
   readonly padExclusions?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
   readonly outerBoundary?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
   readonly hideBoundaries?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
@@ -5502,7 +5537,7 @@ export interface CreateMechanicalSchematicViewResult {
   readonly name: string;
   readonly kind: MechanicalSchematicViewKind;
 }
-export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage";
+export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage" | "water";
 export interface RenderingMaterialTextureMaps {
   readonly albedo?: string; readonly normal?: string; readonly roughness?: string; readonly ao?: string;
   readonly metalness?: string; readonly repeatM?: readonly [number, number];
@@ -5511,9 +5546,55 @@ export interface RenderingMaterialInfo {
   readonly id: string; readonly name: string; readonly category?: string; readonly color: string;
   readonly roughness: number; readonly metalness: number; readonly opacity?: number;
   readonly pattern?: RenderingMaterialPattern; readonly tileSizeMm?: number;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number; readonly ior?: number;
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
+  readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true for a material saved in this model (rendering.defineMaterial). */
+  readonly project?: true;
+}
+/** Credit, licence (SPDX) and the library item a project record copies. Never a project's name. */
+export interface RenderingAssetProvenance {
+  readonly author?: string; readonly license?: string;
+  readonly source?: { readonly scope: "personal" | "firm" | "community" | "builtin"; readonly itemId: string; readonly revision?: number };
+}
+/** A model's own material: render look (colour, roughness, procedural pattern at a real tile size) plus thermal data. */
+export interface RenderingProjectMaterialSpec {
+  /** "project." then lower case letters, digits or underscores. Saving the same id again changes it. */
+  readonly id: string; readonly name: string; readonly category?: string;
+  /** "#rrggbb" */
+  readonly color: string; readonly roughness?: number; readonly metalness?: number; readonly opacity?: number;
+  readonly pattern?: RenderingMaterialPattern;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
+  readonly ior?: number; readonly transmission?: number;
+  /** One repeat of the pattern: one length (square) or { width, height }. */
+  readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
+  readonly tileRotationDeg?: number; readonly relief?: number;
+  /** W/(m·K). Give this or rPerInch, not both. */
+  readonly thermalConductivityWPerMK?: number;
+  /** R per inch of thickness (h·ft²·°F/Btu per in.), as data sheets print it. */
+  readonly rPerInch?: number;
+  readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly reflectance?: number; readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  readonly clearcoat?: number; readonly clearcoatRoughness?: number;
+  readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
+  readonly provenance?: RenderingAssetProvenance;
+}
+/** One layer, exterior (or top) first: an add-on's or a project material, a thickness, and a function. */
+export interface RenderingProjectLayerSpec {
+  readonly material: string; readonly thickness: Measure;
+  readonly function?: "structure" | "substrate" | "insulation" | "membrane" | "air_gap" | "finish" | "air_barrier" | "vapor_retarder" | string;
+}
+export interface RenderingProjectLayerSetSpec {
+  /** "project." then lower case letters, digits or underscores. */
+  readonly id: string; readonly name: string; readonly layers: readonly RenderingProjectLayerSpec[];
+  readonly provenance?: RenderingAssetProvenance;
+}
+export interface RenderingLibraryEntryOptions {
+  /** "personal" (default) or "community" (a proposal a maintainer reviews; needs author and Apache-2.0). */
+  readonly scope?: "personal" | "community"; readonly author?: string; readonly license?: string; readonly tags?: readonly string[];
 }
 /** A point in model mm (x east, y north, z above project zero). */
 export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
@@ -5559,6 +5640,10 @@ export interface RenderingLayerSetInfo {
   readonly rImperial: number; readonly uValueImperial: number;
   readonly exteriorMaterialId?: string; readonly interiorMaterialId?: string;
   readonly layers: readonly RenderingMaterialLayer[];
+  /** Layer materials with no conductivity: the R-value leaves them out. */
+  readonly missingThermalMaterials?: readonly string[];
+  /** true for a layer set saved in this model (rendering.defineLayerSet). */
+  readonly project?: true;
 }
 export interface RenderingFaceMaterialsSpec {
   readonly primary?: string; readonly exterior?: string; readonly interior?: string;

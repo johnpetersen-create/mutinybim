@@ -9,6 +9,7 @@ import {
   mountedGeometry,
   mountedPositions,
   mountPoint,
+  lyingConvexPieces,
   partConvexPieces,
   partGeometryReady,
   partClashPrisms,
@@ -136,28 +137,11 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
   };
 }
 
-/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here, so an extrusion stood on its side stays a prism (`mountedGeometry` would make it its box). */
+/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here. */
 function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: number, mount?: PartInstance["mount"]): Convex[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
   const pieces: Convex[] = [];
-  const prims: ResolvedPrimitive[] = [];
-  for (const prim of drawn) {
-    if (prim.kind !== "extrusion" || mount !== "on_side") {
-      prims.push(...mountedGeometry([prim], mount));
-      continue;
-    }
-    if (prim.profile.length < 3 || !(prim.height > 0)) continue;
-    // The profile's hull, its two caps mounted point by point: a rigid turn keeps it the same prism, lying along x. A concave
-    // profile is hulled as it is upright: a notch reads filled, and a seam can never split solid material into thin pieces.
-    const hull = convexHull2(prim.profile);
-    const ring = (h: number): P3[] =>
-      hull.map((q) => {
-        const [x, y, zz] = mountPoint(mount, [q.x, q.y, h]);
-        const w = world(x, y);
-        return p3(w.x, w.y, z + zz);
-      });
-    pieces.push(loftConvex(ring(prim.z), ring(prim.z + prim.height)));
-  }
+  const prims = mountedGeometry(drawn, mount);
   for (const prim of prims) {
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
@@ -179,6 +163,13 @@ function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: nu
       const along = sub3(c1, c0);
       const round: RunSize = { shape: "round", diameter: prim.radius * 2 };
       pieces.push(loftConvex(ring(c0, along, round), ring(c1, along, round)));
+    } else if (prim.kind === "lying_extrusion") {
+      // Stood on its side: a notched cross-section (an L, a Z) is split into convex pieces too, never more than its box.
+      const at = (q: readonly [number, number, number]): P3 => {
+        const w = world(q[0], q[1]);
+        return p3(w.x, w.y, z + q[2]);
+      };
+      for (const [r0, r1] of lyingConvexPieces(prim)) pieces.push(loftConvex(r0.map(at), r1.map(at)));
     } else {
       if (prim.profile.length < 3 || !(prim.height > 0)) continue;
       const outline = prim.profile.map((q) => world(q.x, q.y));
@@ -300,6 +291,12 @@ function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
         } else {
           out.push(prismConvex(b.outline, b.z0, b.z1));
         }
+      }
+    } else if (s.form === "mesh" && s.convex) {
+      // A mesh is tested by the convex pieces its add-on gives (a double tee's flange and each stem), never by its hull,
+      // which would fill the troughs between the stems. A mesh with none gives no piece here: the record keeps its own box.
+      for (const piece of s.convex) {
+        if (piece.r0.length >= 3 && piece.r0.length === piece.r1.length) out.push(loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
       }
     }
   }

@@ -50,6 +50,7 @@ export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-ker
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
+export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export * from "./kit-cost";
@@ -65,6 +66,7 @@ export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUn
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";
+export { sheetNameWarnings, sheetReadsWarnings, type SheetCheckWarning } from "./sheet-check";
 export * from "./preflight";
 export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";

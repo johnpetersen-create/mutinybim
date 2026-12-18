@@ -250,7 +250,7 @@ export const systemRules: readonly RuleDef[] = [
         ctx.emit({ rule: "part-draws-nothing", severity: "error", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} draws nothing: its geometry doesn't resolve (${resolved.error})`), fix: { tool: "bim_check_part_definition", hint: "check every size row of its part type" } });
         return;
       }
-      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.profile.length >= 3 && p.height > 0));
+      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.kind === "lying_extrusion" ? p.section.length >= 3 && p.length > 0 : p.profile.length >= 3 && p.height > 0));
       if (solid) return;
       const symbol = type.definition.symbol.length > 0;
       ctx.emit({

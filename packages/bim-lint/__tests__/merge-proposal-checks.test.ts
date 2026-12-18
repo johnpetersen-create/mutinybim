@@ -64,12 +64,27 @@ describe("mergeProposalChecks", () => {
     expect(checks.checks.sheet.error).toBeGreaterThan(0);
   });
 
-  it("counts removed elements, checks nothing for an empty change, and caps the top list", () => {
+  it("distinguishes unchecked removals from an empty change", () => {
     const m = new Model();
-    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2"]);
-    expect(checks).toMatchObject({ checked: 0, removed: 2, total: 0, sheets: [], blocking: false });
-    expect(checks.words).toBe("Checked 0 changed elements: no findings.");
+    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2", "gone-1"]);
+    expect(checks).toMatchObject({ checked: 0, removed: 2, total: 0, sheets: [], complete: true, blocking: false });
+    expect(checks.words).toBe("2 removed elements were not checked. Inspect the comparison before approving.");
+    expect(mergeProposalChecks(m.head, []).words).toBe("Checked 0 changed elements: no findings.");
+  });
 
+  it("keeps the findings for live changes and directs the reviewer to inspect a removal", () => {
+    const m = new Model();
+    const changed = m.ok({ type: "create_sheet", sheetId: "sheet-long", number: "A-102", name: "PLAN", fields: { client: LONG_CLIENT } });
+    const live = mergeProposalChecks(m.head, changed);
+    const mixed = mergeProposalChecks(m.head, [...changed, "gone"]);
+    expect(live.total).toBeGreaterThan(0);
+    expect(mixed).toEqual({
+      ...live, removed: 1,
+      words: `${live.words} 1 removed element was not checked. Inspect the comparison before approving.`,
+    });
+  });
+
+  it("caps the top list", () => {
     const busy = new Model();
     const changed: string[] = [];
     for (let i = 0; i < 4; i += 1) {

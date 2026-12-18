@@ -171,6 +171,7 @@ const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcDiscreteAccessory", olderClasses("ANCHORPLATE BRACKET SHOE")],
   ["IfcTrackElement", null],
   ["IfcCourse", null],
+  ["IfcRailing", olderClasses("BALUSTRADE GUARDRAIL HANDRAIL")],
 ]);
 
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */

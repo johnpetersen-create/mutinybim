@@ -1,7 +1,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
+import { SHOWCASE_CANOPY_WALL, SHOWCASE_CLOSABLE_BRANCH, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { SHOWCASE_COPIES, seedShowcaseCopies } from "../src/showcase-copies";
 
 /**
@@ -103,6 +103,42 @@ describe("Showcase working copies", () => {
     const after = await (await host.open(unified.modelId))!.sequencer.head();
     expect(after.revision).toBe(unifiedHead.revision);
     expect(after.elements[SHOWCASE_MEZZANINE_LEVEL]).toBeDefined();
+    expect((await host.main.sequencer.head()).revision).toBe(before.revision);
+  });
+
+  test("G-708 step 8: the preview names the storefront wall pinned on the unified set; ours keeps it and the canopy lands", async () => {
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel("showcase-pinned-merge-test"));
+    const before = await host.main.sequencer.head();
+    const made = await seedShowcaseCopies(host, () => "2026-12-05T00:00:00.000Z");
+    const unified = made.find((c) => c.name === SHOWCASE_UNIFIED_BRANCH)!;
+    const unifiedHead = await (await host.open(unified.modelId))!.sequencer.head();
+    expect(unifiedHead.elements[SHOWCASE_STOREFRONT_WALL]).toMatchObject({ locked: { state: "existing", reason: "Pinned by user" } });
+
+    const rows = await host.registry.rows(before.modelId);
+    const id = (name: string) => rows.find((r) => r.lineage.name === name)!.lineage.id;
+    type Answer = { type: string; status?: string; message?: string; creates?: readonly string[]; edits?: readonly string[]; conflicts?: readonly { elementId: string; kind?: string; lock?: unknown }[]; resolutions?: readonly { elementId: string; outcome: string }[] };
+    const service = host.main.hub as unknown as { options: { branches: { handle: (msg: unknown, who: unknown) => Promise<Answer> } } };
+    const who = { actorId: "firm:architect", canWrite: true };
+    const ask = (extra: Record<string, unknown>) => service.options.branches.handle({ type: "branch_merge_into", requestId: "r", source: id(SHOWCASE_FACADE_BRANCH), target: id(SHOWCASE_UNIFIED_BRANCH), ...extra }, who);
+
+    const preview = await ask({ preview: true });
+    expect(preview).toMatchObject({
+      status: "conflict",
+      creates: [SHOWCASE_CANOPY_WALL],
+      conflicts: [{ elementId: SHOWCASE_STOREFRONT_WALL, kind: "locked_on_target", lock: { kind: "existing", reason: "Pinned by user", by: "firm:architect" } }],
+    });
+    expect(preview.message).toContain("building.unlock");
+    // The apply refuses the same way, and nothing lands.
+    expect((await ask({})).status).toBe("conflict");
+    expect((await (await host.open(unified.modelId))!.sequencer.head()).revision).toBe(unifiedHead.revision);
+
+    const resolutions = [{ elementId: SHOWCASE_STOREFRONT_WALL, choose: "ours" }];
+    const kept = await ask({ preview: true, resolutions });
+    expect(kept).toMatchObject({ status: "preview", conflicts: [], creates: [SHOWCASE_CANOPY_WALL], edits: [], resolutions: [{ elementId: SHOWCASE_STOREFRONT_WALL, outcome: "applied" }] });
+    expect((await ask({ resolutions })).status).toBe("merged");
+    const after = (await (await host.open(unified.modelId))!.sequencer.head()).elements;
+    expect(after[SHOWCASE_CANOPY_WALL]).toBeDefined();
+    expect(after[SHOWCASE_STOREFRONT_WALL]).toMatchObject({ thickness: 150, locked: { state: "existing" } });
     expect((await host.main.sequencer.head()).revision).toBe(before.revision);
   });
 });

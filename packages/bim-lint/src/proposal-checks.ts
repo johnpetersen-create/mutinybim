@@ -73,7 +73,7 @@ export interface MergeProposalChecks {
   readonly top: readonly MergeCheckFinding[];
   /** Checks inform the reviewer; they never block a merge. */
   readonly blocking: false;
-  /** One sentence for the proposal ("2 errors, 1 warning: 1 clash, 2 sheet findings."). */
+  /** Review summary, including any removals the checks could not inspect. */
   readonly words: string;
 }
 
@@ -247,11 +247,17 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
 
   all.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
   const counts = tally(all);
+  const removed = unique.length - present.length;
+  let words = wordsFor(counts, summary, present.length, numbers.length);
+  if (removed > 0) {
+    const note = `${plural(removed, "removed element")} ${removed === 1 ? "was" : "were"} not checked. Inspect the comparison before approving.`;
+    words = present.length ? `${words} ${note}` : note;
+  }
   return {
     version: MERGE_CHECKS_VERSION,
     revision: model.revision,
     checked: present.length,
-    removed: unique.length - present.length,
+    removed,
     sheets: numbers,
     counts,
     total: all.length,
@@ -259,6 +265,6 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
     checks: summary,
     top: all.slice(0, topN),
     blocking: false,
-    words: wordsFor(counts, summary, present.length, numbers.length),
+    words,
   };
 }

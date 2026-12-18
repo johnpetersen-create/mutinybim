@@ -155,6 +155,33 @@ const SLAB_RULE: MeasureRuleDef = {
   },
 };
 
+/**
+ * Reuse the slab's net plan, sloping surface and plumb volume for a class
+ * that uses the same prism geometry. Its class sets the quantity a preview
+ * leads with and whether this is a building floor, independent of finishes.
+ */
+export function slabClassMeasureRule(spec: {
+  readonly classId: string;
+  readonly label: string;
+  readonly primary: "area" | "volume";
+  readonly countsAsFloorArea: boolean;
+}): MeasureRuleDef {
+  return {
+    ...SLAB_RULE,
+    id: spec.classId,
+    label: spec.label,
+    classes: [spec.classId],
+    appliesTo: (el) => el.kind === "slab",
+    countsAsFloorArea: spec.countsAsFloorArea,
+    measures: SLAB_RULE.measures.map((def) => ({ ...def, primary: def.key === `qto.${spec.primary}` })),
+  };
+}
+
+/** Existing slab classes remain floors unless their measure rule explicitly opts out. */
+export function isFloorAreaSlab(elements: Elements, el: BimElement): boolean {
+  return el.kind === "slab" && measureRuleFor(elements, el)?.countsAsFloorArea !== false;
+}
+
 const CEILING_RULE: MeasureRuleDef = {
   id: "kernel.ceiling",
   label: "Ceilings",

@@ -34,6 +34,7 @@ import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
+import { airLinkMembers } from "./link-members";
 import { onWorking, sliceOf } from "./working";
 
 /**
@@ -546,6 +547,8 @@ export interface DesignDayLoadsResult {
 }
 
 export interface BuildingEnvelopeScheduleSpec {
+  /** Retain source precision for net assembly areas and U-values in SI and for air flows used in later calculations. */
+  readonly sourcePrecision?: boolean;
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
@@ -1701,6 +1704,7 @@ export const mechanical = {
    */
   envelopeSchedule(ctx: ScriptContext, spec: BuildingEnvelopeScheduleSpec = {}): BuildingEnvelopeScheduleResult {
     const inputs: Record<string, unknown> = {
+      ...(spec.sourcePrecision !== undefined ? { source_precision: spec.sourcePrecision } : {}),
       ...(spec.spaceIds !== undefined ? { space_ids: [...spec.spaceIds] } : {}),
       ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
@@ -1841,7 +1845,7 @@ export const mechanical = {
       throw new ScriptRunError("mechanical.linkSystems requires at least one downstream member in `members`.");
     }
 
-    const members = spec.members.map((entry, idx): { readonly elementId: string; readonly connector?: string } => {
+    const listed = spec.members.map((entry, idx): { readonly elementId: string; readonly connector?: string } => {
       if (typeof entry === "string") {
         const id = entry.trim();
         if (!id) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}] must be a non-empty element id.`);
@@ -1865,6 +1869,9 @@ export const mechanical = {
         ...(connector ? { connector } : {}),
       };
     });
+
+    // From an air source, each member takes its air through one of its air duct connectors: say which member can't, and pick the one it can when that's unambiguous.
+    const members = airLinkMembers(ctx, sourceId, listed);
 
     const sourcePort = spec.sourcePort?.trim() || undefined;
     const role = spec.role?.trim() || undefined;

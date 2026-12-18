@@ -153,12 +153,16 @@ export interface StaticScheduleSource {
   readonly rows: readonly StaticScheduleRow[];
 }
 
+/** A static table column's paper width bounds, mm (the same as a list schedule column's stored `widthMm`). */
+export const STATIC_TABLE_COLUMN_MIN_MM = 8;
+export const STATIC_TABLE_COLUMN_MAX_MM = 200;
+
 export const staticScheduleColumnSchema = z
   .object({
     key: z.string().trim().min(1).max(80),
     label: z.string().trim().min(1).max(120),
     align: z.enum(["left", "center", "right"]).optional(),
-    widthMm: z.number().finite().min(8).max(200).optional(),
+    widthMm: z.number().finite().min(STATIC_TABLE_COLUMN_MIN_MM).max(STATIC_TABLE_COLUMN_MAX_MM).optional(),
   })
   .strict();
 

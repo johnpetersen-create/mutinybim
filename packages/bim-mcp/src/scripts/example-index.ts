@@ -41,12 +41,15 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
     const saving = JSON.stringify(name).length - JSON.stringify(task).length;
     const words = task.toLowerCase().split(/\s+/);
     if (saving <= 0) return [];
-    const title = name.toLowerCase();
-    let from = 0;
+    // A task can repeat the words of its title in a different order.
+    // Consume each occurrence only once. The resolver below still has
+    // to confirm the whole alias selects this exact recipe.
+    const remaining = name.toLowerCase().split(/[^\p{L}\p{N}]+/u);
     const repeated = words.every((word) => {
-      const at = title.indexOf(word, from);
-      from = at + word.length;
-      return at >= 0;
+      const at = remaining.indexOf(word);
+      if (at < 0) return false;
+      remaining.splice(at, 1);
+      return true;
     });
     const priority = words.length < 2 ? 2 : repeated ? 0 : 1;
     if (mode === "redundant" && priority !== 0) return [];
@@ -85,7 +88,7 @@ type RecipeTopics = readonly { readonly name: string; readonly task: string; rea
  * names. Never infer a topic by truncating text: tags can collide with
  * other recipes, commands or functions. */
 function compactRecipeTopics<T extends { tasks: Record<string, string> }>(
-  index: T, recipes: RecipeTopics, resolvesTo: (topic: string) => string | undefined, limit: number, repeatedOnly: boolean,
+  index: T, recipes: RecipeTopics, resolvesTo: (topic: string) => string | undefined, limit: number, keepDistinct: boolean,
 ): T {
   let needed = JSON.stringify(index).length - limit + 1;
   if (needed <= 0 || !recipes.length) return index;
@@ -94,13 +97,18 @@ function compactRecipeTopics<T extends { tasks: Record<string, string> }>(
   const byTask = new Map(recipes.map((recipe) => [recipe.task, recipe]));
   const hints = Object.entries(tasks).flatMap(([task, current]) => {
     const recipe = byTask.get(task);
-    if (!recipe || (repeatedOnly && current.toLowerCase() !== task.toLowerCase())) return [];
+    if (!recipe) return [];
+    const repeated = current.toLowerCase() === task.toLowerCase();
     const size = JSON.stringify(current).length;
     return recipe.topics.flatMap((topic) => {
+      // Before dropping an entire namespace hint, keep both cues by using a
+      // shorter authored topic that adds information beyond the task key.
+      const cue = topic.toLowerCase();
+      if (keepDistinct && !repeated && (!current.toLowerCase().includes(cue) || task.toLowerCase().includes(cue))) return [];
       const saving = size - JSON.stringify(topic).length;
-      return saving > 0 ? [{ task, current, topic, saving, name: recipe.name }] : [];
+      return saving > 0 ? [{ task, current, topic, saving, repeated, name: recipe.name }] : [];
     });
-  }).sort((a, b) => b.saving - a.saving);
+  }).sort((a, b) => Number(b.repeated) - Number(a.repeated) || b.saving - a.saving);
   for (const { task, current, topic, saving, name } of hints) {
     if (needed <= 0) break;
     if (tasks[task] !== current || resolvesTo(topic) !== name) continue;
@@ -110,7 +118,7 @@ function compactRecipeTopics<T extends { tasks: Record<string, string> }>(
   return { ...index, tasks };
 }
 
-/** Repeated words are cheap to omit. Preserve distinct recipe descriptions
+/** Repeated words are cheap to omit. Preserve distinct recipe cues
  * ahead of namespace examples, which are available by namespace lookup.
  * Use other verified aliases only if the short namespace list still overflows. */
 export function compactReferenceHints<T extends { kit: string[]; tasks: Record<string, string> }>(

@@ -42,7 +42,7 @@ import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
-import { prismFromEvidence } from "./prism-evidence";
+import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { selfIntersects } from "../spaces/space-geometry";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
@@ -1646,31 +1646,38 @@ function symbolOf(solid: PartPrimitive): PartTypeDefinition["symbol"][number] {
   return { kind: "rect", center: [solid.center[0], solid.center[1]], size: [solid.size[0], solid.size[1]] };
 }
 
+/** Framing a generic model doesn't lay down: steel comes in as its own beams, columns and members. */
+const FRAMING = /^Ifc(Beam|Column|Member)(StandardCase)?$/i;
+
 /**
  * A seat for an exact upright prism or cylinder read from its shape (`prismFromEvidence`): at the middle of the bottom
- * of its plan box, at the file's own turn, so copies placed alike share a type. A text: why it can't come in.
+ * of its plan box, at the file's own turn, so copies placed alike share a type. A prism lying level is its upright
+ * extrusion stood on its side (`mount`). A text: why it can't come in.
  */
-function prismSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solid: PartPrimitive } | string | null {
+function prismSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solid: PartPrimitive; readonly mount?: "on_side" } | string | null {
   const found = prismFromEvidence(p.geometry, fileTurnDeg(p));
   if (found === null || typeof found === "string") return found;
+  if (found.lying && FRAMING.test(p.entity)) return LYING_FRAMING;
   const a = (found.rotationDeg * Math.PI) / 180;
   const { height, shape } = found;
   const xs = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.x);
   const ys = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.y);
   const box = { min: { x: Math.min(...xs), y: Math.min(...ys), z: 0 }, max: { x: Math.max(...xs), y: Math.max(...ys), z: height } };
+  const [ex, ey] = [{ x: Math.cos(a), y: Math.sin(a), z: 0 }, { x: -Math.sin(a), y: Math.cos(a), z: 0 }];
   const seat: PartSeat = {
     origin: found.origin,
     rotationDeg: found.rotationDeg,
     own: true,
     why: null,
-    axes: { x: { x: Math.cos(a), y: Math.sin(a), z: 0 }, y: { x: -Math.sin(a), y: Math.cos(a), z: 0 }, z: { x: 0, y: 0, z: 1 } },
+    // The type's own axes in the host: stood on its side, its x is up, its y across and its z back along the part's x.
+    axes: found.lying ? { x: { x: 0, y: 0, z: 1 }, y: ey, z: { x: -ex.x, y: -ex.y, z: 0 } } : { x: ex, y: ey, z: { x: 0, y: 0, z: 1 } },
     box,
   };
   const size = { x: Math.round((box.max.x - box.min.x) * 1e6) / 1e6, y: Math.round((box.max.y - box.min.y) * 1e6) / 1e6, z: height };
   const solid: PartPrimitive = shape.kind === "cylinder"
     ? { kind: "cylinder", center: [0, 0, Math.round((height / 2) * 1e6) / 1e6], radius: shape.radius, height, axis: "z" }
     : { kind: "extrusion", profile: shape.profile.map((q) => [q.x, q.y]), z: 0, height };
-  return { seat, size, solid };
+  return { seat, size, solid, ...(found.lying ? { mount: "on_side" as const } : {}) };
 }
 
 /** A part type's connectors as one text, whatever order they are in: two products of one file type share a part type only while theirs match. */
@@ -2048,6 +2055,7 @@ const part: ImportRuleDef = {
     if (size.x < 1 || size.y < 1 || size.z < 1) return fail("it has no size");
     // Its solid when it isn't the box `size` gives (an upright prism or cylinder), from the part's own point.
     let solid: PartPrimitive | null = null;
+    let mount: "on_side" | undefined;
     if (exact) {
       const centred = unclassed ? seat : boxSeat(seat);
       if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic model cannot keep");
@@ -2060,13 +2068,13 @@ const part: ImportRuleDef = {
           seat = own;
           size = ownSize;
         } else {
-          // Not a box: an upright prism or cylinder, every face checked, is stored as itself.
+          // Not a box: an upright or level prism or an upright cylinder, every face checked, is stored as itself.
           const prism = prismSeat(p);
           if (typeof prism === "string") return fail(prism);
           if (!prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
             return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here can only be a box, upright prism or cylinder` : NOT_A_BOX);
           }
-          ({ seat, size, solid } = prism);
+          ({ seat, size, solid, mount } = prism);
         }
       }
     }
@@ -2127,6 +2135,7 @@ const part: ImportRuleDef = {
       position: exact ? { x: seat.origin.x, y: seat.origin.y } : roundPlan(seat.origin),
       offsetMm: exact ? seat.origin.z - level.elevationMm : round(seat.origin.z - level.elevationMm),
       rotationDeg: seat.rotationDeg,
+      ...(mount ? { mount } : {}),
       mark: importedMark(ctx, p),
       values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams), ...(unclassed ? materialValue(p) : {}) },
     };
