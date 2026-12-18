@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
@@ -248,9 +248,9 @@ function typeThicknessMm(e: Edit, typeId: ElementId): number | undefined {
 }
 
 /** A thickness as stored: rounded to 0.1 mm. Refused when it rounds to 0, which a reader would take as none. */
-function storedThickness(mm: number, what: string): number {
+function storedThickness(mm: number, what: string, units: UnitSystem): number {
   const t = Math.round(mm * 10) / 10;
-  if (!(t > 0)) refuse("invalid_value", `${what} needs a thickness of at least 0.1 mm; ${mm} mm rounds to 0`);
+  if (!(t > 0)) refuse("invalid_value", `${what} thickness rounds to 0. The smallest stored thickness is ${fineLengthText(0.1, units)}.`);
   return t;
 }
 
@@ -273,7 +273,7 @@ function describe(c: Ceiling, units: UnitSystem): string {
   const rise = s ? `, rising ${Math.round(Math.abs(s.pitch) * 12 * 10) / 10} in 12` : "";
   const holes = c.holes?.length ? ` less ${plural(c.holes.length, "opening")}` : "";
   const own = storedCeilingThicknessMm(c);
-  const thick = own !== null ? `, ${lengthText(own, units)} thick` : "";
+  const thick = own !== null ? `, ${fineLengthText(own, units)} thick` : "";
   return `${f.replace(/_/g, " ")}, ${lengthText(c.heightMm, units)}${rise}${thick}, ${sqft(outlineAreaMm2(c.outline))}${holes}`;
 }
 
@@ -291,7 +291,7 @@ export function newCeiling(e: Edit, input: CeilingInput): Ceiling {
   const role = input.role !== undefined ? requireRole(input.role) : undefined;
   const typeId = input.typeId !== undefined ? requireType(e, input.typeId) : undefined;
   const sentThickness = input.thicknessMm ?? (typeId ? typeThicknessMm(e, typeId) : undefined);
-  const thickness = sentThickness !== undefined ? storedThickness(sentThickness, "A ceiling") : undefined;
+  const thickness = sentThickness !== undefined ? storedThickness(sentThickness, "A ceiling", unitSystemOf(e.reader.model)) : undefined;
   return {
     id: cid,
     kind: "ceiling",
@@ -368,7 +368,7 @@ function editCeiling(model: ModelState, command: Extract<CeilingCommand, { type:
   // Its own thickness: sent (null clears it), else a newly named type's, else kept.
   const newType = command.typeId !== undefined && command.typeId !== null && typeId !== c.typeId && typeId ? typeThicknessMm(e, typeId) : undefined;
   const sentThickness = command.thicknessMm === null ? null : (command.thicknessMm ?? newType);
-  const thickness = sentThickness === null ? undefined : sentThickness !== undefined ? storedThickness(sentThickness, ceilingLabel(c)) : c.thicknessMm;
+  const thickness = sentThickness === null ? undefined : sentThickness !== undefined ? storedThickness(sentThickness, ceilingLabel(c), unitSystemOf(model)) : c.thicknessMm;
   const { spaceId: _s, holes: _h, slope: _sl, role: _r, reference: _ref, typeId: _t, grid: _g, thicknessMm: _th, classSource: priorClassSource, ...base } = c;
   // A class set by hand is the person's own, no longer the recognised one.
   const classSource = command.classId !== undefined ? undefined : priorClassSource;

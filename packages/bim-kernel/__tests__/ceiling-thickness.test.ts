@@ -78,8 +78,11 @@ describe("a ceiling's own thickness", () => {
     const m = twoLevels("refused");
     const make = (thicknessMm: number) => ({ type: "create_ceiling" as const, ceilings: [{ ceilingId: "c", levelId: "L1", outline: ROOM, heightMm: 2700, thicknessMm }] });
     for (const t of [0, -10, 2001]) m.refused(make(t));
-    expect(m.refused(make(0.04))).toMatch(/rounds to 0/);
+    expect(m.refused(make(0.04))).toMatch(/rounds to 0.*0\.004"/);
     m.ok(make(0.06));
+    expect(ceilingOf(m, "c").thicknessMm).toBe(0.1);
+    m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    expect(m.refused({ type: "edit_ceiling", ceilingId: "c", thicknessMm: 0.04 })).toMatch(/rounds to 0.*0\.1\smm/);
     expect(ceilingOf(m, "c").thicknessMm).toBe(0.1);
   });
 
