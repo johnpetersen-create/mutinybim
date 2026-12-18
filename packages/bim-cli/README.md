@@ -141,11 +141,21 @@ openings, ports, grids and analysis members.
   right. Objects that make one record together (a stair and its flights) are
   compared as their union.
 - **Redrawn.** Doors, windows, stairs and rooms become our own types, so only
-  their position, width and height are compared. A door or window is judged
-  along its wall, also an angled one. Across the wall it is off only when
-  the original's centre lies more than 10 mm outside our body, because our
-  body fills the wall and a file's is often only the frame. Rooms have no
-  3D body.
+  their position, width and height are compared. A door or window is measured
+  along its host wall, whichever way the wall runs. Across the wall it is off
+  only when the original's centre lies more than 10 mm outside our body,
+  because our body fills the wall and a file's is often only the frame. Rooms
+  have no 3D body.
+- **Doors and windows, against what the file states.** When the file gives a
+  door or window an overall width and height, or an opening it fills, the
+  score judges what a schedule and the wall's hole use. Our stored width and
+  height are compared with the stated ones, and the hole we cut with the
+  opening's size and its place along the wall. With no opening, the body's
+  place is used. When the file states neither, the bodies are compared as
+  above. The file's own body can be bigger or smaller than what it states,
+  because of frame trim outside the opening or a fitting gap. Those doors and
+  windows are counted and listed on their own ("body differs from stated
+  size"), not hidden, and not counted as off.
 - **Linked.** The object stays on the linked model; the score gives the
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.

@@ -10,7 +10,7 @@
  * mentioned"; an open mesh is "not checked", never within.
  */
 import type { ModelState } from "@permitzip/bim-kernel";
-import { compareIfcImportScores, scoreIfcImport, type IfcImportScore, type IfcImportShapes, type IfcShapeMeasure } from "../src";
+import { compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportScore, type IfcImportShapes, type IfcShapeMeasure } from "../src";
 import { IfcText, architectureAndStructure, hostModel } from "./i9-fixtures";
 import { F1, F2, LANDING, LEVELS, stairFile } from "./stair-flight-fixtures";
 
@@ -116,8 +116,8 @@ describe("scoreIfcImport: what became of every object", () => {
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 9) }), "Wall A")).toMatchObject({ fit: "within", offMm: 9 });
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 11) }), "Wall A")).toMatchObject({ fit: "off", offMm: 11 });
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: { ...wallBox, volumeM3: wallBox.volumeM3 * 1.03 } }), "Wall A")).toMatchObject({ fit: "off", volumePct: 3 });
-    // A door 30 mm taller than the original is off on height alone.
-    expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -25, 0], [1950, 25, 2130]) }), "Door")).toMatchObject({ fit: "off", heightMm: 30, offMm: 0 });
+    // Our body 30 mm taller than the original's, while the record keeps the stated 2100: the body is reported, not off.
+    expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -25, 0], [1950, 25, 2130]) }), "Door")).toMatchObject({ fit: "within", judgedBy: "stated", statedHeightMm: 0, bodyDiffers: true, heightMm: 30, offMm: 0 });
     // Our door fills the wall's thickness, the file's is a 50 mm frame off its middle: depth is reported, not judged.
     expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -100, 0], [1950, 100, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 0, depthMm: 0 });
     expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -50, 0], [1950, 150, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 0, depthMm: 50 });
@@ -154,6 +154,69 @@ describe("scoreIfcImport: what became of every object", () => {
     expect(s.counts).toMatchObject({ redrawnWithin: 0, redrawnNotChecked: 1 });
     const lifted = { ...facingAway, minMm: [1050, -300, 50] as const, maxMm: [1950, 300, 2150] as const };
     expect(fit(theirs(at(0)), lifted).fit).toBe("off");
+  });
+
+  describe("a door or window, against what the file states", () => {
+    // mixedFile's door: 900 x 2100, 1500 mm along Wall A (which runs along +x from 0, 0), filling an opening.
+    const { text } = mixedFile();
+    const ids = scoreIfcImport(text, { fileName: "mixed.ifc", host: hostModel() }).objects;
+    const door = ids.find((o) => o.name === "Door")!.globalId;
+    const opening = /IFCOPENINGELEMENT\('([^']+)'/.exec(text)![1]!;
+    const hole = box([1050, -100, 0], [1950, 100, 2100]);
+    const ours = box([1050, -100, 0], [1950, 100, 2100]);
+    const run = (t: string, original: Record<string, IfcShapeMeasure>) => scoreIfcImport(t, { fileName: "door.ifc", host: hostModel(), shapes: port(original, { [door]: ours }) });
+
+    it("is right when what we store and cut match its stated size and opening, and counts a body with frame trim on its own", () => {
+      // The file's body: 76 mm of trim each side and over the head, proud of both faces: what a schedule and the hole don't use.
+      const s = run(text, { [door]: box([974, -125, 0], [2026, 125, 2176]), [opening]: hole });
+      expect(rowOf(s, "Door")).toMatchObject({ fit: "within", judgedBy: "stated", statedWidthMm: 0, statedHeightMm: 0, openingOffMm: 0, openingWidthMm: 0, openingHeightMm: 0, bodyDiffers: true, widthMm: 152, heightMm: 76 });
+      expect(s.counts).toMatchObject({ redrawnWithin: 1, redrawnOff: 0, redrawnBodyDiffers: 1 });
+      // A frame 20 mm smaller than its opening is the same: reported, not off.
+      const gap = run(text, { [door]: box([1060, -25, 0], [1940, 25, 2080]), [opening]: hole });
+      expect(rowOf(gap, "Door")).toMatchObject({ fit: "within", bodyDiffers: true });
+      // A body that matches is not counted.
+      expect(rowOf(run(text, { [door]: ours, [opening]: hole }), "Door")).toMatchObject({ fit: "within", judgedBy: "stated" });
+      expect(rowOf(run(text, { [door]: ours, [opening]: hole }), "Door").bodyDiffers).toBeUndefined();
+    });
+
+    it("is off when its stored size cuts a smaller hole than the file's opening (a leaf size stated, the opening bigger)", () => {
+      // The file states the 900 x 2100 leaf; its opening and frame are 1100 x 2190. We store the leaf and cut a hole that size.
+      const s = run(text, { [door]: box([950, -100, 0], [2050, 100, 2190]), [opening]: box([950, -200, 0], [2050, 200, 2190]) });
+      expect(rowOf(s, "Door")).toMatchObject({ fit: "off", judgedBy: "stated", statedWidthMm: 0, statedHeightMm: 0, openingWidthMm: 200, openingHeightMm: 90, openingOffMm: 0 });
+      expect(s.counts).toMatchObject({ redrawnOff: 1, redrawnWithin: 0 });
+    });
+
+    it("is off when its opening is somewhere else along the wall, or when we store another size than it states", () => {
+      expect(rowOf(run(text, { [door]: ours, [opening]: box([1100, -200, 0], [2000, 200, 2100]) }), "Door")).toMatchObject({ fit: "off", openingOffMm: 50 });
+      const taller = text.replace("2100.,900.,.DOOR.", "2150.,900.,.DOOR.");
+      expect(taller).not.toBe(text);
+      // The record takes the stated 2150; the body it is compared with here stays 2100, so only the opening says off.
+      expect(rowOf(run(taller, { [door]: ours, [opening]: hole }), "Door")).toMatchObject({ fit: "off", statedHeightMm: 0, openingHeightMm: 50 });
+    });
+
+    it("reads an opening's width from its own frame when that is square to the wall", () => {
+      // An opening drawn in its own axes turned a quarter: its length is its across extent.
+      const turned: IfcShapeMeasure = { ...box([1050, -200, 0], [1950, 200, 2100]), plan: { along: [0, 1], alongMm: [-200, 200], acrossMm: [-1950, -1050] } };
+      expect(rowOf(run(text, { [door]: ours, [opening]: turned }), "Door")).toMatchObject({ fit: "within", openingWidthMm: 0, openingOffMm: 0 });
+      const wider: IfcShapeMeasure = { ...turned, plan: { along: [0, 1], alongMm: [-200, 200], acrossMm: [-2050, -950] } };
+      expect(rowOf(run(text, { [door]: ours, [opening]: wider }), "Door")).toMatchObject({ fit: "off", openingWidthMm: 200 });
+    });
+
+    it("without an opening drawn, is judged on its stated size and its body's place", () => {
+      expect(rowOf(run(text, { [door]: box([974, -125, 0], [2026, 125, 2176]) }), "Door")).toMatchObject({ fit: "within", judgedBy: "stated", statedWidthMm: 0, bodyDiffers: true });
+      expect(rowOf(run(text, { [door]: box([1100, -100, 0], [2000, 100, 2100]) }), "Door")).toMatchObject({ fit: "off", judgedBy: "stated", offMm: 50 });
+      expect(rowOf(run(text, { [door]: shift(ours, 30) }), "Door")).toMatchObject({ fit: "off", offMm: 30 });
+    });
+
+    it("when the file states neither a size nor an opening, compares the bodies as before", () => {
+      // No overall size, and no opening: the wall is whole and the door finds it by its shape.
+      const bare = text.replace("2100.,900.,.DOOR.", "$,$,.DOOR.").replace(/#\d+=IFCREL(FILLS|VOIDS)ELEMENT\([^;]*\);\n?/g, "");
+      expect(bare).not.toMatch(/IFCREL(FILLS|VOIDS)ELEMENT/);
+      const s = run(bare, { [door]: box([974, -125, 0], [2026, 125, 2176]), [opening]: hole });
+      expect(rowOf(s, "Door")).toMatchObject({ outcome: "redrawn", fit: "off", judgedBy: "body", widthMm: 152 });
+      expect(rowOf(s, "Door").bodyDiffers).toBeUndefined();
+      expect(rowOf(run(bare, { [door]: ours }), "Door")).toMatchObject({ fit: "within", judgedBy: "body" });
+    });
   });
 
   it("never counts an open mesh as right: its volume can't be measured, so it is not checked", () => {
@@ -233,6 +296,17 @@ describe("compareIfcImportScores", () => {
     expect(c.better.map((w) => w.count)).toEqual(["notMeasured"]);
     expect(c.objectsWorse).toEqual([expect.objectContaining({ entity: "IfcWall", before: "native not_measured", after: "linked" })]);
     expect(compareIfcImportScores(after, before).worse.map((w) => w.count)).toEqual(["notMeasured"]);
+  });
+
+  it("reads a score saved before redrawnBodyDiffers was counted, and never compares that count", () => {
+    const now = scoreIfcImport(mixedFile().text, { fileName: "mixed.ifc", digest: `sha384:${"a".repeat(96)}`, host: hostModel() });
+    const { redrawnBodyDiffers, ...older } = now.counts;
+    expect(redrawnBodyDiffers).toBe(0);
+    const saved = JSON.parse(JSON.stringify({ ...now, counts: older })) as unknown;
+    expect(isIfcImportScore(saved)).toBe(true);
+    expect(isIfcImportScore({ ...now, counts: { ...now.counts, redrawnBodyDiffers: 1 } })).toBe(false);
+    expect(compareIfcImportScores(saved as IfcImportScore, now)).toMatchObject({ worse: [], better: [], mismatch: [] });
+    expect(compareIfcImportScores(now, { ...now, counts: { ...now.counts, redrawnBodyDiffers: 5 } }).worse).toEqual([]);
   });
 
   it("refuses to compare different files, or a measured run with an unmeasured one", () => {

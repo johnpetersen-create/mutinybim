@@ -78,6 +78,7 @@ describe("mutiny score import", () => {
     for (const [k, v] of Object.entries(want.floor)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeGreaterThanOrEqual(v);
     for (const [k, v] of Object.entries(want.ceiling)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeLessThanOrEqual(v);
     expect(ran.out).toMatch(/objects in the file/);
+    expect(ran.out).toMatch(/body differs from stated size +0 doors and windows/);
   });
 
   it("never replaces the source IFC or baseline, and rejects a mistyped comparison flag", async () => {
@@ -115,6 +116,10 @@ describe("mutiny score import", () => {
     const row = (name: string) => s.objects.find((o) => o.name === name);
     for (const name of ["Floor", "C1", "B1"]) expect(row(name)).toMatchObject({ outcome: "native", fit: "within", offMm: 0, volumePct: 0 });
     expect(row("Door")).toMatchObject({ outcome: "redrawn", fit: "within", offMm: 0, widthMm: 0, heightMm: 0, depthMm: expect.any(Number) });
+    // web-ifc draws the opening the door fills: the hole we cut matches it, and what we store matches the stated size.
+    expect(row("Door")).toMatchObject({ judgedBy: "stated", statedWidthMm: 0, statedHeightMm: 0, openingOffMm: 0, openingWidthMm: 0, openingHeightMm: 0 });
+    expect(row("Door")!.bodyDiffers).toBeUndefined();
+    expect(s.counts.redrawnBodyDiffers).toBe(0);
     expect(row("Wall B")).toMatchObject({ fit: "off", offMm: 100, volumePct: 0 });
     expect(row("101")).toMatchObject({ outcome: "redrawn", fit: "no_body" });
   });
