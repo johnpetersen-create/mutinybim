@@ -13,6 +13,7 @@ import { doubleTeeOfWidth, footingUnsupportedAll, PRECAST_SCHEDULE, precastSecti
 import { to } from "@permitzip/bim-units";
 import { createShowcaseDemoModel } from "../src/seed";
 import { PRECAST_CROSS_SECTION_VIEW, PRECAST_ELEMENT_IDS, PRECAST_PLAN_VIEW, PRECAST_SCHEDULE_VIEW, PRECAST_SHEET } from "../src/seed/showcase-precast";
+import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 
 const FT = 304.8;
 const model: ModelState = createShowcaseDemoModel("showcase-precast");
@@ -51,7 +52,9 @@ it("schedules each member's designation, concrete volume and weight from the tak
   const result = evaluateScheduleV2(rows, PRECAST_SCHEDULE);
   const ramp = ["ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
   const bay = PRECAST_ELEMENT_IDS.filter((id) => !id.includes("ftg"));
-  expect(result.elementIds.flat().sort()).toEqual([...bay, ...ramp].sort());
+  // S-603's two 12DT34 tees (jet fans in their troughs) are precast members too.
+  const troughs = Object.values(DOUBLE_TEE_TROUGH_IDS.tees);
+  expect(result.elementIds.flat().sort()).toEqual([...bay, ...ramp, ...troughs].sort());
   const vol = takeoffTotals(model.elements).filter((t) => t.classId === "struct.beam_precast" && t.measure.key === "qto.volume").reduce((s, t) => s + t.value, 0);
   // 3 × 12DT30 × 60 ft + L42/24 and IT42/24 × 36 ft + 2 × SP72/8 × 62 ft, m³.
   const a = (id: string) => to(precastSectionById(id)!.area, "m2");
@@ -61,7 +64,8 @@ it("schedules each member's designation, concrete volume and weight from the tak
   // The ramp's tees are field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
   const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
   const rampVolume = (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
-  expect(vol).toBeCloseTo(bayVolume + rampVolume, 6);
+  const troughVolume = 2 * a("12DT34") * 40 * FT * 1e-3;
+  expect(vol).toBeCloseTo(bayVolume + rampVolume + troughVolume, 6);
   const rampPage = sceneToSvg(buildSheetSceneFor(model, "sheet-s202", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
   expect(rampPage).toContain("PLAN LENGTH FOR PLUMB ENDS");
   expect(rampPage).not.toContain("MEASURE MEMBERS ALONG THEIR SLOPE");

@@ -1130,7 +1130,7 @@ export function extractThermalEnvelopeAndAssumptions(
         openingAreaFt2: roundN(acc.openingAreaM2 * M2_TO_FT2, 1),
         netAreaM2: reportValue(acc.netAreaM2, 2),
         netAreaFt2: roundN(acc.netAreaM2 * M2_TO_FT2, 1),
-        uValueSi: roundN(uSi, 3),
+        uValueSi: reportValue(uSi, 3),
         uValueIp: roundN(uIp, 3),
         rValueSi: roundN(rSi, 2),
         rValueIp: roundN(rIp, 1),

@@ -49,7 +49,7 @@ export interface BranchHeaderProps {
   /** Width of the browser under this band, so the picker lines up with it. Omit while that browser is collapsed to a strip. */
   readonly projectName?: string
   /**
-   * The project whose merge proposals mark branches "Merge proposed, awaiting approval" (absent: no badges).
+   * The project whose pending merge proposals mark branches (absent: no badges).
    */
   readonly projectId?: string
   /** Opens a branch's waiting merge proposal (Checklist › Merges). Absent: the badge shows without an action. */
@@ -245,7 +245,7 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}
             onDismissConflict={() => setRebaseConflict(null)}
-            proposalWaiting={!!currentProposal}
+            {...(currentProposal ? { proposal: currentProposal } : {})}
             {...(currentProposal && onReviewProposal ? { onReviewProposal: () => onReviewProposal(current, currentProposal) } : {})}
             {...(canEdit && canMergeInto ? { onMergeIntoBranch: () => setMergingFrom(current) } : {})}
           />

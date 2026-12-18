@@ -50,6 +50,7 @@ export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-ker
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
+export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export * from "./kit-cost";

@@ -234,6 +234,7 @@ export const thermalDesignDayLoadsCalc = defineCalc({
 });
 
 const envelopeSummaryInput = z.object({
+  source_precision: z.boolean().optional().describe("Keep source precision for SI assembly areas and U-values, airflows and setpoints used in later calculations."),
   space_ids: z.array(z.string().min(1)).optional().describe("Restrict envelope & load assumptions summary to specific space ids."),
   unit_id: z.string().min(1).optional().describe("Restrict summary to spaces served by a mechanical unit."),
   indoor_cooling_f: z.number().optional().describe("Default indoor cooling setpoint (°F). Defaults to 75 °F."),
@@ -264,6 +265,7 @@ export const buildingEnvelopeSummaryCalc = defineCalc({
       spaceIds = new Set(served.flatMap((z) => spacesOfZone(model.elements, z.id).map((s) => s.id)));
     }
     const report = extractThermalEnvelopeAndAssumptions(model, {
+      ...(args.source_precision !== undefined ? { sourcePrecision: args.source_precision } : {}),
       ...(spaceIds ? { spaceIds } : {}),
       ...(args.indoor_cooling_f !== undefined ? { coolingSetpointC: ((args.indoor_cooling_f - 32) * 5) / 9 } : {}),
       ...(args.indoor_heating_f !== undefined ? { heatingSetpointC: ((args.indoor_heating_f - 32) * 5) / 9 } : {}),

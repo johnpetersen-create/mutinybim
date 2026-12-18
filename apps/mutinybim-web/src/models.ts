@@ -17,8 +17,10 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { Db } from "./db";
+import { HostedMerges, type MergeRecords } from "./hosted-merges";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
-import { lineageRole } from "@permitzip/bim-kernel/lineages";
+import { lineageChain, lineageRole } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
@@ -113,6 +115,7 @@ interface ModelFile {
   readonly format: typeof FILE_FORMAT;
   readonly host: InMemoryHostSnapshot;
   readonly privateCopyShares?: unknown;
+  readonly mergeRecords?: MergeRecords;
 }
 
 export type CopyShareCapability = "read" | "edit";
@@ -268,6 +271,8 @@ interface Open {
   readonly saver: Saver;
   readonly stopSaving: () => void;
   copyShares: readonly CopyShare[];
+  records: MergeRecords;
+  readonly merges: HostedMerges | null;
   saving: Promise<void>;
 }
 
@@ -279,6 +284,7 @@ export class ModelStore {
     private readonly dir: string,
     private readonly onSaved: (modelId: string) => void = () => {},
     private readonly writeFileSafely: ModelFileWriter = writeThenRename,
+    private readonly db?: Db,
   ) {}
 
   private file(modelId: string): string {
@@ -292,17 +298,27 @@ export class ModelStore {
     await writeFile(this.file(modelId), canonicalJson(starterModel(modelId, kind)), { flag: "wx" });
   }
 
-  private async load(modelId: string): Promise<{ readonly head: ModelState; readonly host: InMemoryHostSnapshot | null; readonly copyShares: readonly CopyShare[] }> {
+  private async load(modelId: string): Promise<{ readonly head: ModelState; readonly host: InMemoryHostSnapshot | null; readonly copyShares: readonly CopyShare[]; readonly records?: MergeRecords }> {
     const raw = await readFile(this.file(modelId), "utf8");
     const parsed: unknown = JSON.parse(raw);
-    if (isModelFile(parsed)) return { head: parsed.host.main.head, host: parsed.host, copyShares: readCopyShares(parsed.privateCopyShares) };
+    if (isModelFile(parsed)) return { head: parsed.host.main.head, host: parsed.host, ...(parsed.mergeRecords ? { records: parsed.mergeRecords } : {}), copyShares: readCopyShares(parsed.privateCopyShares) };
     if (isModelState(parsed)) return { head: parsed, host: null, copyShares: [] };
     throw new Error(`[mutinybim-web] the saved file for model ${modelId} is not a model`);
   }
 
-  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number): Promise<boolean> {
+  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number, nextRecords?: MergeRecords): Promise<boolean> {
     const main = opened.host.main.sequencer;
-    const file: ModelFile = { format: FILE_FORMAT, host: await opened.host.snapshot(), ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
+    // A merge may decide while a snapshot reads several copies. If so,
+    // recapture the copies together with the receipt and the registry state.
+    let records, host;
+    do {
+      records = opened.records;
+      host = await opened.host.snapshot();
+    } while (records !== opened.records);
+    records = nextRecords ?? records;
+    const file: ModelFile = { format: FILE_FORMAT, host,
+      ...(records.reviews.length ? { mergeRecords: records } : {}),
+      ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
     if (requiredRevision !== undefined && file.host.main.head.revision !== requiredRevision) return false;
     const target = this.file(modelId);
     const body = JSON.stringify(file);
@@ -350,15 +366,28 @@ export class ModelStore {
       // Share the same per-model write queue as confirmSavedRevision and copy-share updates so no two writes race on disk.
       if (started.opened) await this.queueSave(modelId, started.opened);
     });
+    const merges = this.db ? new HostedMerges(this.db, this, modelId, () => opened.records, async records => {
+      const writing = opened.saving.then(async () => {
+        if (await this.open.get(modelId) !== opened) throw new Error("This model is no longer available.");
+        await this.persist(modelId, opened, opened.copyShares, true, undefined, records);
+        opened.records = records;
+      });
+      opened.saving = writing.then(() => {}, () => {});
+      return writing;
+    }, records => { opened.records = records; }) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
-    const host = await InMemoryBranchHost.start(saved.head, {}, null, {}, saved.host ?? undefined, { save: () => saver.save() });
+    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {}, saved.host ?? undefined, { save: () => saver.save() });
     const stopSaving = host.onChange((what) => {
       if (what === "records") void saver.save().catch(() => {});
     });
-    const opened: Open = { host, saver, stopSaving, copyShares: saved.copyShares, saving: Promise.resolve() };
+    const opened: Open = { host, saver, stopSaving, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve() };
     started.opened = opened;
     if (this.stopping) saver.stop("stopping");
     return opened;
+  }
+
+  async mergesFor(modelId: string): Promise<HostedMerges | null> {
+    return (await this.served(modelId)).merges;
   }
 
   private served(modelId: string): Promise<Open> {
@@ -372,6 +401,19 @@ export class ModelStore {
       });
     }
     return opened;
+  }
+
+  /** One lineage index per request, even for a list containing many proposals.
+   * Call only for accounts whose project edit access was just verified. */
+  async mergeScopes(baseModelId: string) {
+    const opened = await this.served(baseModelId);
+    const rows = new Map((await opened.host.registry.rows(baseModelId)).map(row => [row.lineage.id, row]));
+    return (branchId: string, userId: string) => {
+      if (!rows.has(branchId)) return null;
+      const chain = lineageChain(id => rows.get(id)?.lineage, branchId).map(({ lineage }) => rows.get(lineage.id)!);
+      const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
+      return { source: chain[0]?.lineage, parent: chain[1]?.lineage, rights };
+    };
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
@@ -491,6 +533,7 @@ export class ModelStore {
       // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
       opened.saver.stop("deleted");
       await opened.saver.idle();
+      await opened.saving;
     }
     await rename(this.file(modelId), `${this.file(modelId)}.deleted-${Date.now()}`);
   }

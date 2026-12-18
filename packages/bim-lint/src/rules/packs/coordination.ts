@@ -1,5 +1,5 @@
 import { runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
+import { growAabb, measurePair, pointsInBand, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
 import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
@@ -114,9 +114,9 @@ type OpeningMatch = { readonly fit: OpenVoid } | { readonly missed: MissedOpenin
 
 /** Test the same projected footprint for a part or a swept run. Only a cut
  * present throughout the shared lifetime can clear the clash. */
-function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint): OpeningMatch {
+function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id)): OpeningMatch {
   let missed: MissedOpening | null = null;
-  for (const v of hostVoidsOf(model.elements, wall.id)) {
+  for (const v of voids) {
     if (v.role !== "open" || v.profile.length < 3) continue;
     const cut = model.elements[v.elementId];
     if (!cut || !phaseCoversOverlap(organizationOf(model), cut, el, wall)) continue;
@@ -151,8 +151,9 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
 
 /**
  * A part's body inside a wall opening that nothing fills: a packaged unit's
- * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore.
- * Its complete solid, projected on the wall face, must fit one open profile
+ * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore,
+ * a wall cap's sleeve. Its solid clipped to both wall faces, projected
+ * on the wall face, must fit one open profile
  * (give or take `OPENING_FIT_MM`); the opening runs through the whole wall,
  * so such a part never meets the wall's material. Half-plane tests are
  * conservative for concave profiles and never treat a window or door as an
@@ -163,10 +164,18 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   if (!len) return null;
-  const projection = pieces.flatMap((piece) => piece.points.map((p) => {
-    const x = p.x - wall.start.x, y = p.y - wall.start.y;
-    return { x: (x * dx + y * dy) / len, y: p.z };
-  }));
+  const voids = hostVoidsOf(model.elements, wall.id);
+  if (!voids.some((v) => v.role === "open")) return null;
+  // Clip skewed pieces as well as ignoring flush flanges. A free end
+  // outside the wall can extend beyond the jamb without touching it.
+  const across = (p: P3) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / len;
+  const projection = [];
+  for (const piece of pieces) {
+    for (const p of pointsInBand(piece, across, wall.thickness / 2, OPENING_FIT_MM)) {
+      const x = p.x - wall.start.x, y = p.y - wall.start.y;
+      projection.push({ x: (x * dx + y * dy) / len, y: p.z });
+    }
+  }
   const hull = convexHull2(projection);
   if (hull.length < 3) return null;
   const bounds = voidBox({ profile: hull });
@@ -178,7 +187,7 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
       for (const p of hull) far = Math.max(far, x * (p.x - along) + y * (p.y - z));
       return far;
     },
-  });
+  }, voids);
 }
 
 /** Only after SAT proves a clear gap: a run threading the bore does not need
@@ -331,6 +340,13 @@ function moveTool(el: BimElement): string {
   return "bim_move_elements";
 }
 
+/** A single piece's projected overlap cannot tell us how far to move past a whole section. */
+function compoundSectionHint(p: PairResult): string | null {
+  return p.other.kind === "structure" && p.other.pieces().length > 1
+    ? "check the full section, move or reroute clear of every piece, then run the clash check again"
+    : null;
+}
+
 function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
   const tol = ctx.config.tolerance_in * MM_PER_IN;
   const mySystem = systemOf(el);
@@ -367,6 +383,11 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
         ? `enlarge ${opening} to at least ${len(missed.needs.width)} x ${len(missed.needs.height)}, centred on ${a}`
         : `re-centre ${opening} on ${a} (${offBy} off), or move ${a} into it`;
       emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
+      continue;
+    }
+    const sectionHint = compoundSectionHint(p);
+    if (sectionHint) {
+      emitPair(ctx, rule, "error", el, p, `${a} intersects the section of ${b}`, sectionHint, moveTool(el));
       continue;
     }
     const message = wantSelf ? `${a} crosses its own system's ${b}, ${depth} deep` : `${a} passes ${depth} into ${b}`;
@@ -579,6 +600,12 @@ export const coordinationRules: readonly RuleDef[] = [
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
+        const sectionHint = compoundSectionHint(p);
+        if (sectionHint) {
+          const relation = p.measure.kind === "gap" ? `is ${fineLengthText(p.measure.gapMm, units)} from` : p.measure.depthMm > SERVICE_OVERLAP_EPS_MM ? "overlaps" : "touches";
+          emitPair(ctx, "clash-soft", "warning", el, p, `${a} ${relation} the section of ${b} (clearance ${clearance})`, sectionHint, moveTool(el));
+          continue;
+        }
         if (p.measure.kind === "overlap") {
           if (p.measure.depthMm > SERVICE_OVERLAP_EPS_MM) {
             const depth = fineLengthText(p.measure.depthMm, units);

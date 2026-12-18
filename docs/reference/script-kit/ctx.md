@@ -292,7 +292,7 @@ One kernel command, applied at once to the script's working copy (later steps se
 edit(command: EditCommand): void
 ```
 
-Topics: edit, command, change the model, any command
+Topics: edit, command, change the model, any command, verify saved edit, post-apply verification, readback
 
 <details><summary>Example script</summary>
 

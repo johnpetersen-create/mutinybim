@@ -268,10 +268,16 @@ function seatAt(f: MemberFrame, end: "start" | "end", support: Member, seatGapMm
   return end === "start" ? Math.min(edge, hi0) - lo0 : hi0 - Math.max(edge, lo0);
 }
 
-/** A support the end frames into: it touches the end and reaches at least down to the beam's bottom. */
+/**
+ * A support the end frames into: it touches the end and reaches at least down to the beam's bottom. The end's region
+ * stops a hair inside the member's sides, so a member that only touches its side (the next double tee, flange edge to
+ * flange edge) is not one it frames into.
+ */
 function framedInto(f: MemberFrame, end: "start" | "end", support: Member, tolMm: number, endZoneMm: number): boolean {
   const [lo0, hi0] = f.ranges[0];
-  const region = end === "start" ? withRange(f, 0, lo0 - tolMm, lo0 + endZoneMm) : withRange(f, 0, hi0 - endZoneMm, hi0 + tolMm);
+  const [lo1, hi1] = f.ranges[1];
+  const along = end === "start" ? withRange(f, 0, lo0 - tolMm, lo0 + endZoneMm) : withRange(f, 0, hi0 - endZoneMm, hi0 + tolMm);
+  const region = hi1 - lo1 > 2 * END_INSET_MM ? along.map((r, i) => (i === 1 ? [lo1 + END_INSET_MM, hi1 - END_INSET_MM] : r)) as unknown as MemberRanges : along;
   if (deepestOverlap(frameBox(f, region), support.pieces) <= EPS_MM) return false;
   let lowest = Infinity;
   for (const piece of support.pieces) for (const q of piece.points) lowest = Math.min(lowest, frameStations(f, q)[2]);

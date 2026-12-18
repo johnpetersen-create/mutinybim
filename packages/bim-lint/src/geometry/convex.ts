@@ -30,6 +30,8 @@ export interface Convex {
   readonly normals: readonly P3[];
   /** Unit edge directions. */
   readonly edges: readonly P3[];
+  /** For sectioning: two matching rings, or the original triangle indices. */
+  readonly topology?: "loft" | ArrayLike<number>;
 }
 
 export interface Aabb {
@@ -85,7 +87,7 @@ export function loftConvex(r0: readonly P3[], r1: readonly P3[], options?: { pre
     include(edges, unit(sub(b1, a1)));
     include(edges, unit(along));
   }
-  return { points: [...r0, ...r1], normals, edges };
+  return { points: [...r0, ...r1], normals, edges, topology: "loft" };
 }
 
 /**
@@ -130,7 +132,53 @@ export function hullConvex(points: readonly P3[], indices: ArrayLike<number>): C
     const b = points[q];
     if (a && b) near(edges, unit(sub(b, a)));
   }
-  return { points, normals, edges };
+  return { points, normals, edges, topology: indices };
+}
+
+/**
+ * Support points of a convex solid between two parallel planes. The clipped
+ * hull consists of original vertices inside the band and intersections of
+ * its edges with each plane. Walk the topology once, including triangle
+ * diagonals (their cuts are redundant but harmless). Without topology keep
+ * the full piece so a containment test errs on the side of reporting it.
+ * Contact tolerance ignores a flush piece but never shrinks a crossing.
+ */
+export function pointsInBand(piece: Convex, depth: (p: P3) => number, half: number, contactMm: number): readonly P3[] {
+  const { points, topology } = piece;
+  let lo = Infinity, hi = -Infinity;
+  const depths = points.map((p) => {
+    const d = depth(p);
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+    return d;
+  });
+  if (hi <= -half + contactMm || lo >= half - contactMm) return [];
+  if (!topology || (lo >= -half && hi <= half)) return points;
+  const out = points.filter((_, i) => Math.abs(depths[i]!) <= half);
+  const cut = (i: number, j: number) => {
+    const a = depths[i]!, b = depths[j]!;
+    const at = (d: number) => add(points[i]!, scale(sub(points[j]!, points[i]!), (d - a) / (b - a)));
+    if (Math.min(a, b) < -half && Math.max(a, b) > -half) out.push(at(-half));
+    if (Math.min(a, b) < half && Math.max(a, b) > half) out.push(at(half));
+  };
+  if (topology === "loft") {
+    const n = points.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      cut(i, j);
+      cut(i + n, j + n);
+      cut(i, i + n);
+    }
+  } else {
+    for (let i = 0; i + 2 < topology.length; i += 3) {
+      const a = topology[i]!, b = topology[i + 1]!, c = topology[i + 2]!;
+      if (!points[a] || !points[b] || !points[c]) return points;
+      cut(a, b);
+      cut(b, c);
+      cut(c, a);
+    }
+  }
+  return out;
 }
 
 /** An upright prism over a convex plan outline (counter-clockwise or not), from z0 to z1. */

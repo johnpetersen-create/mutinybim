@@ -301,6 +301,12 @@ function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
           out.push(prismConvex(b.outline, b.z0, b.z1));
         }
       }
+    } else if (s.form === "mesh" && s.convex) {
+      // A mesh is tested by the convex pieces its add-on gives (a double tee's flange and each stem), never by its hull,
+      // which would fill the troughs between the stems. A mesh with none gives no piece here: the record keeps its own box.
+      for (const piece of s.convex) {
+        if (piece.r0.length >= 3 && piece.r0.length === piece.r1.length) out.push(loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
+      }
     }
   }
   return out;

@@ -9,7 +9,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import type { CatalogEntry } from '../model-session'
 import { useWindowedRows, windowBoxStyle, windowSlice } from '../use-windowed-rows'
-import { flattenPartGroups, groupParts, preferredEntries, type PartsListRow } from './group-parts'
+import { flattenPartGroups, groupPreferredParts, type PartsListRow } from './group-parts'
 import { PartPreview } from './PartPreview'
 import { partEditBlockedReason } from './part-edit'
 
@@ -33,7 +33,7 @@ const ROW_PX = 52
  * why it can't.
  */
 export function GroupedPartsList({ entries, filter, onClearFilter, selectedTypeId, onSelectType, onEditPart }: GroupedPartsListProps) {
-  const groups = useMemo(() => groupParts(preferredEntries(entries), filter), [entries, filter])
+  const groups = useMemo(() => groupPreferredParts(entries, filter), [entries, filter])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [collapsedFor, setCollapsedFor] = useState(filter)
   // A new filter opens every group again, so a match is never hidden in a closed one.

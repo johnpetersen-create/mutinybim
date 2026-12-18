@@ -373,6 +373,18 @@ describe("script-sent-once", () => {
     expect(compactReferenceHints(index, ["frame"], () => undefined, size).tasks).toEqual(tasks);
   });
 
+  it("keeps the namespace hint when an exact topic can still distinguish the recipe", () => {
+    const task = "load path";
+    const name = "Follow gravity through the frame";
+    const recipes = [{ task, name, topics: [task, "load", "X0", "frame", "gravity"] }];
+    const index = { tasks: { [task]: name }, kit: ["frame (4): beams"] };
+    const wanted = { ...index, tasks: { [task]: "gravity" } };
+    const limit = JSON.stringify(wanted).length + 1;
+    const resolve = (topic: string) => topic === "frame" ? "Different recipe" : name;
+    expect(compactReferenceHints(index, ["frame"], resolve, limit, recipes)).toEqual(wanted);
+    expect(index.tasks[task]).toBe(name);
+  });
+
   it("keeps growing example lists by using verified recipe tags without redirecting a shared task", () => {
     const task = "recheck all revisions";
     const name = "Recheck all revisions after changes";

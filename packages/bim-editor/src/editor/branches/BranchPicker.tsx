@@ -16,7 +16,7 @@ import {
 } from '../../ui/dropdown-menu'
 import { Spinner } from '../../ui/spinner'
 import { isOpenBranch, parentNameOf, type BranchListState } from './useBranches'
-import { MERGE_PROPOSED_WORDS, type BranchProposal } from './useBranchProposals'
+import { MERGE_PROPOSED_WORDS, proposalWords, type BranchProposal } from './useBranchProposals'
 
 export type BranchWithOptionalHead = BranchRef & { readonly headRevision?: number }
 
@@ -43,7 +43,7 @@ export interface BranchPickerProps {
   readonly onRetry: () => void
   /** Null when the person can start branches; otherwise why they can't (shown on the disabled item). */
   readonly cantStartReason: string | null
-  /** Branches with a merge proposal waiting for approval, by branch id (absent: this host has no merge review). */
+  /** Branches with a pending merge proposal, by branch id (absent: this host has no merge review). */
   readonly proposals?: ReadonlyMap<string, BranchProposal>
   /** Opens a branch's waiting merge proposal. Absent: the badge shows without an action. */
   readonly onReviewProposal?: (branch: BranchRef, proposal: BranchProposal) => void
@@ -55,7 +55,7 @@ export interface BranchPickerProps {
 export function branchStatusWords(branch: BranchRef, proposal: BranchProposal | undefined): string | null {
   if (branch.state === 'merged') return 'Merged'
   if (branch.state === 'closed') return 'Closed'
-  if (proposal || branch.state === 'merge_proposed') return MERGE_PROPOSED_WORDS
+  if (proposal || branch.state === 'merge_proposed') return proposalWords(proposal)
   return null
 }
 
@@ -82,12 +82,12 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
   const open = others.filter(isOpenBranch)
   const ended = others.filter((b) => !isOpenBranch(b))
   const currentProposal = current && isOpenBranch(current) ? proposals?.get(current.branchId) : undefined
-  const waiting = current && branchStatusWords(current, currentProposal) === MERGE_PROPOSED_WORDS
+  const progress = current && isOpenBranch(current) ? branchStatusWords(current, currentProposal) : null
   const row = (b: BranchRef) => {
     const proposal = isOpenBranch(b) ? proposals?.get(b.branchId) : undefined
     return (
       <DropdownMenuGroup key={b.modelId}>
-        <DropdownMenuItem onSelect={() => onOpen(b)} data-testid="branch-row" data-branch-state={b.state} data-proposal={proposal ? 'waiting' : undefined}>
+        <DropdownMenuItem onSelect={() => onOpen(b)} data-testid="branch-row" data-branch-state={b.state} data-proposal={proposal && (proposal.review ?? 'pending')}>
           {current?.modelId === b.modelId ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4 shrink-0" />}
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate">{b.name}</span>
@@ -107,7 +107,7 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
   return (
     <DropdownMenu {...(onOpenChange ? { onOpenChange } : {})}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs data-[branch]:bg-(--mutiny-subtle) data-[branch]:text-(--mutiny-accent)" data-branch={current ? 'active' : undefined} title={current?.name ?? 'Main'} aria-label={`Branch: ${current ? current.name : 'Main'}${waiting ? `, ${MERGE_PROPOSED_WORDS.toLowerCase()}` : ''}. Change branch`}>
+        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs data-[branch]:bg-(--mutiny-subtle) data-[branch]:text-(--mutiny-accent)" data-branch={current ? 'active' : undefined} title={current?.name ?? 'Main'} aria-label={`Branch: ${current ? current.name : 'Main'}${progress ? `, ${progress.toLowerCase()}` : ''}. Change branch`}>
           <GitBranchIcon aria-hidden />
           <span className="min-w-0 max-w-44 truncate max-sm:hidden">{current ? current.name : 'Main'}</span>
           <ChevronDownIcon aria-hidden />

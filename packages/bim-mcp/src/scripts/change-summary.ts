@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -23,6 +23,8 @@ export function outputHash(output: ScriptOutput, resolvedStoreys?: readonly Stor
 export interface ScriptEditChangeReport extends ScriptChangeReport {
   /** Internal review basis, never sent to tools as a raw model. */
   readonly after: ModelState;
+  /** The same change decided as another actor at another time (what the model server stamps differs), for checking a save. */
+  readonly alternate: () => ModelState | undefined;
 }
 
 export interface ScriptChangeReport {
@@ -64,13 +66,15 @@ export interface ScriptChangeRefusal {
 }
 
 /** The kernel's words (with its code and element ids) when a batch doesn't apply on `head` (the check says the same). */
-export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice, branchBase?: BranchBase): ScriptEditChangeReport | ScriptChangeRefusal {
+const PREVIEW_CONTEXT: CommandContext = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } };
+const ALTERNATE_CONTEXT: CommandContext = { actorId: "script-runner-check", actor: { id: "script-runner-check", name: "Script check", kind: "human" }, at: "2000-01-01T00:00:00.000Z" };
+
+export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice, branchBase?: BranchBase, previewCtx: CommandContext = PREVIEW_CONTEXT): ScriptEditChangeReport | ScriptChangeRefusal {
   const features = new Set(slice.features);
   return withModelStatePacks(head, () => {
     let model = head;
     const changed = new Set<string>();
     const resolvedStoreys: StoryRead[] = [];
-    const previewCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
     for (const batch of output.batches) {
       const landing = landingOf(batch, previewCtx, { ...(slice.undo ? { undo: slice.undo } : {}), ...(branchBase ? { branchBase } : {}) });
       const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
@@ -94,6 +98,10 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     }
     const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    const alternate = () => {
+      const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT);
+      return "after" in other ? other.after : undefined;
+    };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, alternate, ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

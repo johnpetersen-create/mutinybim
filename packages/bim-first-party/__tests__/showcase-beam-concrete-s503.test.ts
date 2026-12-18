@@ -14,6 +14,7 @@ import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel } from "../src/seed";
 import { BEAM_CONCRETE_SCHEDULE, BEAM_CONCRETE_SCHEDULE_VIEW, BEAM_CONCRETE_SHEET, TIE_BEAM_IDS } from "../src/seed/showcase-beam-concrete";
 import { PRECAST_ELEMENT_IDS } from "../src/seed/showcase-precast";
+import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 
 const FT = 304.8;
 const M3_PER_YD3 = 0.764554857984;
@@ -38,7 +39,8 @@ it("schedules every precast beam's volume with a grand total, and no steel", () 
   expect(validateScheduleDefinition(model, BEAM_CONCRETE_SCHEDULE, ctx)).toEqual([]);
   const rows = buildRowSet(model, BEAM_CONCRETE_SCHEDULE, ctx);
   const result = evaluateScheduleV2(rows, BEAM_CONCRETE_SCHEDULE);
-  const ids = [...bayBeams, ...TIE_BEAM_IDS, "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
+  // S-603's two 12DT34 tees (jet fans in their troughs) are precast beams too.
+  const ids = [...bayBeams, ...TIE_BEAM_IDS, "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n", ...Object.values(DOUBLE_TEE_TROUGH_IDS.tees)];
   expect(result.elementIds.flat().sort()).toEqual([...ids].sort());
   // The column follows the model's units (ft³ on the imperial Showcase, m³ on a metric one).
   expect(rows.columns.find((c) => c.id === "qto.volume")).toMatchObject({ quantityKind: "volume" });
@@ -48,7 +50,7 @@ it("schedules every precast beam's volume with a grand total, and no steel", () 
   // The ramp has plumb profiles. Its 59.5 ft plan run snaps to whole mm.
   // The ramp's field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
   const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
-  const hand = bay + (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
+  const hand = bay + (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3 + 2 * a("12DT34") * 40 * FT * 1e-3;
   const measured = ids.reduce((s, id) => s + measureElement(model.elements, model.elements[id]!)!.values["qto.volume"]!, 0);
   expect(measured).toBeCloseTo(hand, 9);
   const vol = rows.values.get("qto.volume");

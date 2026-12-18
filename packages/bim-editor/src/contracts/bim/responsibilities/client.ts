@@ -81,7 +81,7 @@ export function decideMergePartFrom(
   projectId: string,
   proposalId: string,
   // C10: `checkingContext` is what the approval was checked against (kernel `writeCheckingContext`).
-  input: { responsibilityId: string | null; decision: "approved" | "declined"; note?: string; branchHead: number; deltaDigest: string; checkingContext?: unknown },
+  input: { responsibilityId: string | null; decision: "approved" | "declined"; note?: string; branchHead: number; deltaDigest: string; expectedDecisionSeq?: number; checkingContext?: unknown },
 ): Promise<{ id: string; decision: string; signoffSeq: number }> {
   return call(port, (p) => p.decideMergePart({ projectId, proposalId, input }), "save your decision")
 }

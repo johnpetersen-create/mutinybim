@@ -143,6 +143,156 @@ export default defineScript({
 });
 ```
 
+## Small air terminals, exterior wall caps and intake hood
+
+Lays out a one-bedroom apartment: 12x12 and 10x10 ceiling diffusers, a 10x6 sidewall register, a 20x20 return filter grille, and on the facade a 6" hooded wall cap with a damper and bird screen, a dryer cap and a screened intake hood, all built-in, each through a wall opening cut for its sleeve or boot (no hard clash); draws a bath grille with part.terminalParams() so it takes airflow and room; ducts an ERV to the hood, the cap, the bath and the bedroom; and links the ERV to what it serves with mechanical.linkSystems.
+
+Run it: `npm run example -- air-terminals-and-wall-caps`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/air-terminals-and-wall-caps.ts`](../../packages/bim-script/examples/air-terminals-and-wall-caps.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Small air terminals and exterior wall caps, laid out here for a one-bedroom
+ * apartment: its diffusers, registers, return filter grille, and the wall caps
+ * and intake hood on its facade. The same parts serve offices, corridors and
+ * toilet rooms.
+ *
+ * The built-in library has small ceiling diffusers (`builtin:supply-diffuser-10@1`,
+ * `-12@1`), sidewall registers (`builtin:sidewall-register-10x6@1`, `-14x6@1`),
+ * return filter grilles (`builtin:return-filter-grille-14@1`, `-16@1`, `-20@1`),
+ * hooded exterior wall caps with a gravity backdraft damper and a bird screen
+ * (`builtin:wall-cap-4@1`, `-6@1`), a dryer wall cap with a damper and no
+ * screen (`builtin:dryer-wall-cap-4@1`) and screened intake hoods
+ * (`builtin:intake-hood-6@1`, `-8@1`). Each has a duct neck that carries its
+ * `airflow` (CFM), a `room`, a plan symbol and mark / airflow tags. Wall
+ * terminals mount on a wall face: a cap or hood on the outside face of the
+ * facade (`onWall: { wall, side }`), its sleeve back through the wall to the
+ * duct collar inside. Cut the wall opening its sleeve (or a register's boot)
+ * passes through with `building.wallOpening`: the clash check then leaves the
+ * wall alone, and without it each is a hard clash with its wall.
+ *
+ * The bath grille is drawn here with `parts.part`. `grille.terminalParams()`
+ * gives it the same `airflow` and `room` the built-in terminals have, so
+ * `equipment.place(..., values: { airflow, room })` takes them. Without it,
+ * that placement is refused with what the grille takes and how to add them.
+ *
+ * The ERV is drawn here too. `mechanical.linkSystems` says it serves the bath
+ * grille, the bedroom diffuser, the wall cap and the intake hood: each is
+ * named by its placed part, and the wall cap and hood, which also have an
+ * opening to outdoors, are linked through their duct connector.
+ *
+ * Airflows are starting values for a layout. The intake hood is kept well
+ * away from the exhaust caps: check the separation, the rates and the dryer
+ * termination against the code that applies.
+ *
+ * Run it: `npm run example -- air-terminals-and-wall-caps`.
+ */
+import { building, checks, defineScript, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** The ERV's duct connections sit 9'-4" above the floor, over the 8'-0" ceiling: the caps and hood are set so their collars meet them. */
+const DUCT_HEIGHT_MM = 2845;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lay out a one-bedroom apartment's air terminals, wall caps and intake hood from the built-in small air terminals." },
+  reads: { levels: true, kinds: ["wall", "opening", "mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The apartment: a 6 in. facade along the south, 32 ft x 24 ft, with the bath and laundry on the facade.
+    // Partitions stop at the 8'-0" ceiling; the ducts run over them at 9'-4".
+    const wall = (from: [number, number], to: [number, number], thickness = 4.5, height = 8) =>
+      building.wall(ctx, { level, from: at(...from), to: at(...to), thickness: inch(thickness), height: ft(height) });
+    const facade = wall([0, 0], [32, 0], 6, 10);
+    wall([32, 0], [32, 24], 6, 10);
+    wall([32, 24], [0, 24], 6, 10);
+    wall([0, 24], [0, 0], 6, 10);
+    const bedroomWall = wall([18, 0], [18, 24]);
+    wall([18, 10], [32, 10]);
+    wall([25, 0], [25, 10]);
+
+    // 2. A bath exhaust grille drawn with the kit, with the built-in terminals' airflow and room.
+    const grille = parts.part("Exhaust grille, ceiling", { type: "8x8, 6 in. neck", category: "air_terminal" });
+    grille.box({ length: inch(8), width: inch(8), height: inch(2) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(6), flowDirection: "out" });
+    grille.terminalParams({ airflow: 50 });
+
+    // 3. The ERV, hung in the laundry: outdoor air and bath exhaust in from the west, supply and exhaust out to the east.
+    //    It draws 100 CFM of outdoor air from the intake hood, the source of the outdoor air duct.
+    const erv = parts.part("Energy recovery ventilator", { type: "150 CFM, 6 in. collars", category: "mechanical_equipment" });
+    erv.box({ length: inch(30), width: inch(20), height: inch(12) });
+    erv.connector("back", { id: "oa", label: "Outdoor air", domain: "duct", systemKind: "outside_air", shape: "round", diameter: inch(6), offset: [inch(-4), 0], flowDirection: "in", flow: 100 });
+    erv.connector("back", { id: "ea_in", label: "Exhaust from rooms", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(6), offset: [inch(4), 0], flowDirection: "in" });
+    erv.connector("front", { id: "ea_out", label: "Exhaust to outdoors", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(6), offset: [inch(-4), 0], flowDirection: "out" });
+    erv.connector("front", { id: "sa", label: "Supply to rooms", domain: "duct", systemKind: "supply_air", shape: "round", diameter: inch(6), offset: [inch(4), 0], flowDirection: "out" });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Bath grille and ERV",
+      types: [
+        { typeId: "example.bath-exhaust-grille-8x8", definition: grille.build() },
+        { typeId: "example.erv-150", definition: erv.build() },
+      ],
+    });
+    const ervPart = equipment.place(ctx, { level, type: "example.erv-150", at: at(28.5, 6), height: units.mm(DUCT_HEIGHT_MM - 152.4), mark: "ERV-1" });
+
+    // 4. Facade: the ERV's intake hood and exhaust cap 19 ft apart, and the dryer's cap. Side -1 is the wall's outside face.
+    const onFacade = (along: number) => ({ wall: facade, along: ft(along), side: -1 as const });
+    const hood = equipment.place(ctx, { level, type: "builtin:intake-hood-6@1", onWall: onFacade(12), height: units.mm(DUCT_HEIGHT_MM - 127), mark: "IH-1", values: { airflow: 100 } });
+    const cap = equipment.place(ctx, { level, type: "builtin:wall-cap-6@1", onWall: onFacade(31), height: units.mm(DUCT_HEIGHT_MM - 114.3), mark: "WC-1", values: { airflow: 100 } });
+    const dryer = equipment.place(ctx, { level, type: "builtin:dryer-wall-cap-4@1", onWall: onFacade(27), height: ft(2), mark: "WC-2", values: { room: "Laundry" } });
+
+    // 5. Room terminals, with their design airflow and room.
+    const ceiling = ft(8);
+    const bath = equipment.place(ctx, { level, type: "example.bath-exhaust-grille-8x8", at: at(21.5, 8.5), height: ceiling, mark: "EG-1", values: { airflow: 50, room: "Bath" } });
+    const bedroom = equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(27, 14), height: ceiling, mark: "SD-3", values: { airflow: 50, room: "Bedroom" } });
+    const living = [8, 16].map((y, i) =>
+      equipment.place(ctx, { level, type: "builtin:supply-diffuser-12@1", at: at(8, y), height: ceiling, mark: `SD-${i + 1}`, values: { airflow: 150, room: "Living" } }),
+    );
+    const register = equipment.place(ctx, { level, type: "builtin:sidewall-register-10x6@1", onWall: { wall: bedroomWall, along: ft(20), side: -1 }, height: ft(7), mark: "SR-1", values: { airflow: 75, room: "Bedroom" } });
+
+    // The wall openings their sleeves and boot pass through, each centred on its collar, a little bigger than the sleeve.
+    // A cap's or hood's collar is half its hood size above its height; the register's boot is 3 3/4" above its height.
+    // With them the walls are penetrations to sleeve and seal, not hard clashes. `sill` is above the wall's base.
+    const capCentre = DUCT_HEIGHT_MM;
+    building.wallOpening(ctx, { wall: facade, along: ft(12), diameter: inch(6.5), sill: units.mm(capCentre - 3.25 * 25.4), mark: "WO-1" });
+    building.wallOpening(ctx, { wall: facade, along: ft(31), diameter: inch(6.5), sill: units.mm(capCentre - 3.25 * 25.4), mark: "WO-2" });
+    building.wallOpening(ctx, { wall: facade, along: ft(27), diameter: inch(4.5), sill: units.mm(2 * 304.8 + 3.5 * 25.4 - 2.25 * 25.4), mark: "WO-3" });
+    building.wallOpening(ctx, { wall: bedroomWall, along: ft(20), width: inch(10.5), height: inch(6.5), sill: units.mm(7 * 304.8 + 3.75 * 25.4 - 3.25 * 25.4), mark: "WO-4" });
+    const ret = equipment.place(ctx, { level, type: "builtin:return-filter-grille-20@1", at: at(15, 20), height: ceiling, mark: "RG-1", values: { airflow: 450, room: "Hall" } });
+
+    // 6. Ducts: outdoor air from the hood and exhaust out to the cap, straight off their collars; bath exhaust in; supply out to the bedroom.
+    const run6 = routes.round(inch(6));
+    const oa = { id: "oa-erv", kind: "outside_air" as const, name: "ERV outdoor air" };
+    const ea = { id: "ea-erv", kind: "exhaust_air" as const, name: "ERV exhaust" };
+    const sa = { id: "sa-erv", kind: "supply_air" as const, name: "ERV supply" };
+    routes.along(ctx, { id: "oa-hood", level, domain: "duct", size: run6, system: oa, points: [at(12, 6 - 4 / 12)], from: hood.connector("outlet"), to: ervPart.connector("oa") });
+    routes.along(ctx, { id: "ea-cap", level, domain: "duct", size: run6, system: ea, points: [at(31, 6 - 4 / 12)], from: ervPart.connector("ea_out"), to: cap.connector("inlet") });
+    const bathRun = routes.along(ctx, { id: "ea-bath", level, domain: "duct", size: run6, system: ea, points: [at(19, 6 + 4 / 12)], from: ervPart.connector("ea_in") });
+    const bedroomRun = routes.along(ctx, { id: "sa-bed", level, domain: "duct", size: run6, system: sa, points: [at(31, 6 + 4 / 12), at(31, 17), at(25, 17)], from: ervPart.connector("sa") });
+    mechanical.connectDiffusers(ctx, { from: [bath], into: bathRun.segment(1) });
+    mechanical.connectDiffusers(ctx, { from: [bedroom], into: bedroomRun.segment(3) });
+
+    // 7. The ERV serves the grille, the diffuser, the cap and the hood. The cap and hood are linked through their duct collar, not their opening to outdoors.
+    const link = mechanical.linkSystems(ctx, { id: "erv-1-serves", sourceId: ervPart, members: [bath, bedroom, cap, hood], description: "ERV-1 balanced ventilation" });
+
+    // No hard clash: the caps, hood and register pass their walls through the openings, and the ducts run over the partitions.
+    const ducts = ctx.model.ofKind("run_segment").filter((seg) => /^(oa-hood|ea-cap|ea-bath|sa-bed)-/.test(seg.id)).map((seg) => seg.id);
+    const clashes = checks.clashes(ctx, { ids: [hood.id, cap.id, dryer.id, register.id, bath.id, bedroom.id, ...ducts], involving: true, onlyRules: ["clash-hard", "penetration"] });
+    ctx.report("clashes", clashes.map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message })));
+    ctx.report("terminals", {
+      placed: [hood, cap, dryer, bath, bedroom, ...living, register, ret].length,
+      linked: link.members,
+    });
+    ctx.label("Apartment air terminals, wall caps and intake hood");
+  },
+});
+```
+
 ## Duct top/bottom face taps and SMACNA tees
 
 Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.
@@ -3310,6 +3460,34 @@ export default defineScript({
 });
 ```
 
+## Verify a saved script edit
+
+Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.
+
+Run it: `npm run example -- verify-saved-edit`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/verify-saved-edit.ts`](../../packages/bim-script/examples/verify-saved-edit.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Apply on a disposable model. Check verification.evidence against the saved revision. */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const itemId = "note-saved-edit-exercise";
+    const ownerId = ctx.model.ofKind("sheet").find(sheet => sheet.id === "sheet-g025-title")?.id
+      ?? documents.sheet(ctx, { number: "QA-125", name: "Saved edit exercise", discipline: "general" });
+    ctx.note({ publicNote: "Place a draft note so reviewers can compare the approved edit with the independently reopened sheet." });
+    ctx.label("Add one draft note for independent readback");
+    ctx.edit({ type: "create_text_note", itemId, ownerId, at: { x: 28, y: 189 }, width: 290,
+      paragraphs: [{ runs: [{ text: "Draft note for the saved edit exercise." }] }] });
+    ctx.report("Expected note", { itemId, ownerId });
+  },
+});
+```
+
 ## Fit long title block values and proof the sheet
 
 Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.
@@ -5187,24 +5365,19 @@ export default defineScript({
 });
 ```
 
-## Which branches wait for merge approval
+## Which branches have a pending merge
 
-Reports every hosted branch on the model, none hidden: open, merge proposed and awaiting approval (with the proposal's id and state from branches.list), merged and closed. A branch awaiting approval stays open and its changes are not on Main yet. Changes nothing.
+Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.
 
 Run it: `npm run example -- branch-proposals`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-proposals.ts`](../../packages/bim-script/examples/branch-proposals.ts).
 
 ```ts
 /**
- * Where is every hosted branch? Open, merge proposed and awaiting approval,
- * merged, or closed.
+ * Which hosted branches still have a pending merge?
  *
- * A branch whose merge into Main is proposed stays `state: "open"` until a
- * person approves the merge: its changes are not on Main yet, and it has
- * not been lost. `branches.list(ctx)` gives each branch its `proposal`
- * (`{ id, state }` while the merge waits for approval, `null` when there is
- * none, absent when this host can't tell: a standalone server knows only the
- * proposals made through it), so the report below says which branches wait
- * on a reviewer instead of reading them all as "open".
+ * A proposal can remain open after approval. Some parts may already
+ * have merged. Check the editor's Merges list for review decisions.
+ * A standalone server knows only proposals made through it.
  *
  * It changes nothing, so it also runs on a model server without branches.
  *
@@ -5219,22 +5392,26 @@ import { defineScript, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
-  notes: { publicNote: "Report every hosted branch with its state and any merge waiting for approval." },
+  notes: { publicNote: "Report every visible branch with its state and any pending merge." },
   run(ctx) {
     const all = branches.list(ctx);
     const current = branches.current(ctx);
     const ended = (state: string) => state === "merged" || state === "closed";
-    const waits = (b: (typeof all)[number]) => !ended(b.state) && (!!b.proposal || b.state === "merge_proposed");
-    // proposal: { id, state } waiting; null: none; absent (undefined): this host can't tell for that branch.
-    const approval = (b: (typeof all)[number]) => (waits(b) ? "awaiting approval" : b.proposal === undefined && !ended(b.state) ? "not known here" : "none waiting");
-    const row = (b: (typeof all)[number]) => ({ id: b.id, name: b.name, state: b.state, baseRevision: b.baseRevision, merge: approval(b) });
+    const pending = (b: (typeof all)[number]) => !ended(b.state) && (!!b.proposal || b.state === "merge_proposed");
+    const progress = (b: (typeof all)[number]) => {
+      if (ended(b.state)) return b.state;
+      if (b.proposal?.state === "partly_merged") return "partly merged";
+      if (pending(b)) return "pending merge";
+      return b.proposal === undefined ? "not known here" : "none pending";
+    };
+    const row = (b: (typeof all)[number]) => ({ id: b.id, name: b.name, state: b.state, baseRevision: b.baseRevision, merge: progress(b) });
     ctx.report("Branches", {
       current: current ? row(current) : "Main",
-      awaitingApproval: all.filter(waits).map((b) => ({ ...row(b), proposal: b.proposal ?? null, note: "Not on Main yet: a person approves the merge." })),
-      open: all.filter((b) => !ended(b.state) && !waits(b)).map(row),
+      pendingMerge: all.filter(pending).map((b) => ({ ...row(b), proposal: b.proposal, note: "Check Merges in the editor for approval decisions." })),
+      open: all.filter((b) => !ended(b.state) && !pending(b)).map(row),
       merged: all.filter((b) => b.state === "merged").map(row),
       closed: all.filter((b) => b.state === "closed").map(row),
-      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : `${all.length} branches; none is hidden.`,
+      note: all.length === 0 ? "No visible branches on this model." : `${all.length} visible branches.`,
     });
   },
 });
@@ -6605,6 +6782,65 @@ export default defineScript({
 });
 ```
 
+## Winter heating duty
+
+One room with a single exposed wall. Calculate sensible heating with balanced ERV defrost and pass the result to the heat pump electrical calculation.
+
+Run it: `npm run example -- winter-heating-duty`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/winter-heating-duty.ts`](../../packages/bim-script/examples/winter-heating-duty.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Synthetic winter duty. The room has one exposed wall, with other boundaries assumed adiabatic.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "room"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Create a synthetic room to compare envelope, leakage, ERV recovery and heat pump input at a winter duty." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const at = (x: number, y: number) => ({ x: units.mm(215000 + x), y: units.mm(215000 + y) });
+    const outline = [at(0, 0), at(5000, 0), at(5000, 4000), at(0, 4000)];
+    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: units.mm(200), height: units.mm(4000) });
+    const space = building.room(ctx, { level, number: "EX-26", name: "Winter day room", outline });
+    const wall = ctx.model.get(walls.element(1));
+    if (wall.kind !== "wall") throw new Error("Missing exterior wall.");
+    const coordinate = (point: unknown, key: "x" | "y") => {
+      if (!point || typeof point !== "object") throw new Error("Missing wall endpoint.");
+      const value = (point as Record<string, unknown>)[key];
+      if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Missing coordinate.");
+      return value;
+    };
+    if (typeof wall.height !== "number" || wall.height <= 0) throw new Error("Missing wall height.");
+    const dx = coordinate(wall.end, "x") - coordinate(wall.start, "x");
+    const dy = coordinate(wall.end, "y") - coordinate(wall.start, "y");
+    const area = Math.hypot(dx, dy) * wall.height / 1e6;
+    const heat = ctx.calc({
+      calc: "mech.space_heating_load",
+      inputs: {
+        space, basis: "Synthetic ERV-1, full bypass during defrost, winter duty A", indoor_c: 20, outdoor_c: -10,
+        surfaces: [{ assembly: wall.id + " synthetic assembly A", net_area_m2: area, u_w_m2k: 0.5 }],
+        air_capacity_j_m3k: 1200, infiltration_m3_s: 0.01, outdoor_air_m3_s: 0.05,
+        erv_effectiveness: 0.8, defrost_bypass_fraction: 0.25,
+      },
+    });
+    if (!heat.ok) throw new Error(heat.reason);
+    const heating = heat.run.values.find((v) => v.key === "heating_w" && v.unit === "W")?.value;
+    if (typeof heating !== "number") throw new Error("Expected gross heat demand in watts.");
+    const power = ctx.calc({
+      calc: "mech.heat_pump_electrical",
+      inputs: { heating_w: heating, cop: 3, fan_w: 90, basis: "Synthetic HP-1 at winter duty A, fan separate" },
+    });
+    if (!power.ok) throw new Error(power.reason);
+    const kW = power.run.values.find((v) => v.key === "electrical_kw" && v.unit === "kW")?.value;
+    if (typeof kW !== "number") throw new Error("Expected electrical demand in kilowatts.");
+    ctx.report("Winter duty", { space, wall: wall.id, exposedAreaM2: area, heatingW: heating, electricalKW: kW });
+    ctx.label(`Winter duty: ${Math.round(heating)} W heating, ${kW.toFixed(3)} kW electrical`);
+  },
+});
+```
+
 ## Discard a branch's changes to some elements
 
 On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.
@@ -7592,6 +7828,60 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the terrain at the exterior wall and compared the last 3 m with its design grade." });
     }
     ctx.label("Check terrain contact and design grade along an exterior wall");
+  },
+});
+```
+
+## Spot elevations that build a TIN
+
+Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints their project elevations on a civil plan (C-111).
+
+Run it: `npm run example -- civil-spot-elevations`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-spot-elevations.ts`](../../packages/bim-script/examples/civil-spot-elevations.ts).
+
+```ts
+/**
+ * Three spot elevations build a proposed TIN and print on a civil plan.
+ *
+ * A top of curb and a finished-grade spot from the design, and a meet-existing
+ * spot from a survey shot, placed as civil spot elevations. The TIN takes the
+ * three as its vertices, a sample at their centroid reads back the plane they
+ * make, and the plan on sheet C-111 prints each one with its code and its
+ * project elevation. A separate tag names the verified site datum, or says
+ * "datum not set" when the site has none.
+ *
+ * Run it: `npm run example -- civil-spot-elevations`.
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["civil.spot_elevation", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Show how two design elevations and one survey shot define a proposed grade on C-111." });
+    ctx.label("Place three spot elevations, build a TIN from them, and print them on a civil plan");
+    const level = building.level(ctx, { id: "spot-demo-site", name: "Spot elevation site", elevation: ft(0) });
+
+    // Synthetic plan points 300 ft east of the model origin, clear of anything else.
+    const spots = [
+      civil.spotElevation(ctx, { id: "spot-demo-tc", role: "top_of_curb", basis: "design", level, x: ft(300), y: ft(0), elevation: ft(100.5) }),
+      civil.spotElevation(ctx, { id: "spot-demo-fg", role: "grade", basis: "design", level, x: ft(340), y: ft(0), elevation: ft(101.3) }),
+      civil.spotElevation(ctx, { id: "spot-demo-me", role: "meet", basis: "survey", level, x: ft(300), y: ft(30), elevation: ft(99.9) }),
+    ];
+    const tin = civil.buildGradingSurface(ctx, { id: "gs-spot-demo", name: "Spot demo grade", role: "proposed", level, featureLineIds: [], spotElevationIds: spots });
+
+    // The plane through the three spots, at their centroid: (100.5 + 101.3 + 99.9) / 3 = 100.5667 ft.
+    const centroid = building.surfaceElevation(ctx, { x: ft(940 / 3), y: ft(10), elementId: tin });
+    ctx.report("Spot TIN", { tin, spots, centroidElevationMm: centroid === null ? null : Math.round(centroid.elevationMm) });
+
+    const sheet = documents.sheet(ctx, { number: "C-111", name: "Spot Elevations (Project Zero)", discipline: "civil", group: "Civil" });
+    const plan = documents.planView(ctx, {
+      level, name: "Spot elevations relative to project zero", scale: 48, discipline: "civil",
+      crop: { from: { x: ft(290), y: ft(-10) }, to: { x: ft(352), y: ft(40) } },
+    });
+    documents.place(ctx, sheet, plan, { x: units.mm(400), y: units.mm(285) });
   },
 });
 ```
@@ -10981,6 +11271,102 @@ export default defineScript({
     });
     ctx.note({ publicNote: "Draw field-topped double tees at their erection-plan widths under a 3 in. topping and read their concrete." });
     ctx.label("Field-topped double tees: 12 ft, cut down to 9'-6\", cast 12'-7\" wide");
+  },
+});
+```
+
+## Jet fans in double tee troughs: clash by section
+
+Draws two 12DT34 double tees side by side and four jet-fan-sized 24 x 18 in. boxes hung from them: one in a tee's trough between its stems, one in the joint trough between the two tees, one across a stem and one 3 in. below a stem. checks.clashes tests a precast tee by its real section (flange and tapered stems), so only the box across the stem is a hard clash, and the clear ones, 3 in. from the concrete, raise no clearance warning either. A plain rectangular beam is still tested as its box.
+
+Run it: `npm run example -- double-tee-trough-clashes`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/double-tee-trough-clashes.ts`](../../packages/bim-script/examples/double-tee-trough-clashes.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Equipment hung between a double tee's stems is not a clash.
+ *
+ * A precast garage keeps its headroom by hanging jet fans, sprinkler mains and
+ * lights in the troughs: between a tee's two stems, or in the joint between
+ * two tees (one tee's stem to the next one's). The clash check tests a
+ * precast tee by its real section, the flange and each tapered stem, so
+ * equipment in a trough is clear, and equipment that crosses a stem is still
+ * a hard clash. A plain rectangular beam is still its box.
+ *
+ * Two 12DT34 tees (4 in. flange, stems 6 ft apart, 5 3/4 in. at the bottom
+ * and 8 3/4 in. under the flange: typical PCI Design Handbook proportions;
+ * confirm them against the precaster's shop drawings) span 40 ft. Three
+ * jet-fan-sized boxes (24 x 18 in., 6 ft long) hang 3 in. under the flange:
+ * JF-1 in DT-A's trough, JF-2 in the joint trough between DT-A and DT-B, and
+ * JF-3 across DT-A's east stem. JF-4 hangs under that stem, 3 in. below its
+ * bottom. Only JF-3 clashes. 3 in. is past the check's 2 in. structure
+ * clearance, so the clear fans raise no clearance warning either (`"soft"`).
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- double-tee-trough-clashes`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other precast examples.
+const X0 = 1180;
+const Y0 = 900;
+const at = (xIn: number, yFt: number) => ({ x: inch(X0 * 12 + xIn), y: ft(Y0 + yFt) });
+const STORY_IN = 11 * 12;
+const SPAN = 40;
+/** 12DT34: depth, flange and stem centre to stem centre, in. */
+const DEPTH = 34;
+const FLANGE = 4;
+const STEMS = 72;
+/** A jet fan's envelope: 24 in. wide, 18 in. high. */
+const FAN_W = 24;
+const FAN_H = 18;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "part", "part_type", "run_segment", "run_fitting", "mep_system", "element_type"] },
+  parameters: {},
+  notes: { publicNote: "Hang jet-fan-sized boxes in a double tee's trough, in the joint between two tees and across a stem, and check which ones clash." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "DT Garage Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "DT Garage Level 2", elevation: inch(STORY_IN) });
+
+    // Two tees side by side, 12 ft on centre, their tops on Level 2.
+    const tee = (mark: string, x: number) => building.beam(ctx, { level: l2, from: at(x, 0), to: at(x, SPAN), section: "12DT34", mark });
+    const dtA = tee("DT-A", 0);
+    const dtB = tee("DT-B", 144);
+
+    // A jet fan's envelope hung from Level 2: `x` its centre across the tees, `drop` its top under the tee tops, in.
+    const marks = new Map<string, string>([[dtA, "DT-A"], [dtB, "DT-B"]]);
+    const fan = (mark: string, x: number, drop: number) => {
+      const run = routes.along(ctx, {
+        level: l1, domain: "duct", size: routes.rect(inch(FAN_W), inch(FAN_H)), height: inch(STORY_IN - drop - FAN_H / 2),
+        system: { id: ctx.id(`dt-trough-${mark}`), kind: "exhaust_air", name: `${mark} jet fan` },
+        points: [at(x, 17), at(x, 23)],
+      });
+      marks.set(run.segment(1), mark);
+      return run.segment(1);
+    };
+    // 3 in. clear of the concrete: past the 2 in. structure clearance.
+    const GAP = 3;
+    const underFlange = FLANGE + GAP;
+    const fans = [
+      fan("JF-1", 0, underFlange), // DT-A's trough, between its stems
+      fan("JF-2", STEMS, underFlange), // the joint trough: DT-A's east stem to DT-B's west stem
+      fan("JF-3", STEMS / 2, underFlange), // straddles DT-A's east stem
+      fan("JF-4", STEMS / 2, DEPTH + GAP), // under DT-A's east stem, 3 in. below it
+    ];
+
+    const found = checks.clashes(ctx, { ids: fans, involving: true, types: ["hard", "soft"], scope: "all", maxFindings: 50 });
+    const hard = found.filter((f) => f.rule === "clash-hard");
+    const name = (id: string) => marks.get(id) ?? id;
+    ctx.report("Hard clashes against the double tees", {
+      hard: hard.map((f) => ({ between: f.elementIds.map(name), rule: f.rule, message: f.message })),
+      clearanceWarnings: found.filter((f) => f.rule === "clash-soft").map((f) => f.message),
+      clear: fans.filter((id) => !found.some((f) => f.elementIds.includes(id))).map(name),
+    });
+    ctx.label(`Double tee troughs: ${hard.length} hard clash(es) among 4 jet fans`);
   },
 });
 ```

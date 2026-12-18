@@ -213,13 +213,6 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
       onOpenChange: (next: boolean) => setOverrides((prev) => new Map(prev).set(id, next)),
     }
   }
-  const viewsState = groupState('views', open.kind !== 'sheet')
-  const sheetsState = groupState('sheets')
-  const allCollapsed = !viewsState.open && !sheetsState.open
-  function toggleCollapseAll() {
-    setBulkOpen(allCollapsed)
-    setOverrides(new Map())
-  }
   const [viewGroupChoice, setViewGroupChoice] = useState<ViewGroupMode | null>(null)
   const [viewSortBy, setViewSortBy] = useState<ViewSortMode>('default')
   const index = useMemo(() => (model ? documentIndex(model) : null), [model])
@@ -243,6 +236,16 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
     () => (index?.views ?? []).filter((v) => !v.props?.workingFor || v.props.workingFor === userId),
     [index, userId],
   )
+  // Keep Views expanded while a sheet is open unless the project is large and
+  // the sheet already has viewports, so dragging views onto a new sheet stays direct.
+  const openSheetViewportCount = open.kind === 'sheet' ? (index?.viewportsBySheet.get(open.id)?.length ?? 0) : 0
+  const viewsState = groupState('views', open.kind !== 'sheet' || visibleViews.length <= 20 || openSheetViewportCount === 0)
+  const sheetsState = groupState('sheets')
+  const allCollapsed = !viewsState.open && !sheetsState.open
+  function toggleCollapseAll() {
+    setBulkOpen(allCollapsed)
+    setOverrides(new Map())
+  }
   const effectivePropsOf = useCallback(
     (v: ViewElement) => (model ? resolveViewProps(model.elements, v).props : (v.props ?? {})),
     [model],

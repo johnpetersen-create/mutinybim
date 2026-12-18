@@ -12,6 +12,7 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BranchRef } from "@permitzip/bim-kernel";
+import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, sliceBranchContext, toSliceBranchInfo } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -144,6 +145,13 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     // Read from a fresh run on the branch and from another branch: it is still there, open, and says it waits.
     const onBranch = await list({ branch: westId });
     expect(onBranch.current).toMatchObject({ id: westId, state: "open", proposal: { id: proposalId, state: "open" } });
+    // Proposal presence alone cannot tell a script what reviewers decided.
+    const example = await call("bim_run_script", { model_id, branch: westId, script: { source: KIT_EXAMPLE_SOURCES["branch-proposals"] } });
+    expect(example).toMatchObject({ status: "reported", report: [{ value: {
+      current: { id: westId, merge: "pending merge" },
+      pendingMerge: [{ id: westId, proposal: { id: proposalId } }],
+      open: expect.arrayContaining([expect.objectContaining({ id: eastId, merge: "not known here" })]),
+    } }] });
     // This session is on the branch it started last (East hall); its list still carries West's proposal.
     const onEast = await list();
     expect(onEast.current).toMatchObject({ id: eastId, state: "open" });

@@ -5,7 +5,7 @@ import type { BranchRef, MergeConflict } from '@permitzip/bim-kernel'
 import { Badge, Button } from '@permitzip/bim-ui'
 import { GitBranchIcon } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
-import { MERGE_PROPOSED_WORDS } from './useBranchProposals'
+import { proposalWords, type BranchProposal } from './useBranchProposals'
 
 export interface BranchRebaseConflictBanner {
   readonly message: string
@@ -29,8 +29,8 @@ export interface BranchBannerProps {
   readonly onDismissConflict?: () => void
   /** #1339: absent: this person or server can't merge branches into branches (the button is not shown). */
   readonly onMergeIntoBranch?: () => void
-  /** A merge proposal from this branch waits for approval: its work is not on the parent yet. */
-  readonly proposalWaiting?: boolean
+  /** The proposal for this branch, including the review state when known. */
+  readonly proposal?: BranchProposal
   /** Opens that proposal. Absent: the badge shows without the button. */
   readonly onReviewProposal?: () => void
 }
@@ -48,14 +48,14 @@ export function BranchBanner({
   rebaseConflict,
   onDismissConflict,
   onMergeIntoBranch,
-  proposalWaiting,
+  proposal,
   onReviewProposal,
 }: BranchBannerProps) {
   const ended = branch.state === 'merged' || branch.state === 'closed'
   const shownConflicts = rebaseConflict?.conflicts.slice(0, 5) ?? []
   const hiddenCount = rebaseConflict ? Math.max(0, rebaseConflict.conflicts.length - shownConflicts.length) : 0
   const hasProposeMerge = !ended && Boolean(proposeMergeAction || onProposeMerge)
-  const waiting = !ended && (proposalWaiting || branch.state === 'merge_proposed')
+  const pending = !ended && (proposal || branch.state === 'merge_proposed')
   return (
     <Alert role="status" aria-live="polite">
       <GitBranchIcon aria-hidden />
@@ -89,10 +89,10 @@ export function BranchBanner({
           ) : null}
         </AlertDescription>
       ) : null}
-      {waiting ? (
+      {pending ? (
         <AlertDescription className="flex flex-wrap items-center gap-1.5" data-testid="branch-banner-proposal">
-          <Badge>{MERGE_PROPOSED_WORDS}</Badge>
-          <span>Its changes reach {parentName === 'Main' ? 'Main' : `“${parentName}”`} only once the merge is approved.</span>
+          <Badge>{proposalWords(proposal)}</Badge>
+          <span>Approval alone does not merge changes into {parentName === 'Main' ? 'Main' : `“${parentName}”`}.</span>
           {onReviewProposal ? (
             <Button size="sm" variant="outline" onClick={onReviewProposal} data-testid="branch-banner-review-proposal">
               Review the merge proposal
