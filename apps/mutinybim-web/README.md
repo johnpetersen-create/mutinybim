@@ -693,6 +693,13 @@ drawing without labels still works, and a text-only underlay can receive
 revised text. Check parser warnings for omitted or truncated content.
 References to other files in a CAD drawing are not opened.
 
+For hosted IFCs, the linked models panel can offer **Download source IFC**.
+Its `sourceIfcDownloadPath` uses the original upload, with the reference ID
+and selected version checked again on download. Switching versions or
+unlinking invalidates that menu link. The model's **Files** page retains its
+usual access to individual uploads. Source files keep their original coordinates.
+The viewer's Fragments endpoint serves converted geometry.
+
 For hosted IFCs, use `mutiny auth login --model "$MODEL" --links` to authorize
 immediate reference management on this model. Use `files put` first, then
 `mutiny files ifc-link "$FILE" --model "$MODEL"`. Supply `--reference "$REF"`

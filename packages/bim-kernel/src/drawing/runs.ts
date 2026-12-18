@@ -87,16 +87,35 @@ export class PartLabelIndex {
     }
   }
 
-  overlaps(box: PartLabelBox): boolean {
+  private visitOverlaps(box: PartLabelBox, found: (other: PartLabelBox) => boolean): boolean {
     const [x0, x1, y0, y1] = this.range(box);
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
         const list = this.cells.get(`${x},${y}`);
         if (!list) continue;
-        for (const other of list) if (boxesOverlap(box, other)) return true;
+        for (const other of list) if (boxesOverlap(box, other) && found(other)) return true;
       }
     }
     return false;
+  }
+
+  overlaps(box: PartLabelBox): boolean {
+    return this.visitOverlaps(box, () => true);
+  }
+
+  /** Only used for congested labels. An obstacle spanning multiple cells counts once. */
+  overlapArea(box: PartLabelBox): number {
+    let area = 0;
+    const seen = new Set<PartLabelBox>();
+    this.visitOverlaps(box, (other) => {
+      if (!seen.has(other)) {
+        seen.add(other);
+        area += (Math.min(box.max.x, other.max.x) - Math.max(box.min.x, other.min.x)) *
+          (Math.min(box.max.y, other.max.y) - Math.max(box.min.y, other.min.y));
+      }
+      return false;
+    });
+    return area;
   }
 }
 
@@ -159,6 +178,8 @@ export interface RunDrawOptions {
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Optional shared obstacle index so run labels avoid colliding with marks and symbols. */
   readonly takenBoxes?: PartLabelIndex;
+  /** Plans postpone movable labels until every run's fixed inline codes are known. */
+  readonly deferLabel?: (place: (codes: PartLabelIndex) => void) => void;
   /** Annotative symbol scale multiplier (`ViewProps.symbolScale`, default `1`): scales schematic fitting ticks, elbow radii, and rise/drop symbols uniformly across all run trades. */
   readonly symbolScale?: number;
   /** Optional formatted auto-label text (e.g. from the model's default pipe `TagStyle`) replacing the default `sizeLabel(seg.size)`. */
@@ -596,6 +617,8 @@ function visibleParamRange(a: Vec2, b: Vec2, clip: { readonly min: Vec2; readonl
   return [t0, t1];
 }
 
+const INLINE_CODE_MM = 1.8;
+
 /** Draw a single-line run, breaking for repeating inline service codes ("CW", "SAN", "G") when configured and actually placed. */
 function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | undefined, line: LineFn, scaleMmPerPaperMm: number, lineCode: string | undefined, inlineText: InlineTextFn | undefined, clipBounds?: { readonly min: Vec2; readonly max: Vec2 }): void {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
@@ -605,7 +628,7 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
     return;
   }
   const paperLen = len / scaleMmPerPaperMm;
-  const textSize = 1.8;
+  const textSize = INLINE_CODE_MM;
   // Conservative glyph width (1.0 * cap height per char + generous end padding) so wide glyphs like W/M never get struck through.
   const gapPaper = lineCode.length * textSize * 1.0 + 2.8;
   if (paperLen < gapPaper + 12) {
@@ -643,11 +666,20 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
   if (len - cursor > 1e-3) line(add(a, scale(u, cursor)), b, pen, dash);
 }
 
+function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, scale: number, opts?: RunDrawOptions, opposite?: Vec2): void {
+  const place = (codes?: PartLabelIndex) => {
+    const spot = opts?.takenBoxes ? placeRunLabel(base, text, size, scale, opts.takenBoxes, opposite, opts.clipBounds, codes) : { at: base, size };
+    label(spot.at, text, spot.size, "middle", { mask: true });
+  };
+  if (opts?.deferLabel) opts.deferLabel(place);
+  else place();
+}
+
 /** Place a run size/flex label avoiding existing marks and symbols in `taken`. */
-function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex): Vec2 {
+function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex): { at: Vec2; size: number } {
   const halfW = Math.max(sizeMm * 0.8, text.length * sizeMm * 0.36) * scaleMmPerPaperMm;
   const halfH = sizeMm * 0.72 * scaleMmPerPaperMm;
-  const boxAt = (c: Vec2): PartLabelBox => ({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH } });
+  const boxAt = (c: Vec2, k = 1): PartLabelBox => ({ min: { x: c.x - halfW * k, y: c.y - halfH * k }, max: { x: c.x + halfW * k, y: c.y + halfH * k } });
   const step = Math.max(halfH * 2.2, 4.0 * scaleMmPerPaperMm);
   const candidates: Vec2[] = [
     base,
@@ -658,15 +690,56 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
     { x: base.x + halfW * 1.2, y: base.y + step },
     { x: base.x - halfW * 1.2, y: base.y - step },
   ];
+  // In dense views keep the first symbol-free site if no candidate clears both layers.
+  let fallback: Vec2 | undefined;
   for (const c of candidates) {
     const b = boxAt(c);
     if (!taken.overlaps(b)) {
+      if (codes?.overlaps(b)) {
+        fallback ??= c;
+        continue;
+      }
       taken.add(b);
-      return c;
+      return { at: c, size: sizeMm };
     }
   }
-  taken.add(boxAt(base));
-  return base;
+  // The primary side can be occupied across its full width by a mounted part.
+  // Try the other side of the run before masking the symbol with a label.
+  if (opposite) {
+    const box = boxAt(opposite);
+    const inside = !clip || (box.min.x >= clip.min.x && box.max.x <= clip.max.x && box.min.y >= clip.min.y && box.max.y <= clip.max.y);
+    if (inside && !taken.overlaps(box) && !codes?.overlaps(box)) {
+      taken.add(box);
+      return { at: opposite, size: sizeMm };
+    }
+  }
+  // A large symbol may enclose every candidate. Keep the tag close to
+  // the run, but favour the gap between symbols over the middle of a symbol.
+  let at = fallback ?? base;
+  let size = sizeMm;
+  if (!fallback && opposite && codes?.overlaps(boxAt(opposite))) {
+    // Compare fractional coverage so small lettering is only used if it clears
+    // extra geometry. Never reduce below the inline code's own text height.
+    const score = (box: PartLabelBox) => taken.overlapArea(box) / ((box.max.x - box.min.x) * (box.max.y - box.min.y));
+    let least = score(boxAt(base));
+    const shift = 4.5 * scaleMmPerPaperMm;
+    for (const trial of sizeMm > INLINE_CODE_MM ? [sizeMm, INLINE_CODE_MM] : [sizeMm]) {
+      for (const x of [base.x - shift, base.x + shift]) {
+        const c = { x, y: base.y };
+        const box = boxAt(c, trial / sizeMm);
+        if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+        if (codes.overlaps(box)) continue;
+        const area = score(box);
+        if (area < least - 1e-6) {
+          least = area;
+          at = c;
+          size = trial;
+        }
+      }
+    }
+  }
+  taken.add(boxAt(at, size / sizeMm));
+  return { at, size };
 }
 
 /** Draw a single-line segment with optional crossing-gap breaks where higher runs pass over it. */
@@ -765,8 +838,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       const pad = (singleLine ? 0 : sizeWidth(seg.size) / 2) + 4.5 * scaleMmPerPaperMm;
       // Offset label perpendicular to the flex run's dominant plan direction so vertical runs don't collide with horizontal trunks.
       const baseAt = fdy > fdx ? add(plan(mid), { x: pad + txt.length * 0.45 * tagSz * scaleMmPerPaperMm, y: 0 }) : add(plan(mid), { x: 0, y: pad });
-      const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-      label(at, txt, tagSz, "middle", { mask: true });
+      drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
   }
@@ -805,8 +877,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)}${code} ${vertDir}`;
       const tagSz = Math.min(2.2, resolveTextStyle(model, "tag")?.textSizeMm ?? 2.2);
       const baseAt = add(a, { x: h + (txt.length * 0.34 * tagSz + 2.5) * scaleMmPerPaperMm, y: 2.2 * scaleMmPerPaperMm });
-      const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-      label(at, txt, tagSz, "middle", { mask: true });
+      drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
   }
@@ -914,9 +985,10 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   if (label && run / scaleMmPerPaperMm > 25) {
     const txt = opts?.labelText ?? sizeLabel(seg.size, model.settings.unitSystem);
     const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
-    const baseAt = add(scale(add(a, b), 0.5), scale(n, (!singleLine ? w / 2 : 0) + 6 * scaleMmPerPaperMm));
-    const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-    label(at, txt, tagSz, "middle", { mask: true });
+    const mid = scale(add(a, b), 0.5);
+    const offset = scale(n, (!singleLine ? w / 2 : 0) + 6 * scaleMmPerPaperMm);
+    const baseAt = add(mid, offset);
+    drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts, sub(mid, offset));
   }
 }
 

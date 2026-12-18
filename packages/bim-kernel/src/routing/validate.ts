@@ -6,8 +6,8 @@ import { angleBetween, connectorRunFit, dist3, isPlumbLeg, partConnector, segmen
 import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
-import { isBranchTakeoff, orphanedFittingReason } from "./topology";
+import { sizeWidth, sizeHeight, branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
@@ -278,6 +278,19 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     if (!b || b.kind !== "run_fitting" || b.host?.segmentId !== el.id) {
       issues.push({ code: "disconnected", message: `${runLabel(elements, el)} lists a branch ${id} that isn't on it`, elementIds: [el.id] });
       continue;
+    }
+    if (isFaceConnection(elements, b)) {
+      const opening = b.ports[0]!.size;
+      // A side opening spans the diameter vertically. Check its height
+      // on attachment and whenever the host is resized.
+      if (!b.host.face && el.size.shape === "round" && opening.shape === "rect" && opening.height > el.size.diameter + 0.5) {
+        issues.push({ code: "profile_incompatible", message: "The side opening is taller than the run diameter. Choose a shorter opening or a larger run.", elementIds: [b.id, el.id] });
+      }
+      const half = (b.host.face ? sizeHeight(opening) : sizeWidth(opening)) / 2;
+      const cut = straightPiece(elements, el);
+      if (b.host.s - half < cut.cutStart || b.host.s + half > cut.cutStart + cut.lengthMm) {
+        issues.push({ code: "outside_host", message: "Keep the entire opening on the straight piece, clear of end fittings.", elementIds: [b.id, el.id] });
+      }
     }
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
       issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });

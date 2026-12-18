@@ -204,6 +204,12 @@ function openedOrRefuse<T>(opened: Result<T, ObjectStoreError>, fileId: string):
   throw new Refusal(503, "The file store isn't answering right now. Try the download again in a minute.");
 }
 
+/** RFC 8187 attr-char excludes these four characters left by encodeURIComponent. */
+function uploadAttachment(name: string): string {
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase());
+  return "attachment; filename*=UTF-8''" + encoded;
+}
+
 /** Send an opened stored file as a private download. Its stream is cancelled when the response can't start. */
 async function sendStored(res: ServerResponse, stored: StoredObject, headers: Record<string, string>, status = 200): Promise<void> {
   try {
@@ -1027,6 +1033,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if ((method === "GET" || method === "HEAD") && id && !action) {
         const item = await uploads.find(model, id);
         if (!item) throw new Refusal(404, NO_FILE);
+        // Panel links expire when the reference is switched or unlinked. Ordinary Files downloads stay independent.
+        const pinned = url.searchParams.has("referenceId") || url.searchParams.has("versionId");
+        const currentSource = async () => !pinned || !!await ifc?.isCurrentSource(model, item, url.searchParams);
+        if (!await currentSource()) throw new Refusal(404, NO_FILE);
         if (method === "GET" && url.searchParams.has("metadata")) {
           if (!await grant()) throw new Refusal(404, NO_FILE);
           return json(res, 200, { id, name: item.name, sizeBytes: item.size_bytes, category: item.category });
@@ -1037,13 +1047,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         const type = mediaType(item.name) ?? (/\.png$/i.test(item.name) ? "image/png" : /\.jpe?g$/i.test(item.name) ? "image/jpeg" : undefined);
         const headers = {
           "content-type": type ?? "application/octet-stream", "accept-ranges": "bytes",
-          "content-disposition": type && !url.searchParams.has("download") ? "inline" : "attachment; filename*=UTF-8''" + encodeURIComponent(item.name),
+          "content-disposition": type && !url.searchParams.has("download") ? "inline" : uploadAttachment(item.name),
           "content-security-policy": "default-src 'none'; sandbox", "cross-origin-resource-policy": "same-origin",
           ...(range && { "content-range": `bytes ${range.start}-${range.end}/${total}` }),
         };
         const stored = await uploads.open(item, range);
         if (!stored) throw new Refusal(404, NO_FILE);
-        if (!await grant().catch(() => null)) {
+        // Opening remote storage can outlast a version change or unlink.
+        if (!await currentSource().catch(() => false) || !await grant().catch(() => null)) {
           await stored.body.cancel();
           throw new Refusal(404, NO_FILE);
         }

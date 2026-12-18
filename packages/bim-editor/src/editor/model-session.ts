@@ -280,6 +280,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return `${command.domain} route`
     case 'connect_runs':
       return 'connect'
+    case 'attach_run_face':
+      return 'mount on run'
     case 'join_parts':
       return 'join end to end'
     case 'disconnect_run':
@@ -385,7 +387,7 @@ export { angleLock } from './route-axis'
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
-    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component'
   })
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {

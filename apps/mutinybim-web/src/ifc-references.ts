@@ -15,7 +15,7 @@ import { ifcChange, ifcReference, type IfcReference } from "@permitzip/bim-scrip
 import { fragmentReader, hostedSurfaces } from "./ifc-surfaces";
 import type { WebRest } from "./db-supabase";
 import type { ManagedFiles } from "./managed-files";
-import type { HostedUploads } from "./uploads";
+import type { HostedUploads, Upload } from "./uploads";
 
 const row = z.object({ revision: z.int(), data: ifcReference });
 const derived = "ifc-derived";
@@ -24,6 +24,14 @@ export function placement({ x, y, z, rotationDeg }: IfcReference["adjustment"]) 
   const angle = rotationDeg * Math.PI / 180;
   const c = Math.cos(angle), s = Math.sin(angle);
   return [[c, -s, 0, x], [s, c, 0, y], [0, 0, 1, z], [0, 0, 0, 1]];
+}
+
+/** A durable, unsigned path to the upload, pinned to the version shown in the panel. */
+function sourceDownload(model: string, ref: IfcReference) {
+  const version = ref.versions.find(v => v.id === ref.currentVersionId);
+  if (!version) return {};
+  const query = new URLSearchParams({ referenceId: ref.id, versionId: version.id });
+  return { sourceIfcDownloadPath: `/api/models/${encodeURIComponent(model)}/uploads/${version.fileId}?download&${query}` };
 }
 
 export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: ManagedFiles) {
@@ -68,13 +76,23 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
     async panel(model: string, canEdit: boolean) {
       return { canEdit, revitModel: null, autodeskExport: null, docsImports: [],
         references: (await list(model)).map(r => ({
-          ...r, discipline: r.disciplines[0], source: "ifc_upload", isProjectModel: false, docsItem: null,
+          ...r, ...sourceDownload(model, r), discipline: r.disciplines[0], source: "ifc_upload", isProjectModel: false, docsItem: null,
           versions: r.versions.map(v => ({
             ...v, status: "ready", source: "ifc_upload", error: null, placementBasis: "file_origin", reviewState: "accepted",
             alignment: "automatic", alignmentNote: null, alignmentRemedy: null, readyAt: v.createdAt,
           })),
         })),
       };
+    },
+    async isCurrentSource(model: string, item: Upload, query: URLSearchParams) {
+      const reference = z.tuple([z.uuid()]).safeParse(query.getAll("referenceId"));
+      const version = z.tuple([z.uuid()]).safeParse(query.getAll("versionId"));
+      if (!reference.success || !version.success || item.category !== "ifc" || item.model_id !== model || !item.committed) return false;
+      const stored = await db.selectOne("web_ifc_references", { model_id: "eq." + model, id: "eq." + reference.data[0] });
+      if (!stored) return false;
+      const ref = row.parse(stored).data;
+      return ref.id === reference.data[0] && ref.currentVersionId === version.data[0]
+        && ref.versions.some(v => v.id === ref.currentVersionId && v.fileId === item.id && v.bytes === item.size_bytes);
     },
     async session(model: string) {
       return (await list(model)).flatMap(r => {

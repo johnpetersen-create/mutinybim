@@ -3,7 +3,7 @@ import { drainSystemKinds, pipeDims, resolveConnectors, runOpenEnds, type ModelS
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
-import { INDIRECT_WASTE_KIND, isIndirectWasteSegment } from "./indirect";
+import { INDIRECT_WASTE_KIND } from "./indirect";
 
 const length = z.object({ kind: z.literal("length"), value: z.number().finite() }).strict();
 const positive = length.refine(m => m.value > 0);
@@ -28,6 +28,10 @@ export function dischargeProjection(section: {
   };
 }
 
+// A condensate drain can terminate indirectly without being an indirect waste system.
+// Keep the service check local to this measurement, separate from IPC 802 lint.
+const dischargeService = (kind: string) => kind === INDIRECT_WASTE_KIND || kind === "condensate";
+
 /** Inspect one explicitly chosen outlet. An open end alone says nothing about where the waste lands. */
 export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: PackReadScope) {
   const parsed = inputSchema.safeParse(input);
@@ -37,12 +41,13 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
   if (!scope?.holdsAll("load_point")) return { refused: "Include load_point in reads.kinds to check whether the outlet is open." };
   const { elements } = model;
   const pipe = elements[segment];
-  if (pipe?.kind !== "run_segment" || pipe.size.shape !== "pipe" || !isIndirectWasteSegment(elements, pipe))
-    return { refused: "Select an indirect waste pipe segment and include its system in the read." };
+  const system = pipe?.kind === "run_segment" ? elements[pipe.systemId] : undefined;
+  if (pipe?.kind !== "run_segment" || pipe.size.shape !== "pipe" || system?.kind !== "mep_system" || !dischargeService(system.systemKind))
+    return { refused: "Select an indirect waste or condensate pipe segment and include its system in the read." };
   const level = elements[pipe.levelId];
   if (level?.kind !== "level") return { refused: "Read the pipe level to locate the outlet." };
   const outlet = runOpenEnds(elements, pipe).find(p => p.port === end);
-  if (!outlet) return { refused: "Select an open end. Check solid connections with indirect-waste-no-air-gap." };
+  if (!outlet) return { refused: "Select an open end. For indirect waste, check solid connections with indirect-waste-no-air-gap." };
   const selection = { segment, end, receptor: receptor ?? null };
   const part = receptor ? elements[receptor] : undefined;
   if (!part || part.kind !== "part" || part.planned !== undefined || part.mount)
@@ -52,7 +57,7 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
     return { ...selection, status: "unverified", reason: "Read the receptor type and level." };
   const drains = drainSystemKinds();
   const ports = resolveConnectors(type.definition, part.values);
-  if (!ports.some(p => p.domain === "pipe" && p.systemKind !== INDIRECT_WASTE_KIND && drains.has(p.systemKind) && p.flowDirection !== "in"))
+  if (!ports.some(p => p.domain === "pipe" && !dischargeService(p.systemKind) && drains.has(p.systemKind) && p.flowDirection !== "in"))
     return { ...selection, status: "unverified", reason: "Verify the receptor's drain outlet." };
   if (!opening) return { ...selection, status: "unverified", reason: "Supply the clear opening and rim offset from the receptor datum." };
 
@@ -68,10 +73,15 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
   // An unlisted product falls back to nominal diameter for drawing, which
   // cannot establish clearance at the edge of the opening.
   const dims = pipeDims(pipe.size);
-  if (!dims.listed) return { ...selection, status: "unverified", reason: "Verify the pipe outside diameter against a listed size." };
+  const rim = floor.elevationMm + part.offsetMm + measureIn(opening.rimOffset, "mm");
+  if (!dims.listed) {
+    // Only a plumb, downward outlet has its whole end face at the known outlet elevation.
+    const vertical = u === 0 && v === 0 && w < 0;
+    return { ...selection, status: "unverified", reason: "Verify the pipe outside diameter against a listed size.",
+      ...(vertical ? { gap: mm(outlet.at.z - rim) } : {}) };
+  }
   const radius = dims.odMm / 2;
   const extent = (component: number) => radius * Math.sqrt(Math.max(0, 1 - (component / len) ** 2));
-  const rim = floor.elevationMm + part.offsetMm + measureIn(opening.rimOffset, "mm");
   const bottom = outlet.at.z - extent(w);
   const section = { outletBottom: mm(bottom), rim: mm(rim) };
   const across = dischargeProjection({ ...section, offset: mm(dx), span: opening.width, outletRadius: mm(extent(u * c + v * s)) });

@@ -109,6 +109,52 @@ describe("selected discharge projection", () => {
     } };
   }
 
+  function onSystem(model: ModelState, systemKind: SystemKind): ModelState {
+    const system = model.elements["sys-iw"];
+    if (system?.kind !== "mep_system") throw new Error("Missing system");
+    return { ...model, elements: { ...model.elements, [system.id]: { ...system, systemKind } } };
+  }
+
+  it("measures a condensate discharge without extending indirect waste lint to other services", () => {
+    const m = onSystem(drop(), "condensate");
+    expect(review(m)).toMatchObject({ status: "measured", gap: mm(100), reasons: [],
+      edgeMargin: { value: expect.closeTo(0.07587, 9) } });
+    expect(review(onSystem(drop(300), "condensate"))).toMatchObject({ status: "review", reasons: ["outside_opening"] });
+    expect(review(m, { opening: undefined })).toMatchObject({ status: "unverified" });
+    expect(review(m, { receptor: undefined })).toMatchObject({ status: "unverified" });
+    const joined = onSystem(withLine(kitchen(), { elementId: asElementId("fs-1"), port: "iw" }), "condensate");
+    expect(review(joined)).toMatchObject({ refused: expect.stringContaining("open end") });
+    expect(findings(joined)).toEqual([]);
+    expect(review(onSystem(drop(), "sanitary"))).toHaveProperty("refused");
+    const partial = { ...m.elements };
+    delete partial["sys-iw"];
+    expect(review({ ...m, elements: partial })).toHaveProperty("refused");
+  });
+
+  it("does not mistake another condensate source for a receptor", () => {
+    const m = onSystem(drop(), "condensate");
+    const type = m.elements["type-fs"];
+    if (type?.kind !== "part_type") throw new Error("Missing floor sink type");
+    const definition = fixture("Fan coil", [pipe("cd", "condensate", "out")]);
+    expect(review({ ...m, elements: { ...m.elements, [type.id]: { ...type, definition } } }))
+      .toMatchObject({ status: "unverified", reason: expect.stringContaining("drain outlet") });
+  });
+
+  it("reports only the vertical gap when a condensate pipe has no listed outside diameter", () => {
+    const m = onSystem(drop(0, 203.2), "condensate");
+    const run = m.elements["iw-s1"];
+    if (run?.kind !== "run_segment" || run.size.shape !== "pipe") throw new Error("Missing pipe");
+    const size = { ...run.size, nominalMm: 25.4 };
+    const check = (x: number, z: number) => review({ ...m, elements: {
+      ...m.elements, [run.id]: { ...run, size, start: { ...run.start, x, z } },
+    } }, { opening: { ...spec.opening, rimOffset: mm(50.8) } });
+    const downward = check(run.start.x, 1200);
+    expect(downward).toMatchObject({ status: "unverified", gap: { kind: "length", value: expect.closeTo(0.1524, 9) } });
+    expect(downward).not.toHaveProperty("edgeMargin");
+    expect(check(run.start.x + 1, 1200)).not.toHaveProperty("gap");
+    expect(check(run.start.x, 0)).not.toHaveProperty("gap");
+  });
+
   it("separates an offset outlet from a missing selection and never suppresses a solid joint", () => {
     const m = drop(300);
     expect(findings(m)).toEqual([]);

@@ -5,6 +5,7 @@ import { activePackSet } from "../../packs/scope";
 import { isGravity } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
 import { PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
+import { RUN_FACE_PORT, TAP_FITTING } from "../types";
 import type { FittingChoice, FittingSlot, FittingType, MepSystem, RunDomain, RunFitting, RunSize } from "../types";
 import { firstPartyFittingFamilyOwner } from "../../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../../packs/set";
@@ -236,6 +237,9 @@ function matchesResolved(family: FittingFamily, given: NonNullable<RunFitting["p
 }
 
 export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg">): ResolvedFitting | null {
+  // Face connections use the part's collar. Reporting a system default here
+  // would add a phantom fitting body, family and pressure coefficient.
+  if (f.fittingType === TAP_FITTING && f.ports[0]?.id === RUN_FACE_PORT) return null;
   const authored = f.family ? fittingFamily(f.family) : null;
   if (authored) return resolveAuthored(authored, f.params);
   if (!system) return null;

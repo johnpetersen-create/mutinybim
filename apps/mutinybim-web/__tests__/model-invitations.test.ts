@@ -21,6 +21,7 @@ import { openDb } from "../src/db";
 import { openSupabaseStore } from "../src/db-supabase";
 import { invitationMail, oneLine, type Mail, type Mailer } from "../src/mailer";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
+import { previewOfStarter } from "../src/models";
 import type { Fetch } from "../src/oauth";
 import { digest, hashPassword } from "../src/secrets";
 
@@ -260,6 +261,11 @@ describe("the owner's reply", () => {
 });
 
 describe("answering an invitation", () => {
+  // Render the same cached My models starter cards before timing account-specific invitation flows.
+  beforeAll(() => {
+    expect(previewOfStarter("sample")?.sheets.length).toBeGreaterThan(0);
+  });
+
   test("a new invitee returns through signup and opens the shared model only after accepting", async () => {
     await start();
     const owner = await signUpOwner("alex@example.test", "Alex");

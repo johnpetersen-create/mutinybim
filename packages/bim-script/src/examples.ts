@@ -46,6 +46,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
+  { name: "vertical-round-damper", title: "Volume damper in a round supply drop",
+    builds: "Inserts an inline damper on a vertical round duct, with ports and body along the drop.",
+    topics: ["vertical damper", "round damper", "volume damper", "duct drop", "riser damper", "mechanical.placeDamper"] },
   { name: "duct-tap-fit", title: "Check a duct tap for overhang",
     builds: "Find a conical tap rim wider than its host, change the fitting and check again.",
     topics: ["duct-tap-overhang", "duct tap fit", "tap rim", "branch too wide", "conical tap", "takeoff overhang", "tap overhang", "fitting clearance"] },
@@ -88,6 +91,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "precast-parking-bay", title: "Precast parking bay",
     builds: "Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.",
     topics: ["precast", "prestressed", "double tee", "12DT30", "inverted tee", "L-beam", "spandrel", "parking garage", "parking structure", "precast column", "concrete volume", "cubic yards", "takeoff", "pricing", "cost"] },
+  { name: "beam-steel-deflection", title: "Structural steel section deflection",
+    builds: "Runs struct.simple_beam with an explicit struct.steel_sections lookup-table payload and property-specific verification evidence, then reports the elastic deflection with its section-property source. The evidence and fabricated W shape are only a success-path fixture, not AISC data or for engineering use.",
+    topics: ["steel-section-deflection", "structural", "steel catalogue", "steel property verification", "property-level verification", "verification evidence", "provenance", "wide flange", "lookup table", "struct.steel_sections", "struct.simple_beam", "elastic deflection", "explicit catalogue", "section property Ix"] },
   { name: "beam-concrete-volume", title: "Beam concrete volume",
     builds: "Draws 18 x 30 in. and 14 x 24 in. cast-in-place beams, an IT42/24 inverted tee drawn as a plain beam that names its section, and a sketched beam with no size, then puts a beam concrete schedule (qto.volume on struct.beam, in cubic yards, with a total and a MEASURED FROM column) in the model and reads it back. The tee is measured by its catalogue section, not its box; the unsized beam's volume is blank, not zero.",
     topics: ["beam", "concrete volume", "cubic yards", "CY", "qto.volume", "beam schedule", "struct.beam", "cast-in-place", "CIP beam", "inverted tee", "plain beam", "takeoff", "measured from", "documents.schedule", "scheduleRows", "width x depth"] },
@@ -764,9 +770,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "indirect-waste-review",
-    title: "Indirect waste outlet over a floor sink",
+    title: "Indirect waste and condensate above floor sinks",
     builds: "Measure the air gap and edge margin at an open pipe, compare an offset receptor and flag a missing selection.",
-    topics: ["plumbing", "indirect waste", "air gap", "receptor", "floor sink", "discharge"],
+    topics: ["plumbing", "indirect waste", "condensate", "air gap", "receptor", "floor sink", "discharge"],
   },
   {
     name: "commercial-kitchen-dwv-grease",
@@ -824,6 +830,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
   },
   {
+    name: "duct-registers",
+    title: "Duct-mounted registers",
+    builds: "Mounts air terminals directly on round, rectangular and flat oval exposed ducts. The connector meets the duct skin without a branch segment.",
+    topics: ["direct duct attached register", "duct-mounted diffuser", "exposed ductwork", "mountRegister", "air terminal", "sidewall register"],
+  },
+  {
     name: "native-equipment-interface",
     title: "Native equipment interface",
     builds: "Places mounted equipment on two synthetic levels. Compares the same facing ports before and after a native join, reports a different opening as incompatible, and leaves a missing route unresolved.",
@@ -862,8 +874,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "opening-effective-sill",
     title: "Opening effective sill",
-    builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",
-    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit"],
+    builds: "In Showcase, reads the existing A-1076 windows and A-1098 doors without edits. In an empty model, places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.",
+    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit", "rough opening", "door hole"],
   },
   {
     name: "sleeve-openings",
@@ -1005,6 +1017,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee. Needs licensed review.",
     topics: ["structural", "precast", "prestressed", "pretensioned", "double tee", "12DT34", "inverted tee", "parking garage", "strand", "camber", "transfer stress", "ACI 318", "PCI", "flexural strength", "phi Mn", "calc block", "struct.prestressed_member"],
+  },
+  {
+    name: "path-of-travel",
+    title: "Path of travel from every seat of a full dining room",
+    builds: "A 12 m by 8 m dining room with eight four-seat tables, a host stand and two 36 in. exit doors, routed from every seat to the nearest exit for a 36 in. body narrowing to 32 in. in a doorway (building.pathOfTravel): empty, then full, with each seated guest kept clear as a zone 19 in. out from the table's edge. Empty, every seat has a route; full, the side seats between tables and the back row's north seats are shut in. Reports each route's length, the 75 ft limit, the narrowest width and what bounds it, and puts the full room's routes on sheet A-901. A layout check, not a code determination: needs licensed review.",
+    topics: ["path of travel", "egress", "exit access", "travel distance", "accessible route", "wheelchair", "aisle", "occupied seating", "restaurant", "dining room", "furniture", "door clear width", "pinch point", "circulation"],
   },
   {
     name: "sightline-study",

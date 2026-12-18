@@ -208,6 +208,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("opening-effective-sill reads the five existing Showcase openings without duplicating either wall", async () => {
+    const model = freshShowcase();
+    const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["opening-effective-sill"]!, {
+      repoRoot: REPO_ROOT, apply: false, acceptReports: true,
+    });
+    expect(read.checked.findings).toEqual([]);
+    expect(read.applied).toBeNull();
+    expect(read.preview).not.toHaveProperty("apply_with");
+    expect(read.preview).toMatchObject({ status: "reported", report: [
+      { label: "W-SILL-A", value: { bottom: 900 } },
+      { label: "W-SILL-B", value: { bottom: 1100 } },
+      { label: "D-HOLE-A", value: { width: 930, from: 1035, to: 1965, top: 2100 } },
+      { label: "D-HOLE-B", value: { width: 930, from: 3227.5, to: 4272.5, top: 2190 } },
+      { label: "D-HOLE-C", value: { width: 930, from: 5515, to: 6645, top: 2100 } },
+    ] });
+    expect(read.model).toEqual(model);
+  }, 120_000);
+
   it("concrete-foundation-design reads F2B in canonical units even when schedules show metric values", async () => {
     const model = freshShowcase("metric-footing");
     const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
@@ -281,6 +299,16 @@ describe("examples: every showcase script runs through the core tools", () => {
       fence: { corners: 4, closed: true, lengthFt: 92 }, guard: { corners: 4, closed: true, lengthFt: 32 }, deckNetSf: 444,
     } }]);
     expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
+  }, 120_000);
+
+  it("indirect-waste-review measures waste and reports only a vertical gap for unlisted condensate", async () => {
+    const result = await run("indirect-waste-review");
+    expect(result.report).toMatchObject([
+      { label: "Centred", value: { status: "measured" } },
+      { label: "Misses FS-2", value: { status: "review", reasons: ["outside_opening"] } },
+      { label: "No receptor", value: { status: "unverified" } },
+      { label: "Condensate", value: { status: "unverified", gap: { kind: "length", value: expect.closeTo(0.1524, 8) } } },
+    ]);
   }, 120_000);
 
   it("zone-air-balance reads the RTU-1 Level 1 zone on M-301 without saving", async () => {

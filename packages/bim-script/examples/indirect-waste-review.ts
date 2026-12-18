@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// One open outlet, two possible floor sinks and an unverified selection.
+// Two open outlets, two possible floor sinks and an unverified selection.
 // The dimensions and limits are study inputs. Confirm actual openings, rim,
 // discharge direction, splash, flow and local requirements separately.
 import { building, defineScript, equipment, plumbing, routes, units } from "@permitzip/bim-script";
@@ -28,6 +28,16 @@ export default defineScript({
     ctx.report("Centred", plumbing.reviewIndirectWaste(ctx, { ...review, receptor: near }));
     ctx.report("Misses FS-2", plumbing.reviewIndirectWaste(ctx, { ...review, receptor: far }));
     ctx.report("No receptor", plumbing.reviewIndirectWaste(ctx, end));
-    ctx.label("Review an open indirect waste outlet over two candidate receptors");
+    // This 1 in PVC size lacks a listed OD. Its downward drop still has a
+    // known elevation gap, but the edge clearance remains unverified.
+    const drain = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "pvc"),
+      system: { id: "study-cd", name: "Condensate", kind: "condensate" },
+      height: inch(36), points: [at(36), { ...at(36), height: inch(6) }],
+    });
+    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, {
+      segment: drain.segment(1), end: "end", opening, receptor: far,
+    }));
+    ctx.label("Review indirect waste and condensate outlets over floor sinks");
   },
 });

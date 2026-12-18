@@ -9,8 +9,11 @@ import {
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
+  OPENING_CUT_KEYS,
   OPENING_SHAPE_KEY,
   OPENING_SILL_KEY,
+  hostVoidsOf,
+  openingCutOf,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
@@ -43,6 +46,7 @@ import {
   type NativeLevelCoverageRequest,
   isCoreElement,
   isLockableCategory,
+  fineLengthText,
   lengthText,
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
@@ -142,6 +146,7 @@ import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
 import { materialFlow } from "./kit-material-flow";
+import { pathOfTravel } from "./kit-path-of-travel";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
 export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyResult } from "./kit-level-copy";
 export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
@@ -652,8 +657,56 @@ export interface OpeningSpec {
   readonly frameDepth?: Measure;
   /** Whether the opening is in the exterior envelope (`architecture.is_external`). */
   readonly external?: boolean;
+  /**
+   * How far the hole it cuts in the wall reaches past it on each side: toward the wall's start and end, below its
+   * bottom and above its head (a frame or fitting gap around a leaf). The door or window keeps its own size; omit for
+   * a hole its own size.
+   */
+  readonly hole?: OpeningHoleReach;
   readonly values?: Values;
   readonly id?: string;
+}
+
+/** How far a hole reaches past the door or window in it, on each side. Each is 0 or more; an omitted side is 0. */
+export interface OpeningHoleReach {
+  readonly start?: Measure;
+  readonly end?: Measure;
+  readonly below?: Measure;
+  readonly above?: Measure;
+}
+
+/** The hole a door, window or opening cuts, and how far it reaches past it, mm. */
+export interface OpeningHole {
+  /** Its reach past the opening on each side (0 where none is set). */
+  readonly reach: { readonly start: number; readonly end: number; readonly below: number; readonly above: number };
+  /** The opening's own size. */
+  readonly width: number;
+  readonly height: number;
+  /** The hole: along the wall from its start, and above the wall's base. */
+  readonly from: number;
+  readonly to: number;
+  readonly bottom: number;
+  readonly top: number;
+}
+
+const HOLE_SIDES = ["start", "end", "below", "above"] as const;
+const HOLE_OPTIONS = knownOptionKeys<OpeningHoleReach>({ start: true, end: true, below: true, above: true });
+
+/** The values that give a hole this reach; a side not given is cleared when `clear` is set, else left out. */
+function holeValues(ctx: ScriptContext, reach: OpeningHoleReach, clear = false): Record<string, number | null> {
+  assertKnownOptions(reach, HOLE_OPTIONS, "hole");
+  const out: Record<string, number | null> = {};
+  for (const side of HOLE_SIDES) {
+    const v = reach[side];
+    if (v === undefined) {
+      if (clear) out[OPENING_CUT_KEYS[side]] = null;
+      continue;
+    }
+    const n = mm(v, `The hole's reach ${side === "start" ? "toward the wall's start" : side === "end" ? "toward the wall's end" : side}`);
+    if (!(n >= 0)) throw new Error(`The hole's reach must be 0 or more on each side. The ${side} reach is ${fineLengthText(n, onWorkingIfAny(ctx, unitSystemOf))}.`);
+    out[OPENING_CUT_KEYS[side]] = n > 0 ? n : null;
+  }
+  return out;
 }
 
 export interface DoorSpec extends OpeningSpec {
@@ -688,6 +741,7 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
     ...(spec.frameDepth ? { "architecture.frame_depth": mm(spec.frameDepth, "Frame depth") } : {}),
     ...(spec.external !== undefined ? { "architecture.is_external": spec.external } : {}),
   };
+  if (spec.hole) for (const [k, v] of Object.entries(holeValues(ctx, spec.hole))) if (v !== null) merged[k] = v;
   const side = resolvedSide ?? spec.side ?? 1;
   const command: CreateHosted = {
     type: "create_hosted",
@@ -1070,13 +1124,13 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   landingDepth: true, wellGap: true, material: true, id: true,
 });
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
-  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, operation: true, hinge: true, swing: true,
   handing: true, fireRating: true, glazedLeaf: true, glazingDividers: true,
 });
 const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
-  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, partitioning: true,
 });
@@ -1086,7 +1140,7 @@ export interface WallOpeningSpec extends OpeningSpec {
 }
 const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
   diameter: true,
-  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true,
 });
@@ -1240,6 +1294,8 @@ export const building = {
   readCampusDisciplineHandoff,
   /** Review named handling routes and equipment against saved plan footprints. */
   materialFlow,
+  /** Routes a person can take across one level past what stands there, each checked exactly: length, narrowest width and what bounds it. Read-only. */
+  pathOfTravel,
   compareMaterialFlowAlternatives,
   /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
   previewAssetBasis(basis: AssetDesignBasis) {
@@ -2446,6 +2502,29 @@ export const building = {
     assertKnownOptions(spec, DOOR_OPTIONS, "door");
     const { values, side } = resolveDoorSpecValues(ctx, spec);
     return opening(ctx, "door", spec, values, side);
+  },
+  /**
+   * Set how far the hole a door, window or opening cuts reaches past it on each side (a frame or fitting gap around a
+   * leaf); a side not given goes back to 0, and null gives the hole its own size again. The door keeps its size. The
+   * kernel refuses a hole that would run past the wall's end or below its base, or into another opening's hole.
+   */
+  setOpeningHole(ctx: ScriptContext, openingId: string, reach: OpeningHoleReach | null): void {
+    const el = ctx.model.get(openingId);
+    if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
+    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: holeValues(ctx, reach ?? {}, true) });
+  },
+  /** The hole a door, window or opening cuts in its wall, and how far it reaches past it on each side, mm. */
+  openingHole(ctx: ScriptContext, openingId: string): OpeningHole {
+    return onWorking(ctx, "building.openingHole", (model) => {
+      const el = model.elements[openingId];
+      if (el?.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
+      const profile = hostVoidsOf(model.elements, el.hostId).find((v) => v.elementId === el.id)?.profile;
+      if (!profile) throw new Error(`${openingId} cuts no hole: its wall has no line to cut it in.`);
+      const xs = profile.map((q) => q.x);
+      const ys = profile.map((q) => q.y);
+      const r = (n: number) => Math.round(n * 10) / 10;
+      return { reach: openingCutOf(el, model.elements), width: el.width, height: el.height, from: r(Math.min(...xs)), to: r(Math.max(...xs)), bottom: r(Math.min(...ys)), top: r(Math.max(...ys)) };
+    });
   },
   /** Read the effective layout, including type values. A single pane returns {}. */
   glazingDividers(ctx: ScriptContext, doorId: string): GlazingDividers {

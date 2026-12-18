@@ -29,7 +29,7 @@ import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, orientedExtrus
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
-import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, type OpeningCutSide } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
@@ -814,9 +814,18 @@ const opening: ImportRuleDef = {
     // Place the opening at the midpoint of the same span that filled the gap.
     const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
     if (!span) return fail("its size couldn't be read");
-    const { offset, width } = openingExtent(p, span);
+    const extent = openingExtent(p, span);
+    const width = extent.width;
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
+    // The hole the file cuts for it, when it draws one that can hold it; one whose body the file draws a little
+    // outside it goes in the hole (the hole is what the file cuts, and its stated size fits it). A hole smaller than
+    // the door or window is not one the model can cut: it comes in at its own size and place, as before.
+    const fileHole = holeInFile(p, ctx, host, extent.offset);
+    const into = fileHole ? intoHole(fileHole, extent.offset, width, b.min.z, height) : null;
+    const hole = into ? fileHole : null;
+    const offset = extent.offset + (into?.along ?? 0);
+    const bottom = b.min.z + (into?.up ?? 0);
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
     const plain: Opening = {
       ...base(ctx, p, level),
@@ -830,10 +839,156 @@ const opening: ImportRuleDef = {
       // Derived from the host and offset on the edit.
       position: roundPlan({ x: host.start.x + (dx / length) * offset, y: host.start.y + (dy / length) * offset }),
     };
-    const sill = sillFromFile(p, ctx, b.min.z, host, level, plain);
-    return { ok: true, records: [sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } }] };
+    const sill = sillFromFile(p, ctx, bottom, host, level, plain);
+    const placed = sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } };
+    // The hole the file cuts for it can be larger than it is (a frame, a fitting gap): cut that hole, not its own size.
+    const fromFile = hole ? cutFromFile(hole, p, ctx, host, level, placed) : null;
+    // The model keeps holes apart (`create_hosted` refuses one over another's), so a hole that would reach over a
+    // neighbour in the same wall, its body or the hole the file cuts for it, isn't cut: it cuts its own size, as before.
+    const cut = fromFile && reachesOverNeighbour(p, ctx, host, placed, fromFile.values, b.min.z + (into?.up ?? 0)) ? null : fromFile;
+    if (fromFile && !cut) ctx.note(`${nameOf(p)}: the hole the file cuts for it would run into the one around another door or window in its wall, so it cuts its own size`);
+    return { ok: true, records: [cut ? { ...placed, values: { ...placed.values, ...cut.values } } : placed] };
   },
 };
+
+/**
+ * Whether the hole a door or window would cut with `values` (`OPENING_CUT_KEYS`), from `bottom` (world mm), overlaps
+ * another door or window in the same wall: its body, or the hole the file cuts for it.
+ */
+function reachesOverNeighbour(p: ImportProduct, ctx: ImportRuleContext, host: Wall, opening: Opening, values: Readonly<Record<string, number>>, bottom: number): boolean {
+  const wall = p.hostId ? ctx.product?.(p.hostId) : null;
+  if (!wall) return false;
+  const length = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+  if (!(length > 0)) return false;
+  const ux = (host.end.x - host.start.x) / length, uy = (host.end.y - host.start.y) / length;
+  const reach = (side: OpeningCutSide) => values[OPENING_CUT_KEYS[side]] ?? 0;
+  const ours = {
+    from: opening.offset - opening.width / 2 - reach("start"), to: opening.offset + opening.width / 2 + reach("end"),
+    lo: bottom - reach("below"), hi: bottom + opening.height + reach("above"),
+  };
+  const overlaps = (o: { from: number; to: number; lo: number; hi: number }) => ours.from < o.to && o.from < ours.to && ours.lo < o.hi && o.lo < ours.hi;
+  for (const other of ctx.openingsIn?.(wall) ?? []) {
+    if (other.sourceId === p.sourceId) continue;
+    const span = openingSpan(other.geometry, host.start, ux, uy);
+    const b = other.geometry.bounds;
+    if (span && b && overlaps({ from: span.from, to: span.to, lo: b.min.z, hi: b.max.z })) return true;
+    const theirs = span ? holeInFile(other, ctx, host, (span.from + span.to) / 2) : null;
+    if (theirs && overlaps(theirs)) return true;
+  }
+  return false;
+}
+
+/** A hole that reaches no further past the door or window than this, mm, on a side, is its own size there. */
+const CUT_MATCH_MM = 1;
+
+/** A door or window drawn further than this, mm, from the hole the file cuts for it isn't moved into it. */
+const INTO_HOLE_MM = 100;
+
+/** A hole the file cuts in a wall: `from..to` along the wall from its start, `lo..hi` world heights, mm. */
+interface FileHole {
+  readonly from: number;
+  readonly to: number;
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/**
+ * How far to move a door or window, along its wall and up, to put it in the hole the file cuts for it: 0 when it is
+ * already inside, within `CUT_MATCH_MM`. Its body places it, and a file can draw the body a little off the hole (a
+ * window frame centred in a fitting gap, with the stated size the hole's); the hole is what the file cuts, so the
+ * door or window goes in it. Null for one larger than the hole (no move puts it inside), or drawn more than
+ * `INTO_HOLE_MM` from it.
+ */
+function intoHole(hole: FileHole, offset: number, width: number, bottom: number, height: number): { along: number; up: number } | null {
+  const axis = (from: number, to: number, a: number, b: number): number | null => {
+    if (to - from < b - a - CUT_MATCH_MM) return null;
+    if (a < from - CUT_MATCH_MM) return Math.min(from - a, to - b);
+    if (b > to + CUT_MATCH_MM) return Math.max(to - b, from - a);
+    return 0;
+  };
+  // Only a door or window drawn on or next to its hole goes in it; one drawn further away stays where its body is
+  // (the file's fill link may be wrong), as before.
+  const gap = (from: number, to: number, a: number, b: number) => Math.max(0, from - b, a - to);
+  if (gap(hole.from, hole.to, offset - width / 2, offset + width / 2) > INTO_HOLE_MM || gap(hole.lo, hole.hi, bottom, bottom + height) > INTO_HOLE_MM) return null;
+  const along = axis(hole.from, hole.to, offset - width / 2, offset + width / 2);
+  const up = axis(hole.lo, hole.hi, bottom, bottom + height);
+  return along === null || up === null ? null : { along, up };
+}
+
+/**
+ * The hole the file cuts in the wall for a door or window, along the host wall from its start and in world heights:
+ * the opening element it fills, when that is a box square to the wall; else, in a wall the file draws as pieces with a gap for each door, the gap it is in
+ * (full height, as the pieces stand). Null: the file draws neither.
+ */
+function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: Wall, offset: number): FileHole | null {
+  const dx = host.end.x - host.start.x;
+  const dy = host.end.y - host.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return null;
+  const ux = dx / length;
+  const uy = dy / length;
+  const along = (x: number, y: number) => (x - host.start.x) * ux + (y - host.start.y) * uy;
+  if (p.filledOpening) {
+    const across = (x: number, y: number) => -(x - host.start.x) * uy + (y - host.start.y) * ux;
+    const qs = p.filledOpening.points.map((q) => [along(q.x, q.y), across(q.x, q.y), q.z] as const);
+    const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!)));
+    const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!)));
+    // The model cuts through the full wall. A recess, even a rectangular
+    // one, cannot justify shifting the door or enlarging its through-hole.
+    if (min[1]! > -host.thickness / 2 + CUT_MATCH_MM || max[1]! < host.thickness / 2 - CUT_MATCH_MM) return null;
+    // Only a box square to the wall: every corner on its bounding box's, all eight there. A hole of another shape (a
+    // trapezoid, one turned in plan, a sloped extrusion) isn't one the model can cut: the door cuts its own size.
+    const corners = new Set<string>();
+    for (const q of qs) {
+      const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+      if (code.includes("x")) return null;
+      corners.add(code);
+    }
+    const [from, , lo] = min as [number, number, number];
+    const [to, , hi] = max as [number, number, number];
+    return corners.size === 8 && to > from && hi > lo ? { from, to, lo, hi } : null;
+  }
+  const wall = p.hostId ? ctx.product?.(p.hostId) : null;
+  const run = wall ? pieceRun(wall.geometry) : null;
+  if (!run) return null;
+  const rl = Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y);
+  if (!(rl > 0)) return null;
+  const at = (d: number) => along(run.start.x + ((run.end.x - run.start.x) / rl) * d, run.start.y + ((run.end.y - run.start.y) / rl) * d);
+  for (const [g0, g1] of run.gaps) {
+    const from = Math.min(at(g0), at(g1));
+    const to = Math.max(at(g0), at(g1));
+    if (offset > from && offset < to) return { from, to, lo: run.bottom, hi: run.top };
+  }
+  return null;
+}
+
+/**
+ * How far the hole the file cuts for a door or window reaches past it on each side, as the values that make the
+ * model cut that hole (`OPENING_CUT_KEYS`). Null when the file draws no hole of its own, or one the opening's own size
+ * already matches within `CUT_MATCH_MM` on every side, or one that doesn't hold the whole door or window (the model's
+ * hole always does): the record is then as before.
+ */
+function cutFromFile(hole: FileHole, p: ImportProduct, ctx: ImportRuleContext, host: Wall, own: Level, opening: Opening): { values: Record<string, number> } | null {
+  const floor = p.hostId ? hostLevel(ctx, p.hostId, host, own) : null;
+  const profile = floor ? OPENING_VOID_ROW.voidOf(opening, host, { [host.id]: host })?.profile : null;
+  if (!floor || !profile) return null;
+  const base = floor.elevationMm + wallBaseAtMm(host, opening.offset);
+  const xs = profile.map((q) => q.x);
+  const ys = profile.map((q) => q.y);
+  const a = Math.min(...xs), b = Math.max(...xs), lo = Math.min(...ys), hi = Math.max(...ys);
+  const length = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+  // What the file cuts past the wall's ends or below its base takes nothing from this wall.
+  const margins: Record<OpeningCutSide, number> = {
+    start: a - Math.max(hole.from, Math.min(0, a)),
+    end: Math.min(hole.to, Math.max(length, b)) - b,
+    below: lo - Math.max(hole.lo - base, Math.min(0, lo)),
+    above: hole.hi - base - hi,
+  };
+  if ((Object.keys(margins) as OpeningCutSide[]).some((side) => margins[side] < -CUT_MATCH_MM)) return null;
+  const values: Record<string, number> = {};
+  for (const side of Object.keys(margins) as OpeningCutSide[]) if (margins[side] > CUT_MATCH_MM) values[OPENING_CUT_KEYS[side]] = round(margins[side]);
+  return Object.keys(values).length > 0 ? { values } : null;
+}
 
 /**
  * Why a door or window isn't in a wall when the file puts it in an element that isn't one (a window frame written as

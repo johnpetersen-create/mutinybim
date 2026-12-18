@@ -4,6 +4,7 @@ import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../comma
 import { dot, roundVec, sub } from "../geometry";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
+import { openingHoleSpan } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { kindRowOf } from "../kinds/rows";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
@@ -76,6 +77,9 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
     const s = Math.round(dot(sub(o.position, after.start), u));
     const what = o.mark ? `${o.openingType.replace(/_/g, " ")} ${o.mark}` : `the ${o.openingType.replace(/_/g, " ")}`;
     if (s - o.width / 2 < 0 || s + o.width / 2 > length) refuse("invalid_value", `${what} would no longer fit in ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
+    // Its hole can reach past it (`OPENING_CUT_KEYS`): that must stay in the wall too.
+    const hole = openingHoleSpan(o, working, { offset: s });
+    if (hole.a < -0.5 || hole.b > length + 0.5) refuse("invalid_value", `The hole around ${what} would run past the end of ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
     if (s !== o.offset) {
       working[o.id] = { ...o, offset: s };
       touched.add(o.id);

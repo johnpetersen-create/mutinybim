@@ -25,6 +25,7 @@ import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { sizeHeight } from "../routing/rules";
+import { isFaceConnection } from "../routing/topology";
 import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
@@ -907,6 +908,8 @@ function appendElementGeometry(
       return "handled";
     }
     case "run_fitting": {
+      // The part supplies the body at the skin. Its link to the run axis has no physical length.
+      if (isFaceConnection(model.elements, el)) return "non_geometric";
       const z = levelElevation(model, el.levelId);
       const center = lift(el.position, z);
       let wrote = false;

@@ -1134,13 +1134,26 @@ function takesText(def: PartTypeDefinition): string {
   return `it takes ${names.slice(0, 20).join(", ")}${names.length > 20 ? ", …" : ""}; add an instance parameter to the type to set another`;
 }
 
+function implicitInstanceParam(def: PartTypeDefinition, name: string): ParamDef | undefined {
+  return name === CONNECTION_TYPE_PARAM.name && canNameConnectionType(def) ? CONNECTION_TYPE_PARAM : undeclaredEquipmentParam(def, name);
+}
+
+// Pack parameters and element keynotes are checked when written, independently of the part definition.
+const externalInstanceValue = (name: string): boolean => PACK_PARAMETER_KEY.test(name) || name === "keynote";
+
+/** Names a library reload actually retires. A value still supported by the
+ * category or another owner must survive removal of its explicit declaration. */
+export function retiredInstanceParams(before: PartTypeDefinition, after: PartTypeDefinition): ReadonlySet<string> {
+  const kept = new Set(after.instanceParams.map((p) => p.name));
+  return new Set(before.instanceParams.map((p) => p.name).filter((name) => !kept.has(name) && !externalInstanceValue(name) && !implicitInstanceParam(after, name)));
+}
+
 export function instanceValueIssues(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): PartIssue[] {
   const byName = new Map(def.instanceParams.map((p) => [p.name, p]));
   const issues: PartIssue[] = [];
   for (const [name, value] of Object.entries(values)) {
-    // A pack parameter (`civil.invert_elevation`) or element-level keynote (`KEYNOTE_FIELD` in annotation/keynotes.ts): checked when written (elements/commands.ts), kept as stored here.
-    if (PACK_PARAMETER_KEY.test(name) || name === "keynote") continue;
-    const p = byName.get(name) ?? (name === CONNECTION_TYPE_PARAM.name && canNameConnectionType(def) ? CONNECTION_TYPE_PARAM : undefined) ?? undeclaredEquipmentParam(def, name);
+    if (externalInstanceValue(name)) continue;
+    const p = byName.get(name) ?? implicitInstanceParam(def, name);
     if (!p) {
       const isType = def.typeParams.some((t) => t.name === name);
       issues.push(isType

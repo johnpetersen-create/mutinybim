@@ -850,6 +850,19 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
 
+## Path of travel past furniture
+
+Task: path of travel
+
+Route every seat, room or point on a level to the nearest exit door for a body of a given width, past the walls, furniture and equipment there and past zones kept clear (occupied seats), each route checked exactly; report its length, the narrowest place and what pinches it, and any start with no route.
+
+1. Declare reads: { all: true }: anything standing on the level can narrow a route.
+2. Run building.pathOfTravel(ctx, { level, from, to, width, doorWidth }) with each start as a plan point or a space, and the exits as door ids or marks.
+3. Model a full room by passing keepOut zones for occupied seats, queues or parked carts; compare with the empty room.
+4. Read each route's status, length, narrowest width and between, and draw the routes on a plan with drafting.chain if wanted.
+
+Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `drafting.chain`, `documents.sheet`, `documents.place`
+
 ## Line-of-sight study
 
 Task: line of sight

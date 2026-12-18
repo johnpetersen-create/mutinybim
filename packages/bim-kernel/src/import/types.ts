@@ -263,6 +263,12 @@ export interface ImportProduct {
   readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /**
+   * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
+   * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be
+   * smaller than the hole it sits in (a frame, a fitting gap): the hole is this. Absent: the file draws no such hole.
+   */
+  readonly filledOpening?: { readonly points: readonly ImportPoint[] };
   /** The curtain wall the file makes it part of (`IfcRelAggregates`), by `sourceId`: a door or window in it. Absent: none. */
   readonly curtainWallId?: string;
   /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
