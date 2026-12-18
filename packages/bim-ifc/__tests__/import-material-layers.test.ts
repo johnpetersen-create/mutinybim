@@ -48,8 +48,10 @@ function layersOf(records: readonly BimElement[], el: BimElement | undefined, mo
   return set.layers.map((l) => [materialIn(elements, l.materialId)?.name ?? l.materialId, l.thicknessMm]);
 }
 
+/** A catalog record's entry. */
+const entryOf = (r: BimElement | undefined) => (r as unknown as { entry?: { type: string; id: string; name: string } } | undefined)?.entry;
 const kinds = (records: readonly BimElement[], entry: string) =>
-  records.filter((r) => r.kind === "service_catalog" && (r.entry as unknown as { type: string }).type === entry);
+  records.filter((r) => r.kind === "service_catalog" && entryOf(r)?.type === entry);
 
 /** A wall from `start` along +x turned `angleDeg`, its body `thickness` thick and its line `bodyAt` from the body's middle. */
 function wallAt(f: IfcText, name: string, start: readonly [number, number], length: number, thickness: number, angleDeg = 0, bodyAt = 0): number {
@@ -177,7 +179,7 @@ describe("material layers on a converted wall", () => {
     // Brick and mineral wool are new; gypsum board is the add-on's.
     expect(kinds(p.records, "material")).toHaveLength(2);
     const ids = new Set(p.records.filter((r) => r.kind === "wall").map((w) => valueOf(w, "material.layer_set")));
-    expect(ids).toEqual(new Set([(sets[0]?.entry as unknown as { id: string }).id]));
+    expect(ids).toEqual(new Set([entryOf(sets[0])?.id]));
   });
 
   it("a slab built up from its underside comes in top layer first; its materials are the walls' too", () => {
@@ -197,7 +199,7 @@ describe("material layers on a converted wall", () => {
     const set = layerSetIn(Object.fromEntries(p.records.map((r) => [r.id, r])), valueOf(s, "material.layer_set"));
     expect(set?.layers.map((l) => l.function)).toEqual([undefined, "structure"]);
     // "Brick" is one material across the wall's set and the slab's.
-    expect(kinds(p.records, "material").map((m) => (m.entry as unknown as { name: string }).name).sort()).toEqual(["Brick", "Concrete C30", "Mineral wool"]);
+    expect(kinds(p.records, "material").map((m) => entryOf(m)?.name).sort()).toEqual(["Brick", "Concrete C30", "Mineral wool"]);
   });
 
   it("a material with no name: its own unnamed material, one per material in the file", () => {
@@ -302,7 +304,7 @@ describe("material layers on a converted wall", () => {
     const roof = f.product("Level 1", "IFCROOF", "Flat roof", [0, 0, 2700], shape, ".FLAT_ROOF.");
     associate(f, usage(f, layerSet(f, "Roof", [["Membrane", 5], ["Insulation board", 145, "Insulation"], ["Concrete C30", 150, "LoadBearing"]]), "AXIS3", "NEGATIVE", 300), roof);
     const p = plan(f);
-    const r = p.records.find((x) => x.kind === "architecture.roof");
+    const r = p.records.find((x) => (x.kind as string) === "architecture.roof");
     expect(r).toBeDefined();
     expect(layersOf(p.records, r)).toEqual([["Membrane", 5], ["Insulation board", 145], ["Concrete C30", 150]]);
   });
