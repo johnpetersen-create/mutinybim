@@ -543,6 +543,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
 - endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_element_type
 
@@ -573,6 +574,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
 - endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_group
 

@@ -20,11 +20,12 @@ import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, e
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
-import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
+import { S506_WEIGHT_WARNINGS, S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
+import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
@@ -935,6 +936,7 @@ describe("createShowcaseDemoModel", () => {
       "S-503",
       "S-504",
       "S-505",
+      "S-506",
       "S-601",
       regionSheet,
     ].sort());
@@ -1342,11 +1344,12 @@ describe("createShowcaseDemoModel", () => {
     // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
     // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
     // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load.
-    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS]);
+    // S-506's own-section members are a section demonstration, not a frame: its beams rest on nothing.
+    const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...Object.values(SECTION_OUTLINE_IDS)]);
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
     expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
-    expect([...lp.problems].sort()).toEqual(S601_WEIGHT_WARNINGS);
+    expect([...lp.problems].sort()).toEqual([...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS].sort());
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
     expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(52); // 48 campus columns + S-501's four PC24X24s
     expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(43); // 39 campus pads + S-501's four
@@ -1366,7 +1369,9 @@ describe("createShowcaseDemoModel", () => {
     expect(strips.length).toBeGreaterThanOrEqual(10);
 
     // 4. Structural lint: zero unsupported columns (every L1 column bears on a pad footing)
-    expect(footingUnsupportedAll(model)).toEqual([]);
+    // S-506's two own-section columns stand on nothing: a section demonstration, not a frame (its beams rest on nothing too).
+    expect(footingUnsupportedAll(model).filter((f) => !f.elementIds.some((id) => id.startsWith("s506-")))).toEqual([]);
+    expect(footingUnsupportedAll(model).map((f) => f.elementIds).flat().sort()).toEqual([SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h]);
   });
 
   it("integrates vent trees onto sanitary risers only, never onto domestic water risers", () => {

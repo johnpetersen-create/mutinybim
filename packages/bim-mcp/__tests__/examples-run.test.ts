@@ -260,6 +260,27 @@ describe("examples: every showcase script runs through the core tools", () => {
       .toEqual(["Beam Concrete Takeoff", "Precast Bay Beam Concrete Takeoff"]);
   }, 180_000);
 
+  it("steel-section-outline draws members with their own section, measured by its area, weighed only when named", async () => {
+    const result = await run("steel-section-outline");
+    const [report] = result.report as [{ label: string; value: { rows: { mark: string; sectionAreaIn2: number; weightLb: number | null; measuredFrom: string }[] } }];
+    expect(report.label).toBe("Steel members with their own section");
+    expect(report.value.rows.map((r) => [r.mark, r.sectionAreaIn2])).toEqual([
+      ["OS-B1", Math.round((2 * 6.49 * 0.38 + 0.23 * (12.2 - 0.76)) * 100) / 100],
+      ["OS-C1", 19.25],
+      ["OS-L1", Math.round((3 * 0.375 + 0.375 * 3.625) * 100) / 100],
+    ]);
+    // Only the W12X26 names a catalogue section: 26 lb/ft over 20 ft.
+    expect(report.value.rows.map((r) => r.weightLb)).toEqual([520, null, null]);
+    const own = [...ofKind(result.model, "beam"), ...ofKind(result.model, "column")].filter((e) => "sectionOutline" in e && e.sectionOutline);
+    expect(own).toHaveLength(3);
+  }, 120_000);
+
+  it("steel-section-outline runs on the Showcase beside S-506 and lists only its own members", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [report] = result.report as unknown as [{ value: { rows: { mark: string }[] } }];
+    expect(report.value.rows.map((r) => r.mark)).toEqual(["OS-B1", "OS-C1", "OS-L1"]);
+  }, 180_000);
+
   it("footing-concrete-volume schedules a pad's and a strip footing's concrete, and a blank for the strip footing with no thickness", async () => {
     const result = await run("footing-concrete-volume");
     expect(result.report).toEqual([{

@@ -117,9 +117,10 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
-    expect(level).toHaveLength(78);
+    // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
+    expect(level).toHaveLength(80);
     const { back, of } = roundTrip(model);
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 11 }] });
     for (const el of level) {
