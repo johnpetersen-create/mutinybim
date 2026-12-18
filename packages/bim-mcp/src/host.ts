@@ -1,6 +1,6 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
 import type { BranchActions } from "./branches";
@@ -150,6 +150,7 @@ export type ScriptRunnerAvailability = { readonly ok: true } | { readonly ok: fa
 
 /** Runs scripts somewhere other than this process; whatever calls it only orchestrates. */
 export interface ScriptRunnerHost {
+  discover?(request: DiscoveryRequest): Promise<ScriptRunResult>;
   run(request: ScriptRunRequest, scope: ScriptRunScope): Promise<ScriptRunResult>;
   availability(): Promise<ScriptRunnerAvailability>;
 }
