@@ -33,16 +33,16 @@ export function showcaseDoorHoles(): readonly Command[] {
     { type: "assign_elements_to_group", groupId, ids: [wallId, ...doors] },
     {
       type: "create_view", viewId, name: "Doors in holes larger than themselves", viewType: "elevation",
-      crop: { min: { x: 0, y: -400 }, max: { x: 8500, y: 3100 } },
+      crop: { min: { x: 300, y: -300 }, max: { x: 8200, y: 2800 } },
       props: {
-        scale: 25, discipline: "architecture", groupDisplay: { [groupId]: "show" },
+        scale: 50, discipline: "architecture", groupDisplay: { [groupId]: "show" },
         section: { start: placed(-500, -1000), end: placed(8000, -1000), depthMm: 2000, direction: 1 },
       },
     },
     {
       type: "create_view", viewId: planId, name: "Doors in holes larger than themselves: plan", viewType: "floor_plan",
-      crop: { min: placed(-300, -1300), max: placed(7800, 1300) },
-      props: { level: "Level 1", scale: 25, discipline: "architecture", groupDisplay: { [groupId]: "show" } },
+      crop: { min: placed(-200, -1100), max: placed(7700, 1100) },
+      props: { level: "Level 1", scale: 50, discipline: "architecture", groupDisplay: { [groupId]: "show" } },
     },
     {
       type: "create_sheet", sheetId, number: "A-1098", name: "DOORS IN LARGER HOLES", discipline: "architecture",
@@ -54,10 +54,10 @@ export function showcaseDoorHoles(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "ONE DOOR SIZE, THREE HOLES", bold: true }] },
         { runs: [{ text: "Each door is 930 x 2100. A: the hole is the door. B: the hole reaches 57.5 past each side and 90 above (1045 x 2190), as an imported leaf in a frame opening; the frame fills it. C: the hole reaches 20 toward the wall's start and 180 toward its end." }] },
-        { runs: [{ text: "Try the door-hole-larger-than-door script: building.door({ hole: { start, end, below, above } }) and building.openingHole(id)." }] },
+        { runs: [{ text: "Try the door-hole script: building.door({ hole: { start, end, below, above } }) and building.openingHole(id)." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-a1098-door-holes", sheetId, viewId, center: { x: 178, y: 120 }, scale: 25, title: "none" },
-    { type: "place_viewport", viewportId: "vp-a1098-door-holes-plan", sheetId, viewId: planId, center: { x: 178, y: 215 }, scale: 25, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1098-door-holes", sheetId, viewId, center: { x: 175, y: 110 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1098-door-holes-plan", sheetId, viewId: planId, center: { x: 175, y: 195 }, scale: 50, title: "none" },
   ];
 }

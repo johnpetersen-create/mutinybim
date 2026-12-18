@@ -11621,7 +11621,7 @@ export default defineScript({
 
 Draws three 930 x 2100 doors in one wall: one cutting its own size, one in a 1045 x 2190 frame opening (as an imported leaf can be), one with its hole off to a side set by building.setOpeningHole, and reports each hole with building.openingHole.
 
-Run it: `npm run example -- door-hole-larger-than-door`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/door-hole-larger-than-door.ts`](../../packages/bim-script/examples/door-hole-larger-than-door.ts).
+Run it: `npm run example -- door-hole`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/door-hole.ts`](../../packages/bim-script/examples/door-hole.ts).
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0

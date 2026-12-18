@@ -181,6 +181,98 @@ describe("a door or window smaller than the opening it fills", () => {
   });
 });
 
+describe("at the edges", () => {
+  it.each([15, 25, 30])("in a wall turned %i degrees, a 900 leaf in a 1200 opening cuts the opening", (deg) => {
+    const a = (deg * Math.PI) / 180;
+    const u = [Math.cos(a), Math.sin(a)] as const;
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = f.wall("Level 1", "Wall", [0, 0], 6000, 200, 2800, deg);
+    const rel = f.storeyPlacements.get("Level 1") ?? null;
+    const at = [2000 * u[0], 2000 * u[1]] as const;
+    const opening = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'Opening',$,$,#${f.place(rel, f.axis3([at[0], at[1], 0], [0, 0, 1], [u[0], u[1], 0]))},#${f.body([f.extrude(f.rect(1200, 400), 2100)])},$,.OPENING.`);
+    f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${wall},#${opening}`);
+    const product = f.product("Level 1", "IFCDOOR", "Door", [at[0], at[1], 0], f.body([f.extrude(f.rect(900, 50), 2100)]), "2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$", { tag: "D1", axis: [u[0], u[1], 0] });
+    f.add("IFCRELFILLSELEMENT", `${f.guid()},$,$,$,#${opening},#${product}`);
+    const { door, model } = imported(f.text());
+    expect(door).toMatchObject({ offset: 2000, width: 900 });
+    expect(cutValues(door)).toEqual({ [CUT.start]: 150, [CUT.end]: 150 });
+    expect(hole(model, door!)).toEqual([1400, 2600, 0, 2100]);
+  });
+
+  it("an opening extruded a hair off plumb is still the box it is; one leaning 3 mm over its height isn't read", () => {
+    const leaf = { at: 2000, width: 900, bottom: 0, height: 2100 } as const;
+    const nearly = imported(file("door", { at: 2000, width: 1200, bottom: 0, height: 2100 }, leaf, { width: 900, height: 2100 },
+      (f) => f.body([f.extrude(f.rect(1200, 400), 2100, null, [0.0000012, 0, 1])])));
+    expect(cutValues(nearly.door)).toEqual({ [CUT.start]: 150, [CUT.end]: 150 });
+    const leaning = imported(file("door", { at: 2000, width: 1200, bottom: 0, height: 2100 }, leaf, { width: 900, height: 2100 },
+      (f) => f.body([f.extrude(f.rect(1200, 400), 2100, null, [3 / 2100, 0, 1])])));
+    expect(cutValues(leaning.door)).toEqual({});
+  });
+
+  it("an opening 1 mm past the leaf on each side is the leaf's size; 2 mm past is cut", () => {
+    const at1 = imported(file("door", { at: 2000, width: 902, bottom: 0, height: 2101 }, { at: 2000, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(cutValues(at1.door)).toEqual({});
+    const at2 = imported(file("door", { at: 2000, width: 904, bottom: 0, height: 2102 }, { at: 2000, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(cutValues(at2.door)).toEqual({ [CUT.start]: 2, [CUT.end]: 2, [CUT.above]: 2 });
+  });
+
+  it("a door drawn 100 mm beside its same-size opening goes in it; 101 mm beside stays where it is", () => {
+    const near = imported(file("door", { at: 2000, width: 900, bottom: 0, height: 2100 }, { at: 3000, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(near.door).toMatchObject({ offset: 2000 });
+    const far = imported(file("door", { at: 2000, width: 900, bottom: 0, height: 2100 }, { at: 3001, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(far.door).toMatchObject({ offset: 3001 });
+    expect(cutValues(far.door)).toEqual({});
+  });
+
+  it("an opening that ends exactly at the wall's end is cut to it; one running past is cut to the end", () => {
+    const flush = imported(file("door", { at: 5400, width: 1200, bottom: 0, height: 2100 }, { at: 5400, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(hole(flush.model, flush.door!)).toEqual([4800, 6000, 0, 2100]);
+    const past = imported(file("door", { at: 5500, width: 1200, bottom: 0, height: 2100 }, { at: 5400, width: 900, bottom: 0, height: 2100 }, { width: 900, height: 2100 }));
+    expect(hole(past.model, past.door!)).toEqual([4900, 6000, 0, 2100]);
+  });
+});
+
+describe("two doors whose holes in the file would meet", () => {
+  // Two 900 doors in one wall, each filling a 1400 opening at `at`.
+  function two(at: readonly [number, number]): string {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = f.wall("Level 1", "Wall", [0, 0], 6000, 200, 2800);
+    const rel = f.storeyPlacements.get("Level 1") ?? null;
+    for (const x of at) {
+      const hole = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'Opening',$,$,#${f.place(rel, f.axis3([x, 0, 0]))},#${f.body([f.extrude(f.rect(1400, 400), 2100)])},$,.OPENING.`);
+      f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${wall},#${hole}`);
+      const product = f.product("Level 1", "IFCDOOR", "Door", [x, 0, 0], f.body([f.extrude(f.rect(900, 50), 2100)]), "2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$", { tag: `D${x}` });
+      f.add("IFCRELFILLSELEMENT", `${f.guid()},$,$,$,#${hole},#${product}`);
+    }
+    return f.text();
+  }
+  const holes = (text: string) => {
+    const plan = importIfc(text, opts);
+    const model = landImport(opts.model, plan.records).model;
+    const doors = Object.values(model.elements).filter((e): e is Opening => e.kind === "opening").sort((a, b) => a.offset - b.offset);
+    return { plan, values: doors.map(cutValues), holes: doors.map((d) => hole(model, d)) };
+  };
+
+  it("overlapping holes aren't cut: each door cuts its own size, as before, which create_hosted would also allow", () => {
+    const { plan, values, holes: cut } = holes(two([2000, 3100]));
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(values).toEqual([{}, {}]);
+    expect(cut).toEqual([[1550, 2450, 0, 2100], [2650, 3550, 0, 2100]]);
+  });
+
+  it("holes that only touch are both cut, as create_hosted allows", () => {
+    expect(holes(two([2000, 3400])).holes).toEqual([[1300, 2700, 0, 2100], [2700, 4100, 0, 2100]]);
+  });
+
+  it("holes side by side that don't meet are both cut", () => {
+    const { values, holes: cut } = holes(two([2000, 3500]));
+    expect(values).toEqual([{ [CUT.start]: 250, [CUT.end]: 250 }, { [CUT.start]: 250, [CUT.end]: 250 }]);
+    expect(cut).toEqual([[1300, 2700, 0, 2100], [2800, 4200, 0, 2100]]);
+  });
+});
+
 describe("a model door in a larger hole, through IFC and back", () => {
   function model(): ModelState {
     const m = twoLevels("door-hole-round-trip");

@@ -164,6 +164,53 @@ describe("the hole a door or window cuts can reach past it", () => {
     expect(hole(m.head, "d")[1]).toBe(5950);
   });
 
+  it("moving doors together toward the wall's end can't stack their holes; a move that keeps them apart works", () => {
+    const m = wall();
+    m.ok(door("a", 3000, { [CUT.end]: 200 }));
+    m.ok(door("b", 4400, { [CUT.start]: 200 }));
+    // Each is clamped to the wall on its own: 3000 mm on, both would stop at the same place.
+    const before = m.head;
+    expect(m.refused({ type: "move_elements", ids: ["a", "b"], delta: { x: 3000, y: 0 } })).toMatch(/hole around door a would overlap the one around door b/);
+    expect(m.head).toBe(before);
+    m.ok({ type: "move_elements", ids: ["a", "b"], delta: { x: 500, y: 0 } });
+    expect([hole(m.head, "a"), hole(m.head, "b")]).toEqual([[3035, 4165, 0, 2100], [4235, 5365, 0, 2100]]);
+  });
+
+  it("moving a door into a neighbour's hole that reaches past it is refused", () => {
+    const m = wall();
+    m.ok(door("a", 3000));
+    m.ok(door("b", 4400, { [CUT.start]: 200 }));
+    expect(m.refused({ type: "move_elements", ids: ["a"], delta: { x: 500, y: 0 } })).toMatch(/hole around door a would overlap the one around door b/);
+    m.ok({ type: "move_elements", ids: ["a"], delta: { x: 200, y: 0 } });
+  });
+
+  it("a hole that ends exactly at the wall's end is taken; 1 mm past it is refused", () => {
+    const m = wall();
+    // The door ends at 5465; a 535 reach ends at 6000.
+    expect(m.refused(door("d", 5000, { [CUT.end]: 536 }))).toMatch(/run past the end of its wall/);
+    m.ok(door("d", 5000, { [CUT.end]: 535 }));
+    expect(hole(m.head, "d")).toEqual([4535, 6000, 0, 2100]);
+  });
+
+  it("clearing a window's own sill so it takes its type's: the type's sill must leave the hole in the wall", () => {
+    const m = wall();
+    m.ok({ type: "create_element_type", typeId: "t50", forKinds: ["opening"], name: "t50", values: { "opening.sill_mm": 50 } });
+    m.ok({ type: "create_hosted", elementId: "win", kind: "opening", openingType: "window", hostId: "w", s: 3000, side: 1, mark: "W1", typeId: "t50", size: { widthMm: 1200, heightMm: 1200 }, values: { "opening.sill_mm": 300, [CUT.below]: 100 } });
+    expect(m.refused({ type: "set_element_values", elementIds: ["win"], values: { "opening.sill_mm": null } })).toMatch(/would reach below the bottom of its wall/);
+  });
+
+  it("undo and redo of a sill edit bring each hole back", () => {
+    const m = wall();
+    m.ok({ type: "create_hosted", elementId: "win", kind: "opening", openingType: "window", hostId: "w", s: 3000, side: 1, mark: "W1", size: { widthMm: 1200, heightMm: 1200 }, values: { "opening.sill_mm": 300, [CUT.below]: 100 } });
+    const before = hole(m.head, "win");
+    const edited = m.ok({ type: "set_element_values", elementIds: ["win"], values: { "opening.sill_mm": 100 } });
+    const after = hole(m.head, "win");
+    const undone = m.ok({ type: "undo", revision: edited.revision });
+    expect(hole(m.head, "win")).toEqual(before);
+    m.ok({ type: "undo", revision: undone.revision });
+    expect(hole(m.head, "win")).toEqual(after);
+  });
+
   it("set and clear with set_element_values: null takes the hole back to the door's own size", () => {
     const m = wall();
     m.ok(door("d", 2000));

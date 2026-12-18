@@ -841,10 +841,41 @@ const opening: ImportRuleDef = {
     const sill = sillFromFile(p, ctx, bottom, host, level, plain);
     const placed = sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } };
     // The hole the file cuts for it can be larger than it is (a frame, a fitting gap): cut that hole, not its own size.
-    const cut = hole ? cutFromFile(hole, p, ctx, host, level, placed) : null;
+    const fromFile = hole ? cutFromFile(hole, p, ctx, host, level, placed) : null;
+    // The model keeps holes apart (`create_hosted` refuses one over another's), so a hole that would reach over a
+    // neighbour in the same wall, its body or the hole the file cuts for it, isn't cut: it cuts its own size, as before.
+    const cut = fromFile && reachesOverNeighbour(p, ctx, host, placed, fromFile.values, b.min.z + (into?.up ?? 0)) ? null : fromFile;
+    if (fromFile && !cut) ctx.note(`${nameOf(p)}: the hole the file cuts for it would run into the one around another door or window in its wall, so it cuts its own size`);
     return { ok: true, records: [cut ? { ...placed, values: { ...placed.values, ...cut.values } } : placed] };
   },
 };
+
+/**
+ * Whether the hole a door or window would cut with `values` (`OPENING_CUT_KEYS`), from `bottom` (world mm), overlaps
+ * another door or window in the same wall: its body, or the hole the file cuts for it.
+ */
+function reachesOverNeighbour(p: ImportProduct, ctx: ImportRuleContext, host: Wall, opening: Opening, values: Readonly<Record<string, number>>, bottom: number): boolean {
+  const wall = p.hostId ? ctx.product?.(p.hostId) : null;
+  if (!wall) return false;
+  const length = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+  if (!(length > 0)) return false;
+  const ux = (host.end.x - host.start.x) / length, uy = (host.end.y - host.start.y) / length;
+  const reach = (side: OpeningCutSide) => values[OPENING_CUT_KEYS[side]] ?? 0;
+  const ours = {
+    from: opening.offset - opening.width / 2 - reach("start"), to: opening.offset + opening.width / 2 + reach("end"),
+    lo: bottom - reach("below"), hi: bottom + opening.height + reach("above"),
+  };
+  const overlaps = (o: { from: number; to: number; lo: number; hi: number }) => ours.from < o.to && o.from < ours.to && ours.lo < o.hi && o.lo < ours.hi;
+  for (const other of ctx.openingsIn?.(wall) ?? []) {
+    if (other.sourceId === p.sourceId) continue;
+    const span = openingSpan(other.geometry, host.start, ux, uy);
+    const b = other.geometry.bounds;
+    if (span && b && overlaps({ from: span.from, to: span.to, lo: b.min.z, hi: b.max.z })) return true;
+    const theirs = span ? holeInFile(other, ctx, host, (span.from + span.to) / 2) : null;
+    if (theirs && overlaps(theirs)) return true;
+  }
+  return false;
+}
 
 /** A hole that reaches no further past the door or window than this, mm, on a side, is its own size there. */
 const CUT_MATCH_MM = 1;
