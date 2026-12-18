@@ -10,6 +10,7 @@ import { materialOf, parseHexColor, resolveElementMaterial } from "../materials/
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
+import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
 import { slabTop } from "../placement/slab-top";
@@ -667,6 +668,18 @@ function appendResolvedPrimitives(
       });
       const zBase = toWorld(0, 0, prim.z).z;
       appendPrism(builder, worldOutline, [], zBase, zBase + prim.height);
+    } else if (prim.kind === "lying_extrusion") {
+      // Stood on its side: its cross-section pushed along x (its box if that can't be meshed), each face flat.
+      const shape = lyingMesh(prim);
+      const at = (i: number) => toWorld(shape.positions[i * 3]!, shape.positions[i * 3 + 1]!, shape.positions[i * 3 + 2]!);
+      for (let t = 0; t + 2 < shape.indices.length; t += 3) {
+        const [a, b, c] = [at(shape.indices[t]!), at(shape.indices[t + 1]!), at(shape.indices[t + 2]!)];
+        const n = cross3(sub3(b, a), sub3(c, a));
+        const len = len3(n);
+        if (len < 1e-12) continue;
+        const [nx, ny, nz] = [n.x / len, n.y / len, n.z / len];
+        builder.addTriangle(builder.addVertex(a.x, a.y, a.z, nx, ny, nz), builder.addVertex(b.x, b.y, b.z, nx, ny, nz), builder.addVertex(c.x, c.y, c.z, nx, ny, nz));
+      }
     }
   }
 }

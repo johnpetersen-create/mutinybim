@@ -5,7 +5,8 @@ import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { activeClassRegistry } from "../registry";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
-import { localBounds, partToWorld, resolveGeometry } from "../parts";
+import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
+import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
 import { flexRings } from "../routing/flex";
@@ -18,8 +19,8 @@ import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
-import { isConvexRing, signedPolygonArea } from "../placement/area-pieces";
-import { triangulateSimplePolygon } from "./polygon-clip";
+import { isConvexRing } from "../placement/area-pieces";
+import { prismMesh } from "./prism-mesh";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -120,42 +121,6 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-/**
- * A simple outline pushed up from z0 to z1 as a closed mesh, faces turned out: its top and bottom triangulated, one
- * quad per side. Null when the triangles don't cover it exactly from its own corners (then the caller draws its hull).
- */
-function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { positions: Float64Array; indices: Uint32Array } | null {
-  const ring = signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline];
-  const n = ring.length;
-  const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
-  const tris = triangulateSimplePolygon(ring, true);
-  if (tris.length !== n - 2) return null;
-  const caps: number[] = [];
-  let covered = 0;
-  for (const tri of tris) {
-    const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
-    if (ids.some((i) => i === undefined)) return null;
-    caps.push(...(ids as number[]));
-    covered += signedPolygonArea(tri);
-  }
-  const area = signedPolygonArea(ring);
-  if (!(z1 > z0 && area > 0) || Math.abs(covered - area) > 1e-6 * Math.max(1, area)) return null;
-  const positions = new Float64Array(n * 6);
-  ring.forEach((p, i) => {
-    positions.set([p.x, p.y, z0], i * 3);
-    positions.set([p.x, p.y, z1], (n + i) * 3);
-  });
-  const indices: number[] = [];
-  for (let t = 0; t < caps.length; t += 3) {
-    const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
-    indices.push(a, c, b, n + a, n + b, n + c);
-  }
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    indices.push(i, j, n + j, i, n + j, n + i);
-  }
-  return { positions, indices: Uint32Array.from(indices) };
-}
 
 /**
  * The element as a solid, or null when it has no body (annotations,
@@ -280,6 +245,23 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
             return { center: c, a: scale3(wa, prim.radius), b: scale3(unit3(cross3(t, wa)), prim.radius), shape: "round" };
           };
           pieces.push(loft(ring(c0), ring(c1), true, true));
+        } else if (prim.kind === "lying_extrusion") {
+          // Stood on its side: a notched cross-section is a mesh of itself (the first one), else its convex pieces.
+          const at = (q: Vec3): RunPoint => {
+            const w = world(q[0], q[1]);
+            return p3(w.x, w.y, z + q[2]);
+          };
+          const shape: ReturnType<typeof lyingMesh> | null = modeled || mesh || lyingIsConvex(prim) ? null : lyingMesh(prim);
+          if (shape?.exact) {
+            const positions: Float64Array = new Float64Array(shape.positions.length);
+            for (let i = 0; i + 2 < positions.length; i += 3) {
+              const q = at([shape.positions[i]!, shape.positions[i + 1]!, shape.positions[i + 2]!]);
+              positions.set([q.x, q.y, q.z], i);
+            }
+            mesh = { positions, indices: shape.indices };
+          } else {
+            for (const [r0, r1] of lyingConvexPieces(prim)) pieces.push({ r0: r0.map(at), r1: r1.map(at), smooth: false, edge0: true, edge1: true });
+          }
         } else {
           const outline = prim.profile.map((q) => world(q.x, q.y));
           // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.

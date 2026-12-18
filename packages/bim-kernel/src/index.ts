@@ -20,6 +20,7 @@ export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
 export * from "./part-mount";
+export * from "./part-lying";
 export * from "./part-placed";
 export * from "./part-model/intake-hood";
 export * from "./mounting-plane";

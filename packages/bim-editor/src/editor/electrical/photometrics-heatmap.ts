@@ -2,6 +2,7 @@ import {
   extractVerticalCandelaCurve,
   normalizePhotometricDistribution,
   partToWorld,
+  localBounds,
   placedGeometry,
   type ModelState,
   type PartInstance,
@@ -309,6 +310,11 @@ function resolveFixtureLocalBounds(
       bz0 = pr.center[2] - pr.height * 0.5
       bz1 = pr.center[2] + pr.height * 0.5
       isCylinderZ = pr.axis === 'z'
+    } else if (pr.kind === 'lying_extrusion') {
+      // Stood on its side: its box, as it was drawn here before.
+      const b = localBounds([pr])
+      ;[bx0, by0, bz0] = b.min
+      ;[bx1, by1, bz1] = b.max
     } else {
       const xs = pr.profile.map((q) => q.x)
       const ys = pr.profile.map((q) => q.y)
