@@ -821,14 +821,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "opening-effective-sill",
     title: "Opening effective sill",
-    builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",
-    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit"],
-  },
-  {
-    name: "door-hole",
-    title: "Doors in holes larger than themselves",
-    builds: "Draws three 930 x 2100 doors in one wall: one cutting its own size, one in a 1045 x 2190 frame opening (as an imported leaf can be), one with its hole off to a side set by building.setOpeningHole, and reports each hole with building.openingHole.",
-    topics: ["rough opening", "leaf smaller than opening", "building.setOpeningHole"],
+    builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.",
+    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit", "rough opening", "door hole"],
   },
   {
     name: "sleeve-openings",
