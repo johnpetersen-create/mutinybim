@@ -7,6 +7,7 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
+import { incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
@@ -535,24 +536,10 @@ function withoutSectionOutline<T extends CoreElement>(el: T): T {
   return (el.kind === "beam" || el.kind === "column") && el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
 }
 
-/**
- * True when `values` sets the catalogue section of a beam or column that has its own outline: a field a class names
- * its section with (`ifc.import.options.sectionNameField`, as the importer reads it), whatever class the member is.
- * A plain or unclassed member reads that section too (its weight), so choosing one replaces the outline on any.
- */
-function choosesCatalogueSection(el: BimElement, values: Readonly<Record<string, ParamValue | null>>): boolean {
-  return outlinedSectionFields(el).some((field) => typeof values[field] === "string");
-}
-
-/** The fields that name a catalogue section for a beam or column with its own outline; none when it has no outline. */
+/** Catalogue choices affect plain as well as classified members, even on a type. */
 function outlinedSectionFields(el: BimElement): readonly string[] {
   if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined) return [];
-  const fields = new Set<string>();
-  for (const cls of activeClassRegistry().listClasses()) {
-    const field = cls.ifc?.import?.options?.sectionNameField;
-    if (typeof field === "string") fields.add(field);
-  }
-  return [...fields];
+  return memberCatalogues().filter((c) => c.kind === el.kind).map((c) => c.field);
 }
 
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
@@ -954,6 +941,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         };
         const openingSillEdits = new Map<ElementId, Opening>();
         const changedSillTypes = new Set<ElementId>();
+        const clearedSections = new Set<ElementId>();
         const typeValueEdits = new Map<ElementId, Readonly<Record<string, ParamValue | null>>>();
         for (const el of targets) {
           if (el.kind === "part") {
@@ -1002,7 +990,9 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const valued = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
           // Choosing a section from the catalogue replaces the member's own outline (undo brings it back).
-          const next = choosesCatalogueSection(valued, effValues) ? without(valued, "sectionOutline") : valued;
+          const fields = outlinedSectionFields(valued);
+          const next = fields.some((key) => typeof effValues[key] === "string") ? without(valued, "sectionOutline") : valued;
+          if (fields.some((key) => effValues[key] === null)) clearedSections.add(el.id);
           write(el, next);
           if (next.kind === "element_type") typeValueEdits.set(next.id, effValues);
           const sill = effValues[OPENING_SILL_KEY];
@@ -1019,11 +1009,24 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           for (const member of [...elementsOfKind(working, "beam"), ...elementsOfKind(working, "column")]) {
             const edit = member.typeId === undefined ? undefined : typeValueEdits.get(member.typeId);
             // A member that names its own section keeps it: the type's choice isn't its.
-            if (!edit || !outlinedSectionFields(member).some((field) => typeof edit[field] === "string" && member.values?.[field] === undefined)) continue;
+            if (!edit) continue;
+            const inherited = outlinedSectionFields(member).filter((field) => member.values?.[field] === undefined);
+            if (inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
+            if (!inherited.some((key) => typeof edit[key] === "string")) continue;
             reader.find(member.id);
             writable(member);
             write(member, withoutSectionOutline(current(member)));
           }
+        }
+        // Removing an override may expose an incompatible inherited weight. Check
+        // after the whole batch so clearing the type in the same edit works.
+        for (const id of clearedSections) {
+          const member = working[id];
+          if ((member?.kind !== "beam" && member?.kind !== "column") || !member.sectionOutline) continue;
+          reader.find(id);
+          if (member.typeId) reader.find(member.typeId);
+          const wrong = incompatibleSection(member, working);
+          if (wrong) refuse("invalid_value", `Clearing the section would give this outline the incompatible section ${wrong.name}. Choose that section explicitly to replace the outline.`, [id]);
         }
         // A clear may inherit from a type also edited by this command. Check
         // wall fit against the complete draft before returning any writes.

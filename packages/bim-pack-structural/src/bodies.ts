@@ -57,8 +57,27 @@ function sectionOf(elements: Elements, el: BimElement) {
   return null;
 }
 
+/** Physical catalogue dimensions, independent of the minimum thickness used for display. */
+function steelProfile(name: string) {
+  const sec = sectionById(name);
+  if (!sec) return null;
+  const b = to(sec.flangeWidth, "mm") / 2;
+  const w = to(sec.webThickness, "mm") / 2;
+  const d = to(sec.depth, "mm");
+  const t = to(sec.flangeThickness, "mm");
+  return {
+    areaMm2: to(sec.area, "m2") * 1e6,
+    outline: [
+      { x: -b, y: 0 }, { x: -b, y: -t }, { x: -w, y: -t }, { x: -w, y: t - d },
+      { x: -b, y: t - d }, { x: -b, y: -d }, { x: b, y: -d }, { x: b, y: t - d },
+      { x: w, y: t - d }, { x: w, y: -t }, { x: b, y: -t }, { x: b, y: 0 },
+    ],
+  };
+}
+
 export const STEEL_BEAM_BODY: ClassSolidsRow = {
   classId: "struct.beam_steel",
+  sectionCatalogue: { kind: "beam", field: STRUCT_KEYS.section, lookup: steelProfile },
   label: "Wide-flange steel beam",
   solids(el, ctx) {
     // A beam with its own outline (from an IFC file) is drawn by the kernel from it, whatever section it names.
@@ -114,6 +133,7 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
 
 export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   classId: "struct.column_steel",
+  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, lookup: steelProfile },
   label: "Wide-flange steel column",
   solids(el, ctx) {
     if (el.kind !== "column" || memberSectionOutline(el)) return null;

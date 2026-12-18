@@ -28,10 +28,15 @@ const H_PLAN: SectionPoint[] = [
 ];
 const H_AREA = 2 * 250 * 15 + 10 * 230;
 const LEN = 6000;
+// W12X26 measured in millimetres, without root fillets, translated away from the member's axis.
+const W12 = [
+  [0, 0], [0, -9.65], [79.50, -9.65], [79.50, -300.23], [0, -300.23], [0, -309.88],
+  [164.85, -309.88], [164.85, -300.23], [85.35, -300.23], [85.35, -9.65], [164.85, -9.65], [164.85, 0],
+].map(([x, y]) => ({ x: x!, y: y! }));
 
 function members(): Log {
   const m = twoLevels("member-outline");
-  m.ok({ type: "create_element", elementId: "b", levelId: "L1", kind: "beam", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } }, baseOffsetMm: 3000, sectionOutline: I_SHAPE, label: "W12X26" });
+  m.ok({ type: "create_element", elementId: "b", levelId: "L1", kind: "beam", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } }, baseOffsetMm: 3000, sectionOutline: I_SHAPE, label: "Custom I" });
   m.ok({ type: "create_element", elementId: "c", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 1000, y: 2000 }, rotationDeg: 30 }, size: { heightMm: 3500 }, sectionOutline: H_PLAN });
   m.ok({ type: "create_element", elementId: "plain", levelId: "L1", kind: "beam", placement: { kind: "line", start: { x: 0, y: 5000 }, end: { x: LEN, y: 5000 } }, size: { widthMm: 200, depthMm: 300 } });
   return m;
@@ -140,22 +145,41 @@ describe("a member's own section outline", () => {
     expect(memberSectionOutline(beam(m, "s"))).not.toBeNull();
   });
 
+  it("refuses a solid block named for the steel I of the same size before it can yield a catalogue weight", () => {
+    const m = twoLevels("member-outline-name");
+    const box = [{ x: 0, y: 0 }, { x: 164.85, y: 0 }, { x: 164.85, y: -309.88 }, { x: 0, y: -309.88 }];
+    const make = { type: "create_element", elementId: "b", levelId: "L1", kind: "beam", sectionOutline: box, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } } };
+    const values = { "struct.section": "W12X26" };
+    m.ok({ type: "create_element_type", typeId: "zz.type.w", name: "Named beam", forKinds: ["beam"], values });
+    const prior = m.head;
+    for (const extra of [{ classId: "struct.beam_steel", values }, { values }, { label: "w12×26" }, { typeId: "zz.type.w" }]) {
+      expect(m.refused({ ...make, ...extra })).toMatch(/outline does not match/i);
+    }
+    expect(m.refused({ ...make, kind: "column", placement: { kind: "point", position: { x: 0, y: 0 }, rotationDeg: 30 }, size: { heightMm: LEN }, values })).toMatch(/outline does not match/);
+    expect(m.head).toBe(prior);
+    m.ok({ ...make, label: "Custom bar" });
+    expect(measureElement(m.head.elements, beam(m))?.values["qto.mass"]).toBeUndefined();
+    expect(volume(m, "b")).toBeCloseTo(164.85 * 309.88 * LEN / 1e9, 9);
+  });
+
   it("gives the members of a type their catalogue section when one is chosen on the type, as on the member", () => {
     const m = twoLevels("member-outline-type-section");
     const line = (y: number) => ({ kind: "line", start: { x: 0, y }, end: { x: LEN, y } }) as const;
-    m.ok({ type: "create_element_type", typeId: "zz.type.i", name: "I 200x300", forKinds: ["beam"], size: { widthMm: 200, depthMm: 300 } });
+    m.ok({ type: "create_element_type", typeId: "zz.type.i", name: "Custom I", forKinds: ["beam"] });
     m.ok({ type: "create_element", elementId: "t", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "zz.type.i", placement: line(0), baseOffsetMm: 3000, sectionOutline: I_SHAPE });
     // One that names its own section keeps it, and its outline: the type's choice isn't its.
-    m.ok({ type: "create_element", elementId: "own", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "zz.type.i", placement: line(2000), baseOffsetMm: 3000, sectionOutline: I_SHAPE, values: { "struct.section": "W12X26" } });
+    m.ok({ type: "create_element", elementId: "own", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "zz.type.i", placement: line(2000), baseOffsetMm: 3000, sectionOutline: W12, values: { "struct.section": "W12X26" } });
     expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
-    expect(beam(m, "own").sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(beam(m, "own").sectionOutline).toHaveLength(W12.length);
     // A value that isn't a section, on the type, keeps the outline.
     m.ok({ type: "set_element_values", elementIds: ["zz.type.i"], values: { mark: "B" } });
     expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
     const pick = m.ok({ type: "set_element_values", elementIds: ["zz.type.i"], values: { "struct.section": "W14X22" } });
     expect(beam(m, "t").sectionOutline).toBeUndefined();
     expect(elementSolid(m.head, beam(m, "t"), 0)?.mesh).toBeUndefined();
-    expect(beam(m, "own").sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(beam(m, "own").sectionOutline).toHaveLength(W12.length);
+    expect(m.refused({ type: "set_element_values", elementIds: ["own"], values: { "struct.section": null } })).toMatch(/incompatible section W14X22/);
+    expect(beam(m, "own").values?.["struct.section"]).toBe("W12X26");
     m.ok({ type: "undo", revision: pick.revision });
     expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
     expect(memberSectionOutline(beam(m, "t"))).not.toBeNull();

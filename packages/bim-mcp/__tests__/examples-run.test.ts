@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
-import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -341,6 +341,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report.value.rows.map((r) => r.weightLb)).toEqual([520, null, null]);
     const own = [...ofKind(result.model, "beam"), ...ofKind(result.model, "column")].filter((e) => "sectionOutline" in e && e.sectionOutline);
     expect(own).toHaveLength(3);
+    // The exact model sent through the script tools must keep both quantities through STEP.
+    const before = own.find((e) => e.kind === "beam" && e.values?.["struct.section"] === "W12X26")!;
+    const out = exportIfc({ model: result.model, project: { id: "steel", name: "Steel" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const target = starterModel("steel-readback");
+    const plan = importIfc(out.text, { model: target, referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Steel", disciplines: ["structure"] });
+    const back = landImport(target, plan.records).model;
+    const after = ofKind(back, "beam").find((e) => "provenance" in e && e.provenance?.ifcGlobalId === out.report.globalIds[before.id])!;
+    expect(after).toMatchObject({ values: { "struct.section": "W12X26" } });
+    const measured = measureElement(result.model.elements, before)!.values;
+    const readback = measureElement(back.elements, after)!.values;
+    expect(readback["qto.volume"]).toBeCloseTo(measured["qto.volume"]!, 8);
+    expect(readback["qto.mass"]).toBeCloseTo(measured["qto.mass"]!, 6);
+  }, 120_000);
+
+  it("steel-section-outline refuses a W12X26 name on a solid block of the same size", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "")
+      .replace("outline: iSection(6.49, 12.2, 0.23, 0.38)", "outline: [p(0, 0), p(6.49, 0), p(6.49, -12.2), p(0, -12.2)]");
+    expect(source).toContain("p(6.49, -12.2)");
+    await expect(runExample(source, { repoRoot: REPO_ROOT })).rejects.toThrow(/outline does not match W12X26/);
   }, 120_000);
 
   it("steel-section-outline runs on the Showcase beside S-506 and lists only its own members", async () => {

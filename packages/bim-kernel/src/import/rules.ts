@@ -715,7 +715,7 @@ const column: ImportRuleDef = {
         ...(top ? { topLevelId: top.id, topOffsetMm: round(prism.top - top.elevationMm) } : {}),
       },
     };
-    return { ok: true, records: [withNamedSectionChecked(record, sectionField(ctx), ctx.cls.id, level)] };
+    return { ok: true, records: [withNamedSectionChecked(record)] };
   },
 };
 
@@ -745,7 +745,7 @@ const beam: ImportRuleDef = {
         depthMm: own.depthMm,
         sectionOutline: own.outline,
         placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: steady(own.topZ - level.elevationMm), endOffsetMm: steady(own.topZ - level.elevationMm), lateral: "center", vertical: "top" },
-      }, sectionField(ctx), ctx.cls.id, level));
+      }));
     }
     if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
     if (!sweep) return fail("it isn't one straight piece with a constant section");
@@ -779,12 +779,6 @@ const beam: ImportRuleDef = {
     return landBeam(p, ctx, level, depth, plain);
   },
 };
-
-/** The field a member's class names its catalogue section in, as the importer fills it. */
-function sectionField(ctx: ImportRuleContext): string | undefined {
-  const field = ctx.cls.ifc?.import?.options?.sectionNameField;
-  return typeof field === "string" ? field : undefined;
-}
 
 /** A beam record as it lands: with the class the file says it is, when it says one, and only when drawn as deep as the file has it. */
 function landBeam(p: ImportProduct, ctx: ImportRuleContext, level: Level, depth: number, plain: Beam): ImportRuleResult {

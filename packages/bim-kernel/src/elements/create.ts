@@ -27,6 +27,7 @@ import { elementTypeSize, starterElementType, starterTypeRecord } from "./starte
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
+import { incompatibleSection } from "./member-catalogue";
 import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
 
 /**
@@ -577,6 +578,10 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       placement: p,
     };
     el = finished(column, level);
+  }
+  if ((el.kind === "beam" || el.kind === "column") && el.sectionOutline) {
+    const wrong = incompatibleSection(el, d.working);
+    if (wrong) refuse("invalid_value", `The section outline does not match ${wrong.name}. Use its catalogue profile or omit the section name to draw a custom shape.`, [eid]);
   }
   d.working[eid] = el;
   d.touched.push(eid);
