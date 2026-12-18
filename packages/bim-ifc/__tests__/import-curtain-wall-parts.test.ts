@@ -1,0 +1,98 @@
+/** @jest-environment node */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { importIfc, readIfcSource } from "../src";
+import { hostModel, IfcText } from "./i9-fixtures";
+
+/**
+ * A curtain wall as Revit writes it: an IfcCurtainWall with no shape of its own, and its mullions (IfcMember),
+ * panels (IfcPlate), doors and windows put in it with IfcRelAggregates. The curtain wall stays on the linked model;
+ * its mullions and panels come in on their own. Its doors and windows have no wall to go in, and their reason says
+ * they are part of a curtain wall, instead of "the file doesn't say which wall it is in", which the file does say.
+ * Synthetic STEP only.
+ */
+
+beforeAll(() => installFirstPartyAddOns());
+
+const IN_CURTAIN_WALL = "it is part of a curtain wall, which stays on the linked model";
+const NO_WALL = "the file doesn't say which wall it is in, and it isn't inside a wall on its level, lined up with it";
+
+function box(f: IfcText, x: number, y: number, z: number): number {
+  return f.body([f.extrude(f.rect(x, y), z)]);
+}
+
+/** A 3000 mm curtain wall along +x from `x0`: a mullion, a panel, a door and a window, all aggregated into it. */
+function curtainWall(f: IfcText, x0: number): void {
+  const cw = f.product("Level 1", "IFCCURTAINWALL", `CW ${x0}`, [x0, 0, 0], null, ".NOTDEFINED.");
+  const parts = [
+    f.product("Level 1", "IFCMEMBER", "Mullion", [x0, 0, 0], box(f, 50, 150, 2400), ".MULLION."),
+    f.product("Level 1", "IFCPLATE", "Panel", [x0 + 750, 0, 0], box(f, 1400, 25, 2400), ".CURTAIN_PANEL."),
+    f.product("Level 1", "IFCDOOR", "CW Door", [x0 + 2250, 0, 0], box(f, 1400, 60, 2100), "2100.,1400.", { tag: "D-CW" }),
+    f.product("Level 1", "IFCWINDOW", "CW Window", [x0 + 750, 0, 900], box(f, 1200, 60, 1200), "1200.,1200.", { tag: "W-CW" }),
+  ];
+  f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${cw},(${parts.map((p) => `#${p}`).join(",")})`);
+}
+
+function plan(text: string) {
+  const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "v1", label: "Curtain walls", disciplines: ["architecture"] };
+  const planned = importIfc(text, opts);
+  const linked = planned.report.classes.flatMap((c) => c.linked.map((l) => ({ label: c.label, ...l })));
+  return { planned, products: readIfcSource(text, opts).products, linked };
+}
+
+describe("a door or window in a curtain wall", () => {
+  it("stays linked with a reason that names the curtain wall it is part of", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    curtainWall(f, 0);
+    const { products, linked } = plan(f.text());
+    const named = (name: string) => products.find((p) => p.name === name);
+    const cw = named("CW Door")?.curtainWallId;
+    expect(cw).toEqual(expect.any(String));
+    for (const name of ["Mullion", "Panel", "CW Window"]) expect(named(name)?.curtainWallId).toBe(cw);
+    expect(linked).toEqual(expect.arrayContaining([
+      { label: "Doors", reason: IN_CURTAIN_WALL, count: 1 },
+      { label: "Windows", reason: IN_CURTAIN_WALL, count: 1 },
+    ]));
+    expect(linked.some((l) => l.reason.startsWith("the file doesn't say which wall"))).toBe(false);
+  });
+
+  it("changes only the reason: the mullion and panel still come in, the doors and windows still don't", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    curtainWall(f, 0);
+    const { planned, products } = plan(f.text());
+    const ids = (names: string[]) => names.map((n) => products.find((p) => p.name === n)?.sourceId ?? "");
+    for (const id of ids(["Mullion", "Panel"])) expect(planned.converted.has(id)).toBe(true);
+    for (const id of ids(["CW Door", "CW Window"])) expect(planned.converted.has(id)).toBe(false);
+  });
+
+  it("a door in no curtain wall keeps its own reason", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.product("Level 1", "IFCDOOR", "Free door", [3000, 2000, 0], box(f, 900, 60, 2100), "2100.,900.", { tag: "D1" });
+    const { products, linked } = plan(f.text());
+    expect(products.find((p) => p.name === "Free door")?.curtainWallId).toBeUndefined();
+    expect(linked).toEqual(expect.arrayContaining([{ label: "Doors", reason: NO_WALL, count: 1 }]));
+  });
+
+  it("a part of another whole (a stair's flight) isn't taken for a curtain wall's", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const stair = f.product("Level 1", "IFCSTAIR", "Stair", [0, 0, 0], null, ".STRAIGHT_RUN_STAIR.");
+    const flight = f.product("Level 1", "IFCSTAIRFLIGHT", "Flight", [0, 0, 0], box(f, 1000, 3000, 1500), ".STRAIGHT.");
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${stair},(#${flight})`);
+    const { products } = plan(f.text());
+    for (const p of products) expect(p.curtainWallId).toBeUndefined();
+  });
+
+  it("a curtain-wall door that sits inside a converted wall still goes in that wall", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.wall("Level 1", "Host", [0, 0], 6000, 200, 3000);
+    curtainWall(f, 1000);
+    const { planned, products } = plan(f.text());
+    const doorId = products.find((p) => p.name === "CW Door")?.sourceId ?? "";
+    const record = planned.records.find((r) => r.id === planned.converted.get(doorId));
+    expect(record).toMatchObject({ kind: "opening", openingType: "door", offset: 3250 });
+  });
+});

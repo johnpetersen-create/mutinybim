@@ -40,6 +40,8 @@ const MAX_CELLS = 400;
 
 export const NO_HOST_IN_FILE = "the file doesn't say which wall it is in";
 export const LINKED_HOST = "the wall it is in stays on the linked model";
+/** A door or window the file puts in a curtain wall (`ImportProduct.curtainWallId`), not in a wall's opening. */
+export const LINKED_CURTAIN_WALL = "it is part of a curtain wall, which stays on the linked model";
 export const PART_OF_FRAME =
   "it has no size of its own and stands against a door or window that has one, so it is part of that one's frame, not a door or window by itself";
 

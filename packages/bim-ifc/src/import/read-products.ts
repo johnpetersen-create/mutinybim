@@ -1261,6 +1261,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ports = (portsOf.get(e.id) ?? []).flatMap(readPort);
     const host = filledHost.get(e.id);
     const hostId = host !== undefined ? gid(host) : null;
+    const whole = file.entities.get(parent.get(e.id) ?? -1);
+    const curtainWallId = whole?.type === "IFCCURTAINWALL" ? globalIdOf(whole) : null;
     const filling = fillingOpening?.get(e.id);
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
@@ -1334,6 +1336,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       typeName: type ? str(type.args[2]) : null,
       ...(typeFamily ? { typeFamily } : {}),
       hostId,
+      ...(curtainWallId ? { curtainWallId } : {}),
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
