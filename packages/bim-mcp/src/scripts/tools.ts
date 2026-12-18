@@ -4,10 +4,10 @@ import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, DISCARD_ON_MAIN, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DISCARD_ON_MAIN, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
-import { installedFirstPartyPacks, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
   CLASH_DETAIL_LEVELS,
   CLASH_SCOPES,
@@ -25,12 +25,14 @@ import {
   analyzeScriptOutputImpacts,
   checkScriptOutput,
   checkScriptSource,
+  clashLevelName,
   commandFields,
   commandNamed,
   evaluateClashReport,
   evaluateSelfClashes,
   formatKitNamespaceLine,
   jsonBytes,
+  junctionInputFilter,
   junctionInputRules,
   kitNamespaceCatalog,
   kitUseWarnings,
@@ -81,6 +83,7 @@ import {
 } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, type AgentSession } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
+import { interestOf } from "../area";
 import { MAX_TOUCHED_IDS, approvalAsks, gateFor, type ApprovalIo, type ApprovalProposal } from "../approvals";
 import {
   MERGE_REVIEWS_UNAVAILABLE_MESSAGE,
@@ -623,9 +626,69 @@ interface SurfaceReadScope {
   readonly touchedIds?: readonly string[];
   /** A checks script can request the readers of a slab or a specific level. */
   readonly selectedIds?: readonly string[];
+  /** The storey a clash report names, and the ids that report is limited to. */
+  readonly reportLevel?: string;
+  readonly reportIds?: ReadonlySet<string>;
 }
 type ReadBoundSurfaces = (model: ModelState, subjects: Iterable<BimElement>, options: SurfaceReadScope) =>
-  Promise<{ model: ModelState; snapshot?: ModelState }>;
+  Promise<{ model: ModelState; snapshot?: ModelState; before?: ModelState }>;
+
+/**
+ * A beam in the edit area can be named by a contact on the storey below.
+ * Only a report explicitly requesting another storey may look up those contacts.
+ * The runner's input slice and the saved-revision cache stay scoped as before.
+ */
+function reportLevelContacts(
+  args: ModelArgs, base: ModelState, model: ModelState, rules: ReturnType<typeof junctionInputRules>, options: SurfaceReadScope,
+) {
+  if (!args.level || !options.reportLevel || options.reportLevel === args.level || !rules.length) return;
+  const level = clashLevelName(model, options.reportLevel);
+  if (!level || level === args.level) return;
+  const area = interestOf(level, args.zone);
+  const touched = options.reportIds;
+  const changed = options.touchedIds ?? [];
+  const kinds = touched && new Set<string | undefined>([...touched].map(id => (model.elements[id] ?? base.elements[id])?.kind));
+  const relevant = rules.filter(({ reads }) => !kinds || !reads || reads.some(kind => kinds.has(kind)));
+  if (!relevant.length) return;
+
+  return (full: ModelState, dependencies: Record<string, BimElement>) => withModelStatePacks(model, () => {
+    // Resolve indirect inputs (e.g. a new hosted cut) against the preview.
+    const elements = draftElements(full.elements);
+    const renamed = new Map<string, string>();
+    for (const id of changed) {
+      const edited = model.elements[id];
+      const saved = full.elements[id];
+      if (edited?.kind === "level" && saved?.kind === "level" && edited.name !== saved.name) {
+        renamed.set(saved.name, edited.name);
+      }
+      if (edited) elements[id] = edited;
+      else if (base.elements[id]) delete elements[id];
+    }
+    // The edit ran in the script's area. Apply the same level rename to
+    // off-area records used by the report, without changing the saved snapshot.
+    const forReport = (el: BimElement) => {
+      const from = el.partition?.level;
+      const to = from && renamed.get(from);
+      return from && to ? renameLevelReferences(el, from, to) ?? el : el;
+    };
+    const after = { ...full, elements };
+    const selected = touched && junctionInputFilter(after, touched, full);
+    for (const rule of relevant) {
+      for (const saved of recordsOfKinds(full.elements, rule.kinds)) {
+        if (model.elements[saved.id] || base.elements[saved.id]) continue;
+        const subject = forReport(saved);
+        if (!inInterest(partitionOf(subject), area)) continue;
+        const ids = rule.dependencyIds(after, subject);
+        if (selected && !selected(subject, rule.dependencyIds, ids)) continue;
+        dependencies[subject.id] = subject;
+        for (const id of ids) {
+          const input = elements[id];
+          if (input && !model.elements[id] && !base.elements[id]) dependencies[id] = forReport(input);
+        }
+      }
+    }
+  });
+}
 
 /** A scoped session cannot tell whether an absent surface was deleted or is on another storey. */
 function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: ModelArgs, base: ModelState): ReadBoundSurfaces | undefined {
@@ -635,6 +698,11 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
   const junctionKinds = new Set<string>(junctions.flatMap(rule => rule.kinds));
   // An unbound stair can still have off-area inputs for another pack's junction rule.
   const otherJunctionKinds = new Set<string>(junctions.flatMap(rule => rule.requiresArrivalSlab ? [] : rule.kinds));
+  // A junction of these kinds reads what `dependencyIds` names and nothing else. A stair arrival also looks up its readers.
+  const arrivalKinds = new Set<string>(junctions.flatMap(rule => rule.requiresArrivalSlab ? rule.kinds : []));
+  const namedInputKinds = new Set<string>([...otherJunctionKinds].filter(kind => !arrivalKinds.has(kind)));
+  // A registered cut can be hosted on these kinds from outside the area.
+  const cutHostKinds = withModelStatePacks(base, () => new Set<string>(activePackSet().items(HOST_VOID_POINT).flatMap(row => row.hostKinds)));
   // The slice and the host preview share one immutable snapshot. Cache the
   // resolved inputs per subject until the preview changes its references.
   let snapshot: ModelState | undefined;
@@ -690,6 +758,7 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
     }
     // A wall, its level or an opening type can be edited without editing the saved junction.
     if (options.touchedIds && junctions.length) withModelStatePacks(model, () => {
+      const selected = junctionInputFilter(model, touched, base);
       // An off-area opening can be the only link to an edited type. Likewise
       // an off-area wall can be the only link to its level.
       const sharedEdit = [...touched].some(id => {
@@ -699,7 +768,7 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       for (const rule of junctions) {
         for (const subject of recordsOfKinds(model.elements, rule.kinds)) {
           if (needed.has(subject.id) && !candidates.has(subject.id)) continue;
-          if (rule.dependencyIds(model, subject).some(id => touched.has(id))) {
+          if (selected(subject, rule.dependencyIds)) {
             needed.add(subject.id);
             candidates.delete(subject.id);
           } else if (sharedEdit) {
@@ -709,7 +778,8 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
         }
       }
     });
-    if (!needed.size && !arrivalSubjects.length) return { model };
+    const readContacts = reportLevelContacts(args, base, model, junctions, options);
+    if (!needed.size && !arrivalSubjects.length && !readContacts) return { model };
     const dependencies: Record<string, BimElement> = {};
     const add = (dep: BimElement) => {
       if (!model.elements[dep.id] && !base.elements[dep.id]) dependencies[dep.id] = dep;
@@ -725,6 +795,11 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       if (target?.kind === "wall") collect(target);
     }
     const resolveInputs = (full: ModelState) => {
+      if (readContacts) {
+        readContacts(full, dependencies);
+        // A newly loaded contact wall can itself name an off-storey roof, slab or wall.
+        for (const element of Object.values(dependencies)) if (element.kind === "wall") collect(element);
+      }
       if (arrivalSubjects.length) {
         // Overlay only preview writes. Deleted elements stay deleted even when
         // a stair on a different storey still names them.
@@ -776,7 +851,20 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       }
     };
     if (snapshot) resolveInputs(snapshot);
-    if ([...needed].some(id => model.elements[id]?.kind !== "wall" && !read.has(id))) {
+    // A junction whose named inputs are all in this slice has nothing to read outside the area.
+    const here = new Set<string>();
+    if (!snapshot && !arrivalSubjects.length) withModelStatePacks(model, () => {
+      for (const id of needed) {
+        const known = model.elements[id];
+        if (!known || read.has(id) || !namedInputKinds.has(known.kind)) continue;
+        const ids = junctions.flatMap(rule => rule.kinds.includes(known.kind) ? rule.dependencyIds(model, known) : []);
+        if (ids.every(key => {
+          const input = model.elements[key];
+          return input !== undefined && !cutHostKinds.has(input.kind);
+        })) here.add(id);
+      }
+    });
+    if ((readContacts && !snapshot) || [...needed].some(id => model.elements[id]?.kind !== "wall" && !read.has(id) && !here.has(id))) {
       // Name the branch this run is on. Without it the host opens the thread's active branch.
       const whole = { project_id: args.project_id, model_id: args.model_id, ...(args.branch !== undefined ? { branch: args.branch } : {}) };
       await helpers.withModel(extra, whole, async (session) => {
@@ -794,6 +882,19 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       for (const element of related) add(element);
     }
     const resolved = Object.keys(dependencies).length ? { ...model, elements: { ...model.elements, ...dependencies } } : model;
+    // Carry only the saved versions of the off-area inputs already selected
+    // for this report. A level rename can remove a legacy name match.
+    if (snapshot && resolved !== model && options.touchedIds?.some(id => {
+      const old = base.elements[id], next = model.elements[id];
+      return old?.kind === "level" && (next?.kind !== "level" || old.name !== next.name);
+    })) {
+      const elements = draftElements(base.elements);
+      for (const id of Object.keys(dependencies)) {
+        const saved = snapshot.elements[id];
+        if (saved) elements[id] = saved;
+      }
+      return { model: resolved, snapshot, before: { ...base, elements } };
+    }
     return { model: resolved, snapshot };
   };
 }
@@ -831,7 +932,8 @@ async function scriptReadSlice(
 const MAX_SLICE_LINKED_SOURCES = 32;
 const MAX_SLICE_LINKED_ELEMENTS = 20_000;
 // A render option such as { linkedModels: false } does not read ctx.model.linkedModels().
-const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt)\b|\bchecks\.(?:clashes|clashReport)\b/;
+const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt)\b|\bchecks\s*\.\s*(?:clashes|clashReport|doorClearance)\b/;
+const NO_LINKED_GEOMETRY = "This host does not provide linked geometry to scripts. Linked obstacles were not checked. Verify references in the editor.";
 /** A script that reads `branches.list` / `branches.current` (or a `proposal`) sees each branch's open merge proposal and its checks. */
 const PROPOSALS_SCRIPT_USAGE_RE = /\b(?:branches|proposal)\b/;
 const PRIORITY_LINKED_KINDS: ReadonlySet<string> = new Set([
@@ -958,15 +1060,13 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     let linkedSources: readonly LinkedSurfaceSource[] | undefined;
     let hostLinkedSources: readonly LinkedSurfaceSource[] | undefined;
     let linkedNote: string | undefined;
-    const wantsLinked = script.reads.linked === true || script.reads.all === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
-    if (wantsLinked) {
+    const usesLinked = script.reads.linked === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
+    if (usesLinked || script.reads.all === true) {
       if (!helpers.linkedSurfaces) {
-        if (script.reads.linked === true) {
-          linkedNote = "This host has no linkedSurfaces provider configured, so ctx.model.linked* queries saw 0 linked elements.";
-        }
+        if (usesLinked) linkedNote = NO_LINKED_GEOMETRY;
       } else {
         try {
-          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id, head.modelId);
           hostLinkedSources = fetched.sources;
           if (fetched.sources.length > 0) {
             linkedSources = boundLinkedSources(fetched.sources);
@@ -1191,11 +1291,12 @@ async function checked(
       return clashLinkedSources;
     }
     if (!helpers.linkedSurfaces || !clashContext) {
+      clashLinkedNote = NO_LINKED_GEOMETRY;
       clashLinkedSources = [];
       return clashLinkedSources;
     }
     try {
-      const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId);
+      const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId, run.head.modelId);
       clashLinkedSources = fetched.sources;
       if (fetched.note) {
         clashLinkedNote = fetched.note;
@@ -1220,13 +1321,18 @@ async function checked(
           onAfterEdits: (after, touchedIds) => {
             reportClashes = async () => {
               let model = after;
+              let before = run.head;
               if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
                 const ids = clashOptions.scope === "touched" ? (clashOptions.ids?.length ? clashOptions.ids : touchedIds) : undefined;
                 const subjects = ids ? ids.flatMap(id => after.elements[id] ?? []) : elementValues(after.elements);
-                model = (await run.readSurfaces(after, subjects, { includeSlabSubjects: ids !== undefined, touchedIds })).model;
+                const surfaces = await run.readSurfaces(after, subjects, {
+                  includeSlabSubjects: ids !== undefined, touchedIds, reportLevel: clashOptions.level, reportIds: ids && new Set(ids),
+                });
+                model = surfaces.model;
+                before = surfaces.before ?? before;
               }
               const linkedForClashes = await resolveClashLinkedSources();
-              return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds, run.head, linkedForClashes));
+              return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds, before, linkedForClashes));
             };
           },
         }
@@ -1251,7 +1357,7 @@ async function checked(
   if (!clashes && clashOptions && output.kind === "edits" && output.steps === 0 && (clashOptions.scope === "all" || clashOptions.scope === "level")) {
     let model = run.head;
     if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
-      model = (await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false })).model;
+      model = (await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false, reportLevel: clashOptions.level })).model;
     }
     const linkedForClashes = await resolveClashLinkedSources();
     clashes = withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, [], run.head, linkedForClashes));
@@ -2377,7 +2483,7 @@ function verificationAfterSave(
       let linkedNote: string | undefined;
       if (helpers.linkedSurfaces) {
         try {
-          const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+          const fetched = await helpers.linkedSurfaces(extra, args.project_id, after.modelId);
           linked = fetched.sources;
           linkedNote = fetched.note ?? undefined;
         } catch {
@@ -3065,7 +3171,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                   renderNote = "This host provides no linked geometry. The 3D render shows the model only.";
                 } else {
                   try {
-                    const fetched = await helpers.linkedSurfaces(extra, args.project_id);
+                    const fetched = await helpers.linkedSurfaces(extra, args.project_id, run.head.modelId);
                     linkedSources = fetched.sources;
                     renderNote = fetched.note ?? undefined;
                   } catch (err) {

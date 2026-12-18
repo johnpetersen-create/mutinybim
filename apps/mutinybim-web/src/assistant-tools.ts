@@ -92,6 +92,7 @@ export interface AssistantToolsOptions {
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
+  readonly ifcSurfaces?: ReturnType<typeof import("./ifc-surfaces").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
   readonly approvalWaitMs?: number;
   /** Models on linked hosts (absent: none). */
@@ -709,6 +710,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
+      ...(options.ifcSurfaces && !cli ? {
+        linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string) => {
+          if (!modelId || parseBranchModelId(modelId)) {
+            return { sources: [], note: "Hosted IFC checks require Main. Linked clashes on this copy are unverified." };
+          }
+          return options.ifcSurfaces!(modelId, async () =>
+            !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
+        },
+      } : {}),
       ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
       // Script approval does not submit a proposal to the editor's review queue.

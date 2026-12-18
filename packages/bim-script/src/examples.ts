@@ -23,11 +23,17 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
+    builds: "Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.",
+    topics: ["inspect decision", "decision review", "camera path", "receiving hall", "clash witness"] },
   { name: "cad-file-link", title: "Link and reload a model drawing",
     builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
+  { name: "zone-air-balance", title: "Zone air balance", fixture: "showcase",
+    builds: "Checks exhaust and makeup air for one zone on M-301 with mechanical.airBalance. Reports the zone’s contributors and makeup air load without building totals.",
+    topics: ["zone air balance", "zone pressurization", "kitchen exhaust", "makeup air load", "mechanical.airBalance", "M-301"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
@@ -409,6 +415,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pro forma", "development pro forma", "yield on cost", "residual land value", "noi", "cap rate", "rent", "units", "parking stalls", "gsf", "mixed-use", "phasing", "developer", "feasibility"],
   },
   {
+    name: "utility-demand-letter",
+    title: "Water and sewer demand for a utility service-availability letter",
+    builds: "Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.",
+    topics: ["service availability", "will serve", "utility letter", "water demand", "sewer flow", "gpd", "wsfu", "peak gpm", "meter size", "service size", "unit mix", "bedrooms", "peak factor", "multifamily"],
+  },
+  {
     name: "change-order-pricing",
     title: "Change order priced with each party's own book",
     builds: "Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.",
@@ -654,10 +666,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
   },
   {
+    name: "column-head-contact",
+    title: "Column head contact",
+    builds: "A flat post head meets a sloping underside at its centre. Separate markers show the gap and overlap at opposite edges.",
+    topics: ["column head", "post edges", "rafter", "timber joint", "sloped beam", "junctions"],
+  },
+  {
     name: "sheet-cover-logo",
     title: "Cover sheet with a logo, a title block picture and solid fills",
     builds: "Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.",
     topics: ["image", "picture", "logo", "png", "jpeg", "cover sheet", "title block logo", "title block image", "documents.placeImage", "solid fill", "black fill", "grey", "drafting.region", "fonts", "documents.titleBlockFonts"],
+  },
+  {
+    name: "site-dem-grid",
+    title: "Catch a ridge missed by a coarser elevation grid",
+    builds: "Replays the synthetic 21 by 21 DEM on C-001, builds a proposed Civil TIN and compares centreline peaks at two spacings. Runs offline.",
+    topics: ["dem", "terrain", "grid spacing", "elevation", "site context", "existing ground", "ridge"],
   },
   {
     name: "site-aerial-drape",
@@ -731,6 +755,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Domestic water, DHWR loop & pressure loss",
     builds: "A commercial domestic water service with hydrant flow test curve, RPZ backflow preventer, water heater, expansion tank, insulated DHW/DHWR recirculation loop with balancing and check valves, IECC pipe insulation schedule, IPC pipe sizing & pressure-loss report, and a plan, riser diagram, and fixture schedule on sheet P-201.",
     topics: ["plumbing", "domestic water", "dhwr", "recirculation", "rpz", "backflow", "pressure loss", "flow test", "water heater", "insulation", "riser"],
+  },
+  {
+    name: "grease-bowl-sizing",
+    title: "Size a grease interceptor from sink bowls",
+    builds: "Uses plumbing.grease_interceptor and the live sheet’s numeric bowl parameters on a synthetic three-compartment sink. One drain load names its interceptor before routing. Check the two-minute drain flow in gpm.",
+    topics: ["grease trap sizing", "grease interceptor sizing", "three compartment sink", "bowl dimensions", "sink drain flow", "drain down time", "bowl count", "interceptor_id", "bowl_length_in", "PDI G101"],
+  },
+  {
+    name: "indirect-waste-review",
+    title: "Indirect waste outlet over a floor sink",
+    builds: "Measure the air gap and edge margin at an open pipe, compare an offset receptor and flag a missing selection.",
+    topics: ["plumbing", "indirect waste", "air gap", "receptor", "floor sink", "discharge"],
   },
   {
     name: "commercial-kitchen-dwv-grease",

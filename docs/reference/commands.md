@@ -231,6 +231,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`split_run`](#split_run) | kernel |
 | [`split_space`](#split_space) | kernel |
 | [`stretch_to_side`](#stretch_to_side) | kernel |
+| [`struct.create_column_head_contact`](#structcreate_column_head_contact) | add-on |
 | [`supersede_determination`](#supersede_determination) | kernel |
 | [`swap_fitting`](#swap_fitting) | kernel |
 | [`sync_levels`](#sync_levels) | kernel |
@@ -410,6 +411,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## civil.build_grading_surface
 
+- sourceNotice?: string
 - id?: string
 - name: string
 - role?: "existing"|"proposed"|"unassigned"
@@ -1961,6 +1963,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - from: { elementId: string; port: string }
 - onto: string
 - idPrefix: string
+
+## struct.create_column_head_contact
+
+- id: string
+- columnId: string
+- targetId: string
+- clearanceMm?: number
 
 ## supersede_determination
 

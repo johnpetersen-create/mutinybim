@@ -122,6 +122,10 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           gridSpacing: units.ft(2),
           workplaneHeight: units.in(0),
         });
+        const advisory = electrical.runEgressLightingCheck<{ run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {});
+        ctx.report("advisory_status", advisory.run.values.find((v) => v.key === "status")?.value);
+        ctx.report("advisory_end", advisory.run.values.find((v) => v.key === "end_90min_avg_fc")?.value);
+        electrical.setLuminaireIes(ctx, [f1, f2], { emergencyRuntimeMin: 90, emergencyEndFactor: 0.6 });
         const egress = electrical.runEgressLightingCheck<{ ok: boolean; run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {
           gridSpacing: units.ft(2),
         });
@@ -150,6 +154,8 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     expect(out.kind).toBe("edits");
     expect(out.report?.find((r) => r.label === "normal_ok")?.value).toBe(true);
     expect(out.report?.find((r) => r.label === "normal_status")?.value).toBe("PASS");
+    expect(out.report?.find((r) => r.label === "advisory_status")?.value).toBe("NOT CHECKED");
+    expect(out.report?.find((r) => r.label === "advisory_end")?.value).toBeNull();
     expect(out.report?.find((r) => r.label === "egress_ok")?.value).toBe(true);
     expect(out.report?.find((r) => r.label === "egress_status")?.value).toBe("PASS");
 

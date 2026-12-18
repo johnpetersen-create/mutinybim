@@ -78,13 +78,13 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult
 ```
 
-Topics: mechanical, hvac, air balance, pressurization, makeup air, outdoor air, exhaust, fan esp, static pressure
+Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure
 
 <details><summary>Example script</summary>
 

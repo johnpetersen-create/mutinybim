@@ -134,6 +134,13 @@ export interface SampledCameraPose {
   readonly atmosphere?: ViewAtmosphere;
 }
 
+/** Match the perspective view's vertical span at the target plane, in millimetres. */
+export function cameraPoseHeightMm(pose: Pick<SampledCameraPose, "eyeMm" | "targetMm" | "fovDeg">): number {
+  const { eyeMm: eye, targetMm: target, fovDeg } = pose;
+  const distance = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  return 2 * distance * Math.tan(fovDeg * Math.PI / 360);
+}
+
 /** Total duration of a `CameraPath` in seconds. */
 export function cameraPathDurationSec(path: CameraPath): number {
   if (path.keyframes.length < 2) return 0;

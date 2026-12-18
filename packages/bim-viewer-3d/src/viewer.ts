@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
-import { asElementId, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
+import { asElementId, cameraPoseHeightMm, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
 import { recordCameraFlythrough, type FlythroughFrame, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
@@ -476,6 +476,8 @@ export class ModelViewer3D {
   private readonly redlineAfterRoot = new THREE.Group();
   /** Hover pre-highlight and group selection, over the model; never picked. */
   private readonly highlightRoot = new THREE.Group();
+  private readonly xrayRoot = new THREE.Group();
+  private xrayId: string | null = null;
   private groundShadowPlane: THREE.Mesh | null = null;
   private walkDropMarker: THREE.Group | null = null;
   /** While routing: the face the route would join (an open end, a tap location). Over the model; never picked. */
@@ -710,7 +712,7 @@ export class ModelViewer3D {
     this.groundShadowPlane = groundShadow;
     this.scene.add(groundShadow);
     this.visualAssetRoot.name = "visual-asset-root";
-    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
+    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
 
     const { width, height } = this.size();
     this.perspective = new THREE.PerspectiveCamera(45, width / height, 0.15, 3000);
@@ -1343,6 +1345,7 @@ export class ModelViewer3D {
     this.markPlanFootprintsStale();
     this.drawHighlight();
     this.drawOverlay(this.groupRoot, this.groupIds, this.palette.groupSelected);
+    if (this.xrayId) this.setXrayOverlay(this.xrayId);
     const provisional = new Set<ElementId>();
     for (const [id, el] of elementEntries(view.elements)) if (accepted.elements[id] !== el) provisional.add(el.id);
     const tones = this.resolveDisplay(view);
@@ -1793,6 +1796,13 @@ export class ModelViewer3D {
     }
   }
 
+  /** Reveal one visible object through occluders. Keep picking, selection, and model materials intact. */
+  setXrayOverlay(id: string | null): void {
+    this.xrayId = id;
+    this.drawOverlay(this.xrayRoot, id ? new Set([id]) : null, this.palette.xrayFill);
+    this.renderDirty = true;
+  }
+
   /** Show a selected group (a run, branch, system or box selection). null clears it. */
   setGroupSelection(ids: ReadonlySet<string> | null) {
     this.groupIds = ids && ids.size > 0 ? ids : null;
@@ -1888,7 +1898,12 @@ export class ModelViewer3D {
         const mesh = new THREE.Mesh(geometry, material);
         placeSolid(mesh, s);
         mesh.renderOrder = 2;
-        if (material === this.palette.groupSelected || material === this.palette.selected) {
+        if (material === this.palette.xrayFill) {
+          const edges = new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.xrayEdge);
+          mesh.renderOrder = 22;
+          edges.renderOrder = 23;
+          mesh.add(edges);
+        } else if (material === this.palette.groupSelected || material === this.palette.selected) {
           mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.selectedEdge));
         }
         root.add(mesh);
@@ -2124,7 +2139,7 @@ export class ModelViewer3D {
       target: pose.targetMm,
       up: { x: 0, y: 0, z: 1 },
       fovDeg: pose.fovDeg,
-      orthoHeightMm: this.camera3dState()?.orthoHeightMm ?? 12_000,
+      orthoHeightMm: cameraPoseHeightMm(pose),
     };
     await this.setCamera3d(cam, false);
     if (pose.atmosphere) {
@@ -4811,6 +4826,7 @@ export class ModelViewer3D {
     disposeObject(this.scalarHeatmapRoot);
     this.lightingController?.dispose();
     disposeObject(this.selectedRoot);
+    disposeObject(this.xrayRoot);
     this.planSymbolMaterial?.dispose();
     for (const { texture } of this.planTextTextures.values()) texture.dispose();
     this.planTextTextures.clear();
