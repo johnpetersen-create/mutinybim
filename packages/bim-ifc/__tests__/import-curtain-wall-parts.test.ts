@@ -80,6 +80,51 @@ describe("a door or window in a curtain wall", () => {
     expect(linked).toEqual(expect.arrayContaining([{ label: "Doors", reason: NO_WALL, count: 1 }]));
   });
 
+  it.each([true, false])("a second parent cannot decide the reason by STEP order (curtain last %s)", (curtainLast) => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const cw = f.product("Level 1", "IFCCURTAINWALL", "Facade", [0, 0, 0], null, ".NOTDEFINED.");
+    const assembly = f.product("Level 1", "IFCELEMENTASSEMBLY", "Assembly", [0, 0, 0], null);
+    const door = f.product("Level 1", "IFCDOOR", "Shared", [0, 0, 0], box(f, 900, 60, 2100), "2100.,900.");
+    for (const owner of curtainLast ? [assembly, cw] : [cw, assembly]) {
+      f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${owner},(#${door})`);
+    }
+    const { products, linked, planned } = plan(f.text());
+    const opening = products.find(p => p.name === "Shared")!;
+    expect(opening.curtainWallId).toBeUndefined();
+    expect(planned.converted.has(opening.sourceId)).toBe(false);
+    expect(linked).toContainEqual({ label: "Doors", reason: NO_WALL, count: 1 });
+  });
+
+  it.each(["IFCCOLUMN", "IFCGROUP"])("ignores a shapeless curtain wall whose GlobalId also names an %s", (type) => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    curtainWall(f, 0);
+    if (type === "IFCGROUP") f.add("IFCGROUP", `${f.guid()},$,'Other',$,$`);
+    else f.product("Level 1", "IFCCOLUMN", "Other", [10000, 0, 0], box(f, 300, 300, 3000), ".COLUMN.");
+    const original = f.text();
+    const id = original.match(/IFCCURTAINWALL\('([^']+)'/)![1]!;
+    const { products, linked } = plan(original.replace(/IFC(COLUMN|GROUP)\('[^']+'/, () => `${type}('${id}'`));
+    expect(products.find(p => p.name === "CW Door")?.curtainWallId).toBeUndefined();
+    expect(linked).toContainEqual({ label: "Doors", reason: NO_WALL, count: 1 });
+  });
+
+  it("follows a door through an intermediate assembly, but not through a cycle", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const cw = f.product("Level 1", "IFCCURTAINWALL", "Facade", [0, 0, 0], null);
+    const unit = f.product("Level 1", "IFCELEMENTASSEMBLY", "Unit", [0, 0, 0], null);
+    const door = f.product("Level 1", "IFCDOOR", "Leaf", [0, 0, 0], box(f, 900, 60, 2100), "2100.,900.");
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${unit},(#${door})`);
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${cw},(#${unit})`);
+    const text = f.text();
+    const result = plan(text);
+    expect(result.linked).toContainEqual({ label: "Doors", reason: IN_CURTAIN_WALL, count: 1 });
+    const cycle = text.replace(`#${cw},(#${unit})`, `#${door},(#${unit})`);
+    expect(cycle).not.toBe(text);
+    expect(plan(cycle).linked).toContainEqual({ label: "Doors", reason: NO_WALL, count: 1 });
+  });
+
   it("a part of another whole (a stair's flight) isn't taken for a curtain wall's", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
