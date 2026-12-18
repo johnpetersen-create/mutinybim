@@ -2504,6 +2504,7 @@ export interface Level extends BimElement { readonly kind: "level"; readonly nam
 export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; undo?: number | true }
 /** The library owns stored parameter shapes. Only quantity bounds also accept authoring measures. */
 type StoredScriptParameter = ${jsonSchemaToTs(jsonSchemaOf(scriptParameterSchema))};
+/** A declared parameter: a type (quantity, number, choice, boolean, text, part_type; text for words, never "string") and a label; choices are { value, label } objects. Values arrive as run(ctx, values): values.<name>; ctx has no params or parameters. */
 export type ParameterDecl =
   | (Omit<Extract<StoredScriptParameter, { type: "quantity" }>, "default" | "min" | "max"> & { default?: Measure | number; min?: Measure | number; max?: Measure | number })
   | Exclude<StoredScriptParameter, { type: "quantity" }>;
@@ -5514,6 +5515,39 @@ export interface RenderingMaterialInfo {
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
 }
+/** A point in model mm (x east, y north, z above project zero). */
+export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
+export type SightlineVerdict = "hidden" | "partly_visible" | "visible";
+/** An eye: plan point, and the ground under it as a length or a level (default 0); eye 5'-6" above it unless eyeHeight or z is given. */
+export interface SightlineViewpointSpec { readonly name: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly ground?: Measure; readonly level?: string; readonly eyeHeight?: Measure; readonly z?: Measure }
+/** What to test: element ids, part marks, part categories or kinds, or the parts on one system (any mix). */
+export interface SightlineTargetsSpec { readonly ids?: readonly string[]; readonly marks?: readonly string[]; readonly category?: string | readonly string[]; readonly system?: string }
+export interface SightlineVisibilitySpec { readonly viewpoint: SightlineViewpointSpec; readonly targets: SightlineTargetsSpec; readonly ignore?: readonly string[]; readonly occluders?: readonly string[]; readonly samplesPerSide?: number }
+export interface SightlineStudySpec { readonly viewpoints: readonly SightlineViewpointSpec[]; readonly targets: SightlineTargetsSpec; readonly ignore?: readonly string[]; readonly occluders?: readonly string[]; readonly samplesPerSide?: number }
+export interface SightlineBlocker { readonly id: string; readonly samples: number }
+/** The critical sightline: from the eye to the target's top at its near edge, and the lowest clear line over the screen it grazes. */
+export interface SightlineCritical {
+  readonly target: SightlinePoint; readonly distanceMm: number; readonly occluderId: string | null; readonly occluderLabel: string | null;
+  readonly grazing: SightlinePoint | null; readonly grazingDistanceMm: number | null; readonly lineAtTargetMm: number | null;
+  /** Positive: the target's top is that far under the line (screened); negative: exposed by that much; null with nothing between or no clear line. */
+  readonly clearanceMm: number | null;
+}
+export interface SightlineTargetVerdict {
+  readonly id: string; readonly mark: string | null; readonly verdict: SightlineVerdict; readonly visibleFraction: number;
+  readonly samples: number; readonly visibleSamples: number; readonly blockers: readonly SightlineBlocker[];
+  readonly box: { readonly min: SightlinePoint; readonly max: SightlinePoint }; readonly critical: SightlineCritical;
+  readonly clearance: Measure | null; readonly clearanceText: string;
+}
+export interface SightlineVisibilityResult {
+  readonly phaseId: string;
+  readonly viewpoint: string; readonly eye: SightlinePoint; readonly groundMm: number; readonly targets: readonly SightlineTargetVerdict[];
+  readonly unmeasured: readonly string[]; readonly verdict: SightlineVerdict | "unmeasured"; readonly occludersTested: number; readonly rays: number;
+}
+export interface SightlineStudyRow { readonly viewpoint: string; readonly target: string; readonly verdict: SightlineVerdict; readonly samplesSeen: string; readonly screen: string | null; readonly screenId: string | null; readonly clearanceText: string }
+export interface SightlineStudyResult { readonly viewpoints: readonly SightlineVisibilityResult[]; readonly rows: readonly SightlineStudyRow[]; readonly summary: Readonly<Record<SightlineVerdict, number>> }
+export interface SightlineViewpointViewsSpec { readonly study: SightlineStudyResult; readonly target?: string; readonly fovDeg?: number; readonly nameSuffix?: string }
+export interface SightlineSectionKitSpec { readonly result: SightlineVisibilityResult; readonly target?: string; readonly name?: string; readonly scale?: number; readonly level?: string; readonly discipline?: string; readonly id?: string }
+export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; }
 export interface RenderingLayerSetFilter { readonly query?: string; }
 export interface RenderingMaterialLayer {

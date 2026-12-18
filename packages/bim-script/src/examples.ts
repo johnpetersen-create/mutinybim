@@ -393,6 +393,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["phase", "phasing", "phases", "construction phase", "existing", "existing conditions", "demolition", "demolish", "renovation", "new construction", "phase 1", "phase 2", "create_phase", "set_element_phases", "phase filter", "site context", "parcel", "4D"],
   },
   {
+    name: "script-parameters",
+    title: "Script parameters: the form before a run",
+    builds: "Declares a text, a quantity and a choice parameter (each with a type and a label; choices as { value, label }), reads them as run(ctx, values), writes the Storybook note a strict-provenance model asks for and adds one level from the values.",
+    topics: ["parameters", "script parameters", "defineScript parameters", "parameter types", "values", "run(ctx, values)", "ctx.params", "ctx.parameters", "choice", "choices", "text parameter", "string parameter", "label", "form", "manifest", "bim_check_output"],
+  },
+  {
     name: "markup-notes",
     title: "Markup notes",
     builds: "Draws a sheet with three hand-drawn review marks, finds the strokes that have no note with markups.list, writes one with markups.setNote and queues a check-set image where every mark prints its note beside it.",
@@ -822,6 +828,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee. Needs licensed review.",
     topics: ["structural", "precast", "prestressed", "pretensioned", "double tee", "12DT34", "inverted tee", "parking garage", "strand", "camber", "transfer stress", "ACI 318", "PCI", "flexural strength", "phi Mn", "calc block", "struct.prestressed_member"],
+  },
+  {
+    name: "sightline-study",
+    title: "Line-of-sight study for rooftop equipment",
+    builds: "A one-story building with a 3'-0\" parapet, a rooftop unit and an exhaust fan, tested from three eye-level viewpoints at 5'-6\" (sightlines.study): hidden, partly visible or visible, the share of sample lines seen, the screen the critical sightline grazes and the clearance at the equipment's top. Saves an eye-level view from each viewpoint, cuts two sightline sections with the eye, the line over the parapet and the clearance dimension, and puts them on sheet A-801 with a verdict table.",
+    topics: ["line of sight", "sightline", "sight line", "visibility", "screening", "rooftop equipment", "rooftop unit", "parapet", "screen wall", "hidden from the street", "viewpoint", "eye level", "eye height", "zoning", "planning review", "exhaust discharge", "sightline section", "perspective view"],
   },
   {
     name: "drawing-evidence",

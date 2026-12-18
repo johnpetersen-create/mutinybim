@@ -787,6 +787,19 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
 
+## Line-of-sight study
+
+Task: line of sight
+
+Prove rooftop equipment and exhaust discharges are hidden behind parapets or screens from eye-level viewpoints round a property, with views, sightline sections and a verdict table on a sheet.
+
+1. Declare reads: { all: true }: anything between the eye and the target can block it.
+2. Run sightlines.study(ctx, { viewpoints, targets }) with each viewpoint's plan point and ground (a level or a length); targets by marks, ids, category or system.
+3. Save an eye-level view per viewpoint with sightlines.viewpoints, and cut sections along the critical sightlines with sightlines.section.
+4. Make the verdict table with sightlines.table and place everything on a sheet with documents.sheet and documents.place.
+
+Uses: `sightlines.study`, `sightlines.visibility`, `sightlines.viewpoints`, `sightlines.section`, `sightlines.table`, `documents.sheet`, `documents.place`
+
 ## Photorealistic rendering, PBR materials & walkthroughs
 
 Task: realistic rendering

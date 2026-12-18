@@ -51,6 +51,7 @@ import {
   runFailureWords,
   scriptAddOnReadTopic,
   scriptAddOnReads,
+  scriptPreflight,
   searchReference,
   sliceAsModel,
   sliceModel,
@@ -1923,7 +1924,7 @@ const referenceIndex = (keepsScripts: boolean, kit: string[], recipes: ReturnTyp
   workflow: "bim_check_output->bim_run_script->bim_apply_output",
   ...(keepsScripts ? { send_once: `script_id:{id}|{id,replace:[{old,new}]}; topic:"${SENDING_SCRIPTS.name}"` } : {}),
   read_more: "stage|namespace(+search)|search|topic|command",
-  module: '@permitzip/bim-script: export default defineScript({kind,reads,parameters,run})',
+  module: '@permitzip/bim-script: export default defineScript({kind,reads,parameters,run(ctx,values)})',
   kit,
   ...(reads.length ? { addon_reads: reads } : optInHint()),
   tasks: Object.fromEntries(recipes.map((r) => [r.task, r.name])),
@@ -2509,7 +2510,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     {
       title: "Check a script",
       annotations: READ_ONLY_TOOL,
-      description: "Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.",
+      description: "Check syntax, kit calls, parameters, commands and reads (with model_id: strict-provenance notes) or validate output against the kernel. No run or save. Reuse script_id as script.id.",
       inputSchema: { project_id: target.project_id.optional(), model_id: target.model_id.optional(), ...BRANCH_ARG, ...area, script: scriptArg.optional(), selection: selectionArg, output: z.record(z.string(), z.unknown()).optional() },
     },
     async (args, extra) => {
@@ -2533,7 +2534,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...(text.excerpt && text.scriptId ? { fix_hint: inspectHint(text.scriptId) } : {}),
             });
           }
-          const findings: { line: number; rule: string; message: string }[] = [...(await syntaxFindings(text.source)), ...lintScript(text.source)].sort((a, b) => a.line - b.line);
+          // What the run refuses before its code matters, in the run's own words (scriptPreflight): the declared parameters here, and a strict-provenance model's Storybook note once the model is read below.
+          const preflight = scriptPreflight(text.source);
+          const findings: { line: number; rule: string; message: string }[] = [...(await syntaxFindings(text.source)), ...lintScript(text.source), ...preflight.findings].sort((a, b) => a.line - b.line);
           if (!text.reads) findings.push({ line: 0, rule: "shape", message: text.readsProblem ?? "Give the script's reads." });
           const listed = capped(findings, MAX_FINDINGS);
           body.findings = listed.shown.map((f) => ({ line: f.line, rule: f.rule, message: f.message }));
@@ -2549,6 +2552,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(text.reads ? readsWarnings(text.source, text.reads) : []),
             ...kitUseWarnings(text.source),
             ...nativeFirstSourceWarnings(text.source),
+            ...preflight.warnings,
           ];
           const declared = declaredReadsOf(text.source);
           if (text.reads && declared && canonicalJson(declared) !== canonicalJson(text.reads)) {
@@ -2584,6 +2588,28 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             const policy = session.upgradePolicy();
             const features = sliceFeatures(policy);
             const head = session.model();
+            if (checkedSource && head.settings.strictProvenance === true) {
+              // The run stops an edit with no Storybook note on this model; say it now, in the run's words.
+              const strict = scriptPreflight(checkedSource, { strictProvenance: true });
+              const noteFindings = strict.findings.filter((f) => f.rule === "provenance");
+              const noteWarnings = strict.warnings.filter((w) => w.rule === "provenance");
+              if (noteFindings.length > 0) {
+                const listed = Array.isArray(body.findings) ? (body.findings as { line: number; rule: string; message: string }[]) : [];
+                body.findings = capped([...listed, ...noteFindings].sort((a, b) => a.line - b.line), MAX_FINDINGS).shown;
+                if (!body.excerpt) {
+                  const excerpt = buildLineExcerpt(checkedSource, noteFindings[0]!.line);
+                  if (excerpt) {
+                    body.excerpt = excerpt;
+                    if (scriptId) body.fix_hint = inspectHint(scriptId);
+                  }
+                }
+                ok = false;
+              }
+              if (noteWarnings.length > 0) {
+                const listed = Array.isArray(body.warnings) ? (body.warnings as { line: number; rule: string; message: string }[]) : [];
+                body.warnings = capped([...listed, ...noteWarnings].sort((a, b) => a.line - b.line), MAX_FINDINGS).shown;
+              }
+            }
             let slice: ModelSlice | undefined;
             if (checkedReads) {
               const reads = checkedReads;

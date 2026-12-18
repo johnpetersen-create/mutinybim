@@ -286,6 +286,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_drawing_item
 
+- lengthLabel?: { kind: "length"; mm: number; prefix: string; suffix: string; units: "imperial"|"metric" }
 - itemId: string
 - ownerId: string
 - shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"

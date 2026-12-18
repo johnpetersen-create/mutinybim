@@ -10,7 +10,7 @@ import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
 import { asElementId, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
-import { recordCameraFlythrough, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
+import { recordCameraFlythrough, type FlythroughFrame, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
 import { recordFlythroughStoryboard, type FlythroughStoryboardResult } from "./flythrough-storyboard";
 import { PlanarReflectionController } from "./planar-reflections";
 import { SurfaceDecalRenderer } from "./surface-decals";
@@ -2251,6 +2251,8 @@ export class ModelViewer3D {
       readonly height?: number;
       readonly onProgress?: (p: FlythroughProgress) => void;
       readonly signal?: AbortSignal;
+      /** PNG frames mode: take each frame as it renders instead of keeping all of them in the result. */
+      readonly onFrame?: (frame: FlythroughFrame) => void | Promise<void>;
     },
   ): Promise<FlythroughResult> {
     return this.withFlythroughHost((host) => recordCameraFlythrough(host, path, opts));
@@ -2270,6 +2272,8 @@ export class ModelViewer3D {
       readonly onProgress?: (p: FlythroughProgress) => void;
       readonly signal?: AbortSignal;
       readonly soundtrackBaseUrl?: string;
+      /** PNG frames mode: take each frame as it renders instead of keeping all of them in the result. */
+      readonly onFrame?: (frame: FlythroughFrame) => void | Promise<void>;
     },
   ): Promise<FlythroughStoryboardResult> {
     return this.withFlythroughHost((host) => recordFlythroughStoryboard(host, flythrough, opts));

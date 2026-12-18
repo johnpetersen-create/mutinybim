@@ -348,6 +348,7 @@ export * from "./coordination/federation-scene";
 export * from "./coordination/native-subsystems";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
+export * from "./sightline";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";

@@ -2186,7 +2186,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const maxY = Math.max(...strip.map((q) => q.y)) + REJECT_MARGIN_MM;
   const cutLen = length(sub(cut.end, cut.start));
 
-  drawLevelLines(model, view, p, floor);
+  const levelHeads = drawLevelLines(model, view, p, floor);
   drawSectionGridLines(model, view, p, cut.start, cut.end, cutLen);
   const matchesSectionUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
     !hidden(model, view, u) && underlayMatchesSectionView(model.elements, u, view, cut.start, cut.end, cut.direction, cut.depthMm);
@@ -2257,6 +2257,8 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   });
   for (const { poly, tone } of insulationCuts) poly.forEach((q, i) => lineIn(p, q, poly[(i + 1) % poly.length] ?? q, "thin", tone, INSULATION_DASH));
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
+  // Keep the datum lines behind solids and their masked labels legible above them.
+  for (const head of levelHeads) p.prims.push(head);
 }
 
 /**
@@ -2508,7 +2510,8 @@ function drawCutShape(p: Painter, polyIn: readonly Vec2[], s: ElementSolid, tone
 }
 
 /** Level datum lines across a section with Revit circular target heads in the right margin (supports per-view drag extensions). */
-function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor: number): void {
+function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor: number): Primitive[] {
+  const heads: Primitive[] = [];
   const startLen = p.prims.length;
   const units = unitSystemOf(model);
   const levels = modelLevels(model).map((l) => ({ name: l.name, elevationMm: l.elevationMm }));
@@ -2520,21 +2523,40 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
   const xL = p.min.x - leftExt;
   // Default target sits cleanly inside the right margin (22 mm paper inset when unextended, or extends past crop when user drags it out).
   const xR = view.props?.levelRightExtMm !== undefined ? p.max.x + rightExt : Math.max(p.min.x + 25 * p.scale, p.max.x - 24 * p.scale);
-  for (const l of levels) {
-    if (l.elevationMm < p.min.y - 500 || l.elevationMm > p.max.y + 500) continue;
+  // Level lines stay at true elevation. When the heads would overlap at
+  // this scale, jog the ends in the margin, preserving top-to-bottom order.
+  const shown = levels.filter((l) => l.elevationMm >= p.min.y - 500 && l.elevationMm <= p.max.y + 500);
+  const positions = shown.map((l) => ({ level: l, y: p.toPaper({ x: xR, y: l.elevationMm }).y })).sort((a, b) => a.y - b.y);
+  const headY = new Map<typeof levels[number], number>();
+  const gap = 7.5; // 6.8 mm text mask plus daylight between heads
+  const top = p.toPaper(p.max).y + gap / 2;
+  const bottom = p.toPaper(p.min).y - gap / 2;
+  if (positions.some((v, i) => i > 0 && v.y - positions[i - 1]!.y < gap) && bottom - top >= (shown.length - 1) * gap) {
+    let next = bottom;
+    for (let i = positions.length - 1; i >= 0; i--) {
+      const { level, y } = positions[i]!;
+      const placed = Math.max(top + gap * i, Math.min(next, y));
+      headY.set(level, placed);
+      next = placed - gap;
+    }
+  }
+  for (const l of shown) {
     const pL = p.toPaper({ x: xL, y: l.elevationMm });
     const pR = p.toPaper({ x: xR, y: l.elevationMm });
-    p.prims.push({ kind: "line", a: pL, b: pR, pen: "thin", tone: "halftone", dash: [8, 2, 1.5, 2] });
+    const y = headY.get(l) ?? pR.y;
+    const end = headY.size ? { x: pR.x - 7, y: pR.y } : pR;
+    p.prims.push({ kind: "line", a: pL, b: end, pen: "thin", tone: "halftone", dash: [8, 2, 1.5, 2] });
+    if (headY.size) heads.push({ kind: "line", a: end, b: { x: pR.x, y }, pen: "thin" });
     // Revit/NCS circular elevation target head at right margin
     const r = 2.6;
-    const c = { x: pR.x + r, y: pR.y };
+    const c = { x: pR.x + r, y };
     const ring: Vec2[] = [];
     for (let i = 0; i < 20; i++) {
       const ang = (i / 20) * Math.PI * 2;
       ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
     }
-    p.prims.push({ kind: "fill", points: ring, grey: 1 });
-    for (let i = 0; i < ring.length; i++) p.prims.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
+    heads.push({ kind: "fill", points: ring, grey: 1 });
+    for (let i = 0; i < ring.length; i++) heads.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
     // Alternating black target quadrants (Revit level symbol)
     const quad = (a0: number, a1: number): Vec2[] => {
       const pts: Vec2[] = [c];
@@ -2544,17 +2566,17 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
       }
       return pts;
     };
-    p.prims.push({ kind: "fill", points: quad(0, Math.PI / 2), grey: 0 });
-    p.prims.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
-    p.prims.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
-    p.prims.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
+    heads.push({ kind: "fill", points: quad(0, Math.PI / 2), grey: 0 });
+    heads.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
+    heads.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
+    heads.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
     const sign = l.elevationMm < 0 ? "-" : "";
     const nameStr = l.name.toUpperCase();
     const elevStr = `EL. ${units === "metric" ? lengthText(l.elevationMm, units) : sign + feetInches(l.elevationMm)}`;
     // Crisp white-masked callout sitting cleanly beside the right datum target
     const tx = c.x + r + 1.8;
     const estW = Math.max(nameStr.length, elevStr.length) * 1.55 + 1.5;
-    p.prims.push({
+    heads.push({
       kind: "fill",
       points: [
         { x: tx - 0.6, y: c.y - 3.6 },
@@ -2564,12 +2586,14 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
       ],
       grey: 1,
     });
-    p.prims.push({ kind: "text", at: { x: tx, y: c.y - 0.9 }, text: nameStr, size: 2.2, anchor: "start", bold: true });
-    p.prims.push({ kind: "text", at: { x: tx, y: c.y + 2.3 }, text: elevStr, size: 1.9, anchor: "start" });
+    heads.push({ kind: "text", at: { x: tx, y: c.y - 0.9 }, text: nameStr, size: 2.2, anchor: "start", bold: true });
+    heads.push({ kind: "text", at: { x: tx, y: c.y + 2.3 }, text: elevStr, size: 1.9, anchor: "start" });
   }
   if (p.unclipped) {
     for (let i = startLen; i < p.prims.length; i++) p.unclipped.add(p.prims[i]!);
+    for (const head of heads) p.unclipped.add(head);
   }
+  return heads;
 }
 
 /** Structural column grids crossing a building section cut plane, drawn with vertical centerlines & circular Revit bubbles above the roofline. */
@@ -2878,7 +2902,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
               }
             : (corners: readonly Vec2[]) => corners.every(inBox);
       const startIdx = p.prims.length;
-      const drawn = noteDrawing(item, p.toPaper, fits);
+      const drawn = noteDrawing(item, p.toPaper, fits, unitSystemOf(model));
       if (!drawn) break;
       p.blocks.push(drawn.block);
       for (const pr of drawn.primitives) p.prims.push(pr);
@@ -3971,7 +3995,7 @@ function drawSheetItems(
     const dash = item.lineStyle?.pattern ? PATTERN_DASH[item.lineStyle.pattern] : undefined;
     switch (item.shape) {
       case "text": {
-        const drawn = noteDrawing(item, (q) => q);
+        const drawn = noteDrawing(item, (q) => q, undefined, unitSystemOf(model));
         if (!drawn) break;
         blocks.push(drawn.block);
         for (const pr of drawn.primitives) prims.push(pr);

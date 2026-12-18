@@ -16,6 +16,7 @@ import { plumbing } from "./kit-plumbing";
 import { rendering } from "./kit-rendering";
 import { routes } from "./kit-routes";
 import { schedule } from "./kit-schedule";
+import { sightlines } from "./kit-sightlines";
 import { thermal } from "./kit-thermal";
 import { KIT_ENTRIES } from "./reference";
 import { mayBeScriptContext } from "./working";
@@ -51,6 +52,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   thermal,
   civil,
   rendering,
+  sightlines,
   branches,
 };
 
