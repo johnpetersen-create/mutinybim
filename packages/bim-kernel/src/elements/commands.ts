@@ -540,9 +540,15 @@ function withoutSectionOutline<T extends CoreElement>(el: T): T {
  * names its section with (`ifc.import.options.sectionNameField`, as the importer reads it).
  */
 function choosesCatalogueSection(el: BimElement, values: Readonly<Record<string, ParamValue | null>>): boolean {
-  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined || el.classId === undefined) return false;
+  const field = outlinedSectionField(el);
+  return field !== null && typeof values[field] === "string";
+}
+
+/** The field a beam or column with its own outline names a catalogue section in, from its class; null when it has none. */
+function outlinedSectionField(el: BimElement): string | null {
+  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined || el.classId === undefined) return null;
   const field = activeClassRegistry().getClass(el.classId)?.ifc?.import?.options?.sectionNameField;
-  return typeof field === "string" && typeof values[field] === "string";
+  return typeof field === "string" ? field : null;
 }
 
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
@@ -944,6 +950,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         };
         const openingSillEdits = new Map<ElementId, Opening>();
         const changedSillTypes = new Set<ElementId>();
+        const typeValueEdits = new Map<ElementId, Readonly<Record<string, ParamValue | null>>>();
         for (const el of targets) {
           if (el.kind === "part") {
             const effValues = resolveChangesFor(el, el.values);
@@ -993,12 +1000,25 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           // Choosing a section from the catalogue replaces the member's own outline (undo brings it back).
           const next = choosesCatalogueSection(valued, effValues) ? without(valued, "sectionOutline") : valued;
           write(el, next);
+          if (next.kind === "element_type") typeValueEdits.set(next.id, effValues);
           const sill = effValues[OPENING_SILL_KEY];
           if (next.kind === "opening" && sill !== undefined) {
             if (sill === null && next.typeId !== undefined) reader.find(next.typeId);
             openingSillEdits.set(next.id, next);
           } else if (next.kind === "element_type" && sill !== undefined && next.values?.[OPENING_SILL_KEY] !== base.values?.[OPENING_SILL_KEY]) {
             changedSillTypes.add(next.id);
+          }
+        }
+        // Choosing a section on a type chooses it for the members that take it from the type: it replaces their own
+        // outlines too, as the same edit on a member does (undo brings them back).
+        if (typeValueEdits.size > 0) {
+          for (const member of [...elementsOfKind(working, "beam"), ...elementsOfKind(working, "column")]) {
+            const edit = member.typeId === undefined ? undefined : typeValueEdits.get(member.typeId);
+            const field = edit ? outlinedSectionField(member) : null;
+            if (!edit || field === null || typeof edit[field] !== "string" || member.values?.[field] !== undefined) continue;
+            reader.find(member.id);
+            writable(member);
+            write(member, withoutSectionOutline(current(member)));
           }
         }
         // A clear may inherit from a type also edited by this command. Check

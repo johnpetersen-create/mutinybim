@@ -10,7 +10,7 @@
  * Fails on the old code: every such member stayed linked ("its section isn't a rectangle" / "isn't a solid rectangle
  * or circle").
  */
-import { beamSectionMesh, columnSectionPlan, memberSectionOutline, sectionProperties, uprightSectionMesh, type Beam, type Column } from "@permitzip/bim-kernel";
+import { beamSectionMesh, columnSectionPlan, measureElement, memberSectionOutline, sectionProperties, uprightSectionMesh, type Beam, type BimElement, type Column } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -45,6 +45,13 @@ function beam(f: IfcText, name: string, at: readonly [number, number, number], s
 
 const beams = (plan: ReturnType<typeof importIfc>) => plan.records.filter((r): r is Beam => r.kind === "beam");
 const columns = (plan: ReturnType<typeof importIfc>) => plan.records.filter((r): r is Column => r.kind === "column");
+
+/** The member's weight as the takeoff reads it, kg; undefined when it has none. */
+const weightOf = (plan: ReturnType<typeof importIfc>, el: Beam | Column): number | undefined => {
+  const elements: Record<string, BimElement> = { ...opts.model.elements };
+  for (const r of plan.records) elements[r.id] = r;
+  return measureElement(elements, el)?.values["qto.mass"];
+};
 
 /** Every corner of the member's body as the model draws it (its own outline), on a level at 0. */
 function drawnCorners(el: Beam | Column): { x: number; y: number; z: number }[] {
@@ -141,11 +148,15 @@ describe("a member whose section is one closed outline", () => {
     expect(named.classId).toBe("struct.beam_steel");
     expect(named.values?.["struct.section"]).toBe("W12X26");
     expect(mislabelled.values?.["struct.section"]).toBeUndefined();
+    // W12X26 is 26 lb/ft: about 232 kg over 6 m. The mislabelled I has no catalogue section, so no weight.
+    expect(weightOf(plan, named)).toBeCloseTo(232, 0);
+    expect(mislabelled.sectionName).toBe("200×300");
+    expect(weightOf(plan, mislabelled)).toBeUndefined();
     expect([mislabelled.widthMm, mislabelled.depthMm]).toEqual([200, 300]);
     expect(memberSectionOutline(mislabelled)).not.toBeNull();
   });
 
-  it("drops a catalogue name when only the box matches: a solid block, or a channel, of W12X26's size", () => {
+  it("drops a catalogue name, and its weight, when only the box matches: a block, a channel, a cross or a Z of W12X26's size", () => {
     const f = start();
     const [d, b, tw, tf] = [12.2 * 25.4, 6.49 * 25.4, 0.23 * 25.4, 0.38 * 25.4];
     const steel = (name: string, y: number, section: readonly P2[]) => {
@@ -157,14 +168,34 @@ describe("a member whose section is one closed outline", () => {
     // A channel with W12X26's box and about its area: its web is at one side, not in the middle.
     const web = (4935 - 2 * b * tf) / (d - 2 * tf);
     steel("channel", 2000, [[-b / 2, 0], [b / 2, 0], [b / 2, -tf], [-b / 2 + web, -tf], [-b / 2 + web, -d + tf], [b / 2, -d + tf], [b / 2, -d], [-b / 2, -d]]);
+    // A cross, and a Z, each with W12X26's box, about its area and its centre: only their stiffness differs.
+    const bar = 10;
+    const stem = (4935 - b * bar) / (d - bar);
+    steel("cross", 4000, [
+      [-stem / 2, 0], [-stem / 2, -d / 2 + bar / 2], [-b / 2, -d / 2 + bar / 2], [-b / 2, -d / 2 - bar / 2], [-stem / 2, -d / 2 - bar / 2], [-stem / 2, -d],
+      [stem / 2, -d], [stem / 2, -d / 2 - bar / 2], [b / 2, -d / 2 - bar / 2], [b / 2, -d / 2 + bar / 2], [stem / 2, -d / 2 + bar / 2], [stem / 2, 0],
+    ]);
+    const zw = (4935 - tf * b) / (d - tf);
+    steel("z", 6000, [[-b / 2, 0], [zw / 2, 0], [zw / 2, -d + tf], [b / 2, -d + tf], [b / 2, -d], [-zw / 2, -d], [-zw / 2, -tf], [-b / 2, -tf]]);
+    // A steel column named W12X26 with a solid block of its size.
+    const col = f.product("Level 1", "IFCCOLUMN", "block column", [0, 8000, 0], f.body([f.extrude(f.polygon([[-b / 2, -d / 2], [b / 2, -d / 2], [b / 2, d / 2], [-b / 2, d / 2], [-b / 2, 1], [-b / 2 + 1, 0], [-b / 2, -1]]), 3000)]), ".COLUMN.", { objectType: "W12X26" });
+    f.pset("MutinyBIM_Element", [col], { Class: "struct.column_steel" });
     void tw;
     const plan = importIfc(f.text(), opts);
     expect(linkedReasons(plan)).toEqual([]);
-    for (const y of [0, 2000]) {
+    for (const y of [0, 2000, 4000, 6000]) {
       const m = beams(plan).find((x) => x.start.y === y)!;
       expect(m.values?.["struct.section"]).toBeUndefined();
       expect(memberSectionOutline(m)).not.toBeNull();
+      // The name is gone everywhere it is read, so no catalogue weight is given to the wrong shape.
+      expect(m.sectionName).toBe(`${Math.round(m.widthMm!)}×${Math.round(m.depthMm!)}`);
+      expect(weightOf(plan, m)).toBeUndefined();
     }
+    const [c] = columns(plan);
+    expect(c!.classId).toBe("struct.column_steel");
+    expect(c!.values?.["struct.section"]).toBeUndefined();
+    expect(memberSectionOutline(c!)).not.toBeNull();
+    expect(weightOf(plan, c!)).toBeUndefined();
   });
 });
 

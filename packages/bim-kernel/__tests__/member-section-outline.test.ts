@@ -5,7 +5,7 @@
  * the precast catalogue's convention. The kernel draws it (3D, sections), cuts a column with it in plan, measures it
  * by its area, and keeps the outline's outer box as the member's width and depth for readers that only know a box.
  * A member without one draws and measures exactly as before. Changing its type or resizing it gives it a plain
- * rectangle, and undo brings the outline back. Nonsense outlines are refused in words.
+ * rectangle, and so does choosing a catalogue section for it, on it or on its type; undo brings the outline back. Nonsense outlines are refused in words.
  *
  * Fails on the old code: `create_element` refused `sectionOutline`, and every beam and column was a box.
  */
@@ -138,6 +138,27 @@ describe("a member's own section outline", () => {
     m.ok({ type: "undo", revision: pick.revision });
     expect(beam(m, "s").sectionOutline).toHaveLength(I_SHAPE.length);
     expect(memberSectionOutline(beam(m, "s"))).not.toBeNull();
+  });
+
+  it("gives the members of a type their catalogue section when one is chosen on the type, as on the member", () => {
+    const m = twoLevels("member-outline-type-section");
+    const line = (y: number) => ({ kind: "line", start: { x: 0, y }, end: { x: LEN, y } }) as const;
+    m.ok({ type: "create_element_type", typeId: "zz.type.i", name: "I 200x300", forKinds: ["beam"], size: { widthMm: 200, depthMm: 300 } });
+    m.ok({ type: "create_element", elementId: "t", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "zz.type.i", placement: line(0), baseOffsetMm: 3000, sectionOutline: I_SHAPE });
+    // One that names its own section keeps it, and its outline: the type's choice isn't its.
+    m.ok({ type: "create_element", elementId: "own", levelId: "L1", kind: "beam", classId: "struct.beam_steel", typeId: "zz.type.i", placement: line(2000), baseOffsetMm: 3000, sectionOutline: I_SHAPE, values: { "struct.section": "W12X26" } });
+    expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(beam(m, "own").sectionOutline).toHaveLength(I_SHAPE.length);
+    // A value that isn't a section, on the type, keeps the outline.
+    m.ok({ type: "set_element_values", elementIds: ["zz.type.i"], values: { mark: "B" } });
+    expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
+    const pick = m.ok({ type: "set_element_values", elementIds: ["zz.type.i"], values: { "struct.section": "W14X22" } });
+    expect(beam(m, "t").sectionOutline).toBeUndefined();
+    expect(elementSolid(m.head, beam(m, "t"), 0)?.mesh).toBeUndefined();
+    expect(beam(m, "own").sectionOutline).toHaveLength(I_SHAPE.length);
+    m.ok({ type: "undo", revision: pick.revision });
+    expect(beam(m, "t").sectionOutline).toHaveLength(I_SHAPE.length);
+    expect(memberSectionOutline(beam(m, "t"))).not.toBeNull();
   });
 
   it("keeps the outline when the member is moved or lengthened", () => {

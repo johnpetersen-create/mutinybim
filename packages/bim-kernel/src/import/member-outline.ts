@@ -205,9 +205,11 @@ function centreOfBody(solid: NonNullable<ReturnType<typeof elementSolid>>): { re
  * A member with its own outline keeps a catalogue section it names (`key`, its class's section field) only when that
  * section is the outline's: drawn without the outline, its body is as wide and as deep as the outline's box (within
  * `NAMED_SIZE_MM`), its catalogue area is the outline's (within `NAMED_AREA_SHARE`), and its centre of area sits where
- * the outline's does in that box (within `NAMED_CENTRE_SHARE`, so a channel or a tee isn't taken for an I). Otherwise,
+ * the outline's does in that box (within `NAMED_CENTRE_SHARE`, so a channel or a tee isn't taken for an I), and it is
+ * as stiff about both axes for its area (within `NAMED_STIFFNESS_SHARE`, so a cross or a Z isn't either). Otherwise,
  * or when any of that can't be read, the name goes and the outline stays: a name alone (`W12X26` on a 300 mm deep I,
- * or on a solid block of W12X26's size) is no evidence, and a wrong name would give the member a wrong weight.
+ * or on a solid block of W12X26's size) is no evidence, and a wrong name would give the member a wrong weight. A
+ * beam's own `sectionName` then reads its size (`200×300`), since readers fall back to it.
  * `classId` is the class that field belongs to, which draws the named section.
  */
 export function withNamedSectionChecked<T extends Beam | Column>(record: T, key: string | undefined, classId: string, level: Level): T {
@@ -236,8 +238,11 @@ export function withNamedSectionChecked<T extends Beam | Column>(record: T, key:
   const bodyW = span(flat.map((q) => q.a));
   const bodyD = span(flat.map((q) => q.b));
   const sameBox = Math.abs(bodyW - (w ?? NaN)) <= NAMED_SIZE_MM && Math.abs(bodyD - (d ?? NaN)) <= NAMED_SIZE_MM;
-  if (sameBox && sameArea(model.elements, plain, record.sectionOutline) && sameCentre(solid!, across, flat, record.sectionOutline, lo)) return record;
+  if (sameBox && sameArea(model.elements, plain, record.sectionOutline) && sameCentre(solid!, across, flat, record.sectionOutline, lo) && sameStiffness(solid!, across, record.sectionOutline)) return record;
   const { [key]: _name, ...values } = record.values ?? {};
+  // A beam's own section name is read wherever its class's field is empty (weight, Properties, tags, the frame), so
+  // it goes too: the beam is named by its size, which no catalogue row matches.
+  if (record.kind === "beam") return { ...record, values, sectionName: `${Math.round(record.widthMm ?? 0)}×${Math.round(record.depthMm ?? 0)}` };
   return { ...record, values };
 }
 
@@ -266,6 +271,87 @@ function centreOfArea(points: readonly SectionPoint[]): { readonly x: number; re
     y6 += (p.y + q.y) * c;
   }
   return { x: o.x + x6 / (3 * a2), y: o.y + y6 / (3 * a2) };
+}
+
+/** How far the named section's second moment of area over its area, about either axis through its centre, may be from the outline's, as a share of it. */
+const NAMED_STIFFNESS_SHARE = 0.1;
+
+/**
+ * A straight body's second moments about its section's two axes through its centre, over its area (mm², the square
+ * of its radius of gyration): the volume's second moments over its volume, which a sweep leaves the same. `across`
+ * must be linear (it is: a turn, no shift). Each piece is convex, so tetrahedra from its middle cover it once; a mesh
+ * uses signed volumes.
+ */
+function gyrationOfBody(solid: NonNullable<ReturnType<typeof elementSolid>>, across: (q: { x: number; y: number; z: number }) => Flat): { readonly ia: number; readonly ib: number } | null {
+  // Relative to one corner of the body, so large site coordinates don't swamp the sums.
+  const first = solid.mesh ? [solid.mesh.positions[0]!, solid.mesh.positions[1]!, solid.mesh.positions[2]!] : solid.pieces[0] ? [solid.pieces[0].r0[0]!.x, solid.pieces[0].r0[0]!.y, solid.pieces[0].r0[0]!.z] : null;
+  if (!first) return null;
+  const flat = (q: readonly number[]) => across({ x: q[0]! - first[0]!, y: q[1]! - first[1]!, z: q[2]! - first[2]! });
+  let v = 0;
+  let sa = 0;
+  let sb = 0;
+  let saa = 0;
+  let sbb = 0;
+  const tet = (o: readonly number[], p: readonly number[], q: readonly number[], w: readonly number[], abs: boolean) => {
+    const ax = p[0]! - o[0]!, ay = p[1]! - o[1]!, az = p[2]! - o[2]!;
+    const bx = q[0]! - o[0]!, by = q[1]! - o[1]!, bz = q[2]! - o[2]!;
+    const cx = w[0]! - o[0]!, cy = w[1]! - o[1]!, cz = w[2]! - o[2]!;
+    let t = (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+    if (abs) t = Math.abs(t);
+    const f = [o, p, q, w].map(flat);
+    const suma = f.reduce((s, k) => s + k.a, 0);
+    const sumb = f.reduce((s, k) => s + k.b, 0);
+    v += t;
+    sa += (t * suma) / 4;
+    sb += (t * sumb) / 4;
+    // Over a tetrahedron, the integral of a² is V/20 × (Σ aᵢ² + (Σ aᵢ)²).
+    saa += (t / 20) * (f.reduce((s, k) => s + k.a * k.a, 0) + suma * suma);
+    sbb += (t / 20) * (f.reduce((s, k) => s + k.b * k.b, 0) + sumb * sumb);
+  };
+  if (solid.mesh) {
+    const pos = solid.mesh.positions;
+    const at = (i: number) => [pos[3 * i]!, pos[3 * i + 1]!, pos[3 * i + 2]!];
+    const o = at(0);
+    for (let t = 0; t < solid.mesh.indices.length; t += 3) tet(o, at(solid.mesh.indices[t]!), at(solid.mesh.indices[t + 1]!), at(solid.mesh.indices[t + 2]!), false);
+  } else {
+    for (const piece of solid.pieces) {
+      const ring0 = piece.r0.map((q) => [q.x, q.y, q.z]);
+      const ring1 = piece.r1.map((q) => [q.x, q.y, q.z]);
+      const all = [...ring0, ...ring1];
+      const mid = [0, 1, 2].map((k) => all.reduce((sum, q) => sum + q[k]!, 0) / all.length);
+      const n = ring0.length;
+      for (let i = 1; i + 1 < n; i++) {
+        tet(mid, ring0[0]!, ring0[i]!, ring0[i + 1]!, true);
+        tet(mid, ring1[0]!, ring1[i]!, ring1[i + 1]!, true);
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        tet(mid, ring0[i]!, ring0[j]!, ring1[j]!, true);
+        tet(mid, ring0[i]!, ring1[j]!, ring1[i]!, true);
+      }
+    }
+  }
+  if (!(Math.abs(v) > 1e-9)) return null;
+  return { ia: (saa - (sa * sa) / v) / v, ib: (sbb - (sb * sb) / v) / v };
+}
+
+/** The same for an outline: its second moments about its two axes through its centre, over its area, mm². */
+function gyrationOfOutline(points: readonly SectionPoint[]): { readonly ia: number; readonly ib: number } {
+  const across = sectionProperties(points.map((q) => ({ x: q.y, y: q.x })));
+  const up = sectionProperties(points);
+  return { ia: across.ixMm4 / across.areaMm2, ib: up.ixMm4 / up.areaMm2 };
+}
+
+/**
+ * The named section is as stiff as the outline about both its axes (within `NAMED_STIFFNESS_SHARE`), so a cross or a
+ * Z of an I's size, area and centre isn't taken for the I (the frame would give it the I's stiffness).
+ */
+function sameStiffness(solid: NonNullable<ReturnType<typeof elementSolid>>, across: (q: { x: number; y: number; z: number }) => Flat, outline: readonly SectionPoint[]): boolean {
+  // Over the area, as the areas already agree (`sameArea`): the body's length then doesn't matter.
+  const body = gyrationOfBody(solid, across);
+  if (!body) return false;
+  const own = gyrationOfOutline(outline);
+  return [[body.ia, own.ia], [body.ib, own.ib]].every(([b, o]) => o! > 0 && Math.abs(b! - o!) <= NAMED_STIFFNESS_SHARE * o!);
 }
 
 /** The outline's centre of area sits where the named section's drawn body's does, each within its own box. */
