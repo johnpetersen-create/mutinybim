@@ -1,5 +1,6 @@
 import { elementSolid } from "../drawing/solids";
-import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
+import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem, sectionProperties } from "../elements/member-section";
+import { measureElement } from "../qto/measure";
 import { asRevision, DEFAULT_SETTINGS, type Beam, type Column, type Level, type SectionPoint, type Vec2 } from "../types";
 import { roundPlan } from "./shape";
 import type { ImportExtrusion, ImportPoint, ImportProduct } from "./types";
@@ -148,11 +149,65 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
 
 /** How far a catalogue section's width or depth may be from a file outline's box for the name to stand, mm. */
 const NAMED_SIZE_MM = 2;
+/** How far a catalogue section's area may be from a file outline's, as a share of it (fillets drawn as chords differ a little). */
+const NAMED_AREA_SHARE = 0.05;
+/** How far the outline's centre of area may sit from the catalogue section's, as a share of its width or depth. */
+const NAMED_CENTRE_SHARE = 0.05;
+
+type Flat = { readonly a: number; readonly b: number };
+
+/** The centre of volume of a body drawn as pieces (convex lofts) or a closed mesh, with its volume. */
+function centreOfBody(solid: NonNullable<ReturnType<typeof elementSolid>>): { readonly v: number; readonly x: number; readonly y: number; readonly z: number } | null {
+  let v = 0;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  const tet = (o: readonly number[], p: readonly number[], q: readonly number[], w: readonly number[], abs: boolean) => {
+    const ax = p[0]! - o[0]!, ay = p[1]! - o[1]!, az = p[2]! - o[2]!;
+    const bx = q[0]! - o[0]!, by = q[1]! - o[1]!, bz = q[2]! - o[2]!;
+    const cx = w[0]! - o[0]!, cy = w[1]! - o[1]!, cz = w[2]! - o[2]!;
+    let t = (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+    if (abs) t = Math.abs(t);
+    v += t;
+    x += (t * (o[0]! + p[0]! + q[0]! + w[0]!)) / 4;
+    y += (t * (o[1]! + p[1]! + q[1]! + w[1]!)) / 4;
+    z += (t * (o[2]! + p[2]! + q[2]! + w[2]!)) / 4;
+  };
+  if (solid.mesh) {
+    const pos = solid.mesh.positions;
+    const at = (i: number) => [pos[3 * i]!, pos[3 * i + 1]!, pos[3 * i + 2]!];
+    const o = at(0);
+    for (let t = 0; t < solid.mesh.indices.length; t += 3) tet(o, at(solid.mesh.indices[t]!), at(solid.mesh.indices[t + 1]!), at(solid.mesh.indices[t + 2]!), false);
+  } else {
+    // Each piece is convex: tetrahedra from its middle to its faces don't overlap.
+    for (const piece of solid.pieces) {
+      const ring0 = piece.r0.map((q) => [q.x, q.y, q.z]);
+      const ring1 = piece.r1.map((q) => [q.x, q.y, q.z]);
+      const all = [...ring0, ...ring1];
+      const mid = [0, 1, 2].map((k) => all.reduce((sum, q) => sum + q[k]!, 0) / all.length);
+      const n = ring0.length;
+      for (let i = 1; i + 1 < n; i++) {
+        tet(mid, ring0[0]!, ring0[i]!, ring0[i + 1]!, true);
+        tet(mid, ring1[0]!, ring1[i]!, ring1[i + 1]!, true);
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        tet(mid, ring0[i]!, ring0[j]!, ring1[j]!, true);
+        tet(mid, ring0[i]!, ring1[j]!, ring1[i]!, true);
+      }
+    }
+  }
+  if (Math.abs(v) < 1e-9) return null;
+  return { v, x: x / v, y: y / v, z: z / v };
+}
 
 /**
  * A member with its own outline keeps a catalogue section it names (`key`, its class's section field) only when that
- * section is the outline's size: drawn without the outline, its body is as wide and as deep as the outline's box.
- * Otherwise the name goes and the outline stays: a name alone (`W12X26` on a 300 mm deep I) is no evidence.
+ * section is the outline's: drawn without the outline, its body is as wide and as deep as the outline's box (within
+ * `NAMED_SIZE_MM`), its catalogue area is the outline's (within `NAMED_AREA_SHARE`), and its centre of area sits where
+ * the outline's does in that box (within `NAMED_CENTRE_SHARE`, so a channel or a tee isn't taken for an I). Otherwise,
+ * or when any of that can't be read, the name goes and the outline stays: a name alone (`W12X26` on a 300 mm deep I,
+ * or on a solid block of W12X26's size) is no evidence, and a wrong name would give the member a wrong weight.
  * `classId` is the class that field belongs to, which draws the named section.
  */
 export function withNamedSectionChecked<T extends Beam | Column>(record: T, key: string | undefined, classId: string, level: Level): T {
@@ -174,10 +229,55 @@ export function withNamedSectionChecked<T extends Beam | Column>(record: T, key:
     const rad = (deg * Math.PI) / 180;
     across = (q) => ({ a: q.x * Math.cos(rad) + q.y * Math.sin(rad), b: -q.x * Math.sin(rad) + q.y * Math.cos(rad) });
   }
+  const lo = (vs: readonly number[]) => (vs.length ? Math.min(...vs) : NaN);
   const span = (vs: readonly number[]) => (vs.length ? Math.max(...vs) - Math.min(...vs) : NaN);
-  const flat = points.map(across);
+  const flat: Flat[] = points.map(across);
   const [w, d] = plain.kind === "beam" ? [plain.widthMm, plain.depthMm] : [plain.size.x, plain.size.y];
-  if (Math.abs(span(flat.map((q) => q.a)) - (w ?? NaN)) <= NAMED_SIZE_MM && Math.abs(span(flat.map((q) => q.b)) - (d ?? NaN)) <= NAMED_SIZE_MM) return record;
+  const bodyW = span(flat.map((q) => q.a));
+  const bodyD = span(flat.map((q) => q.b));
+  const sameBox = Math.abs(bodyW - (w ?? NaN)) <= NAMED_SIZE_MM && Math.abs(bodyD - (d ?? NaN)) <= NAMED_SIZE_MM;
+  if (sameBox && sameArea(model.elements, plain, record.sectionOutline) && sameCentre(solid!, across, flat, record.sectionOutline, lo)) return record;
   const { [key]: _name, ...values } = record.values ?? {};
   return { ...record, values };
+}
+
+/** The named section's catalogue area (its measured volume over its length) is the outline's, within `NAMED_AREA_SHARE`. */
+function sameArea(elements: Parameters<typeof measureElement>[0], plain: Beam | Column, outline: readonly SectionPoint[]): boolean {
+  const m = measureElement(elements, plain)?.values;
+  const volume = m?.["qto.volume"];
+  const length = m?.["qto.length"];
+  if (volume === undefined || length === undefined || !(length > 0)) return false;
+  const catalogueMm2 = (volume / length) * 1e6;
+  const ownMm2 = sectionProperties(counterClockwise(outline)).areaMm2;
+  return Math.abs(catalogueMm2 - ownMm2) <= NAMED_AREA_SHARE * ownMm2;
+}
+
+function centreOfArea(points: readonly SectionPoint[]): { readonly x: number; readonly y: number } {
+  const o = points[0]!;
+  let a2 = 0;
+  let x6 = 0;
+  let y6 = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = { x: points[i]!.x - o.x, y: points[i]!.y - o.y };
+    const q = { x: points[(i + 1) % points.length]!.x - o.x, y: points[(i + 1) % points.length]!.y - o.y };
+    const c = p.x * q.y - q.x * p.y;
+    a2 += c;
+    x6 += (p.x + q.x) * c;
+    y6 += (p.y + q.y) * c;
+  }
+  return { x: o.x + x6 / (3 * a2), y: o.y + y6 / (3 * a2) };
+}
+
+/** The outline's centre of area sits where the named section's drawn body's does, each within its own box. */
+function sameCentre(solid: NonNullable<ReturnType<typeof elementSolid>>, across: (q: { x: number; y: number; z: number }) => Flat, flat: readonly Flat[], outline: readonly SectionPoint[], lo: (vs: readonly number[]) => number): boolean {
+  const c = centreOfBody(solid);
+  if (!c) return false;
+  const body = across(c);
+  const bodyBox = { a: lo(flat.map((q) => q.a)), b: lo(flat.map((q) => q.b)), w: Math.max(...flat.map((q) => q.a)) - lo(flat.map((q) => q.a)), d: Math.max(...flat.map((q) => q.b)) - lo(flat.map((q) => q.b)) };
+  const own = centreOfArea(outline);
+  const box = sectionOutlineBox(outline);
+  const share = (at: number, from: number, size: number) => (size > 0 ? (at - from) / size : NaN);
+  const da = Math.abs(share(body.a, bodyBox.a, bodyBox.w) - share(own.x, box.minX, box.width));
+  const db = Math.abs(share(body.b, bodyBox.b, bodyBox.d) - share(own.y, box.minY, box.depth));
+  return da <= NAMED_CENTRE_SHARE && db <= NAMED_CENTRE_SHARE;
 }

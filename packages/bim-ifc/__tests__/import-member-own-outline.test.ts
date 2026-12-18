@@ -144,6 +144,28 @@ describe("a member whose section is one closed outline", () => {
     expect([mislabelled.widthMm, mislabelled.depthMm]).toEqual([200, 300]);
     expect(memberSectionOutline(mislabelled)).not.toBeNull();
   });
+
+  it("drops a catalogue name when only the box matches: a solid block, or a channel, of W12X26's size", () => {
+    const f = start();
+    const [d, b, tw, tf] = [12.2 * 25.4, 6.49 * 25.4, 0.23 * 25.4, 0.38 * 25.4];
+    const steel = (name: string, y: number, section: readonly P2[]) => {
+      const id = beam(f, name, [0, y, 3000], section, 6000, [1, 0], { objectType: "W12X26" });
+      f.pset("MutinyBIM_Element", [id], { Class: "struct.beam_steel" });
+    };
+    // Seven corners, nearly solid: the box is W12X26's, the area ten times it.
+    steel("block", 0, [[-b / 2, 0], [b / 2, 0], [b / 2, -d], [-b / 2, -d], [-b / 2, -d / 2 - 1], [-b / 2 + 1, -d / 2], [-b / 2, -d / 2 + 1]]);
+    // A channel with W12X26's box and about its area: its web is at one side, not in the middle.
+    const web = (4935 - 2 * b * tf) / (d - 2 * tf);
+    steel("channel", 2000, [[-b / 2, 0], [b / 2, 0], [b / 2, -tf], [-b / 2 + web, -tf], [-b / 2 + web, -d + tf], [b / 2, -d + tf], [b / 2, -d], [-b / 2, -d]]);
+    void tw;
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    for (const y of [0, 2000]) {
+      const m = beams(plan).find((x) => x.start.y === y)!;
+      expect(m.values?.["struct.section"]).toBeUndefined();
+      expect(memberSectionOutline(m)).not.toBeNull();
+    }
+  });
 });
 
 describe("an outline that can't be kept stays linked, in words", () => {
@@ -159,6 +181,13 @@ describe("an outline that can't be kept stays linked, in words", () => {
     const shape = f.body([f.extrude(f.polygon(ANGLE), 6000, f.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]), [0.3, 0, 1])]);
     f.product("Level 1", "IFCBEAM", "skewed", [0, 0, 3000], shape, ".BEAM.");
     expect(linkedReasons(importIfc(f.text(), opts))).toEqual([expect.stringMatching(/square|straight piece/)]);
+  });
+
+  it("a section that touches itself: a hole cut in through a slit", () => {
+    const f = start();
+    const keyhole = [[0, 0], [200, 0], [200, -200], [100, -200], [100, -150], [150, -150], [150, -50], [50, -50], [50, -150], [100, -150], [100, -200], [0, -200]] as const;
+    beam(f, "keyhole", [0, 0, 3000], keyhole, 6000);
+    expect(linkedReasons(importIfc(f.text(), opts))).toEqual([expect.stringMatching(/^its section can't be kept: it touches itself/)]);
   });
 
   it("a section that crosses itself, and one with too many corners", () => {

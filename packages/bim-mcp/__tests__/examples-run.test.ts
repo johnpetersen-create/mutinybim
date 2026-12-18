@@ -281,6 +281,13 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report.value.rows.map((r) => r.mark)).toEqual(["OS-B1", "OS-C1", "OS-L1"]);
   }, 180_000);
 
+  it("a script's outline that touches itself is refused in words (a hole cut in through a slit)", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "")
+      .replace(/building\.beam\(ctx, \{ level: l1, from: at\(0, 0\)[^\n]*\n/, 'building.beam(ctx, { level: l1, from: at(0, 0), to: at(12, 0), outline: [p(0, 0), p(8, 0), p(8, -8), p(4, -8), p(4, -6), p(6, -6), p(6, -2), p(2, -2), p(2, -6), p(4, -6), p(4, -8), p(0, -8)], mark: "KEY" });\n');
+    expect(source).toContain('mark: "KEY"');
+    await expect(runExample(source, { repoRoot: REPO_ROOT })).rejects.toThrow(/section outline touches itself/);
+  }, 120_000);
+
   it("footing-concrete-volume schedules a pad's and a strip footing's concrete, and a blank for the strip footing with no thickness", async () => {
     const result = await run("footing-concrete-volume");
     expect(result.report).toEqual([{

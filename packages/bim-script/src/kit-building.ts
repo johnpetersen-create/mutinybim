@@ -1745,6 +1745,8 @@ export const building = {
        * Drawn, cut, measured and exported as that outline.
        */
       readonly outline?: readonly PlanPoint[];
+      /** Its section's name as written (`L4X3X3/8`), shown in its tag and Properties when `section` names no catalogue row. */
+      readonly label?: string;
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
@@ -1791,7 +1793,7 @@ export const building = {
       placement: { kind: "line", start: planMm(spec.from, "Beam start"), end: planMm(spec.to, "Beam end") },
       ...(spec.classId ? { classId: spec.classId } : sec ? { classId: precast ? "struct.beam_precast" : "struct.beam_steel" } : {}),
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
-      ...(sec ? { label: sec.id } : {}),
+      ...(sec ? { label: sec.id } : spec.label ? { label: spec.label } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
       ...(size && !spec.outline ? { size } : {}),

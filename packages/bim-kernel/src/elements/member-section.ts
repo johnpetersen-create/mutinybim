@@ -28,6 +28,57 @@ export const SECTION_OUTLINE_MAX_MM = 20_000;
 export const SECTION_BOX_MATCH_MM = 1;
 /** The smallest section area kept, mm² (a 1 mm × 1 mm square). */
 const MIN_AREA_MM2 = 1;
+/** Corners or edges closer than this touch, mm (outlines are kept to 0.01 mm). */
+const TOUCH_MM = 0.005;
+
+function cross(o: SectionPoint, a: SectionPoint, b: SectionPoint): number {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+/** Whether `p` lies on the closed segment `a`–`b`, within `TOUCH_MM`. */
+function onSegment(p: SectionPoint, a: SectionPoint, b: SectionPoint): boolean {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < TOUCH_MM) return Math.hypot(p.x - a.x, p.y - a.y) <= TOUCH_MM;
+  if (Math.abs(cross(a, b, p)) / len > TOUCH_MM) return false;
+  const along = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / len;
+  return along >= -TOUCH_MM && along <= len + TOUCH_MM;
+}
+
+/** Whether the closed segments `a`–`b` and `c`–`d` share any point. */
+function segmentsMeet(a: SectionPoint, b: SectionPoint, c: SectionPoint, d: SectionPoint): boolean {
+  if (onSegment(a, c, d) || onSegment(b, c, d) || onSegment(c, a, b) || onSegment(d, a, b)) return true;
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/**
+ * Whether the outline touches itself anywhere but where each edge meets the next: a corner on another edge (two
+ * parts joined at a point, a figure 8), two edges lying along each other (a hole cut in through a slit), or an
+ * edge folding straight back along the one before it.
+ */
+function touchesItself(points: readonly SectionPoint[]): boolean {
+  const n = points.length;
+  const far = (p: SectionPoint, q: SectionPoint) => Math.hypot(p.x - q.x, p.y - q.y) > TOUCH_MM;
+  for (let i = 0; i < n; i++) {
+    const a = points[i]!;
+    const b = points[(i + 1) % n]!;
+    for (let j = i + 1; j < n; j++) {
+      const c = points[j]!;
+      const d = points[(j + 1) % n]!;
+      if (j === i + 1) {
+        // Edges a–b and b–d: they may share b only. d back on a–b, or a on b–d, folds back.
+        if ((far(d, b) && onSegment(d, a, b)) || (far(a, b) && onSegment(a, b, d))) return true;
+      } else if (i === 0 && j === n - 1) {
+        // Edges c–a and a–b: they may share a only.
+        if ((far(c, a) && onSegment(c, a, b)) || (far(b, a) && onSegment(b, c, a))) return true;
+      } else if (segmentsMeet(a, b, c, d)) return true;
+    }
+  }
+  return false;
+}
 
 /** Twice the signed area: positive when counterclockwise. */
 function area2(points: readonly SectionPoint[]): number {
@@ -53,6 +104,7 @@ export function sectionOutlineProblem(points: readonly SectionPoint[]): string |
   }
   if (selfIntersects(points)) return "a section outline crosses itself";
   if (Math.abs(area2(points)) / 2 < MIN_AREA_MM2) return "a section outline has no area";
+  if (touchesItself(points)) return "a section outline touches itself (one with a hole, or two parts meeting at a point, isn't kept yet)";
   return null;
 }
 
@@ -103,17 +155,74 @@ export function sectionProperties(points: readonly SectionPoint[]): { readonly a
 export function memberSectionOutline(el: BimElement): readonly SectionPoint[] | null {
   if (el.kind !== "beam" && el.kind !== "column") return null;
   const raw: unknown = (el as Beam | Column).sectionOutline;
-  if (!Array.isArray(raw) || sectionOutlineProblem(raw as SectionPoint[])) return null;
-  const box = sectionOutlineBox(raw as SectionPoint[]);
+  if (!Array.isArray(raw)) return null;
+  const checked = checkedOutline(raw as readonly SectionPoint[]);
+  if (!checked) return null;
   const near = (a: number, b: number | undefined) => typeof b === "number" && Math.abs(a - b) <= SECTION_BOX_MATCH_MM;
+  const { box } = checked;
   const fits = el.kind === "beam" ? near(box.width, el.widthMm) && near(box.depth, el.depthMm) : near(box.width, el.size?.x) && near(box.depth, el.size?.y);
-  return fits ? counterClockwise(raw as SectionPoint[]) : null;
+  return fits ? checked.outline : null;
+}
+
+/** A stored outline, checked once: counterclockwise with its box, or null when it isn't one. */
+interface CheckedOutline {
+  readonly outline: readonly SectionPoint[];
+  readonly box: ReturnType<typeof sectionOutlineBox>;
+  readonly areaMm2: number;
+}
+
+/**
+ * Each stored outline array is checked once. Stored records are never changed in place (an edit writes a new
+ * array), so the check of an array holds for as long as the array lives, and every reader of it shares it.
+ */
+const CHECKED = new WeakMap<object, CheckedOutline | null>();
+
+function checkedOutline(raw: readonly SectionPoint[]): CheckedOutline | null {
+  const hit = CHECKED.get(raw);
+  if (hit !== undefined) return hit;
+  let out: CheckedOutline | null = null;
+  if (!sectionOutlineProblem(raw)) {
+    const outline = counterClockwise(raw);
+    out = { outline, box: sectionOutlineBox(outline), areaMm2: sectionProperties(outline).areaMm2 };
+  }
+  CHECKED.set(raw, out);
+  return out;
 }
 
 /** Cross-section area of a beam or column with its own outline, mm², or null when it has none. */
 export function memberSectionAreaMm2(el: BimElement): number | null {
-  const outline = memberSectionOutline(el);
-  return outline ? sectionProperties(outline).areaMm2 : null;
+  if (!memberSectionOutline(el)) return null;
+  return checkedOutline((el as Beam | Column).sectionOutline!)?.areaMm2 ?? null;
+}
+
+/**
+ * The triangles of an outline's cap as corner indices, or null when they don't cover it exactly (a corner the
+ * triangulation can't place, or triangles short of the outline's area): a body is never drawn with a cap missing.
+ */
+function capTriangles(points: readonly Vec2[]): (readonly [number, number, number])[] | null {
+  if (points.length < 3) return null;
+  // Areas from the first corner, so a plan far from the origin keeps its precision.
+  const o = points[0]!;
+  const local = points.map((q) => ({ x: q.x - o.x, y: q.y - o.y }));
+  const key = (q: { readonly x: number; readonly y: number }) => `${q.x},${q.y}`;
+  const slot = new Map<string, number>();
+  for (let i = 0; i < points.length; i++) {
+    const k = key(points[i]!);
+    if (slot.has(k)) return null;
+    slot.set(k, i);
+  }
+  const out: (readonly [number, number, number])[] = [];
+  let area = 0;
+  for (const [a, b, c] of triangulateSimplePolygon(points.map((q) => ({ x: q.x, y: q.y })))) {
+    const ia = slot.get(key(a));
+    const ib = slot.get(key(b));
+    const ic = slot.get(key(c));
+    if (ia === undefined || ib === undefined || ic === undefined) return null;
+    area += Math.abs(cross(local[ia]!, local[ib]!, local[ic]!)) / 2;
+    out.push([ia, ib, ic]);
+  }
+  const want = Math.abs(area2(local)) / 2;
+  return want > 0 && Math.abs(area - want) <= 1e-3 + want * 1e-7 ? out : null;
 }
 
 export interface SectionMesh {
@@ -153,16 +262,11 @@ export function extrudeSection(profile: readonly SectionPoint[], start: Vec2, en
   }
   // Triangulation returns original coordinates. Keep close profile corners
   // distinct even when a cut flange barely projects beyond its stem.
-  const key = (q: { readonly x: number; readonly y: number }) => `${q.x},${q.y}`;
-  const slot = new Map(profile.map((q, i) => [key(q), i] as const));
-  const tris = triangulateSimplePolygon(profile.map((q) => ({ x: q.x, y: q.y })));
+  const tris = capTriangles(profile);
+  if (!tris) return null;
   const startCap = profile.map((q) => vertex(at(q, start, zStart)));
   const endCap = profile.map((q) => vertex(at(q, end, zEnd)));
-  for (const [a, b, c] of tris) {
-    const ia = slot.get(key(a));
-    const ib = slot.get(key(b));
-    const ic = slot.get(key(c));
-    if (ia === undefined || ib === undefined || ic === undefined) continue;
+  for (const [ia, ib, ic] of tris) {
     // Counterclockwise in (across, up) faces along the member: the end cap as is, the start cap reversed.
     indices.push(endCap[ia]!, endCap[ib]!, endCap[ic]!, startCap[ia]!, startCap[ic]!, startCap[ib]!);
   }
@@ -217,17 +321,11 @@ export function uprightSectionMesh(plan: readonly Vec2[], z0: number, z1: number
     const a1 = vertex(a, z1);
     indices.push(a0, b0, b1, a0, b1, a1);
   }
-  const key = (q: Vec2) => `${q.x},${q.y}`;
-  const slot = new Map(plan.map((q, i) => [key(q), i] as const));
+  const tris = capTriangles(plan);
+  if (!tris) return null;
   const bottom = plan.map((q) => vertex(q, z0));
   const top = plan.map((q) => vertex(q, z1));
-  for (const [a, b, c] of triangulateSimplePolygon(plan.map((q) => ({ x: q.x, y: q.y })))) {
-    const ia = slot.get(key(a));
-    const ib = slot.get(key(b));
-    const ic = slot.get(key(c));
-    if (ia === undefined || ib === undefined || ic === undefined) continue;
-    indices.push(top[ia]!, top[ib]!, top[ic]!, bottom[ia]!, bottom[ic]!, bottom[ib]!);
-  }
+  for (const [ia, ib, ic] of tris) indices.push(top[ia]!, top[ib]!, top[ic]!, bottom[ia]!, bottom[ic]!, bottom[ib]!);
   return { positionsMm, indices };
 }
 
@@ -252,12 +350,22 @@ export function beamSectionPieces(el: Beam, floorMm: number): readonly SectionPi
   const nx = -dy / len;
   const ny = dx / len;
   const at = (q: Vec2, base: Vec2, top: number) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: top + q.y - box.maxY });
-  return triangulateSimplePolygon(outline.map((q) => ({ x: q.x, y: q.y }))).map((tri) => ({ r0: tri.map((q) => at(q, el.start, z.start)), r1: tri.map((q) => at(q, el.end, z.end)) }));
+  const tris = capTriangles(outline);
+  if (!tris) return null;
+  return tris.map((t) => {
+    const tri = t.map((i) => outline[i]!);
+    return { r0: tri.map((q) => at(q, el.start, z.start)), r1: tri.map((q) => at(q, el.end, z.end)) };
+  });
 }
 
 /** A column with its own outline as convex pieces (its plan's triangles from `z0` to `z1`), world mm. Null when it has none. */
 export function columnSectionPieces(el: Column, z0: number, z1: number): readonly SectionPiece[] | null {
   const plan = columnSectionPlan(el);
   if (!plan || !(z1 > z0)) return null;
-  return triangulateSimplePolygon(plan).map((tri) => ({ r0: tri.map((q) => ({ x: q.x, y: q.y, z: z0 })), r1: tri.map((q) => ({ x: q.x, y: q.y, z: z1 })) }));
+  const tris = capTriangles(plan);
+  if (!tris) return null;
+  return tris.map((t) => {
+    const tri = t.map((i) => plan[i]!);
+    return { r0: tri.map((q) => ({ x: q.x, y: q.y, z: z0 })), r1: tri.map((q) => ({ x: q.x, y: q.y, z: z1 })) };
+  });
 }

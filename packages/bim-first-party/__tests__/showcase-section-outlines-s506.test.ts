@@ -7,6 +7,7 @@
  */
 import { buildSheetSceneFor, columnSectionPlan, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sectionProperties, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
+import { STRUCTURAL_FIELD_PROVIDER } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
 import { OWN_SECTION_TAKEOFF, S506_ANGLE, S506_CROSS, S506_H, S506_W12X26, SECTION_OUTLINES_SCHEDULE_VIEW, SECTION_OUTLINES_SHEET, SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 
@@ -63,4 +64,18 @@ it("cuts each column in plan as its turned outline, where it is drawn", () => {
 
 it("keeps S-506's labels clear", () => {
   expect(sheetProof(model, SECTION_OUTLINES_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("shows each beam's own overall width and depth in Properties, read-only, and the angle by its section's name", () => {
+  const field = (path: string, id: string) => {
+    const el = model.elements[id]!;
+    const f = (STRUCTURAL_FIELD_PROVIDER.fields ?? []).find((item) => item.path === path && item.read?.(el, { elements: model.elements }) != null);
+    return f ? { value: f.read!(el, { elements: model.elements }), locked: f.writer?.kind === "none" } : null;
+  };
+  expect(field("width", ids.angle)).toEqual({ value: expect.closeTo(3 * IN, 2), locked: true });
+  expect(field("depth", ids.angle)).toEqual({ value: expect.closeTo(4 * IN, 2), locked: true });
+  expect(field("width", ids.wide)?.value).toBeCloseTo(6.49 * IN, 1);
+  expect(field("depth", ids.wide)?.value).toBeCloseTo(12.2 * IN, 1);
+  expect(field("section", ids.angle)?.value).toBe("L4X3X3/8");
+  expect(field("section", ids.wide)?.value).toMatch(/W12/);
 });

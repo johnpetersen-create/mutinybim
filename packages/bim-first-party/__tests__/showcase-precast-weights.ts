@@ -10,5 +10,5 @@ export const S601_WEIGHT_WARNINGS = ["IT-1", "IT-2", "DT-1", "DT-2", "PC-1", "PC
 export const S506_WEIGHT_WARNINGS = [
   `SO-C1's section "" isn't in the catalogue, so its own weight isn't counted`,
   `SO-C2's section "" isn't in the catalogue, so its own weight isn't counted`,
-  `SO-L1's section "Beam" isn't in the catalogue, so its own weight isn't counted`,
+  `SO-L1's section "L4X3X3/8" isn't in the catalogue, so its own weight isn't counted`,
 ];

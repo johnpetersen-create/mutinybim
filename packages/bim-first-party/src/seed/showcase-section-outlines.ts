@@ -84,7 +84,7 @@ export const OWN_SECTION_TAKEOFF: ScheduleDefinitionV2 = {
 export function showcaseSectionOutlines(): readonly Command[] {
   const top = Math.round(10 * FT);
   return [
-    { type: "create_element", elementId: SECTION_OUTLINE_IDS.angle, levelId: "L1", kind: "beam", classId: "struct.beam_steel", placement: { kind: "line", start: at(0, 0), end: at(12, 0) }, baseOffsetMm: top, sectionOutline: [...S506_ANGLE], values: { mark: "SO-L1" } },
+    { type: "create_element", elementId: SECTION_OUTLINE_IDS.angle, levelId: "L1", kind: "beam", classId: "struct.beam_steel", label: "L4X3X3/8", placement: { kind: "line", start: at(0, 0), end: at(12, 0) }, baseOffsetMm: top, sectionOutline: [...S506_ANGLE], values: { mark: "SO-L1" } },
     { type: "create_element", elementId: SECTION_OUTLINE_IDS.wide, levelId: "L1", kind: "beam", classId: "struct.beam_steel", label: "W12X26", placement: { kind: "line", start: at(0, 6), end: at(20, 6) }, baseOffsetMm: top, sectionOutline: [...S506_W12X26], values: { mark: "SO-B1", "struct.section": "W12X26" } },
     { type: "create_element", elementId: SECTION_OUTLINE_IDS.h, levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: at(26, 0), rotationDeg: 30 }, size: { heightMm: top }, sectionOutline: [...S506_H], values: { mark: "SO-C1" } },
     { type: "create_element", elementId: SECTION_OUTLINE_IDS.cross, levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement: { kind: "point", position: at(26, 6) }, size: { heightMm: top }, sectionOutline: [...S506_CROSS], values: { mark: "SO-C2" } },

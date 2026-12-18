@@ -9,7 +9,7 @@
  *
  * Fails on the old code: `create_element` refused `sectionOutline`, and every beam and column was a box.
  */
-import { beamSectionMesh, columnSectionPlan, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
+import { beamSectionMesh, columnSectionPlan, extrudeSection, memberSectionOutline, sectionOutlineProblem, sectionProperties, type Beam, type Column, type SectionPoint } from "../src";
 import { elementSolid } from "../src/drawing/solids";
 import { measureElement } from "../src/qto/measure";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
@@ -161,6 +161,58 @@ describe("a member's own section outline", () => {
     expect(m.refused({ type: "create_element", elementId: "x4", levelId: "L1", kind: "beam", placement: line, size: { widthMm: 150 }, sectionOutline: I_SHAPE })).toMatch(/The section outline is .+ in width, not the .+ given/);
     expect(m.refused({ type: "create_element", elementId: "x5", levelId: "L1", kind: "wall", placement: line, sectionOutline: I_SHAPE })).toMatch(/Only a beam or a column takes a section outline/);
     expect(sectionOutlineProblem([{ x: 0, y: 0 }, { x: Number.NaN, y: 0 }, { x: 1, y: 1 }])).toMatch(/finite/);
+  });
+
+  it("refuses an outline that touches itself: a hole cut in through a slit, or two parts meeting at a corner", () => {
+    const m = twoLevels("member-outline-touching");
+    const line = { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } } as const;
+    // A 200 square with a 100 square hole, reached by a slit that runs down x = 100 both ways.
+    const keyhole = [
+      { x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: -200 }, { x: 100, y: -200 }, { x: 100, y: -150 }, { x: 150, y: -150 },
+      { x: 150, y: -50 }, { x: 50, y: -50 }, { x: 50, y: -150 }, { x: 100, y: -150 }, { x: 100, y: -200 }, { x: 0, y: -200 },
+    ];
+    // Two squares meeting at one corner.
+    const eight = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: -100 }, { x: 200, y: -100 }, { x: 200, y: -200 }, { x: 100, y: -200 }, { x: 100, y: -100 }, { x: 0, y: -100 }];
+    // A corner landing on another edge's middle.
+    const pinch = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: -100 }, { x: 100, y: 0 }, { x: 0, y: -100 }];
+    for (const [id, outline] of [["k", keyhole], ["e", eight], ["p", pinch]] as const) {
+      expect(sectionOutlineProblem(outline)).toMatch(/touches itself/);
+      expect(m.refused({ type: "create_element", elementId: id, levelId: "L1", kind: "beam", placement: line, sectionOutline: outline })).toMatch(/touches itself/);
+    }
+    // Shapes that only come near themselves are still fine: a C whose lips nearly close.
+    const c = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: -10 }, { x: 10, y: -10 }, { x: 10, y: -90 }, { x: 100, y: -90 }, { x: 100, y: -100 }, { x: 0, y: -100 }];
+    expect(sectionOutlineProblem(c)).toBeNull();
+  });
+
+  it("never sweeps a body with a cap missing: an outline its caps can't cover draws nothing", () => {
+    const eight = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: -100 }, { x: 200, y: -100 }, { x: 200, y: -200 }, { x: 100, y: -200 }, { x: 100, y: -100 }, { x: 0, y: -100 }];
+    expect(extrudeSection(eight, { x: 0, y: 0 }, { x: 1000, y: 0 }, 0, 0)).toBeNull();
+    // Every edge of a good sweep is shared by exactly two triangles: the body is closed.
+    const mesh = extrudeSection(I_SHAPE, { x: 0, y: 0 }, { x: 1000, y: 0 }, 0, 0)!;
+    const edges = new Map<string, number>();
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        // By position: a sweep may repeat a corner for its sides and its caps.
+        const at = (i: number) => mesh.positionsMm.slice(3 * i, 3 * i + 3).map((v) => v.toFixed(6)).join(",");
+        const a = at(mesh.indices[t + k]!);
+        const b = at(mesh.indices[t + ((k + 1) % 3)]!);
+        const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+        edges.set(key, (edges.get(key) ?? 0) + 1);
+      }
+    }
+    expect([...edges.values()].every((n) => n === 2)).toBe(true);
+  });
+
+  it("checks a stored outline once, not on every read: every reader shares one checked copy", () => {
+    const m = members();
+    const b = beam(m);
+    const first = memberSectionOutline(b);
+    expect(first).not.toBeNull();
+    // The same stored array gives back the very same checked outline (no re-check, no fresh copy).
+    expect(memberSectionOutline(b)).toBe(first);
+    expect(memberSectionOutline({ ...b })).toBe(first);
+    // A new array is checked on its own.
+    expect(memberSectionOutline({ ...b, sectionOutline: [...b.sectionOutline!] })).not.toBe(first);
   });
 
   it("ignores a stored outline that isn't one (written by a broken peer): the member draws its box", () => {
