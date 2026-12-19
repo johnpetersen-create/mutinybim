@@ -257,8 +257,10 @@ export function keptValueText(v: IfcKeptValue): string {
       const set = v.setPoint !== undefined ? `set point ${scalarText(v.setPoint)}` : "";
       return withUnit([range, set].filter(Boolean).join(", "), v.unit);
     }
-    case "enumerated":
-      return `${v.values.map(scalarText).join(", ")}${v.enumeration ? ` (of ${v.enumeration.choices.map(scalarText).join(", ")})` : ""}`;
+    case "enumerated": {
+      const selected = withUnit(v.values.map(scalarText).join(", "), v.unit);
+      return v.enumeration ? `${selected} (of ${withUnit(v.enumeration.choices.map(scalarText).join(", "), v.unit)})` : selected;
+    }
     case "table":
       return v.defining.map((d, i) => `${withUnit(scalarText(d), v.definingMeasure?.unit)} → ${withUnit(scalarText(v.defined[i] ?? null), v.definedMeasure?.unit)}`).join("; ");
     case "complex":

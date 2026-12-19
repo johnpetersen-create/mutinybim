@@ -10,7 +10,7 @@
  * Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC_SET_KIND, executeCommand, keptSetsCurrent, keptSetsOf, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
+import { IFC_SET_KIND, executeCommand, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfc4Architecture, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -458,7 +458,10 @@ describe("kept sets an export can trust", () => {
     // An enumeration of lengths keeps the unit it names, so it is written, and comes back the same.
     expect(before.report.warnings.join("\n")).not.toMatch(/didn't say what unit/);
     const again = keptOfWall(before.text);
-    expect(prop(again, "Pset_Sizes", "ThicknessChoice")).toEqual({ kind: "enumerated", values: [200], measure: "IFCLENGTHMEASURE", unit: "mm", enumeration: { name: "PEnum_Thickness", choices: [100, 200] } });
+    const thickness = prop(again, "Pset_Sizes", "ThicknessChoice");
+    if (thickness?.kind !== "enumerated") throw new Error("missing thickness choice");
+    expect(keptValueText(thickness)).toBe("200 mm (of 100, 200 mm)");
+    expect(thickness).toEqual({ kind: "enumerated", values: [200], measure: "IFCLENGTHMEASURE", unit: "mm", enumeration: { name: "PEnum_Thickness", choices: [100, 200] } });
     expect(prop(again, "Pset_Sizes", "RealThicknessChoice")).toMatchObject({ kind: "enumerated", values: [200], unit: "mm" });
     const edited = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_thickness", elementIds: [wall.id], thicknessMm: 300 }));
     if (!edited.ok) throw new Error(JSON.stringify(edited.error));
