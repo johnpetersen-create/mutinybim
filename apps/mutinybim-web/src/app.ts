@@ -6,6 +6,8 @@
  * One Node process, no framework; see README.md.
  */
 import { byteRange, mediaType, uploadInput } from "./uploads";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -273,6 +275,8 @@ function uploadPage(url: URL) {
   const raw = url.searchParams.get("page");
   return raw && /^[0-9]{1,6}$/.test(raw) ? Number(raw) : 0;
 }
+
+const compress = promisify(gzip);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   send(res, status, "application/json", JSON.stringify(body));
@@ -1535,6 +1539,11 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         const merges = await models.mergesFor?.(input.projectId);
         if (!merges) return json(res, 503, { error: "This host does not support branch review." });
         const result = await merges.handle({ userId: user.id, tokenHash: digest(token) }, input.request);
+        // Only the on-demand comparison carries two full model snapshots.
+        if ("comparison" in result && result.comparison && req.headers["accept-encoding"]?.split(",").some(v => v.trim() === "gzip")) {
+          const compressed = await compress(JSON.stringify(result), { level: 1 });
+          return send(res, 200, "application/json", compressed, { "content-encoding": "gzip", vary: "Accept-Encoding" });
+        }
         return json(res, 200, result);
       } catch (err) {
         if (err instanceof MergeRefusal) return json(res, err.status, { error: err.message });

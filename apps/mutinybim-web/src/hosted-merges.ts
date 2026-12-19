@@ -16,7 +16,8 @@ import { decideSchema, landedSchema, proposeSchema } from "../../../packages/bim
 import type { Db } from "./db";
 import { errorSummary, MergeRefusal, stale, unavailable, verifiedAgent, type AgentMergeLogin } from "./hosted-pull-access";
 export { errorSummary, MergeRefusal, type AgentMergeLogin } from "./hosted-pull-access";
-import { anchoredAt, changedPull, discussion, pullActions, pullRequest, type PullAuthor, type PullData } from "./hosted-pull-requests";
+import { readReview } from "./live-pull";
+import { anchoredAt, changedPull, discussion, reactToComment, pullActions, pullRequest, type PullAuthor, type PullData } from "./hosted-pull-requests";
 import type { ModelStore } from "./models";
 
 // Only a native cookie session can bind this context. Tool sessions and
@@ -142,6 +143,9 @@ function previewPin({ branchId, branchName, baseRevision, branchHead, mainHead, 
 export class HostedMerges {
   private readonly sessions = new Map<string, Session>();
   private queue = Promise.resolve();
+  // One recent preview per served model. Polling a discussion never reruns
+  // validation for the same revisions, and previews never mutate approvals.
+  private livePreview?: { preview: Preview; checks: PullChecks };
 
   constructor(
     private readonly db: Db,
@@ -219,6 +223,7 @@ export class HostedMerges {
     const parsed = pullRequest.safeParse(request);
     if (!parsed.success) throw new MergeRefusal(400, "Invalid pull request action.");
     const action = parsed.data;
+    if (action.action === "pullGet" && action.compare) throw unavailable();
     if (action.action !== "pullList" && action.action !== "pullGet" && !(login.mayComment && action.action === "pullComment")) {
       throw new MergeRefusal(403, "This action needs a person in the editor.");
     }
@@ -472,6 +477,7 @@ export class HostedMerges {
         requestedReviewerIds: [...pull.reviewerIds], reviewers, checks: pull.checks && !detail ? { ...pull.checks, top: [] } : pull.checks,
         threads: detail ? pull.threads : pull.threads.map(t => ({ ...t, comments: [] })),
         events: detail ? pull.events : [], blockers, canManage, canReview,
+        ...(active && !fresh ? { outdated: true } : {}),
         canMerge: !by.agent && authored && scope.editable && status === "open" && !blockers.length,
         // The user's capability allows an agent to prepare a comment. Posting
         // it also requires the explicit, action-specific grant in forAgent.
@@ -519,9 +525,28 @@ export class HostedMerges {
       const current = await view(r, true);
       if (!current) throw unavailable();
       if (request.action === "pullGet") {
+        let row = current;
+        if (request.live && row.outdated) {
+          const cached = this.livePreview;
+          const latest = cached?.preview.branchId === row.branchId && await this.currentHeads(cached.preview, row.targetId)
+            ? cached : await this.checkedPreview(row.branchId, owner);
+          this.livePreview = latest;
+          const { preview, checks } = latest;
+          row = {
+            ...row, submitted: { branchHead: current.branchHead, mainHead: current.mainHead },
+            baseRevision: preview.baseRevision, branchHead: preview.branchHead, mainHead: preview.mainHead,
+            elementIds: [...new Set(preview.parts.flatMap(part => part.elementIds))], checks,
+            reviewers: row.reviewers.map(person => ({ ...person, state: "pending" })),
+            blockers: ["The author or owner must submit the latest revisions for approval."],
+            canReview: false, canMerge: false,
+          };
+        }
+        const detail = await detailResult(row);
+        const extra = request.live ? await readReview(await this.models.host(this.modelId), this.modelId, row, request.compare) : {};
         await ensureCurrent();
-        if (!await this.scope(r.preview.branchId, viewerId, true)) throw unavailable();
-        return detailResult(current);
+        const scope = await this.scope(row.branchId, viewerId, true);
+        if (!scope || scope.targetId !== row.targetId) throw unavailable();
+        return { ...detail, ...extra };
       }
       if (request.version !== current.version) throw changed();
       const pull = r.pull ?? legacyPull(r, current.author, current.number);
@@ -543,6 +568,7 @@ export class HostedMerges {
           if (event === "refresh") {
             if (current.status === "closed") throw changed();
             const { preview, checks } = await this.checkedPreview(p.branchId, owner);
+            if (request.expected && (preview.branchHead !== request.expected.branchHead || preview.mainHead !== request.expected.mainHead)) throw stale();
             const id = randomUUID();
             const digests = new Set(preview.parts.map(part => part.deltaDigest));
             next = { ...r, id, preview, decisions: r.decisions.filter(d => digests.has(d.delta_digest)).map(d => ({ ...d, proposal_id: id })),
@@ -558,12 +584,17 @@ export class HostedMerges {
           }
           break;
         }
+        case "pullReact": {
+          if (!current.canComment || by.agent) throw forbidden();
+          next = { ...r, pull: reactToComment(pull, by.author, request) };
+          break;
+        }
         case "pullComment":
         case "pullResolve": {
           if (!current.canComment) throw forbidden();
           if (request.action === "pullResolve" && !current.canManage && !current.canReview) throw forbidden();
           const anchor = request.action === "pullComment" && request.anchor ?
-            anchoredAt(request.anchor, await this.sourceHead(p)) : undefined;
+            anchoredAt(request.anchor, await this.sourceHead({ ...p, branchHead: request.anchor.revision })) : undefined;
           let recipients: PullPerson[] | undefined;
           if (request.action === "pullComment" && request.purpose === "request_review") {
             if (current.status !== "open" || !p.parts.length) throw new MergeRefusal(409, "Mark this pull request ready for review first.");

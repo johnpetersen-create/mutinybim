@@ -5,6 +5,7 @@ import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, type BranchR
 import type { PullRequestView } from '@permitzip/bim-sync'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
 import { PullRequestChanges, PullRequestFindings } from '../src/editor/pull-requests/PullRequestChanges'
+import { ReviewSurface } from '../src/editor/pull-requests/ReviewSurface'
 import { readPinnedComparison, reviewFields } from '../src/editor/branches/pinned-comparison'
 
 function fixture() {
@@ -196,9 +197,39 @@ test('archived comparisons require the exact reviewed source and remain read-onl
   const review = { ...props, currentBranch: merged, branchChannel: channel, pullRequest }
   const { rerender } = render(<PullRequestChanges {...review} model={{ ...props.model, revision: asRevision(3) }} />)
   expect(screen.getByRole('status')).toHaveTextContent('1 record · Office Rev 2 against West wing Rev 4')
-  expect(screen.getByRole('status')).toHaveTextContent('Activity')
+  expect(screen.getByRole('status')).toHaveTextContent('Conversation')
   expect(channel.request).not.toHaveBeenCalled()
   rerender(<PullRequestChanges {...review} />)
   expect(await screen.findByTestId('impacted-sheet-M-101')).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
+})
+
+test('live review from Main opens nested revisions inline and keeps the selected sheet and swipe on comment refresh', async () => {
+  const { model, pullRequest, onComment } = fixture()
+  const added = executeCommand(model, { type: 'create_sheet', sheetId: 'section', name: 'Section', number: 'M-102' })
+  if (!added.ok) throw new Error(added.error.message)
+  const before = { ...model, modelId: 'hall~west', revision: asRevision(4) }
+  const after = { ...added.model, revision: asRevision(2) }
+  const request = jest.fn(async () => ({ pull: pullRequest, comparison: { before, after },
+    viewerId: 'editor', canConfigure: false, candidates: [], pulls: [pullRequest] }))
+  const props = { port: { live: true, request }, pull: pullRequest, comment: onComment }
+  const { rerender } = render(<ReviewSurface {...props} />)
+  expect(await screen.findByTestId('sheet-diff-mode-side-by-side')).toHaveAttribute('aria-pressed', 'true')
+  expect(request).toHaveBeenCalledWith({ action: 'pullGet', live: true, id: 'review', compare: { branchHead: 2, mainHead: 4 } })
+  expect(screen.getByTestId('impacted-sheet-M-102')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByTestId('sheet-diff-mode-swipe'))
+  fireEvent.click(screen.getByLabelText('Next sheet'))
+  rerender(<ReviewSurface {...props} visible={false} />)
+  expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
+  rerender(<ReviewSurface {...props} pull={{ ...pullRequest, version: 2 }} />)
+  expect(request).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByLabelText('Expand comparison'))
+  expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Upper floor/)
+  expect(screen.getByTestId('impacted-sheet-M-101')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('sheet-diff-swipe-slider')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+  expect(onComment).toHaveBeenCalledWith({ kind: 'sheet', id: 'plan', label: 'M-101', revision: 2 })
+  rerender(<ReviewSurface {...props} pull={{ ...pullRequest, branchHead: 3 }} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('revisions changed')
+  expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
 })

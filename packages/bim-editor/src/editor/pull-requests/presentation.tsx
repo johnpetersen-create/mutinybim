@@ -49,3 +49,12 @@ export function DateLabel({ at }: { at: string }) {
 export function Author({ author, agent }: { author: PullPerson; agent?: PullPerson }) {
   return <span><bdi className="font-semibold">{author.name}</bdi>{agent && <> via <bdi>{agent.name}</bdi></>}</span>
 }
+
+
+export function Avatar({ name, small = false }: { name: string; small?: boolean }) {
+  const words = name.trim().split(/\s+/)
+  const initials = [words[0], words.length > 1 ? words.at(-1) : ''].map(word => Array.from(word ?? '')[0]).join('').toUpperCase()
+  return <span aria-hidden className={`inline-flex shrink-0 items-center justify-center rounded-full bg-secondary font-semibold text-secondary-foreground ring-1 ring-border ${small ? 'size-6 text-[10px]' : 'size-8 text-xs'}`}>
+    {initials || '?'}
+  </span>
+}

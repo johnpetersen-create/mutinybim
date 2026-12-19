@@ -4547,10 +4547,10 @@ export default defineScript({
   },
   {
     name: "pullRequests.get",
-    summary: "Read one hosted pull request with discussion threads, participants, blockers, revision checks and events. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
+    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When submitted is present, it identifies the revisions awaiting re-submission. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
     signature: "get(ctx: ScriptContext): ScriptPullRequest | null",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
-    ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
+    ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
     searchPhrases: ["read pull request discussion", "read model PR", "show pull request checks", "who reviewed this pull request"],
     topics: ["model PR", "pull request", "review history", "checks", "discussion", "reviewers"],
   },
