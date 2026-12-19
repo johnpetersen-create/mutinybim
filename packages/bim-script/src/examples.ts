@@ -1037,6 +1037,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["window trim", "opening accessory", "opening_accessory", "window surround", "stone surround", "facade trim", "sill pan", "window install", "frame anchors", "sealant joint", "rough opening", "wall face", "onWall", "outside-building", "clash-hard", "LOD 400", "placement"],
   },
   {
+    name: "facade-bracket-placement",
+    title: "Eave bracket row bearing on a facade",
+    builds: "A building turned 0.4 degrees off the grid and an eave bracket row placed free (no host) against its facade's outside face. The coordination check reads a part whose body touches the outside face of a wall, within tolerance_in, as held up by the wall: not outside the building, not floating, no soft clash. The same row 300 mm off the face and a bench in the parking lot are still outside the building.",
+    topics: ["eave bracket", "bracket row", "corbel", "cornice", "pergola", "eyebrow pergola", "ledger", "sunshade", "canopy", "facade", "outside face", "wall-supported", "bears on wall", "free part", "rotated building", "off the grid", "outside-building", "floating-equipment", "placement", "tolerance_in"],
+  },
+  {
     name: "open-face-check",
     title: "Check an opening against folded sheet faces",
     builds: "Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.",

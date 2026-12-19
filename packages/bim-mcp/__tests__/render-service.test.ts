@@ -363,6 +363,29 @@ describe("the app's side of the render machine", () => {
       .toEqual({ secret: SECRET, host: "0.0.0.0", port: 3201, maxRunning: 2, maxQueued: 2, threads: 4, build: "abc123" });
   });
 
+  it("accepts requests signed with previousSecret during zero-downtime rotation and signs back with the matched secret", async () => {
+    const OLD_SECRET = "o".repeat(64);
+    const started = await startRenderService({ secret: SECRET, previousSecret: OLD_SECRET, host: "127.0.0.1", port: 0, threads: 1 });
+    try {
+      const withOld = await renderServiceRenderer({ url: started.url, secret: OLD_SECRET })(model, still());
+      expect(withOld.mime).toBe("image/png");
+      const withNew = await renderServiceRenderer({ url: started.url, secret: SECRET })(model, still());
+      expect(withNew.mime).toBe("image/png");
+      await expect(renderServiceRenderer({ url: started.url, secret: "x".repeat(64) })(model, still()))
+        .rejects.toThrow(/don't share the same secret/);
+    } finally {
+      await started.close();
+    }
+  });
+
+  it("reads optional MUTINYBIM_RENDER_SECRET_PREVIOUS and rejects one shorter than 32 characters", () => {
+    const prev = "p".repeat(64);
+    expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: prev }).previousSecret).toBe(prev);
+    expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: "   " }).previousSecret).toBeUndefined();
+    expect(() => renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: "short" }))
+      .toThrow(/MUTINYBIM_RENDER_SECRET_PREVIOUS/);
+  });
+
   it("refuses an app from a different build when both say theirs", async () => {
     const started = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: 0, build: "1111111111111111" });
     try {

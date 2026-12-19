@@ -175,6 +175,8 @@ function jobRequestIssue(body: unknown): string | null {
 export interface RenderServiceOptions {
   /** The secret both machines share. At least 32 characters. */
   readonly secret: string;
+  /** Optional outgoing shared secret accepted during zero-downtime key rotation (at least 32 characters). */
+  readonly previousSecret?: string;
   /** Renders at once (default 2, as `MUTINYBIM_WEB_SCRIPT_RUNS`). */
   readonly maxRunning?: number;
   /** Renders waiting for a turn (default `maxRunning`); any more are refused in words. */
@@ -220,6 +222,11 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
   const issue = secretIssue(options.secret, "The render machine's secret");
   if (issue) throw new Error(issue);
   const secret = options.secret;
+  const previousSecret = options.previousSecret?.trim() || undefined;
+  if (previousSecret) {
+    const prevIssue = secretIssue(previousSecret, "The render machine's previous secret");
+    if (prevIssue) throw new Error(prevIssue);
+  }
   const maxRunning = Math.max(1, Math.floor(options.maxRunning ?? 2));
   const maxQueued = Math.max(0, Math.floor(options.maxQueued ?? maxRunning));
   const threads = Math.max(1, Math.min(16, Math.floor(options.threads ?? availableParallelism() / maxRunning)));
@@ -445,14 +452,14 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     res.end(JSON.stringify({ code, message }));
   };
 
-  const signedReply = (res: ServerResponse, requestSignature: string): Reply => {
+  const signedReply = (res: ServerResponse, requestSignature: string, signingKey: string): Reply => {
     const send = (status: number, type: string | null, body: Buffer) => {
       if (res.headersSent || res.destroyed) return;
       const time = String(now());
       const headers: Record<string, string> = {
         "cache-control": "no-store",
         [H.time]: time,
-        [H.signature]: mac(secret, responseText(requestSignature, status, time, sha384(body))).toString("base64url"),
+        [H.signature]: mac(signingKey, responseText(requestSignature, status, time, sha384(body))).toString("base64url"),
         ...(type ? { "content-type": type } : {}),
         ...(options.build ? { [H.build]: options.build } : {}),
       };
@@ -488,8 +495,13 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const signature = header(H.signature);
     const skew = Math.abs(now() - Number(time));
     const left = header(H.left) ?? "";
-    const expected = time && bodyHash ? mac(secret, requestText(req.method ?? "", url.pathname + url.search, time, left, bodyHash)) : null;
-    if (!expected || !sameMac(expected, signature)) {
+    const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, left, bodyHash) : null;
+    const matchedSecret = textToVerify && sameMac(mac(secret, textToVerify), signature)
+      ? secret
+      : textToVerify && previousSecret && sameMac(mac(previousSecret, textToVerify), signature)
+        ? previousSecret
+        : null;
+    if (!matchedSecret) {
       req.resume();
       log(`request refused: its signature doesn't match this machine's secret`);
       return plain(res, 401, "unauthorized", "The render machine refused the request: its signature doesn't match the render machine's secret. Nothing was rendered.");
@@ -498,7 +510,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
       req.resume();
       return plain(res, 401, "stale", "The render machine refused the request: it was signed more than two minutes before it arrived, so the two machines' clocks disagree or it was sent again. Nothing was rendered.");
     }
-    const reply = signedReply(res, signature!);
+    const reply = signedReply(res, signature!, matchedSecret);
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
@@ -573,7 +585,8 @@ export async function startRenderService(options: RenderServiceOptions & { reado
 /**
  * The render machine's settings from its environment:
  *
- *   MUTINYBIM_RENDER_SECRET   the secret it shares with the app (required; at least 32 characters; a Fly secret)
+ *   MUTINYBIM_RENDER_SECRET           the secret it shares with the app (required; at least 32 characters; a Fly secret)
+ *   MUTINYBIM_RENDER_SECRET_PREVIOUS  optional outgoing secret accepted during zero-downtime secret rotation (at least 32 characters)
  *   MUTINYBIM_RENDER_HOST     listen address (default 127.0.0.1; 0.0.0.0 on Fly, behind its private proxy)
  *   MUTINYBIM_RENDER_PORT     port (default 3200)
  *   MUTINYBIM_RENDER_JOBS     renders at once (default 2)
@@ -584,6 +597,11 @@ export async function startRenderService(options: RenderServiceOptions & { reado
 export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServiceOptions & { readonly host: string; readonly port: number } {
   const issue = secretIssue(env.MUTINYBIM_RENDER_SECRET, "MUTINYBIM_RENDER_SECRET");
   if (issue) throw new Error(`[mutinybim-render] ${issue}`);
+  const previousSecret = env.MUTINYBIM_RENDER_SECRET_PREVIOUS?.trim() || undefined;
+  if (previousSecret) {
+    const prevIssue = secretIssue(previousSecret, "MUTINYBIM_RENDER_SECRET_PREVIOUS");
+    if (prevIssue) throw new Error(`[mutinybim-render] ${prevIssue}`);
+  }
   const count = (name: string, min: number): number | undefined => {
     const raw = env[name]?.trim();
     if (!raw) return undefined;
@@ -599,6 +617,7 @@ export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServi
   const build = env.MUTINYBIM_BUILD?.trim();
   return {
     secret: env.MUTINYBIM_RENDER_SECRET!,
+    ...(previousSecret ? { previousSecret } : {}),
     host: env.MUTINYBIM_RENDER_HOST?.trim() || "127.0.0.1",
     port,
     ...(maxRunning !== undefined ? { maxRunning } : {}),
