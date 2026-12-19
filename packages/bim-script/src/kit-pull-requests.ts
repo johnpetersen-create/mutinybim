@@ -32,6 +32,8 @@ export const pullRequests = {
     if (slice?.reads.pullRequests !== true) throw new ScriptBuildError("Declare reads: { pullRequests: true } to list model pull requests.");
     return slice.pullRequests ?? null;
   },
+  /** Live review including recent branch commits. When submitted is present,
+   * approvals still belong to that earlier pair of revisions. */
   get(ctx: ScriptContext): ScriptPullRequest | null {
     return discussion(ctx);
   },

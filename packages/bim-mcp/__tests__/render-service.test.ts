@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CameraPath, ModelState } from "@permitzip/bim-kernel";
+import { partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, type ScriptExportRequest } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost } from "../src";
 import { parseArgs, type CliOptions } from "../src/cli";
@@ -30,6 +30,7 @@ import { RenderJobError, renderPresentation, type PresentationRenderOptions, typ
 import { RENDER_SERVICE_LIMITS, renderServiceOptionsFromEnv, renderServiceRenderer, startRenderService, type StartedRenderService } from "../src/render/service";
 import { exportScriptRequests } from "../src/scripts/export-files";
 import { withSuiteRunner } from "../testing/local-runner";
+import { modeledPartModel } from "../testing/modeled-part";
 import { readZip } from "../testing/render-files";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -189,6 +190,25 @@ describe("a render machine", () => {
       expect(line).not.toContain(SECRET);
     }
   });
+});
+
+describe("modeled parts on the render machine", () => {
+  afterAll(() => setPartMeshProvider(null));
+
+  it("are traced from their solids by its own render job, though no model was ever opened there", async () => {
+    // The machine as it starts: no engine loaded, and the default render job (no test renderer).
+    setPartMeshProvider(null);
+    const started = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: 0, threads: 1 });
+    try {
+      const request: ScriptExportRequest = { target: "still", scope: { kind: "model" }, label: "Tank", render: { kind: "still", width: 48, height: 32, samples: 1, bounces: 1 } };
+      const remote = await renderServiceRenderer({ url: started.url, secret: SECRET })(modeledPartModel(), request);
+      expect(partGeometryReady()).toBe(true);
+      expect(remote.warnings.join("\n")).not.toMatch(/solid geometry engine/);
+      expect(remote.counts.triangles).toBeGreaterThan(12);
+    } finally {
+      await started.close();
+    }
+  }, 60_000);
 });
 
 describe("who may ask the render machine", () => {

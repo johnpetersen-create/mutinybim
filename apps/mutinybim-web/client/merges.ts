@@ -28,11 +28,12 @@ function mergeTransport(modelId: string, userId: string, send: typeof fetch) {
 export function hostedPullRequests(modelId: string, userId: string, send: typeof fetch = fetch): PullRequestPort {
   const post = mergeTransport(modelId, userId, send)
   return {
+    live: true,
     async request(action) {
-      const response = await post(modelId, action)
+      const response = await post(modelId, action.action === 'pullGet' ? { ...action, live: true } : action)
       const body = await response.json().catch(() => null)
       if (!response.ok || !Array.isArray(body?.pulls) || body.viewerId !== userId) {
-        throw new Error(typeof body?.error === 'string' ? body.error : 'Reopen this model to load pull requests for your account.')
+        throw Object.assign(new Error(typeof body?.error === 'string' ? body.error : 'Reopen this model to load pull requests for your account.'), { status: response.ok ? 403 : response.status })
       }
       return body
     },

@@ -26,7 +26,11 @@ const anchor = z.object({
 
 export const pullActions = [
   z.object({ action: z.literal("pullList") }).strict(),
-  z.object({ action: z.literal("pullGet"), id }).strict(),
+  z.object({ action: z.literal("pullGet"), id, live: z.boolean().optional(),
+    compare: z.object({ branchHead: revision, mainHead: revision }).strict().optional(),
+  }).strict(),
+  z.object({ action: z.literal("pullReact"), ...versioned, commentId: id,
+    kind: z.enum(["thumbs_up", "heart", "celebrate", "eyes"]), active: z.boolean() }).strict(),
   z.object({ action: z.literal("pullRules"), rules: z.object({
     defaults: rule, branches: z.record(branch, rule), version: revision,
   }).strict() }).strict(),
@@ -35,6 +39,7 @@ export const pullActions = [
   z.object({ action: z.literal("pullEdit"), ...versioned,
     title: title.optional(), body: body.optional(), reviewerIds: reviewerIds.optional() }).strict(),
   z.object({ action: z.literal("pullTransition"), ...versioned,
+    expected: z.object({ branchHead: revision, mainHead: revision }).strict().optional(),
     event: z.enum(["ready", "draft", "close", "reopen", "refresh"]) }).strict(),
   z.object({ action: z.literal("pullComment"), ...versioned, body: text, threadId: id.optional(), anchor: anchor.optional(),
     purpose: z.enum(["request_review", "finding"]).optional() }).strict(),
@@ -109,4 +114,18 @@ export function discussion(pull: PullData, by: PullAuthor, heads: Heads,
   const subject = recipients?.map(r => r.name).join(", ") ?? (request.purpose === "finding" ? verifiedAnchor?.label : undefined);
   return changedPull({ ...pull, threads }, by, heads, request.purpose ?? (thread ? "replied" : "commented"),
     subject ? [subject, request.body].join("\n") : request.body, next.id);
+}
+
+
+/** Reactions are mutable annotations, not approvals or new conversation entries. */
+export function reactToComment(pull: PullData, person: PullPerson, request: Extract<PullRequestAction, { action: "pullReact" }>): PullData {
+  const thread = pull.threads.find(t => t.comments.some(c => c.id === request.commentId));
+  if (!thread) throw new MergeRefusal(404, "This comment is no longer available.");
+  const comments = thread.comments.map(c => {
+    if (c.id !== request.commentId) return c;
+    const reactions = (c.reactions ?? []).filter(r => r.kind !== request.kind || r.person.id !== person.id);
+    if (request.active) reactions.push({ kind: request.kind, person });
+    return { ...c, reactions };
+  });
+  return { ...pull, version: pull.version + 1, threads: pull.threads.map(t => t === thread ? { ...t, comments } : t) };
 }

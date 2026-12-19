@@ -10,6 +10,8 @@ import { PRESENTATION_RENDER_LIMITS, type ScriptExportRequest } from "@permitzip
 import { renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./job";
 import { RenderJobError, ranPastWords } from "./words";
 
+export { loadSolidEngine } from "./solid-engine";
+
 /**
  * A render machine: presentation renders (`rendering.renderStill`,
  * `renderFlythrough`) run on a computer of their own, so a large render

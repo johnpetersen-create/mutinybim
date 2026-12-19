@@ -11,6 +11,7 @@ import type { BranchChannel } from '../branches/useBranches'
 
 interface ReviewProps {
   readonly pullRequest: PullRequestView
+  readonly locate?: (anchor: PullAnchor) => void
   readonly branchChannel: BranchChannel | null
   readonly model: ModelState | null
   readonly currentBranch: BranchRef | null
@@ -45,7 +46,7 @@ export function PullRequestChanges({
             {!branchChannel ? 'Reconnect to view the saved revisions.'
               : currentBranch?.branchId !== branchId ? `Open ${branchName} to compare the reviewed revisions.`
               : 'The open copy no longer matches the reviewed revision. The comparison is unavailable.'}
-            {' '}See Activity for the review history.
+            {' '}See Conversation for the review history.
           </p>
         </div>
       ) : <VisualBranchDiff
@@ -66,7 +67,7 @@ type Finding = PullChecks['top'][number]
 
 /** Resolve a finding on the reviewed model only. Drawing item ids belong to a
  * sheet or view, and must not be passed to a 3D element picker. */
-export function findingTarget(model: ModelState, finding: Finding) {
+export function findingTarget(model: ModelState, finding: Pick<Finding, 'sheet' | 'elementIds'>) {
   const docs = documentIndex(model)
   const sheet = finding.sheet && docs.sheets.find(s => s.number === finding.sheet)
   if (sheet) return { sheetId: sheet.id }
@@ -87,14 +88,15 @@ export function findingTarget(model: ModelState, finding: Finding) {
 }
 
 export function PullRequestFindings({
-  pullRequest, branchChannel, model, currentBranch, branches, onShowInModel, onOpenSheet,
+  pullRequest, branchChannel, model, currentBranch, branches, onShowInModel, onOpenSheet, locate,
 }: ReviewProps) {
   const { checks, branchName, branchHead } = pullRequest
   if (!checks?.top.length) return null
   const current = checks.revision === branchHead && onComparedSource(pullRequest, model, currentBranch, branches, branchChannel)
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label="Findings">
-      {!current && <p role="status" className="text-sm text-muted-foreground">
+      {checks.total > checks.top.length && <p className="text-xs text-muted-foreground">Showing {checks.top.length} priority findings of {checks.total}.</p>}
+      {!current && !locate && <p role="status" className="text-sm text-muted-foreground">
         {checks.revision !== branchHead ? 'These findings refer to another revision.'
           : currentBranch?.branchId === pullRequest.branchId ? 'The open copy does not match the checked revision.'
           : `Open ${branchName} at revision ${branchHead} to locate these findings.`}
@@ -102,13 +104,18 @@ export function PullRequestFindings({
       <ul className="flex min-w-0 flex-col gap-2">
         {checks.top.map((finding, index) => {
           const target = current && model ? findingTarget(model, finding) : null
+          const jump: PullAnchor | undefined = locate && checks.revision === branchHead
+            ? finding.sheet ? { kind: 'sheet', label: finding.sheet, id: finding.sheet, revision: branchHead }
+              : finding.elementIds[0] ? { kind: 'element', id: finding.elementIds[0], revision: branchHead } : undefined
+            : undefined
           const open = () => {
+            if (jump && locate) return locate(jump)
             if (target?.sheetId) onOpenSheet(target.sheetId)
             else if (target?.ids) onShowInModel(target.ids, finding.message)
           }
           return (
             <li key={index}>
-              <Button onClick={open} disabled={!target} variant="outline" data-testid="pull-request-finding"
+              <Button onClick={open} disabled={!target && !jump} variant="outline" data-testid="pull-request-finding"
                 className="h-auto w-full min-w-0 items-start justify-start gap-2 whitespace-normal py-2 text-left">
                 <Badge variant={finding.severity === 'error' ? 'destructive' : 'secondary'}>{finding.severity}</Badge>
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -117,9 +124,9 @@ export function PullRequestFindings({
                     {finding.sheet && ` · ${finding.sheet}`}{finding.level && ` · ${finding.level}`}
                   </span>
                   {finding.message}
-                  {current && !target && <span className="block text-xs">No location in this revision</span>}
+                  {(current || locate) && !target && !jump && <span className="block text-xs">No location in this revision</span>}
                 </span>
-                {target?.sheetId ? <FileText aria-label="Open sheet" /> : target?.ids ? <Focus aria-label="Show in model" /> : null}
+                {target?.sheetId || jump?.kind === 'sheet' ? <FileText aria-label="Open sheet" /> : target?.ids || jump ? <Focus aria-label="Show in model" /> : null}
               </Button>
             </li>
           )

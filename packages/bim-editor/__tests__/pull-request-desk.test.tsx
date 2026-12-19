@@ -38,10 +38,10 @@ const pull: PullRequestView = {
 }
 const result: PullRequestResult = { viewerId: reviewer.id, canConfigure: false, candidates: [author, reviewer], pulls: [pull] }
 
-function mount(reply: (action: PullRequestAction) => PullRequestResult, options: Partial<DeskProps> = {}) {
+function mount(reply: (action: PullRequestAction) => PullRequestResult, options: Partial<DeskProps> = {}, live = false) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
   const request = jest.fn(async (action: PullRequestAction) => reply(action))
-  const host = { ...local, data: { ...local.data, pullRequests: { request } } }
+  const host = { ...local, data: { ...local.data, pullRequests: { request, live } } }
   render(<EditorHostProvider host={host}>
     <PullRequestDesk projectId="project" projectName="Studio" currentBranch={source} branches={[source]}
       model={{ modelId: source.modelId, revision: asRevision(5), settings: DEFAULT_SETTINGS, elements: {}, connections: [] }}
@@ -116,7 +116,7 @@ it('compares with the real parent and submits a draft pinned to those revisions'
   }))
 })
 
-it('keeps draft assignment distinct from a review request, preserving creation in Activity', async () => {
+it('keeps draft assignment distinct from a review request, preserving creation in Conversation', async () => {
   const draft: PullRequestView = {
     ...pull, status: 'draft', canReview: false, canManage: true, threads: [],
     events: [{ id: 'creation', author, kind: 'draft', createdAt: date, branchHead: 5, mainHead: 9, body: pull.title }],
@@ -127,7 +127,7 @@ it('keeps draft assignment distinct from a review request, preserving creation i
   expect(screen.queryByTestId('pr-approve')).toBeNull()
   expect(screen.queryByText('Owner approval needed')).toBeNull()
   expect(screen.getAllByText(pull.title)).toHaveLength(1)
-  fireEvent.mouseDown(screen.getByTestId('pr-tab-activity'), { button: 0 })
+  expect(screen.queryByTestId('pr-tab-activity')).toBeNull()
   expect(await screen.findByText('marked as draft')).toBeVisible()
 })
 
@@ -199,4 +199,48 @@ it('clears the old project’s review list immediately when the same reviewer ch
   rerender(desk('west'))
   expect(screen.queryByTestId('pr-row-4')).toBeNull()
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+})
+
+it('interleaves agent edits with discussion and preserves drafts while the live preview advances', async () => {
+  let current = pull
+  const request = mount(() => ({ ...result, pull: current }), { focusRecordId: pull.id }, true)
+  await screen.findByText('Clearance?')
+  fill('comment-body', 'Keep my question')
+  const commits = Array.from({ length: 4 }, (_, i) => ({
+    actorName: 'Design assistant', actorKind: 'agent' as const, committedAt: new Date(Date.parse(date) + 1000 * (i + 1)).toISOString(),
+    summary: 'Adjust wall ' + i, elementCount: 1, revision: i + 6,
+  }))
+  current = { ...pull, branchHead: 9, submitted: { branchHead: 5, mainHead: 9 }, canReview: false, version: 8, commits,
+    checks: { revision: 9, complete: true, counts: { error: 0, warning: 2, info: 0 }, total: 2, words: 'Check doors', top: [] } }
+  fireEvent.focus(window)
+  const last = await screen.findByText('Adjust wall 3')
+  expect(screen.getByText('Clearance?').compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByText('Adjust wall 0')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /4 commits/ }))
+  expect(screen.getByText('Adjust wall 0')).toBeVisible()
+  expect(screen.getByTestId('pr-comment-body')).toHaveValue('Keep my question')
+  expect(screen.queryByTestId('pr-approve')).toBeNull()
+  expect(screen.getByTestId('pr-tab-checks')).toHaveTextContent('2')
+  expect(screen.queryByTestId('pr-tab-activity')).toBeNull()
+  fireEvent.click(screen.getByLabelText('Add a reaction'))
+  fireEvent.click(await screen.findByLabelText('Heart'))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({
+    action: 'pullReact', id: pull.id, version: 8, commentId: 'question', kind: 'heart', active: true,
+  }))
+  await waitFor(() => expect(screen.getByTestId('pr-reload')).toBeEnabled())
+  expect(screen.getByTestId('pr-comment-body')).toHaveValue('Keep my question')
+})
+
+it('identifies partial coverage separately from the revision and finding count', async () => {
+  const group = { ran: true, error: 0, warning: 0, info: 0 }
+  const checks = { revision: 5, total: 1, words: 'Partial check', complete: false,
+    counts: { error: 0, warning: 1, info: 0 }, top: [],
+    checks: { clash: { ...group, note: 'Checked 5000 of 7029 changes.' }, sheet: { ...group, warning: 1 }, validation: group },
+  }
+  mount(() => ({ ...result, pull: { ...pull, checks } }), { focusRecordId: pull.id }, true)
+  fireEvent.mouseDown(await screen.findByTestId('pr-tab-checks'), { button: 0 })
+  expect(screen.getByText('Partial coverage')).toBeVisible()
+  expect(screen.getByText('Checked 5000 of 7029 changes.')).toBeVisible()
+  expect(screen.getByText(/Rev 5 · 1 finding/)).toBeVisible()
+  expect(screen.getAllByText('Complete')).toHaveLength(2)
 })
