@@ -141,6 +141,34 @@ describe("an imported room keeps its height and its floor's offset from the stor
     expect(importIfc(file({ height: 400, stated: { FinishCeilingHeight: 411 } }), opts()).report.notes.filter((n) => /FinishCeilingHeight/.test(n))).toHaveLength(1);
   });
 
+  it("adds no note for a finish ceiling below the body (a false ceiling), on import or after a round trip", () => {
+    const plan = importIfc(file({ height: 2700, stated: { FinishCeilingHeight: 2400 } }), opts());
+    expect(only(plan).heightMm).toBe(2700);
+    expect(plan.report.notes.filter((n) => /Height/.test(n))).toEqual([]);
+    const model = landImport(hostModel(LEVELS), plan.records).model;
+    const again = importIfc(exportIfc({ model, project: PROJECT, timeStamp: "2026-12-19T00:00:00" }).text, opts());
+    expect(only(again).heightMm).toBe(2700);
+    expect(again.report.notes.filter((n) => /Height/.test(n))).toEqual([]);
+    // A finish ceiling above the body is still a disagreement.
+    expect(importIfc(file({ height: 2700, stated: { FinishCeilingHeight: 3000 } }), opts()).report.notes.filter((n) => /FinishCeilingHeight/.test(n))).toHaveLength(1);
+  });
+
+  it("notes a negative extrusion depth, which IFC doesn't allow, and keeps the body as drawn, running down", () => {
+    const plan = importIfc(file({ height: -2700 }), opts());
+    expect(roomBody(only(plan))).toEqual({ floorOffsetMm: -2700, heightMm: 2700 });
+    expect(plan.report.notes.filter((n) => /negative depth/.test(n))).toEqual(["101: its body is extruded by a negative depth, which IFC doesn't allow; it is read as drawn, running the other way from its profile"]);
+    // A positive depth along a downward direction is valid IFC and says nothing.
+    const down = importIfc(file({ z: 2700, height: 2700, along: [0, 0, -1] }), opts());
+    expect(roomBody(only(down))).toEqual({ floorOffsetMm: 0, heightMm: 2700 });
+    expect(down.report.notes.filter((n) => /negative depth/.test(n))).toEqual([]);
+  });
+
+  it("names the 100 m limit in the same units as the body's height", () => {
+    const why = reasons(importIfc(file({ height: 100_001 }), opts())).join("; ");
+    expect(why).toMatch(/^its body is .* tall, and a room here is at most .* tall$/);
+    expect(why).not.toMatch(/\d m tall/);
+  });
+
   it("keeps the height of a body extruded a hair off plumb (0.0000012, 0, 1)", () => {
     expect(roomBody(only(importIfc(file({ z: 100, height: 2700, along: [0.0000012, 0, 1] }), opts())))).toEqual({ floorOffsetMm: 100, heightMm: 2700 });
   });

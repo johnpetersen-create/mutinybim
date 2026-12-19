@@ -641,6 +641,8 @@ const room: ImportRuleDef = {
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
     if (rings.note) ctx.note(`${nameOf(p)}: ${rings.note}`);
     for (const note of statedHeightNotes(p, heightMm)) ctx.note(`${nameOf(p)}: ${note}`);
+    // IFC allows no negative depth; read as drawn, the body runs the other way. Say so rather than pass it silently.
+    if (p.geometry.extrusions.some((x) => x.negativeDepth)) ctx.note(`${nameOf(p)}: its body is extruded by a negative depth, which IFC doesn't allow; it is read as drawn, running the other way from its profile`);
     const placed = holes.length > 0 || floorOffsetMm !== 0;
     const record: Room = {
       ...base(ctx, p, level),

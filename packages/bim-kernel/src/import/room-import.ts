@@ -32,7 +32,10 @@ export function heightsAgree(bodyMm: number, statedMm: number): boolean {
   return Math.abs(bodyMm - statedMm) <= Math.max(ROOM_HEIGHT_AGREE_MM, ROOM_HEIGHT_AGREE_SHARE * bodyMm);
 }
 
-/** Each stated height in the space's quantity sets that disagrees with its body's height, in words for the report. */
+/**
+ * Each stated height in the space's quantity sets that disagrees with its body's height, in words for the report. A
+ * `FinishCeilingHeight` below the body is not one: a finish ceiling hangs under the slab the body rises to.
+ */
 export function statedHeightNotes(p: ImportProduct, bodyMm: number): string[] {
   const notes: string[] = [];
   for (const set of p.keptSets ?? []) {
@@ -43,7 +46,8 @@ export function statedHeightNotes(p: ImportProduct, bodyMm: number): string[] {
       const unit = value.unit;
       if (!unit || !isUnitCode(unit) || !Number.isFinite(value.value)) continue;
       const mm = convert(value.value, unit, "mm");
-      if (heightsAgree(bodyMm, mm)) continue;
+      // A finish ceiling below the body is a false ceiling under the slab the body rises to: no disagreement.
+      if (heightsAgree(bodyMm, mm) || (name === "FinishCeilingHeight" && mm < bodyMm)) continue;
       notes.push(`its ${set.name} ${name} is ${lengthText(mm)}, but its body is ${lengthText(bodyMm)} tall; the body's height is kept`);
     }
   }
@@ -53,7 +57,7 @@ export function statedHeightNotes(p: ImportProduct, bodyMm: number): string[] {
 /** Why a body's height can't be a room's, in words; null when it can. */
 export function bodyHeightProblem(heightMm: number): string | null {
   if (!(heightMm > 0)) return "its body is 0 mm tall at the model's precision, so the file gives it no height to keep";
-  if (heightMm > ROOM_HEIGHT_MAX_MM) return `its body is ${lengthText(heightMm)} tall, and a room here is at most ${ROOM_HEIGHT_MAX_MM / 1000} m tall`;
+  if (heightMm > ROOM_HEIGHT_MAX_MM) return `its body is ${lengthText(heightMm)} tall, and a room here is at most ${lengthText(ROOM_HEIGHT_MAX_MM)} tall`;
   return null;
 }
 
