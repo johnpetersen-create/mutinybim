@@ -156,11 +156,11 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
     },
     {
       type: "create_view", viewId: SECTION, name: "Section through the imported meshes", viewType: "section",
-      crop: { min: { x: 0, y: -200 }, max: { x: 7000, y: 1500 } },
+      crop: { min: { x: 0, y: -200 }, max: { x: 8500, y: 1500 } },
       props: {
         scale: 48, discipline: "architecture",
         // West to east through the middle of all three, looking north.
-        section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
+        section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 7500, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
       },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-913", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 913, titleBlock: "ansi_b_mutinybim" },
@@ -171,8 +171,8 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g913-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 140, y: 120 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g913-plan", sheetId: SHEET, viewId: PLAN, center: { x: 330, y: 190 } },
-    { type: "place_viewport", viewportId: "vp-g913-section", sheetId: SHEET, viewId: SECTION, center: { x: 330, y: 80 } },
+    { type: "place_viewport", viewportId: "vp-g913-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g913-plan", sheetId: SHEET, viewId: PLAN, center: { x: 266, y: 185 } },
+    { type: "place_viewport", viewportId: "vp-g913-section", sheetId: SHEET, viewId: SECTION, center: { x: 266, y: 85 } },
   ];
 }
