@@ -46,6 +46,7 @@ import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { selfIntersects } from "../spaces/space-geometry";
+import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
@@ -603,9 +604,6 @@ const ceiling: ImportRuleDef = {
   },
 };
 
-/** A room whose floor is further than this from its level gets a report note, mm. */
-const ROOM_FLOOR_NOTE_MM = 10;
-
 const room: ImportRuleDef = {
   id: "kernel.room",
   label: "Rooms",
@@ -619,19 +617,31 @@ const room: ImportRuleDef = {
       const { unread } = p.geometry;
       // Faces read but not one prism (a sloped or stepped ceiling, say): the importer says why in those words.
       if (unread?.startsWith("faces ")) return fail(`its shape is ${unread}, and a room here is one floor outline with upright sides to a flat ceiling`);
+      // More faces than the reader searches for a prism: it may well be one, so say only what was too many.
+      if (unread?.startsWith("a body of ")) return fail(`its shape is ${unread}`);
+      const [only, ...rest] = p.geometry.extrusions;
+      if (!unread && only && rest.length === 0 && Math.hypot(only.along.x, only.along.y, only.along.z) === 0) return fail(bodyHeightProblem(0) ?? "");
       return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
     }
-    const outline = prism.outline.map(roundPlan);
+    // Its body's height and floor, from the file: never a default (`roomBody` reads them back).
+    const heightMm = steady(prism.top - prism.bottom);
+    const tall = bodyHeightProblem(heightMm);
+    if (tall) return fail(tall);
+    const floorOffsetMm = steady(prism.bottom - level.elevationMm);
     // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
-    const holes = prism.holes.map((h) => h.map(roundPlan));
-    const problem = areaRingsProblem(outline, holes);
-    if (problem) return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${problem})`);
+    const rings = roomRings(prism.outline.map(roundPlan), prism.holes.map((h) => h.map(roundPlan)));
+    if (!rings.ok) {
+      if (rings.reason) return fail(rings.reason);
+      const outline = prism.outline.map(roundPlan);
+      return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${areaRingsProblem(outline, prism.holes.map((h) => h.map(roundPlan)))})`);
+    }
+    const { outline, holes } = rings;
     // As with slabs, IfcRelVoidsElement cuts are separate from the prism's own profile holes.
     if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
-    // A room keeps its outline and area only: say what of the file it doesn't keep, where that matters.
-    const off = prism.bottom - level.elevationMm;
-    if (Math.abs(off) > ROOM_FLOOR_NOTE_MM) ctx.note(`${nameOf(p)}: its floor is ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} its level in the file, and a room here sits on its level`);
+    if (rings.note) ctx.note(`${nameOf(p)}: ${rings.note}`);
+    for (const note of statedHeightNotes(p, heightMm)) ctx.note(`${nameOf(p)}: ${note}`);
+    const placed = holes.length > 0 || floorOffsetMm !== 0;
     const record: Room = {
       ...base(ctx, p, level),
       kind: "room",
@@ -639,7 +649,8 @@ const room: ImportRuleDef = {
       name: (p.longName?.trim() || p.name?.trim() || "Room").slice(0, 120),
       outline,
       areaSqM: Math.round((net / 1e6) * 100) / 100,
-      ...(holes.length > 0 ? { placement: { kind: "area" as const, levelId: level.id, outline, holes, offsetMm: 0, vertical: "bottom" as const } } : {}),
+      heightMm,
+      ...(placed ? { placement: { kind: "area" as const, levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), offsetMm: floorOffsetMm, vertical: "bottom" as const } } : {}),
     };
     return { ok: true, records: [record] };
   },

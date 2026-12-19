@@ -401,6 +401,12 @@ export interface Room extends ModelElementBase, ElementCore {
   readonly name: string;
   readonly outline: readonly Vec2[];
   readonly areaSqM: number;
+  /**
+   * Floor to ceiling, mm, as the room's body was drawn (an imported space's extrusion depth). Absent: not stated; an
+   * IFC export then sweeps the room to the next storey, or a display height it names. Its floor is the area
+   * placement's `offsetMm` above its level (absent: on the level). See `roomBody`.
+   */
+  readonly heightMm?: number;
 }
 
 export interface GridLine extends ModelElementBase, ElementCore {

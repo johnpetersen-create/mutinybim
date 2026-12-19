@@ -91,6 +91,7 @@ import {
   type Zone,
   keptSetsCurrent,
   keptSetsOf,
+  roomBody,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
@@ -1001,11 +1002,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const placement = geo.placement(frameOf(placementLevelOf(room)), geo.axis({ x: 0, y: 0, z: 0 }));
     const cls = resolveIfcClass(registry, index, room);
     const pt = cls.entity === "IfcSpace" && cls.predefinedType && predefinedTypes("IfcSpace").has(cls.predefinedType) ? cls.predefinedType : "INTERNAL";
-    const height = bodyHeight(undefined, placementLevelOf(room), room.id);
+    // Its own height and floor offset when it states them (a room brought in from a file does), else a fallback it names.
+    const own = roomBody(room);
+    const height = own.heightMm !== null ? { mm: own.heightMm, source: "Room height" } : bodyHeight(undefined, placementLevelOf(room), room.id);
     // Shafts and other holes in an area-placed room stay open, so the body matches its net area.
     const placed: unknown = Reflect.get(room, "placement");
     const holes = typeof placed === "object" && placed !== null && Reflect.get(placed, "kind") === "area" ? Reflect.get(placed, "holes") : undefined;
-    const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, 0, height.mm, Array.isArray(holes) ? holes : []) : null;
+    const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, own.floorOffsetMm, height.mm, Array.isArray(holes) ? holes : []) : null;
     const ref = g.add("IFCSPACE", [str(guid), $, str255(room.number), $, $, placement, body ?? $, str255(room.name), en("ELEMENT"), en(pt), $]);
     spaceRefs.set(room.id, { ref, guid, levelId });
     counts.spaces++;
@@ -1013,6 +1016,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     bag.set("Pset_SpaceCommon", { kind: "text", name: "Reference", value: room.number });
     const area = Number.isFinite(room.areaSqM) && room.areaSqM > 0 ? room.areaSqM : null;
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
+    if (body && own.heightMm !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: own.heightMm, unit: "mm" });
     bag.set("MutinyBIM_Space", { kind: "text", name: "Source", value: "Architect's room" });
     if (body) bag.set("MutinyBIM_Space", { kind: "text", name: "BodyHeightSource", value: height.source });
     attachSets(ref, guid, room.id, bag);

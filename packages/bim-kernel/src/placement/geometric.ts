@@ -18,6 +18,11 @@ import type { ElementId, Vec2 } from "../types";
  * reader can use.
  */
 
+/** The most points a placement's outline, hole, path or profile takes when it is set (`set_element_placement`). */
+export const PLACEMENT_MAX_POINTS = 2000;
+/** The most holes an area placement takes when it is set. */
+export const PLACEMENT_MAX_HOLES = 200;
+
 export const KNOWN_GEOMETRIC_PLACEMENT_KINDS = ["point", "line", "path", "area"] as const;
 export type GeometricPlacementKind = (typeof KNOWN_GEOMETRIC_PLACEMENT_KINDS)[number];
 

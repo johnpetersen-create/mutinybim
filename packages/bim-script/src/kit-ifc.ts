@@ -1,4 +1,4 @@
-import { keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
+import { keptProperty, keptSetsCurrent, keptSetsOf, roomBody, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
@@ -20,6 +20,18 @@ export interface IfcKeptSetsRead {
    */
   readonly quantitiesCurrent: boolean;
   readonly sets: readonly IfcKeptSet[];
+}
+
+/** A room's body as `ifc.roomBody` reads it: what an IFC export sweeps its IfcSpace to. */
+export interface IfcRoomBodyRead {
+  readonly roomId: string;
+  /** Its floor above (negative: below) its level, mm. 0 when it sits on its level. */
+  readonly floorOffsetMm: number;
+  /**
+   * Floor to ceiling, mm, as the room states it (a room brought in from an IFC file keeps its body's). Null: not
+   * stated; an IFC export then sweeps it to the next storey, or to a display height it names in its report.
+   */
+  readonly heightMm: number | null;
 }
 
 function elementOf(ctx: ScriptContext, helper: string, elementId: string) {
@@ -46,5 +58,13 @@ export const ifc = {
     if (typeof set !== "string" || typeof name !== "string") throw new ScriptRunError("ifc.keptValue needs a set name and a property name: ifc.keptValue(ctx, id, \"Pset_WallCommon\", \"FireRating\").");
     const el = elementOf(ctx, "ifc.keptValue", elementId);
     return keptProperty(onWorking(ctx, "ifc.keptValue", (model) => keptSetsOf(el, model.elements)), set, name)?.value ?? null;
+  },
+
+  /** A room's floor offset from its level and its stated height: the body an IFC export writes for it. Reads the model only. */
+  roomBody(ctx: ScriptContext, roomId: string): IfcRoomBodyRead {
+    const el = elementOf(ctx, "ifc.roomBody", roomId);
+    if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
+    const body = roomBody(el);
+    return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
   },
 };
