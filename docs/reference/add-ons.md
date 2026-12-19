@@ -176,15 +176,15 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
 | Bodies by class | 3 |
-| Element classes | 11 |
-| Element kinds | 4 |
+| Element classes | 12 |
+| Element kinds | 5 |
 | Field providers | 1 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 13 |
 | Material layer sets | 9 |
-| Materials | 41 |
+| Materials | 42 |
 | Parameter sets | 1 |
 | Plan graphics by class | 2 |
 | Starter element types | 7 |

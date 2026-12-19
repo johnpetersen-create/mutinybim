@@ -104,6 +104,7 @@ export * from "./routing/derive";
 export * from "./routing/fittings/library";
 export * from "./routing/fittings/coefficients";
 export * from "./routing/fittings/geometry";
+export { faceOpeningMesh } from "./routing/fittings/face-openings";
 export * from "./routing/orientation";
 export * from "./routing/pressure";
 export * from "./routing/run-insulation";

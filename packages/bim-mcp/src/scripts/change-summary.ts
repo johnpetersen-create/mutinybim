@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { landingOf, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -12,8 +12,28 @@ import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary }
  * the slice the person previewed.
  */
 
-/** Step kinds that change locks, approvals, issued state or accepted findings. */
-const SIGNOFF_STEP = /lock|signoff|sign_off|approv|issue|accept|retract|disposition/;
+/**
+ * Whole words of a step kind (its type split on `_`) that mark a step changing
+ * locks, approvals, sign-offs, seals, issued state or accepted findings. A word
+ * only counts whole: "block" in `add_field_block` is not "lock", and "design"
+ * is not "sign".
+ */
+const SIGNOFF_WORDS: ReadonlySet<string> = new Set([
+  "lock", "locks", "unlock",
+  "sign", "signed", "signoff", "signoffs", "unsign",
+  "seal", "sealed", "unseal",
+  "approve", "approved", "approval", "approvals",
+  "issue", "issued", "reissue",
+  "accept", "accepted", "retract", "disposition",
+]);
+
+/** Step kinds that freeze, review or sign off without one of those words. */
+const SIGNOFF_COMMANDS: ReadonlySet<string> = new Set(["freeze_stage", "review_submittal"]);
+
+/** Whether a step of this kind changes locks, approvals, sign-offs, issued state or accepted findings. */
+export function isSignoffStep(type: string): boolean {
+  return SIGNOFF_COMMANDS.has(type) || type.split("_").some((word) => SIGNOFF_WORDS.has(word));
+}
 
 export function outputHash(output: ScriptOutput, resolvedStoreys?: readonly StoryRead[]): string {
   const binding = resolvedStoreys?.length ? { output, resolvedStoreys } : output;
@@ -28,6 +48,8 @@ export interface ScriptEditChangeReport extends ScriptChangeReport {
 }
 
 export interface ScriptChangeReport {
+  /** Derived from the checked model transition, independently of the script label. */
+  readonly branchApprovalChange?: BranchApprovals;
   readonly resolvedStoreys?: readonly StoryRead[];
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
@@ -96,12 +118,14 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       else if (before && after) edits++;
       if (before && !slice.elements[id]) outside = true;
     }
-    const touchesSignoffs = output.batches.some((b) => b.commands.some((c) => SIGNOFF_STEP.test(c.type)));
+    const nextRule = branchApprovalsOf(model.settings);
+    const policyChanged = nextRule !== branchApprovalsOf(head.settings);
+    const touchesSignoffs = policyChanged || output.batches.some((b) => b.commands.some((c) => isSignoffStep(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
     const alternate = () => {
       const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT);
       return "after" in other ? other.after : undefined;
     };
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, alternate, ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], after: model, alternate, ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

@@ -301,13 +301,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
   }, 120_000);
 
-  it("indirect-waste-review measures waste and reports only a vertical gap for unlisted condensate", async () => {
+  it("indirect-waste-review distinguishes listed, missing and supplied outlet diameters", async () => {
     const result = await run("indirect-waste-review");
     expect(result.report).toMatchObject([
-      { label: "Centred", value: { status: "measured" } },
+      { label: "Centred", value: { status: "measured", diameterSource: "catalog" } },
       { label: "Misses FS-2", value: { status: "review", reasons: ["outside_opening"] } },
       { label: "No receptor", value: { status: "unverified" } },
       { label: "Condensate", value: { status: "unverified", gap: { kind: "length", value: expect.closeTo(0.1524, 8) } } },
+      { label: "Condensate with measured OD", value: {
+        status: "measured", diameterSource: "supplied",
+        outsideDiameter: { kind: "length", value: expect.closeTo(0.0334, 8) },
+        edgeMargin: { kind: "length", value: expect.closeTo(0.1103, 8) },
+        gap: { kind: "length", value: expect.closeTo(0.1524, 8) },
+      } },
     ]);
   }, 120_000);
 
@@ -855,12 +861,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(model.elements["gap-p-3-1"]).toMatchObject({ height: Math.round(level2.elevationMm - 10 * 25.4), placement: { topLevelId: level2.id } });
   }, 120_000);
 
+  it.each(["pipe clearance", "nominal pipe diameter"])("%s finds the coordination check", (query) => {
+    expect(searchReference(query, 5).map(hit => hit.name)).toContain("checks.clashes");
+  });
+
   it("clashes-near-ids finds the crossing at the new pipes and not the one between them (#1240)", async () => {
     const { report } = await run("clashes-near-ids");
     const [west, east] = report?.[0]?.value as string[];
     const near = report?.[1]?.value as { rule: string; elements: string[] }[];
     expect(near).toHaveLength(1);
-    expect(near[0]).toMatchObject({ rule: "clash-hard", elements: expect.arrayContaining([west]) });
+    expect(near[0]).toMatchObject({ rule: "clash-hard", elements: expect.arrayContaining([west]), message: expect.stringContaining("nominal pipe diameter") });
     expect(near[0]?.elements).not.toContain(east);
     expect(report?.slice(2)).toEqual([
       { label: "Report near the new pipes", value: expect.objectContaining({ scope: "all", total: 1, by_rule: { "clash-hard": 1 }, ids: { match: "near", given: 2 } }) },
@@ -1449,6 +1459,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     // Each cap, hood and register passes its wall through the opening cut for it, and the ducts clear the partitions and each other.
     expect(ofKind(r.model, "opening")).toHaveLength(4);
     expect(r.report?.find((x) => x.label === "clashes")?.value).toEqual([]);
+  }, 120_000);
+
+  it("hvac-zone-map: the ducted split goes to the zone of its diffusers, the VPAK to its own room, and the roof takes a roof type", async () => {
+    const r = await run("hvac-zone-map");
+    const rows = r.report?.find((x) => x.label === "HVAC units by zone")?.value as { unit: string; zones: string[]; by: string; unmapped?: string }[];
+    const spaceOf = (number: string) => ofKind(r.model, "space").find((sp) => field<string>(sp, "number") === number)?.id ?? "";
+    expect(rows).toEqual([
+      expect.objectContaining({ unit: "AHU-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("101")}$`))], by: "served" }),
+      expect.objectContaining({ unit: "VPAK-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("102")}$`))], by: "location" }),
+    ]);
+    expect(rows.some((row) => row.unmapped)).toBe(false);
+    // AHU-1 hangs on the bedroom side: its zone comes from what it serves, not where it is.
+    const ahu = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "AHU-1");
+    expect(field<{ x: number }>(ahu, "position")!.x).toBeGreaterThan((1800 + 16) * 304.8);
+    const roofType = r.model.elements["example.roof.white-membrane"];
+    expect(field<string[]>(roofType, "forKinds")).toEqual(["architecture.roof"]);
+    expect(field<string>(ofKind(r.model, "architecture.roof")[0], "typeId")).toBe("example.roof.white-membrane");
   }, 120_000);
 
   it("electrical-room: receptacles by code spacing, a circuit per room, and the panel schedule on a sheet", async () => {

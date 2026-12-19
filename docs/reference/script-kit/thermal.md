@@ -21,13 +21,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## thermal.compileEpJson
 
-Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period.
+Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: "auto" | "detailed"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit (a VPAK is a packaged terminal unit) with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A unit it can't map has `unmapped` with why.
 
 ```ts
 compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
 ```
 
-Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north
+Topics: thermal, energyplus, epjson, compile, envelope, hvac, airloop, plantloop, hvacMode, annual, epw, weather, loads, thermal mass, true north, zone mapping, vpak, unmapped equipment
 
 Search phrases: interzone wall, interzone walls
 

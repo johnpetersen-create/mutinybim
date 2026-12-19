@@ -3,6 +3,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
 import type { DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { powerScenario } from "./kit-power-scenario";
@@ -419,11 +420,7 @@ export const electrical = {
     if (Object.keys(values).length === 0) return;
     if (elementIds.length === 0) return;
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds,
-      values,
-    });
+    editElementValues(ctx, elementIds, values);
 
     // Keep control-wiring `emergency` / `emergency_mode` instance params in sync when declared on the part type
     if (spec.emergencyMode !== undefined) {

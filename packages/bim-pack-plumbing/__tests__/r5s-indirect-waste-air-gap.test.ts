@@ -155,6 +155,34 @@ describe("selected discharge projection", () => {
     expect(check(run.start.x, 0)).not.toHaveProperty("gap");
   });
 
+  it.each(["indirect_waste", "condensate"] as const)("projects a supplied bare OD on an unlisted %s outlet for this read only", (kind) => {
+    const m = onSystem(drop(0, 203.2), kind);
+    const run = m.elements["iw-s1"];
+    if (run?.kind !== "run_segment" || run.size.shape !== "pipe") throw new Error("Missing pipe");
+    const size = { ...run.size, nominalMm: 25.4 };
+    const model = { ...m, elements: { ...m.elements, [run.id]: { ...run, size } } };
+    const opening = { width: mm(152.4), depth: mm(152.4), rimOffset: mm(50.8) };
+    const outsideDiameter = mm(33.401);
+    // The nearest edge is 76.2 - 33.401/2 = 59.4995 mm, independent of nominal size.
+    expect(review(model, { opening, outsideDiameter, maximumGap: mm(160) })).toMatchObject({
+      status: "measured", reasons: [], diameterSource: "supplied", outsideDiameter,
+      gap: { value: expect.closeTo(0.1524, 9) }, edgeMargin: { value: expect.closeTo(0.0594995, 9) },
+    });
+    expect(review(model, { opening: { ...opening, width: mm(32) }, outsideDiameter }))
+      .toMatchObject({ status: "review", reasons: ["outside_opening", "above_maximum"] });
+    expect(review(model, { opening })).toMatchObject({ status: "unverified" });
+    expect(review(model, { opening, outsideDiameter, receptor: undefined })).toMatchObject({ status: "unverified" });
+    for (const invalid of [0, mm(0), mm(-2), { kind: "length", value: Infinity }, measure("area", 1, "m2")]) {
+      expect(review(model, { opening, outsideDiameter: invalid })).toHaveProperty("refused");
+    }
+  });
+
+  it("does not let a supplied OD shrink a listed product to fit the opening", () => {
+    const m = drop(90, 700, 90);
+    expect(review(m)).toMatchObject({ diameterSource: "catalog", outsideDiameter: mm(48.26), reasons: ["outside_opening"] });
+    expect(review(m, { outsideDiameter: mm(10) })).toMatchObject({ refused: expect.stringContaining("listed") });
+  });
+
   it("separates an offset outlet from a missing selection and never suppresses a solid joint", () => {
     const m = drop(300);
     expect(findings(m)).toEqual([]);

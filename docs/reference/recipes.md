@@ -466,7 +466,7 @@ Task: ifc export
 A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model only. There is no IFC2X3 or IFC4 output.
 
 1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model: a level, element, view or sheet scope is refused. It writes IFC 4.3 (IFC4X3_ADD2) only; if the person needs IFC2X3 or IFC4, say it isn't written.
-2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`.
+2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
 
@@ -829,7 +829,7 @@ Export model/view/sheet to GLB/OBJ/STL/IFC/DWG/DXF.
 1. Read the elements you want to export (`reads: { levels: true, kinds: ["part", "part_type"] }`, or `reads: { all: true }` for a full-building, view, or sheet export).
 2. Call `documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in" })` for 3D AutoCAD DWG (or `format: "dxf"`, with optional `version: "AC1018" | "AC1032"`, `mode: "3d" | "2d"`), or `scope: { view: "Level 1 Plan" }` / `scope: { sheet: "A-101" }` for 2D plan/section/sheet CAD drawings.
 3. Use `format: "glb"` (default, metres with PBR materials), `format: "obj"` (optional `unit` and `upAxis`), `format: "stl"`, `format: "ifc"`, `format: "dwg"`, or `format: "dxf"`.
-4. Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`.
+4. Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`; never rebuild the file through `ctx.report`.
 5. If the script also changes the model or saves part types, the preview reports the export manifest and approved files are built only from the saved model or saved library definitions.
 
 Uses: `documents.exportModel`, `ctx.export`
@@ -856,12 +856,12 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 2. Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.
 3. Run subsequent read and edit scripts on the new branch by passing its id or exact name as the optional `branch` parameter on core MCP tools. Creating a branch never moves the connection: other agents sharing it stay where they were. Land each preview with its `apply_with.args` unchanged; the saved answer's `landed_on` names the branch it landed on, and an apply whose line differs from its preview's is refused.
 4. Switch the connection's current branch with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`; every agent on the connection then reads there when it names no branch), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
-5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. A person approves every merge; mergeInto never targets Main, which only changes through `branches.proposeMerge`.
+5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge`.
 6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
 7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
 8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
 
 ## Path of travel past furniture
 

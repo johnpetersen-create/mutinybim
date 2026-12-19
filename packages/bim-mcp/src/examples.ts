@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, elementValues, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
@@ -72,7 +72,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
 )): Promise<ExampleRun> {
   const modelId = options.modelId ?? "example";
   const start = typeof options.start === "object" ? options.start : options.start === "showcase"
-    ? createShowcaseDemoModel(modelId)
+    ? copyOfShowcase(modelId)
     : options.start === "starter"
       ? starterModel(modelId)
       : { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };

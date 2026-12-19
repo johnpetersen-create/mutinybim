@@ -107,19 +107,20 @@ export default defineScript({
 
 ## mechanical.mountRegister
 
-Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment. Use a level rigid segment. Left and right look from start toward end. Supply an air terminal type with one connector at the actual skin joint and values such as airflow in CFM. Use one of at, fromEnd or fraction (default midpoint). The terminal provides its own boot or saddle geometry. Verify curvature, opening, insulation and trim clearances against the selection.
+Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment. Use a level rigid segment. Left and right look from start toward end. Supply an air terminal type with one connector at the actual skin joint and values such as airflow in CFM. Use one of at, fromEnd or fraction (default midpoint). The 3D viewer and mesh exports cut the connector profile through that face. The terminal provides its own boot or saddle geometry. Verify curvature, opening, insulation and trim clearances against the selection.
 
 ```ts
 mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister
 ```
 
-Topics: mechanical, hvac, exposed ductwork, direct duct attached register, duct mounted diffuser, sidewall register, saddle, no branch, round duct, rectangular duct, flat oval duct, grille, air terminal
+Topics: mechanical, hvac, exposed ductwork, direct duct attached register, duct opening, register cutout, duct mounted diffuser, sidewall register, saddle, no branch, round duct, rectangular duct, flat oval duct, grille, air terminal
 
 <details><summary>Example script</summary>
 
 ```ts
 import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
 
+// The 3D opening follows the 6-inch round neck of this 10 by 6 register.
 // Generic boot and collar for coordination only. For a selected saddle, define its geometry
 // with parts.part(...).terminalParams() and put its one connector at the skin joint.
 export default defineScript({

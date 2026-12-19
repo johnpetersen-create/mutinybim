@@ -1275,7 +1275,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ? compileHvacTopologyToEpJson(model, hvacZoneInputs, {
         ...(opts.hvacOptions ?? {}),
         mode: opts.hvacMode,
-      })
+      }, opts.levelId !== undefined ? { levelId: opts.levelId } : {})
     : undefined;
   if (hvacCompiled) {
     warnings.push(...hvacCompiled.warnings);

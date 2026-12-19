@@ -18,6 +18,8 @@ import {
   columnVerticalSpan,
   slabTop,
   FITTING_FAMILY_POINT,
+  faceOpeningMesh,
+  isFaceConnection,
   fittingBody,
   fittingMesh,
   openSectionTubes,
@@ -450,6 +452,14 @@ function scaleBy(v: RunPoint, k: number): RunPoint {
 export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number, model?: ModelState): Solid[] {
   const base = { elementId: el.id, version: el.version };
   const group: RenderGroup = el.domain === "duct" ? (el.kind === "run_segment" ? "duct" : "duct_fitting") : el.domain === "conduit" || el.domain === "profile" ? "electrical" : "pipe";
+  if (model && el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return [];
+  if (model && el.kind === "run_segment" && el.branches.length) {
+    const cut = faceOpeningMesh(model.elements, el, { splitCreases: true });
+    if (cut) {
+      const solid = meshSolid(el, cut, el.start, levelElevationMm, group);
+      return solid ? [solid] : [];
+    }
+  }
   // Library fittings, including swept bends, draw their own body.
   if (el.kind === "run_fitting" && model && el.family !== undefined) {
     const solid = fittingMeshSolid(el, model.elements, levelElevationMm, group);
@@ -514,7 +524,9 @@ export function insulationSolids(el: RunSegment | RunFitting, levelElevationMm: 
   if (el.insulation?.kind !== "wrap") return [];
   const tubes = insulationEnvelope(model, el);
   if (tubes.length === 0) return [];
-  const solid = meshSolid(el, fittingMesh({ family: null, tubes, plates: [], faces: {}, takeoffs: {} }), el.kind === "run_segment" ? el.start : el.position, levelElevationMm, "insulation");
+  const cut = el.kind === "run_segment" && el.branches.length && tubes[0]?.rings[0]
+    ? faceOpeningMesh(model.elements, el, { splitCreases: true, profile: tubes[0].rings[0] }) : null;
+  const solid = meshSolid(el, cut ?? fittingMesh({ family: null, tubes, plates: [], faces: {}, takeoffs: {} }), el.kind === "run_segment" ? el.start : el.position, levelElevationMm, "insulation");
   return solid ? [solid] : [];
 }
 
@@ -1700,6 +1712,8 @@ interface SolidMemo {
   readonly dep1: unknown;
   readonly dep2: unknown;
   readonly dep3: unknown;
+  /** A slide changes the hosted port even when the run record stays identical. */
+  readonly branches?: readonly (BimElement | undefined)[];
   readonly solids: readonly Solid[];
 }
 
@@ -1798,7 +1812,8 @@ function cachedElementSolids(
       hit.matId === matId &&
       hit.dep1 === dep1 &&
       hit.dep2 === dep2 &&
-      hit.dep3 === dep3
+      hit.dep3 === dep3 &&
+      (kind !== "run_segment" || el.branches.every((id, i) => hit.branches?.[i] === model.elements[id]))
     ) {
       return hit.solids;
     }
@@ -1811,6 +1826,7 @@ function cachedElementSolids(
       dep1,
       dep2,
       dep3,
+      ...(kind === "run_segment" && el.branches.length ? { branches: el.branches.map(id => model.elements[id]) } : {}),
       solids,
     });
     return solids;
@@ -1981,6 +1997,7 @@ function collectRunLinkIds(el: BimElement, into: Set<string>): void {
     if (el.links.start) into.add(el.links.start.elementId);
     if (el.links.end) into.add(el.links.end.elementId);
   } else if (el.kind === "run_fitting") {
+    if (el.host) into.add(el.host.segmentId);
     for (const port of el.ports) {
       if (port.link) into.add(port.link.elementId);
     }

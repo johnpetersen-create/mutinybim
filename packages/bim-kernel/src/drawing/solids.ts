@@ -10,7 +10,9 @@ import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
 import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
+import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex";
+import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
@@ -404,7 +406,16 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  * floor and to hide what is behind it.
  */
 export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
+  if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
   const solid = elementSolid(model, el, floorMm);
+  if (solid && el.kind === "run_segment" && el.branches.length) {
+    const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
+    if (cut) {
+      const positions = Float64Array.from(cut.positions);
+      const indices = Uint32Array.from(cut.indices);
+      return { ...solid, pieces: [], mesh: { positions, indices, edges: meshEdges(positions, indices) } };
+    }
+  }
   if (solid) return solid;
   if (el.kind === "slab") {
     const body = slabBody(el, floorMm);

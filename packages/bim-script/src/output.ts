@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
@@ -156,7 +156,7 @@ export type ScriptBranchAction =
   | { readonly action: "rebase"; readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
   /**
    * #1339: merge branch `source` (absent: the current branch) into branch `target` (ids or exact names). Never Main:
-   * Main only changes through `branches.proposeMerge`. `ours` = target, `theirs` = source. A person approves every merge.
+   * Main only changes through `branches.proposeMerge`. `ours` = target, `theirs` = source. Approval is required unless Main's owner allows unattended work on development branches.
    */
   | {
       readonly action: "merge_into";
@@ -478,6 +478,21 @@ export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch
     out.push({ type: "batch_edits", label: `${label.slice(0, 160 - part.length)}${part}`, commands });
   }
   return out;
+}
+
+/** Element ids in runs of at most `MAX_ELEMENT_IDS_PER_EDIT` (the kernel's limit on one element edit), in order. */
+export function chunkElementIds<T>(ids: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < ids.length; i += MAX_ELEMENT_IDS_PER_EDIT) out.push(ids.slice(i, i + MAX_ELEMENT_IDS_PER_EDIT));
+  return out;
+}
+
+/** One `set_element_values` per run of `chunkElementIds`, so a kit helper takes any number of ids; the output batches them under one approval. */
+export function editElementValues(ctx: { edit(command: Command): void }, elementIds: readonly string[], values: Readonly<Record<string, ParamValue | null>>): void {
+  // Send an empty selection through the normal kernel check too. Silently
+  // skipping it would let the script's other edits through on their own.
+  const chunks = elementIds.length === 0 ? [[]] : chunkElementIds(elementIds);
+  for (const chunk of chunks) ctx.edit({ type: "set_element_values", elementIds: chunk, values: { ...values } } as Command);
 }
 
 /**

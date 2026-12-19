@@ -29,6 +29,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "cad-file-link", title: "Link and reload a model drawing",
     builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
+  { name: "offset-loft-clash", title: "Check a sloping bar over a sleeper", fixture: "showcase",
+    builds: "On G-909 a straight loft with matching offset profiles clears the sleeper inside its box. Reports hard clashes involving either part.",
+    topics: ["offset loft", "sloping bar", "clash report", "checks.clashReport", "PartBuilder.loft", "G-909"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
   { name: "zone-air-balance", title: "Zone air balance", fixture: "showcase",
@@ -112,6 +115,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "part-on-its-side", title: "A part on its side keeps its shape",
     builds: "Saves an L-shaped precast unit (an extrusion: a 600 mm foot and upstand, 150 mm thick, 2 m long), lays it on its side with mount: \"on_side\", and runs two 2 in. pipes along it: one in the L's open corner (inside its box, clear of it: no clash) and one through its foot (a hard clash). A part's extrusion on its side lies along its x, its outline the cross-section; 3D, sections, clash, mesh and IFC export keep that shape, not its box. An IFC prism lying level comes in the same way.",
     topics: ["on its side", "on_side", "mount", "lying", "lying prism", "laid flat", "extrusion", "cross-section", "part type", "equipment.place", "clash", "checks.clashes", "box", "bounding box", "IFC prism", "sleeper", "kerb", "timber"] },
+  { name: "mediterranean-facade", title: "Mediterranean facade: cornice, sill course, barrel tile roof",
+    builds: "Draws a 24 x 16 ft stucco pavilion with a clay barrel tile gable roof, a cornice round its eaves as one closed sweep (building.sweep, side: \"outside\"), a sill course along the south wall (building.sweepAlongWall) and a half-round ridge cap, with sections from building.trimProfile. Reports 82.67 ft of cornice, 24.67 ft of sill course and 27 ft of ridge cap.",
+    topics: ["sweep", "profile sweep", "wall sweep", "cornice", "band course", "string course", "sill course", "moulding", "molding", "trim", "facade trim", "ridge cap", "barrel tile", "clay tile", "mission tile", "spanish tile", "terracotta roof", "mediterranean", "building.sweep", "building.sweepAlongWall", "building.trimProfile"] },
   { name: "railing-pieces", title: "A railing of many pieces keeps each piece's shape",
     builds: "Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.",
     topics: ["railing", "stair railing", "handrail", "guardrail", "balustrade", "baluster", "post", "rail", "sloped rail", "raked", "pieces", "several solids", "many solids", "oriented_extrusion", "parts.pieceAlong", "pushed along", "part type", "equipment.place", "clash", "checks.clashes", "bounding box", "IfcRailing", "IFC railing"] },
@@ -496,6 +502,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
   },
   {
+    name: "branch-approval-rule",
+    title: "Branch approval rule",
+    builds: "Reports whether agent work on this model's branches asks a person at each step (step \"inspect\"), or, for the model's owner on Main, sets it (step \"set\"): \"none\" lets ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval; \"each_step\" asks, as on Main. Main always asks.",
+    topics: ["branch", "branches", "approval", "approvals", "protected branch", "branch protection", "no approval on branch", "owner", "settings"],
+  },
+  {
     name: "branch-proposals",
     title: "Which branches have a pending merge",
     builds: "Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.",
@@ -788,6 +800,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Thermal design day receipt",
     builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
     topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units"],
+  },
+  {
+    name: "hvac-zone-map",
+    title: "HVAC zones in epJSON",
+    builds: "One apartment, two HVAC options side by side: a ducted split air handler ducted to its living-room diffusers from a closet on the bedroom side, and a VPAK in the bedroom, under a roof drawn with its own roof type. Compiles epJSON with hvacMode auto and checks each unit is in the zone it serves and none is unmapped.",
+    topics: ["EnergyPlus", "epJSON", "hvacMode", "zone mapping", "thermal zone", "ducted split", "air handler", "VPAK", "packaged terminal unit", "unmapped equipment", "roof type", "create_element_type"],
   },
 
   {

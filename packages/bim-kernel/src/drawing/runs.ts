@@ -1,6 +1,6 @@
 import { add, perp, scale, sub, unit } from "../geometry";
 import { partToWorld } from "../parts";
-import { flexPlanLines } from "../routing/flex";
+import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
 import { elementSolid } from "./solids";
 import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
@@ -815,13 +815,14 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   }
   if (seg.flex) {
     if (singleLine) {
-      const pts = seg.flex.path;
+      const pts = flexPlanPoints(seg);
       for (let i = 0; i + 1 < pts.length; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
-        if (p0 && p1) line(plan(p0), plan(p1), singlePen, dash);
+        if (p0 && p1) line(p0, p1, singlePen, dash);
       }
     } else {
+      if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
       // Flex: both edges along its curve with ticks across, plus round collar ring where it turns down into a device neck.
       for (const [p, q, what] of flexPlanLines(seg)) line(p, q, what === "edge" ? "medium" : "thin");
       if (seg.end.z < seg.start.z - 50) {

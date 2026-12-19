@@ -443,6 +443,103 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(res.warnings.some((w) => w.includes(zones[2]!.zoneName) && w.includes("IdealLoads"))).toBe(true);
   });
 
+  it("maps each unit to the zone it serves, not the room it sits in, and reports a unit it can't map", () => {
+    const base = freshShowcase("hvac-zone-mapping-test");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [living, bedroom] = [zones[0]!, zones[1]!];
+    const supplyAir = [{ id: "sa", label: "Supply", domain: "duct" as const, systemKind: "supply_air", position: [0, 0, 0] as [number, number, number], direction: [0, 0, 1] as [number, number, number], shape: "round" as const, diameter: 254 }];
+
+    const model = withAddedElements(withoutExistingHvac(base), [
+      // A ducted split air handler whose name reads as a heat pump; it sits in the bedroom closet.
+      makePartType("pt-ducted-split", { familyName: "Split system heat pump, ducted air handler", typeName: "2 ton", category: "mechanical_equipment", connectors: supplyAir }),
+      makePartType("pt-diffuser", { familyName: "Supply diffuser", typeName: "10 in", category: "air_terminal" }),
+      // A vertical packaged unit: no recognisable words before this fix.
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK 1.5 ton", category: "mechanical_equipment" }),
+      // A second ducted air handler with nothing connected to it.
+      makePartType("pt-ahu", { familyName: "Air handler", typeName: "1 ton", category: "mechanical_equipment", connectors: supplyAir }),
+      makePart("eq-ahu-1", "pt-ducted-split", levelId, "AHU-1", { x: 0, y: 0 }, { space_id: bedroom.spaceId }),
+      makePart("eq-sd-1", "pt-diffuser", levelId, "SD-1", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makePart("eq-sd-2", "pt-diffuser", levelId, "SD-2", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makeMechLink("link-ahu-1", "eq-ahu-1", ["eq-sd-1", "eq-sd-2"], "AHU-1 supply"),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: bedroom.spaceId }),
+      makePart("eq-ahu-2", "pt-ahu", levelId, "AHU-2", { x: 0, y: 0 }),
+    ]);
+
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const byMark = Object.fromEntries(res.summary.equipment.map((e) => [e.equipmentMark, e]));
+    expect(byMark["AHU-1"]).toMatchObject({ zoneNames: [living.zoneName], mappedBy: "served" });
+    expect(byMark["VPAK-1"]).toMatchObject({ kind: "pthp", zoneNames: [bedroom.zoneName], mappedBy: "location" });
+    expect(byMark["AHU-2"]).toMatchObject({ kind: "ahu", zoneNames: [] });
+    expect(byMark["AHU-2"]?.unmapped).toContain("mechanical.connectDiffusers");
+    expect(res.warnings.some((w) => w.startsWith("1 HVAC unit is not in the simulation (air handler AHU-2)"))).toBe(true);
+
+    // The air handler is only in the living room; the bedroom gets the VPAK, not the air handler as well.
+    const equip = res.summary.zoneEquipments;
+    expect(equip.find((z) => z.zoneName === living.zoneName)).toMatchObject({ equipmentMark: "AHU-1" });
+    expect(equip.find((z) => z.zoneName === bedroom.zoneName)).toMatchObject({ equipmentMark: "VPAK-1" });
+    expect(Object.keys(res.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {}).sort()).toEqual(
+      [`PTHP_AHU-1_${living.zoneName}`, `PTHP_VPAK-1_${bedroom.zoneName}`].sort(),
+    );
+    expect(res.summary.idealLoadsFallbackZones).toEqual([]);
+  });
+
+  it("retains service evidence across level filters and discloses independently autosized zone units", () => {
+    const base = freshShowcase("hvac-scoped-service");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [local, remote] = [zones[0]!, zones[1]!];
+    const scope = { levelId };
+    const withUnit = (family: string, links: readonly BimElement[], level = levelId) => withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-test", { familyName: family, typeName: "Synthetic", category: "mechanical_equipment" }),
+      makePart("eq-test", "pt-test", level, "UNIT-1", { x: 0, y: 0 }, { space_id: local.spaceId }),
+      ...links,
+    ]);
+    const both = makeZone("z-both", "Both", [local.spaceId, remote.spaceId], "eq-test");
+    const outside = makeZone("z-away", "Outside", [remote.spaceId], "eq-test");
+    for (const family of ["Packaged terminal unit", "Fan coil", "Air handler"]) {
+      const model = withUnit(family, [both]);
+      const full = compileHvacTopologyToEpJson(model, zones);
+      expect(full.summary.equipment).toHaveLength(1);
+      expect(full.summary.equipment[0]).toMatchObject({ zoneNames: [local.zoneName, remote.zoneName].sort(), mappedBy: "served" });
+      expect(full.warnings.some((w) => w.includes("independently autosized"))).toBe(family !== "Air handler");
+      if (family === "Packaged terminal unit") {
+        expect(Object.keys(full.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {})).toHaveLength(2);
+        expect(full.warnings.some((w) => w.includes("actual heating source"))).toBe(true);
+      }
+      const partial = compileHvacTopologyToEpJson(model, [local], {}, scope);
+      expect(partial.summary.equipment[0]).toMatchObject({ zoneNames: [local.zoneName], mappedBy: "served" });
+      expect(partial.warnings.some((w) => w.includes("independently autosized"))).toBe(false);
+      const omitted = compileHvacTopologyToEpJson(withUnit(family, [outside]), [local], {}, scope);
+      expect(omitted.summary.equipment[0]).toMatchObject({ zoneNames: [], unmapped: expect.stringContaining("no thermal zone in this export") });
+      expect(omitted.summary.idealLoadsFallbackZones).toEqual([local.zoneName]);
+    }
+    for (const target of [remote.spaceId, "missing-target"]) {
+      const linked = withUnit("VPAK", [makeMechLink("link", "eq-test", [target], "Supply")]);
+      expect(compileHvacTopologyToEpJson(linked, [local], {}, scope).summary.equipment[0]?.unmapped).toContain("no thermal zone in this export");
+    }
+    const offLevel = withUnit("Air handler", [], asElementId("another-level"));
+    expect(compileHvacTopologyToEpJson(offLevel, [local], {}, scope).summary.equipment).toEqual([]);
+  });
+
+  it("reports a unit placed in a room an air handler already serves instead of dropping it", () => {
+    const base = freshShowcase("hvac-zone-mapping-stacked");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [living] = [zones[0]!];
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-ahu", { familyName: "Air handler", typeName: "2 ton", category: "mechanical_equipment" }),
+      makePartType("pt-vpak", { familyName: "Vertical packaged unit", typeName: "VPAK 1.5 ton", category: "mechanical_equipment" }),
+      makePart("eq-ahu-1", "pt-ahu", levelId, "AHU-1", { x: 0, y: 0 }),
+      makePart("eq-vpak-1", "pt-vpak", levelId, "VPAK-1", { x: 0, y: 0 }, { space_id: living.spaceId }),
+      makeZone("zone-living", "Living", [living.spaceId], "eq-ahu-1"),
+    ]);
+    const res = compileHvacTopologyToEpJson(model, zones);
+    const vpak = res.summary.equipment.find((e) => e.equipmentMark === "VPAK-1");
+    expect(vpak).toMatchObject({ zoneNames: [] });
+    expect(vpak?.unmapped).toContain("already serves");
+    // Scoped to another level, the same unit is out of scope rather than unmapped.
+    const scoped = compileHvacTopologyToEpJson(model, zones, {}, { levelId: "some-other-level" as ElementId });
+    expect(scoped.summary.equipment.find((e) => e.equipmentMark === "VPAK-1")).toBeUndefined();
+  });
+
   it("compiles gas-furnace RTU (DX TwoSpeed + Fuel + ConstantVolume) and supports explicit ideal_loads mode", () => {
     const base = freshShowcase("hvac-rtu-test");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);

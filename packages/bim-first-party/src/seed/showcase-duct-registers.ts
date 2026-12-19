@@ -53,7 +53,7 @@ export function showcaseRegisterSheet(m: ModelState): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-m216", sheetId, viewId, center: { x: 330, y: 300 }, scale: 24 },
     { type: "create_text_note", itemId: "note-m216", ownerId: sheetId, at: { x: 45, y: 55 }, width: 560, paragraphs: [
       { runs: [{ text: "DIRECT MOUNTS ON EXPOSED DUCT", bold: true }] },
-      { runs: [{ text: "From bottom to top, DR-1 on round, DR-2 on rectangular, DR-3 on flat oval. Each terminal connects at the duct skin. Edit its airflow to update the connected duct. Slide the tap to reposition its register." }] },
+      { runs: [{ text: "From bottom to top, DR-1 on round, DR-2 on rectangular, DR-3 on flat oval. Each neck cuts its own opening in the 3D duct skin. Edit its airflow to update the connected duct. Slide the tap to reposition its register." }] },
       { runs: [{ text: "Generic boot geometry for coordination. Verify the selected opening, saddle radius and trim before fabrication. See the duct-registers script." }] },
     ] },
   ];

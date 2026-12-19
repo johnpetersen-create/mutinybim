@@ -1,4 +1,4 @@
-import { canonicalJson, managedRecordsChanged, planCommit, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, managedRecordsChanged, planCommit, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -39,6 +39,9 @@ type SubmissionContext = ServerCommandContext & {
   /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
   readonly managerRequired?: true;
 };
+
+/** Why a person who is not a model manager can't change the branch approval rule. */
+export const BRANCH_APPROVALS_MANAGER_ONLY = "Only the model's owner (a model manager) can change whether branches ask for approval at each step. Ask them to change it on Main.";
 
 /** Why an edit that touches manager-only records is refused, naming the role it needs. */
 export function managerOnlyRefusal(records: readonly ManagedRecordChange[]): string {
@@ -252,6 +255,11 @@ export class Sequencer {
       if (decision.ok && server.managerRequired) {
         const managed = managedRecordsChanged(decision.changeset);
         if (managed.length > 0) return { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
+        // Only whoever manages the model (its owner) turns per-step approval on branches on or off (#1402).
+        const settings = decision.changeset.settings;
+        if (settings && branchApprovalsOf(settings) !== branchApprovalsOf(head.settings)) {
+          return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_MANAGER_ONLY, elementIds: [] } };
+        }
       }
       return decision;
     };

@@ -28,6 +28,16 @@ export const SQLITE_MODEL_FILES_SCHEMA = `
 /** The kinds written today. The column is an open string, so later kinds (single sheets and views) need no schema change. */
 export type ModelFileKind = "printed_set" | "issued_set" | "export_3d" | "export_ifc";
 
+export function modelExportKind(target: string): ModelFileKind {
+  return target === "ifc" || target.endsWith(".ifc") ? "export_ifc" : "export_3d";
+}
+
+/** Storage groups several formats under export_3d. Only GLB and IFC accept a model token. */
+export function isBearerExport(kind: string, contentType: string): boolean {
+  return (kind === "export_3d" && contentType === "model/gltf-binary") ||
+    (kind === "export_ifc" && (contentType === "application/x-step" || contentType === "model/ifc"));
+}
+
 export interface ModelFile {
   readonly id: string;
   readonly model_id: string;

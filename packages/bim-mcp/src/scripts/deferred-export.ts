@@ -60,6 +60,7 @@ export function exportedFileFields(files: readonly ScriptExportedFile[]): Record
       revision: f.revision,
       scope: f.scope,
       ...(f.downloadUrl ? { download_url: f.downloadUrl } : {}),
+      ...(f.downloadAuth ? { download_auth: f.downloadAuth } : {}),
       ...(f.filePath ? { file_path: f.filePath } : {}),
       ...(f.metadata ? { metadata: f.metadata } : {}),
     })),

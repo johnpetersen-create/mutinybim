@@ -26,6 +26,15 @@ export function placement({ x, y, z, rotationDeg }: IfcReference["adjustment"]) 
   return [[c, -s, 0, x], [s, c, 0, y], [0, 0, 1, z], [0, 0, 0, 1]];
 }
 
+/** Update file appends a version to the same placed reference. */
+export function withIfcVersion(previous: IfcReference | undefined, id: string,
+  input: Extract<z.infer<typeof ifcChange>, { action: "link" }>, file: IfcReference["versions"][number]): IfcReference {
+  return { ...(previous ?? {
+    id, label: input.label, disciplines: input.disciplines ?? [input.discipline], contributor: input.contributor ?? null,
+    adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 }, adjustedAt: null,
+  }), currentVersionId: file.id, versions: [file, ...(previous?.versions ?? [])] };
+}
+
 /** A durable, unsigned path to the upload, pinned to the version shown in the panel. */
 function sourceDownload(model: string, ref: IfcReference) {
   const version = ref.versions.find(v => v.id === ref.currentVersionId);
@@ -38,7 +47,7 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
   let busy = false;
   async function list(model: string) {
     const rows = await db.selectRows("web_ifc_references", { model_id: "eq." + model, order: "id" });
-    return row.array().parse(rows).map(r => r.data);
+    return row.array().parse(rows).map(r => ({ ...r.data, referenceRevision: r.revision }));
   }
   async function convert(model: string, fileId: string, allowed: () => Promise<boolean>) {
     const item = await uploads.find(model, fileId);
@@ -106,7 +115,8 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
       const version = (await list(model)).flatMap(r => r.versions).find(v => v.id === id);
       return version ? fragments.open(id, version.fragBytes) : null;
     },
-    async change(model: string, user: string, name: string, body: unknown, allowed: () => Promise<boolean>) {
+    async change(model: string, user: string, name: string, body: unknown, allowed: () => Promise<boolean>,
+      expected?: Pick<IfcReference, "id" | "currentVersionId" | "adjustment"> & { referenceRevision: number }) {
       const parsed = ifcChange.safeParse(body);
       if (!parsed.success) return null;
       const input = parsed.data;
@@ -116,6 +126,11 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
       if (input.referenceId && !existing) return null;
       const previous = existing ? row.parse(existing) : null;
       const id = input.referenceId ?? randomUUID();
+      // The normal save compares p_revision atomically. Also pin what a person
+      // saw before approval, including changes made while the prompt was open.
+      if (expected && (input.action !== "update" || !previous || id !== expected.id || previous.data.id !== id ||
+        previous.revision !== expected.referenceRevision || previous.data.currentVersionId !== expected.currentVersionId ||
+        JSON.stringify(previous.data.adjustment) !== JSON.stringify(expected.adjustment))) return null;
       let data: IfcReference | null = null;
       let version: string | null = null;
       if (input.action === "link") {
@@ -125,10 +140,7 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
         if (!file) return null;
         version = file.id;
         const suppliedBy = { name, organization: input.suppliedByName || null };
-        data = { ...(previous?.data ?? {
-          id, label: input.label, disciplines: input.disciplines ?? [input.discipline], contributor: input.contributor ?? null,
-          adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 }, adjustedAt: null,
-        }), currentVersionId: version, versions: [{ ...file, number: versions.length + 1, suppliedBy }, ...versions] };
+        data = withIfcVersion(previous?.data, id, input, { ...file, number: versions.length + 1, suppliedBy });
       } else if (input.action === "update") {
         if (!previous) return null;
         const { currentVersionId, adjustment } = input.patch;

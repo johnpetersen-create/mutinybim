@@ -36,6 +36,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
 import { airLinkMembers } from "./link-members";
@@ -1865,11 +1866,7 @@ export const mechanical = {
       );
     }
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
 
     return { spaceIds: ids, updated: values };
   },

@@ -22,6 +22,7 @@ import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
 import type { KindSolidShape } from "../registry/kind-row-faces";
+import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
@@ -902,6 +903,11 @@ function appendElementGeometry(
           const b = rings[i];
           if (a && b) appendLoft(builder, a, b, radialSegments, i === 1, i === rings.length - 1);
         }
+        return "handled";
+      }
+      const cut = el.branches.length && faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
+      if (cut) {
+        appendTriMeshWithCreaseNormals(builder, Float64Array.from(cut.positions), cut.indices, creaseAngleDeg);
         return "handled";
       }
       const a = lift(el.start, z);

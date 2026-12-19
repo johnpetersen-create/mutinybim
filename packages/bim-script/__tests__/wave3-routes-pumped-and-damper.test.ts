@@ -283,7 +283,7 @@ describe("round duct dampers on vertical runs", () => {
   });
 
   test("a drop still needs enough straight duct on both sides", async () => {
-    await expect(runAndApply(baseModel(), damperRun(false, true))).rejects.toThrow(/too short there/);
+    await expect(runAndApply(baseModel(), damperRun(false, true))).rejects.toThrow(/can't fit anywhere.*Reroute.*at least 1'-5 3\/4"/);
   });
 
   test("a caller-specified level pair is still refused on a vertical run", async () => {

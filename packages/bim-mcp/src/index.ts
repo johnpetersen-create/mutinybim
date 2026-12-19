@@ -92,7 +92,7 @@ export {
   type ScriptSourceRange,
   type ScriptSourceSlice,
 } from "./scripts/source-inspect";
-export { editsChange, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
+export { editsChange, isSignoffStep, outputHash, partTypesChange, type ScriptChangeReport } from "./scripts/change-summary";
 export { classMembers, registerBimNetworkReadTools, registerBimSummaryReadTools } from "./reads/tools";
 export { chainOf, notPlacedYet, questionsList, withDesignFacts } from "./reads/design-reads";
 export { agentImpactOfRemoving, agentWhy, type AgentAnswer } from "./reads/graph";

@@ -642,8 +642,8 @@ describe("createShowcaseDemoModel", () => {
     expect(count("space")).toBe(21); // 19 parent spaces, plus the two sub-rooms in 219.
     expect(count("grid")).toBe(17);
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
-    // A-501 cool roof and A-1097 gable roof.
-    expect(count("architecture.roof")).toBe(8);
+    // A-501 cool roof, A-1097 gable roof and A-1110 clay barrel tile gable.
+    expect(count("architecture.roof")).toBe(9);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -931,6 +931,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1097",
       "A-1099",
       "A-1100",
+      "A-1110",
       "A-151",
       "A-201",
       "A-202",
@@ -1009,6 +1010,7 @@ describe("createShowcaseDemoModel", () => {
       "M-302",
       "M-303",
       "M-304",
+      "M-305",
       "M-401",
       "M-402",
       "M-403",
@@ -1206,6 +1208,10 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("PICTURES AND SOLID FILLS ON A SHEET");
         expect(text.match(/<image\b/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+      } else if (sh.number === "M-305") {
+        // A text sheet: the energy export's HVAC unit-to-zone list, no views.
+        expect(scene.primitives.length).toBeGreaterThan(10);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HVAC UNITS IN THE ENERGY MODEL");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);

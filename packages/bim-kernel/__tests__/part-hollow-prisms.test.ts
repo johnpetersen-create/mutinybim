@@ -72,3 +72,43 @@ it("keeps posed bodies separate and never grants a tunnel through an assembly", 
   expect(partClashPrisms(bore(99))).toBeNull();
   expect(partClashPrisms(exampleFloorDrain())).toBeNull();
 });
+
+function offsetLoft(radius = 10, end = 6000): PartTypeDefinition {
+  const sketch = (id: string, plane: string, u: number, r: number): Sketch => ({
+    id, name: id, plane,
+    points: [{ id: "center", u, v: u / 10 }],
+    entities: [{ id: "circle", kind: "circle", center: "center", radius: r }],
+    constraints: [{ kind: "fix", point: "center", u, v: u / 10 }],
+  });
+  return {
+    ...exampleFloorDrain(),
+    model: {
+      schema: 2, id: "offset", planDisplay: "model", symbols: [], types: [],
+      referencePlanes: [{ id: "end", name: "End", axis: "x", offset: end }],
+      sketches: [sketch("a", "center_lr", 0, 10), sketch("b", "end", 6000, radius)],
+      profiles: ["a", "b"].map(id => ({ id, name: id, sketch: id, outer: { edges: ["circle"] } })),
+      features: [{ kind: "loft", id: "bar", name: "Bar", operation: "join", profiles: ["a", "b"] }],
+    },
+  };
+}
+
+it("keeps both offset ends of a straight constant-section loft without a mesh provider", () => {
+  const def = offsetLoft();
+  const pieces = partClashPrisms(def);
+  expect(pieces).toHaveLength(1);
+  expect(partClashPrisms(def)).toBe(pieces);
+  expect(partThroughRings(pieces!)).toEqual([]);
+  const [a, b] = pieces![0]!;
+  a.forEach(([x, y, z], i) => {
+    expect(x).toBe(0);
+    expect(Math.hypot(y, z)).toBeCloseTo(10);
+    expect(b[i]![0]).toBe(6000);
+    expect(b[i]![1] - y).toBeCloseTo(6000);
+    expect(b[i]![2] - z).toBeCloseTo(600);
+  });
+});
+
+it("defers tapered and coplanar lofts to general geometry", () => {
+  expect(partClashPrisms(offsetLoft(8))).toBeNull();
+  expect(partClashPrisms(offsetLoft(10, 0))).toBeNull();
+});

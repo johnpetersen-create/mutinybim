@@ -1,8 +1,8 @@
 import type { ScriptContext } from "./context";
 import type { ScriptBranchRebaseResolution } from "./output";
-import { undoneRevisions } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { ScriptUndoHistory, SliceBranchInfo } from "./slice";
-import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
+import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
 
 /**
  * Script-first hosted branching kit: inspect the active hosted branch, list
@@ -45,6 +45,16 @@ export interface BranchDiscardSpec {
   readonly ids: readonly string[];
   /** Why, in words (shown on the approval and in history). */
   readonly reason?: string;
+}
+
+export interface BranchApprovalsSpec {
+  /**
+   * `"each_step"` (default) asks a person to approve branch work. An owner
+   * choosing `"none"` allows authorized editors' agents to work unattended
+   * on all verified development branches, including deletes, merges into
+   * the active development branch and rebases. Closure always asks.
+   */
+  readonly approvals: BranchApprovals;
 }
 
 export interface BranchUndoSpec {
@@ -273,7 +283,7 @@ export const branches = {
 
   /**
    * Requests pulling the parent's latest changes into the current open branch (#1339): its parent branch, or Main
-   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. A person approves it.
+   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. The branch approval rule applies.
    */
   rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void {
     const onto = spec?.onto;
@@ -292,8 +302,8 @@ export const branches = {
    * Requests merging one hosted branch into another (#1339): `source` (default: the current branch) into `target`.
    * Never into Main (refused: use `branches.proposeMerge`). The preview lists creates, edits, deletes and conflicts,
    * including every element the merge would change that is locked or pinned on the target (`locked_on_target`, with
-   * the lock's kind, reason and who locked it), since landing it would be refused. A person approves every merge,
-   * which lands as one revision on the target. Resolve conflicts with `resolutions` (`ours` = target, `theirs` =
+   * the lock's kind, reason and who locked it), since landing it would be refused. The branch approval rule
+   * applies, and each merge lands as one revision on the target. Resolve conflicts with `resolutions` (`ours` = target, `theirs` =
    * source, `custom` = `value`); `ours` on a whole element also keeps the target's copy of one without a conflict.
    */
   mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void {
@@ -353,6 +363,38 @@ export const branches = {
       ...(summary !== undefined ? { summary } : {}),
       ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
     });
+  },
+
+  /**
+   * The branch approval rule in force (#1402), read on Main: `"none"` lets
+   * agent edits on branches land without a per-step approval, `"each_step"` (default)
+   * asks a person for each. Main always asks. On a branch this reads the
+   * value Main had when the branch started; previews say the rule in force.
+   */
+  approvals(ctx: ScriptContext): BranchApprovals {
+    return onWorkingIfAny(ctx, (model) => branchApprovalsOf(model.settings)) ?? branchApprovalsOf(undefined);
+  },
+
+  /**
+   * Main's owner only (a model manager): turn per-step approval on branches
+   * on (default `"each_step"`) or off (`"none"`) for all eligible development branches. Run it
+   * on Main; a person approves it, it lands as one revision in Main's
+   * history, and anyone else is refused by the model server. No-op when the
+   * rule is already `approvals`. Sign-offs and locks, library writes, file
+   * exports, proposing a merge to Main and closing a branch ask every time
+   * whatever the rule.
+   */
+  setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {
+    const approvals = spec?.approvals;
+    if (approvals !== "each_step" && approvals !== "none") {
+      throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step" (ask at each step) or "none" (no per-step approval on branches).');
+    }
+    if (workingSlice(ctx, "branches.setApprovals")?.branch) {
+      throw new ScriptBuildError('branches.setApprovals: the rule is set on Main. Run this script with branch: "main".');
+    }
+    const current = branches.approvals(ctx);
+    if (current === approvals) return;
+    ctx.edit({ type: "set_branch_approvals", approvals, expected: current });
   },
 
   /**

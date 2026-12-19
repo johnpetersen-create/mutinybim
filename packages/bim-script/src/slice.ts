@@ -157,6 +157,7 @@ export interface ModelSlice {
   readonly seedRevision?: number;
   /** Linked IFC/architectural reference sources attached by the host for read-only geometric queries and wall-face snapping. */
   readonly linkedSources?: readonly LinkedSurfaceSource[];
+  readonly linkedSamples?: readonly LinkedPointSample[];
   /** `reads.undo`: the history an undo step is decided on, read by the host on this slice's branch, or why it couldn't be read. */
   readonly undo?: ScriptUndoHistory;
 }
@@ -194,6 +195,7 @@ export interface SliceModelOptions {
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
   readonly linkedSources?: readonly LinkedSurfaceSource[];
+  readonly linkedSamples?: readonly LinkedPointSample[];
   /**
    * `reads.undo`: the history the host read on this branch (or why it couldn't). Every element the
    * changesets touched joins the slice, so the undo restores and removes against what stands now.
@@ -259,6 +261,18 @@ const sliceBranchInfoSchema = z.object({
   }).nullable().optional(),
 });
 
+/** Only host-sampled intersections are carried. Box heights never populate this field. */
+const linkedPointSampleSchema = z.object({
+  xMm: z.number().finite(), yMm: z.number().finite(),
+  status: z.enum(["hit", "ambiguous", "no_hit", "partial", "unavailable"]),
+  hits: z.array(z.object({
+    modelId: z.string().min(1).max(200), revision: z.string().min(1).max(200),
+    globalId: z.string().min(1).max(200), ifcClass: z.string().min(1).max(120),
+    zMm: z.array(z.number().finite()).min(1).max(8),
+  })).max(16),
+});
+export type LinkedPointSample = z.infer<typeof linkedPointSampleSchema>;
+
 const linkedSurfaceElementSchema = z.object({
   globalId: z.string().min(1).max(200),
   name: z.string().max(400),
@@ -316,6 +330,7 @@ export const modelSliceSchema = z.object({
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
   seedRevision: z.number().int().min(0).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
+  linkedSamples: z.array(linkedPointSampleSchema).max(32).optional(),
   undo: z.union([
     z.object({
       actorId: z.string().min(1).max(300),
@@ -741,6 +756,7 @@ export function sliceModel(
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
+    ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),
   };
 }
@@ -831,6 +847,8 @@ export interface SliceReader {
   libraryPart(typeId: string): PartTypeDefinition | undefined;
   /** Compact summary of linked IFC/architectural reference models attached to this run or referenced by the model. */
   linkedModels(): readonly LinkedModelSummary[];
+  /** Vertical intersections with linked fragment meshes in reads.linkedPoints order, in world mm. */
+  linkedPointSamples(): readonly LinkedPointSample[];
   /** Wall segments extracted from linked IFC/architectural models attached to this run. */
   linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[];
   /** Doors, windows, and openings extracted from linked IFC/architectural models attached to this run. */
@@ -934,6 +952,14 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
     },
     linkedModels() {
       return summarizeLinkedModels(sources(), current().elements);
+    },
+    linkedPointSamples() {
+      if (!reads.linkedPoints) throw new ScriptReadError("Declare up to 32 world XY points in reads.linkedPoints as { xMm, yMm }.");
+      return reads.linkedPoints.map(({ xMm, yMm }, i) => {
+        const sample = slice.linkedSamples?.[i];
+        return sample && sample.xMm === xMm && sample.yMm === yMm
+          ? sample : { xMm, yMm, status: "unavailable" as const, hits: [] };
+      });
     },
     linkedWalls(filter = {}) {
       const elevationMm = resolveLinkedElevation(current().elements, filter.levelId, filter.elevationMm);

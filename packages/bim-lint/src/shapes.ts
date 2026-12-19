@@ -7,6 +7,9 @@ import {
   columnVerticalSpan,
   slabTop,
   wallBaseAtMm,
+  flexPoints,
+  flexRings,
+  ringPoint,
   runOuterSize,
   mountedGeometry,
   mountedPositions,
@@ -39,7 +42,7 @@ import {
   type Vec3,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
-import { aabbOfPoints, boxConvex, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
+import { aabbOfPoints, boxConvex, growAabb, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
 
@@ -524,11 +527,33 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(elements, el.levelId);
+      const outer = runOuterSize(el.size, el.insulation);
+      if (el.flex) {
+        // The bend may leave the end-to-end box. Only sample the swept faces
+        // once the broad phase finds a candidate, using the same frames as 3D.
+        const pathBox = aabbOfPoints(flexPoints(el).map(p => p3(p.x, p.y, p.z + z)));
+        return {
+          role: "mep",
+          box: growAabb(pathBox, halfExtent(outer)),
+          pieces: () => {
+            const pieces: Convex[] = [];
+            let previous: P3[] | undefined;
+            for (const section of flexRings({ ...el, size: outer })) {
+              const current = Array.from({ length: ROUND_SIDES }, (_, i) => {
+                const p = ringPoint(section, (2 * Math.PI * i) / ROUND_SIDES);
+                return p3(p.x, p.y, p.z + z);
+              });
+              if (previous) pieces.push(loftConvex(previous, current));
+              previous = current;
+            }
+            return pieces;
+          },
+        };
+      }
       const a = { x: el.start.x, y: el.start.y, z: el.start.z + z };
       const b = { x: el.end.x, y: el.end.y, z: el.end.z + z };
       const along = sub3(b, a);
       if (len3(along) < 1e-6) return null;
-      const outer = runOuterSize(el.size, el.insulation);
       return {
         role: "mep",
         box: lineBox(a, b, halfExtent(outer)),
