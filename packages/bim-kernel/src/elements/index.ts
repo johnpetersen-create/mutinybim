@@ -4,7 +4,7 @@ export * from "./upgrade";
 export * from "./read";
 export * from "./beam-prism";
 export * from "./member-section";
-export { catalogueSectionOf } from "./member-catalogue";
+export { catalogueSectionOf, hasSectionCatalogue } from "./member-catalogue";
 export * from "./section-sweep";
 export * from "./component-box";
 export * from "./material-layers";

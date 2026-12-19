@@ -51,3 +51,33 @@ it("does not use a plain rectangular beam's free label as a steel weight or prof
   expect(values["qto.mass"]).toBeUndefined();
   expect(values["qto.volume"]).toBeCloseTo(0.12, 9);
 });
+
+it.each([{}, { widthMm: 200 }, { depthMm: 400 }, { widthMm: 200, depthMm: 400 }])(
+  "distinguishes incomplete beam dimensions %j from an explicit rectangle the size of the display defaults", (size) => {
+    const m = twoLevels("axis-only");
+    m.ok({ type: "create_element", elementId: "b", levelId: "L2", kind: "beam", size, baseOffsetMm: 125,
+      placement: { kind: "line", start: { x: 0, y: 100 }, end: { x: 6000, y: 100 } } });
+    const full = "widthMm" in size && "depthMm" in size;
+    const out = exportIfc({ model: m.head, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    const source = readIfcSource(out.text, READ).products.find((p) => p.sourceId === out.report.globalIds.b)!;
+    expect(source.geometry.extrusions).toHaveLength(full ? 1 : 0);
+    if (!full) {
+      expect(source.memberAxis?.ends).toEqual([{ x: 0, y: 100, z: 4125 }, { x: 6000, y: 100, z: 4125 }]);
+      expect(out.report.warnings).toContainEqual(expect.stringContaining("section is incomplete"));
+    }
+    const back = (text: string) => importIfc(text, { model: blank(), referenceId: "ref", sourceKey: "rt", ...READ }).records;
+    const after = landImport(blank(), back(out.text)).model;
+    const got = Object.values(after.elements).find((el) => el.kind === "beam");
+    if (got?.kind !== "beam") throw new Error("beam did not land");
+    expect(got.widthMm).toBe("widthMm" in size ? 200 : undefined);
+    expect(got.depthMm).toBe("depthMm" in size ? 400 : undefined);
+    const values = measureElement(after.elements, got)!.values;
+    expect(values["qto.length"]).toBe(6);
+    expect(values["qto.volume"]).toBe(full ? 0.48 : undefined);
+    if (!full) {
+      const noBeam = (file: string) => expect(back(file).some((e) => e.kind === "beam")).toBe(false);
+      noBeam(out.text.replace("'AxisOnly'", "'Other'"));
+      noBeam(out.text.replace("'Curve3D'", "'Curve2D'"));
+    }
+  },
+);

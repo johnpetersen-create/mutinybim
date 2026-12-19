@@ -399,6 +399,26 @@ export class GeometryReader {
     return placed;
   }
 
+  /** A single straight 3D axis, verified from the representation. Do not take an axis alongside a body. */
+  singleAxis(t: StepToken | undefined, frame: Frame): readonly [ImportPoint, ImportPoint] | null {
+    const reps = this.entity(t)?.args[2];
+    if (reps?.kind !== "list" || reps.items.length !== 1) return null;
+    const rep = this.entity(reps.items[0]);
+    const name = rep?.args[1], type = rep?.args[2], items = rep?.args[3];
+    if (rep?.type !== "IFCSHAPEREPRESENTATION" || name?.kind !== "string" || name.value !== "Axis" ||
+        type?.kind !== "string" || type.value !== "Curve3D" || items?.kind !== "list" || items.items.length !== 1) return null;
+    const line = this.entity(items.items[0]);
+    const ends = line?.args[0];
+    if (line?.type !== "IFCPOLYLINE" || ends?.kind !== "list" || ends.items.length !== 2) return null;
+    const [a, b] = ends.items.map((item) => {
+      const xyz = this.entity(item)?.args[0];
+      if (xyz?.kind !== "list" || xyz.items.length !== 3 || !xyz.items.every((v) => v.kind === "number" && Number.isFinite(v.value))) return null;
+      const point = this.point(item);
+      return point ? apply(frame, point) : null;
+    });
+    return a && b ? [a, b] : null;
+  }
+
   /** Whether a product's shape has a Body with something in it (not only an axis, a footprint or a box). */
   hasBody(t: StepToken | undefined): boolean {
     const reps = this.entity(t)?.args[2];

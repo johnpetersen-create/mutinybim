@@ -296,7 +296,7 @@ export function elementPlacementOf(elements: Elements, el: BimElement): Placemen
 }
 
 /** Resolve each dimension once. Only drawing code may supply a fallback. */
-function beamSizeComponents(elements: Readonly<Record<string, BimElement>>, beam: Beam) {
+export function beamSizeComponents(elements: Readonly<Record<string, BimElement>>, beam: Beam) {
   const type = beam.typeId !== undefined ? elements[beam.typeId] : undefined;
   const typeSize = type?.kind === "element_type" ? type.size : undefined;
   const widthMm = beam.widthMm ?? typeSize?.widthMm;

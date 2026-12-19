@@ -302,6 +302,8 @@ export interface ImportProduct {
   readonly lineFace?: VerticalJustification;
   /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
   readonly catalogueProfile?: boolean;
+  /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */
+  readonly memberAxis?: { readonly ends: readonly [ImportPoint, ImportPoint]; readonly widthMm?: number; readonly depthMm?: number } | null;
   /** A beam's stated section, distinct from its instance name or tag. */
   readonly sectionName?: string;
   /**

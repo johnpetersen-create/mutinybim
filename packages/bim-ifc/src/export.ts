@@ -94,7 +94,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { beamDimensions, catalogueSectionOf, elementTypeOf, elementTypeValue, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -1523,7 +1523,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const dim = beamDimensions(els, el);
       let depth = dim.depthMm;
       let width = dim.widthMm;
-      const classParts = classSolidsOf(el, { elements: els, floorMm: 0 }, activeClassRegistry());
+      const profile = el.sectionOutline ? null : catalogueSectionOf(el, els);
+      const classParts = !profile && hasSectionCatalogue(el) ? null : classSolidsOf(el, { elements: els, floorMm: 0 }, activeClassRegistry(), "check");
       if (classParts && classParts.length > 0 && len > 1e-3) {
         const nx = -dy / len;
         const ny = dx / len;
@@ -1552,7 +1553,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const meshBody = meshes.length > 0 && meshes.length === classParts?.length ? geo.meshes(meshes.map((m) => ({ positions: m.positionsMm, indices: m.indices })), false) : null;
       // A stored outline or an explicit mesh is authoritative. Otherwise sweep the catalogue's actual
       // profile, never the display body's outer rectangle or its exaggerated web and flange thicknesses.
-      const catalogue = el.sectionOutline || meshBody ? null : catalogueSectionOf(el, els);
+      const catalogue = meshBody ? null : profile;
       const own = memberSectionOutline(el) ?? catalogue?.outline;
       if (catalogue) {
         depth = sectionOutlineBox(catalogue.outline).depth;
@@ -1568,14 +1569,21 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const ownBody = own && len > 1e-3
         ? geo.sweepOutline({ x: el.start.x, y: el.start.y, z: startOff + zShift }, { x: el.end.x, y: el.end.y, z: endOff + zShift }, own, sectionName || undefined)
         : null;
-      const placement = isSloped || meshBody || ownBody
+      const stated = beamSizeComponents(els, el);
+      const axisOnly = !ownBody && !meshBody && !classParts?.length && (stated.widthMm === undefined || stated.depthMm === undefined);
+      if (axisOnly) {
+        // An incomplete section has a reference line but no physical volume. Keep whichever dimension was stated.
+        bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: "AxisOnly" });
+        if (stated.widthMm !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: "SectionWidth", value: stated.widthMm, unit: "mm" });
+        if (stated.depthMm !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: "SectionDepth", value: stated.depthMm, unit: "mm" });
+        warn(`${el.id}: beam section is incomplete. Only the reference axis is written, without a solid or volume.`);
+      }
+      const placement = isSloped || meshBody || ownBody || axisOnly
         ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
         : geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: startOff + zShift - depth }, (Math.atan2(dy, dx) * 180) / Math.PI));
-      const body = ownBody
-        ? ownBody
-        : meshBody
-          ? meshBody
-        : len > 0
+      const body = axisOnly
+        ? geo.polyline3d(context, [{ ...el.start, z: startOff }, { ...el.end, z: endOff }])
+        : ownBody ?? meshBody ?? (len > 0
           ? isSloped
             ? geo.plumbSweep(
                 { x: el.start.x, y: el.start.y, z: startOff + zShift - depth / 2 },
@@ -1584,7 +1592,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               )
             : // Its section swept along its axis (local x), as a beam is: an importer reads the sweep as the beam's line.
               geo.sweep({ x: 0, y: 0, z: depth / 2 }, { x: len, y: 0, z: depth / 2 }, { width, height: depth })
-          : null;
+          : null);
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? (sectionName || null);
       product = writeElement(el, cls, name, mark, placement, body);

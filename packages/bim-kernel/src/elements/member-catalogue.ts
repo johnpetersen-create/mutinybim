@@ -45,6 +45,11 @@ function catalogueName(el: Beam | Column, elements: Readonly<Record<string, BimE
   return value?.trim() || (allowLabel && el.kind === "beam" ? el.sectionName.trim() : "");
 }
 
+/** A registered catalogue may still supply a drawing placeholder for an unknown name. */
+export function hasSectionCatalogue(el: Beam | Column): boolean {
+  return memberCatalogues().some((row) => row.kind === el.kind && row.classId === el.classId);
+}
+
 /** The nominal profile in member coordinates. Never pick a winner between conflicting add-ons. */
 export function catalogueSectionOf(el: Beam | Column, elements: Readonly<Record<string, BimElement>> = {}): (CatalogueProfile & { readonly name: string }) | null {
   let found: (CatalogueProfile & { readonly name: string }) | null = null;
