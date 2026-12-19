@@ -29,7 +29,7 @@ import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, orientedExtrus
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
-import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, type OpeningCutSide } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, PLAIN_OPENING_TYPES, type OpeningCutSide } from "../hosting/rows";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
@@ -353,10 +353,11 @@ const EMPTY_PART_WAY = "it stops part way through the wall";
 const EMPTY_MISSES = "it misses the wall";
 
 /** Why a wall stays linked when two of its holes would overlap: the model keeps the holes in a wall apart. */
+/** Why a wall stays linked when an opening with nothing in it runs its whole length. */
+export const EMPTY_OPENING_WHOLE_LENGTH = "an opening with nothing in it runs the wall's whole length, so no wall, or a wall cut in two, would be left";
+
 export const EMPTY_OPENINGS_OVERLAP = "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart";
 
-/** An opening type a file this exporter wrote names in an opening element's ObjectType (`cased_opening`): a plain lower-case word. */
-const OPENING_TYPE_WORD = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** The default sill a plain opening is drawn at when it states none (`hosting/rows.ts`). */
 const PLAIN_OPENING_SILL_MM = 900;
@@ -401,13 +402,17 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     const a = Math.max(0, steady(box.min[0])), b = Math.min(length, steady(box.max[0]));
     const lo = Math.max(base, box.min[2]), hi = Math.min(top, box.max[2]);
     if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_MISSES); continue; }
+    // A hole the wall's whole length would leave no wall, or two walls where the file has one.
+    if (a === 0 && b === length) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
     const width = round(b - a);
     // Flush with an end, it stays on it: the model refuses an opening even a hair past its wall's end.
     const offset = a === 0 ? width / 2 : b === length ? length - width / 2 : (a + b) / 2;
     const sill = Math.max(0, steady(lo - base));
     const height = round(Math.min(hi - base, wall.height) - sill);
     holes.push({ a: offset - width / 2, b: offset + width / 2, lo: sill, hi: sill + height });
-    const word = f.objectType && OPENING_TYPE_WORD.test(f.objectType) && f.objectType !== "door" && f.objectType !== "window" ? f.objectType : "opening";
+    // Only a plain hole's own type, as this exporter writes it in ObjectType (`cased_opening`). Any other word (a
+    // skylight, glazing) would make a hole with nothing in it read as glass.
+    const word = f.objectType && PLAIN_OPENING_TYPES.includes(f.objectType) ? f.objectType : "opening";
     openings.push({
       id: ctx.idFor(f.sourceId),
       version: 0,
@@ -678,6 +683,7 @@ const slab: ImportRuleDef = {
 export const SLAB_OPENINGS_NOT_EMPTY = "the file cuts openings separately, and not all of them are openings with nothing in them, so importing the slab outline alone would fill them in";
 export const SLAB_OPENING_NOT_PRISM = "an opening the file cuts through it isn't one upright solid of straight edges, which is the only hole a slab here keeps";
 export const SLAB_OPENING_ROUND = "an opening the file cuts through it is round, and a slab here keeps only holes of straight edges";
+export const SLAB_OPENING_TINY = "an opening the file cuts through it is under 1 mm across, too small for a slab here to keep as a hole";
 export const SLAB_OPENING_PART_WAY = "an opening the file cuts into it stops part way through it, and a slab here only keeps holes right through it";
 
 /**
@@ -703,6 +709,9 @@ function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] 
       if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
     }
     const ring = solid.base.length > 1 && Math.hypot(solid.base[0]!.x - solid.base[solid.base.length - 1]!.x, solid.base[0]!.y - solid.base[solid.base.length - 1]!.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
+    // Under 1 mm across, as a wall's hole is too small to bring in; a slab has no allowance to leave it out by.
+    const xs = ring.map((q) => q.x), ys = ring.map((q) => q.y);
+    if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return SLAB_OPENING_TINY;
     holes.push(clockwise(ring.map((q) => roundPlan({ x: q.x, y: q.y }))));
   }
   return holes;

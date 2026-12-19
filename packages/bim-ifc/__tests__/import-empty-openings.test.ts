@@ -141,6 +141,26 @@ describe("an opening with nothing in it, in a wall", () => {
     expect(openings.map((o) => o.openingType)).toEqual(["cased_opening", "opening"]);
   });
 
+  it("an ObjectType that names glass (skylight, glazing) or is longer than an opening type may be comes back a plain opening", () => {
+    const long = "a".repeat(41);
+    const { plan, openings, model } = imported(wallFile([
+      { at: 1000, width: 800, bottom: 0, height: 2100, objectType: "skylight" },
+      { at: 3000, width: 800, bottom: 0, height: 2100, objectType: "glazing" },
+      { at: 5000, width: 800, bottom: 0, height: 2100, objectType: long },
+    ]));
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(openings.map((o) => o.openingType)).toEqual(["opening", "opening", "opening"]);
+    expect(validateModel(model)).toEqual([]);
+  });
+
+  it("an opening the wall's whole length keeps the wall linked and says why, full height or part way up", () => {
+    for (const h of [{ bottom: 0, height: 2800 }, { bottom: 1000, height: 500 }]) {
+      const { plan, openings } = imported(wallFile([{ at: 3000, width: 6400, ...h }]));
+      expect(openings).toEqual([]);
+      expect(linkedReasons(plan)).toEqual(["an opening with nothing in it runs the wall's whole length, so no wall, or a wall cut in two, would be left"]);
+    }
+  });
+
   it("a big niche, part way through, keeps the wall linked and says so; a small one comes in without it, with a note, as before", () => {
     const big = imported(wallFile([{ at: 2000, width: 1000, bottom: 0, height: 2100, depth: 60, across: 70 }]));
     expect(linkedReasons(big.plan)).toEqual(["the file gives it 1 opening with nothing in it (it stops part way through the wall), and a wall here only holds a door, a window, or an opening that is a box cut right through it square to it, so it would come in solid there"]);
@@ -278,6 +298,15 @@ describe("an opening with nothing in it, in a slab", () => {
     const past = slabOf(slabFile([{ at: [3000, 2000, -1000], shape: box(1000, 1000, 2000) }]));
     expect(linkedReasons(past.plan)).toEqual([]);
     expect(past.holes).toHaveLength(1);
+  });
+
+  it("a hole under 1 mm across keeps it linked, as a wall's that small isn't brought in; 1 mm comes in", () => {
+    const tiny = slabOf(slabFile([{ at: [3000, 2000, -300], shape: box(0.3, 0.3) }]));
+    expect(tiny.slab).toBeUndefined();
+    expect(linkedReasons(tiny.plan)).toEqual(["an opening the file cuts through it is under 1 mm across, too small for a slab here to keep as a hole"]);
+    const mm = slabOf(slabFile([{ at: [3000, 2000, -300], shape: box(1, 1) }]));
+    expect(linkedReasons(mm.plan)).toEqual([]);
+    expect(mm.holes).toHaveLength(1);
   });
 
   it("an opening a hatch fills keeps the slab linked, as before", () => {
