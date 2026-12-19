@@ -53,20 +53,21 @@ function sectionOf(elements: Elements, el: BimElement) {
 }
 
 /** Physical catalogue dimensions, independent of the minimum thickness used for display. */
-function steelProfile(name: string) {
+function steelProfile(name: string, column = false) {
   const sec = sectionById(name);
   if (!sec) return null;
   const b = to(sec.flangeWidth, "mm") / 2;
   const w = to(sec.webThickness, "mm") / 2;
   const d = to(sec.depth, "mm");
   const t = to(sec.flangeThickness, "mm");
+  const outline = [
+    { x: -b, y: 0 }, { x: -b, y: -t }, { x: -w, y: -t }, { x: -w, y: t - d },
+    { x: -b, y: t - d }, { x: -b, y: -d }, { x: b, y: -d }, { x: b, y: t - d },
+    { x: w, y: t - d }, { x: w, y: -t }, { x: b, y: -t }, { x: b, y: 0 },
+  ];
   return {
     areaMm2: to(sec.area, "m2") * 1e6,
-    outline: [
-      { x: -b, y: 0 }, { x: -b, y: -t }, { x: -w, y: -t }, { x: -w, y: t - d },
-      { x: -b, y: t - d }, { x: -b, y: -d }, { x: b, y: -d }, { x: b, y: t - d },
-      { x: w, y: t - d }, { x: w, y: -t }, { x: b, y: -t }, { x: b, y: 0 },
-    ],
+    outline: column ? outline.map(({ x, y }) => ({ x, y: y + d / 2 })) : outline,
   };
 }
 
@@ -128,7 +129,7 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
 
 export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   classId: "struct.column_steel",
-  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, lookup: steelProfile },
+  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, lookup: (name) => steelProfile(name, true) },
   label: "Wide-flange steel column",
   solids(el, ctx) {
     if (el.kind !== "column" || memberSectionOutline(el)) return null;

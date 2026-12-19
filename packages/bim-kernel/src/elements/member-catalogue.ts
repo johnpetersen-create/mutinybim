@@ -36,7 +36,29 @@ function matches(outline: readonly SectionPoint[], profile: CatalogueProfile): b
 /** Only catalogues active for this model. No registry walk per edited member. */
 export function memberCatalogues() {
   return activePackSet().memo("kernel.class_solids#catalogues", (set) =>
-    set.items(CLASS_SOLIDS_POINT).flatMap((row) => row.sectionCatalogue ? [row.sectionCatalogue] : []));
+    set.items(CLASS_SOLIDS_POINT).flatMap((row) => row.sectionCatalogue ? [{ ...row.sectionCatalogue, classId: row.classId }] : []));
+}
+
+function catalogueName(el: Beam | Column, elements: Readonly<Record<string, BimElement>>, field: string, allowLabel = true): string {
+  const value = elementTypeValue(elements, el, field);
+  if (value !== undefined && typeof value !== "string") return "";
+  return value?.trim() || (allowLabel && el.kind === "beam" ? el.sectionName.trim() : "");
+}
+
+/** The nominal profile in member coordinates. Never pick a winner between conflicting add-ons. */
+export function catalogueSectionOf(el: Beam | Column, elements: Readonly<Record<string, BimElement>> = {}): (CatalogueProfile & { readonly name: string }) | null {
+  let found: (CatalogueProfile & { readonly name: string }) | null = null;
+  for (const catalogue of memberCatalogues()) {
+    if (catalogue.kind !== el.kind) continue;
+    // A plain beam can have an arbitrary drawing label. It only acquires a catalogue body from an
+    // explicit field on the member or its type. Legacy labels belong to the catalogue's own class.
+    const name = catalogueName(el, elements, catalogue.field, el.classId === catalogue.classId);
+    const profile = name ? catalogue.lookup(name) : null;
+    if (!profile) continue;
+    if (found) return null;
+    found = { ...profile, name };
+  }
+  return found;
 }
 
 /**
@@ -49,8 +71,7 @@ export function incompatibleSection(el: Beam | Column, elements: Readonly<Record
   for (const catalogue of memberCatalogues()) {
     if (catalogue.kind !== el.kind) continue;
     const field = catalogue.field;
-    const value = elementTypeValue(elements, el, field);
-    const name = typeof value === "string" && value.trim() ? value.trim() : el.kind === "beam" ? el.sectionName.trim() : "";
+    const name = catalogueName(el, elements, field);
     if (!name) continue;
     const profile = catalogue.lookup(name);
     if (profile && !matches(el.sectionOutline, profile)) return { field, name };

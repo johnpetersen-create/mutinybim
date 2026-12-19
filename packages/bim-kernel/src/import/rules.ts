@@ -41,7 +41,7 @@ import { instanceParameters, instanceValues, libraryParameters, readParameters, 
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
-import { beamOutline, columnOutline, withNamedSectionChecked } from "./member-outline";
+import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { solidFromPiece } from "./piece-evidence";
@@ -684,6 +684,8 @@ function incompleteMemberSection(p: ImportProduct): boolean {
 /** A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism. */
 const MEMBER_CUT = "the file cuts openings in it separately, and a beam or column here can't have those cuts";
 
+const CATALOGUE_MISMATCH = "its drawn section does not match the stated catalogue profile";
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -709,13 +711,14 @@ const column: ImportRuleDef = {
       material: material || "unspecified",
       position,
       size: own ? own.size : turn!.size,
-      ...(own ? { sectionOutline: own.outline } : {}),
+      ...(own && !p.catalogueProfile ? { sectionOutline: own.outline } : {}),
       height: round(prism.top - prism.bottom),
       placement: {
         kind: "point", levelId: level.id, position, offsetMm: round(prism.bottom - level.elevationMm), rotationDeg: own ? own.rotationDeg : turn!.rotationDeg,
         ...(top ? { topLevelId: top.id, topOffsetMm: round(prism.top - top.elevationMm) } : {}),
       },
     };
+    if (p.catalogueProfile && (!own || !matchesCatalogueOutline(record, own.outline))) return fail(CATALOGUE_MISMATCH);
     return { ok: true, records: [withNamedSectionChecked(record)] };
   },
 };
@@ -735,8 +738,11 @@ const beam: ImportRuleDef = {
     // A section that is one closed outline (an I, L or angle) comes in with it, around the file's own line (#923).
     const own = sweep || incompleteMemberSection(p) ? null : beamOutline(p);
     if (own && "reason" in own) return fail(own.reason);
+    if (p.catalogueProfile && !own) return fail(CATALOGUE_MISMATCH);
     if (own) {
-      return landBeam(p, ctx, level, own.depthMm, withNamedSectionChecked({
+      const face = p.catalogueProfile ? p.lineFace ?? "top" : "top";
+      const offset = steady(own.topZ - level.elevationMm - (face === "bottom" ? own.depthMm : face === "center" ? own.depthMm / 2 : 0));
+      const record: Beam = {
         ...memberBase(ctx, p, level),
         kind: "beam",
         sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, `${Math.round(own.widthMm)}×${Math.round(own.depthMm)}`),
@@ -744,9 +750,11 @@ const beam: ImportRuleDef = {
         end: own.end,
         widthMm: own.widthMm,
         depthMm: own.depthMm,
-        sectionOutline: own.outline,
-        placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: steady(own.topZ - level.elevationMm), endOffsetMm: steady(own.topZ - level.elevationMm), lateral: "center", vertical: "top" },
-      }));
+        ...(p.catalogueProfile ? {} : { sectionOutline: own.outline }),
+        placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: offset, endOffsetMm: offset, lateral: "center", vertical: face },
+      };
+      if (p.catalogueProfile && !matchesCatalogueOutline(record, own.outline)) return fail(CATALOGUE_MISMATCH);
+      return landBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(record));
     }
     if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
     if (!sweep) return fail("it isn't one straight piece with a constant section");

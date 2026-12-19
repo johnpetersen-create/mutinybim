@@ -1,8 +1,8 @@
-import { columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { footingThicknessMm, precastSectionOf, statedFootingThicknessMm } from "./bodies";
-import { STANDARD_GRAVITY, STRUCT_KEYS } from "./frame";
+import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
 import { sectionById } from "./sections";
 
 /**
@@ -37,13 +37,6 @@ const MASS_SECTION: MeasureDef = { key: "qto.mass", kind: "mass", unit: "kg", fr
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-function sectionName(elements: Elements, el: BimElement): string | null {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim()) return v.trim();
-  if (el.kind === "beam" && el.sectionName.trim()) return el.sectionName.trim();
-  return null;
-}
-
 /** Section area (m²) and weight (kg per m) of a member's catalogue section, steel or precast; null when it names none. `plumb` marks a precast profile, swept with plumb ends. */
 function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly areaM2: number; readonly kgPerM: number | null; readonly plumb: boolean } | null {
   // A member with its own outline (from an IFC file) is drawn from it, so it is measured by it too: its area, swept
@@ -51,13 +44,15 @@ function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly area
   // outline's size matches it); a precast or unnamed outline has no weight here.
   const ownMm2 = memberSectionAreaMm2(el);
   if (ownMm2 !== null) {
-    const name = sectionName(elements, el);
+    const name = sectionNameOf(elements, el);
     const steel = name ? sectionById(name) : null;
     return { areaM2: ownMm2 / 1e6, kgPerM: steel ? to(steel.weight, "N/m") / STANDARD_GRAVITY : null, plumb: true };
   }
   const precast = precastSectionOf(elements, el);
   if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3"), plumb: true };
-  const name = sectionName(elements, el);
+  // A free label on an unprofiled plain beam does not turn its rectangular body into a steel shape.
+  // Use the same explicit instance/type selection as exchange. Classified steel retains its legacy name.
+  const name = el.kind === "beam" && el.classId !== "struct.beam_steel" ? catalogueSectionOf(el, elements)?.name : sectionNameOf(elements, el);
   const steel = name ? sectionById(name) : null;
   if (steel) return { areaM2: to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };
   return null;

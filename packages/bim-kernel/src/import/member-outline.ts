@@ -1,4 +1,4 @@
-import { incompatibleSection } from "../elements/member-catalogue";
+import { catalogueSectionOf, incompatibleSection } from "../elements/member-catalogue";
 import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
 import { type Beam, type Column, type SectionPoint, type Vec2 } from "../types";
 import { roundPlan } from "./shape";
@@ -144,6 +144,22 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const drawn = [...outline.map((q) => world(q, base)), ...outline.map((q) => world(q, base + along.z))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
   return { outline, size: { x: r2(own.width), y: r2(own.depth) }, position, rotationDeg };
+}
+
+/**
+ * A nominal section can replace its exported geometry only if every corner still agrees in the member's
+ * frame, in boundary order. The source marker alone cannot prove that a downstream editor kept the profile.
+ * Coordinates above are rounded to 0.01 mm. Accept a different first corner and either winding.
+ */
+export function matchesCatalogueOutline(record: Beam | Column, outline: readonly SectionPoint[]): boolean {
+  const profile = catalogueSectionOf(record);
+  if (!profile || profile.outline.length !== outline.length) return false;
+  const expected = counterClockwise(profile.outline);
+  const start = expected.findIndex((p) => Math.hypot(p.x - outline[0]!.x, p.y - outline[0]!.y) <= 0.01);
+  return start >= 0 && outline.every((q, i) => {
+    const p = expected[(start + i) % expected.length]!;
+    return Math.hypot(p.x - q.x, p.y - q.y) <= 0.01;
+  });
 }
 
 /** Keep the file's real outline, removing both sources of an incompatible catalogue weight. */

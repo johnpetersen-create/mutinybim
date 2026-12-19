@@ -300,6 +300,8 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
+  readonly catalogueProfile?: boolean;
   /** A beam's stated section, distinct from its instance name or tag. */
   readonly sectionName?: string;
   /**

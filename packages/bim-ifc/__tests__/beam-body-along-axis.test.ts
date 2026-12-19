@@ -65,10 +65,19 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       const solid = extrusionOf(file, product);
       // Pushed as far as the beam is long.
       expect(num(solid, 3)).toBeCloseTo(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y), 3);
-      // Its section: a rectangle narrower than it is deep (a W16x26 is 7 in wide and 16 in deep), not the plan outline.
+      // W16x26: actual flange and web widths, depth and flange thickness in the swept end plane.
       const profile = file.entities.get(ref(solid, 0)) as ReadEntity;
-      expect(profile.type).toBe("IFCRECTANGLEPROFILEDEF");
-      expect(num(profile, 3)).toBeLessThan(num(profile, 4) ?? 0);
+      expect(profile.type).toBe("IFCARBITRARYCLOSEDPROFILEDEF");
+      const polyline = file.entities.get(ref(profile, 2))!;
+      const points = refs(polyline, 0).map((key) => {
+        const coords = file.entities.get(key)?.args[0];
+        if (coords?.kind !== "list") throw new Error("missing profile point");
+        return coords.items.map((v) => v.kind === "number" ? v.value : NaN);
+      });
+      expect(points).toHaveLength(13);
+      expect(points[0]).toEqual(points[12]);
+      expect([...new Set(points.map(([x]) => x))].sort((a, b) => a! - b!)).toEqual([-69.85, -3.175, 3.175, 69.85]);
+      expect([...new Set(points.map(([, y]) => y))].sort((a, b) => a! - b!)).toEqual([-398.78, -390.017, -8.763, 0]);
     }
   });
 

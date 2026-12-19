@@ -33,7 +33,8 @@ export interface ClassSolidPart {
 /** Null defers to the kind. An empty array withholds an unverified body from checks. */
 export type ClassSolidsFace = (el: BimElement, ctx: KindSolidContext) => readonly ClassSolidPart[] | null;
 
-/** The catalogue's section in millimetres. Published area can include fillets omitted from the outline. */
+/** The catalogue's section in member coordinates (mm): beam top at y=0, column around its insertion point.
+ * Published area can include fillets omitted from the outline. */
 export interface CatalogueProfile {
   readonly outline: readonly SectionPoint[];
   readonly areaMm2: number;
