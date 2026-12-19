@@ -521,6 +521,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
         offCampus.push(wall.id);
       }
     }
+    // G-912's imported IFC partition is west of the plan. Verify the full
+    // wall clears the search area before expecting this exact ID to miss.
+    const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];
+    if (partition?.kind !== "wall") throw new Error("Missing G-912 imported partition");
+    expect(Math.max(partition.start.x, partition.end.x) + partition.thickness / 2)
+      .toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(partition.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));
