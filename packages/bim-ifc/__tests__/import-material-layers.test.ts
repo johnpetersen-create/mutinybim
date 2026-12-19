@@ -10,7 +10,7 @@
  * Fails before this change: the wall converted with no layer set, so its build-up was lost.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, landImport, layerSetIn, layerToleranceMm, materialIn, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, keptSetsCurrent, keptSetsOf, landImport, layerSetIn, layerToleranceMm, materialIn, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -392,6 +392,42 @@ describe("export, import, export", () => {
     expect(out.text).not.toContain("IFCMATERIALLAYERSETUSAGE");
     expect(out.report.warnings).toContain("Material layers of 1 wall, slabs or roofs from an IFC file are in this one without saying which face each layer is on (1 has layers that don't add up to its thickness), so they read back without their layers.");
     expect(layerToleranceMm(200)).toBe(10);
+  });
+
+  it("a wall with kept property and quantity sets and a layer set keeps both, through export, import and export", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = wallAt(f, "W", [0, 0], 3000, 200);
+    associate(f, usage(f, layerSet(f, "Cavity", BRICK_WALL), "AXIS2", "POSITIVE", -100), wall);
+    const fire = f.add("IFCPROPERTYSINGLEVALUE", "'FireRating',$,IFCLABEL('2 HR'),$");
+    const finish = f.add("IFCPROPERTYSINGLEVALUE", "'Finish',$,IFCLABEL('Painted'),$");
+    const pset = f.add("IFCPROPERTYSET", `${f.guid()},$,'Pset_Survey',$,(#${fire},#${finish})`);
+    const length = f.add("IFCQUANTITYLENGTH", "'Length',$,$,3000.,$");
+    const qto = f.add("IFCELEMENTQUANTITY", `${f.guid()},$,'Qto_WallBaseQuantities',$,$,(#${length})`);
+    f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${wall}),#${pset}`);
+    f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${wall}),#${qto}`);
+    const landed = landImport(opts.model, plan(f).records).model;
+    const w = Object.values(landed.elements).find((e) => e.kind === "wall");
+    if (!w) throw new Error("no wall");
+    const setNames = (el: BimElement, m: ModelState) => keptSetsOf(el, m.elements).map((k) => k.name).sort();
+    expect(layersOf([], w, landed)).toEqual(LIST);
+    expect(setNames(w, landed)).toEqual(["Pset_Survey", "Qto_WallBaseQuantities"]);
+    // The layer values the planner adds are part of the element as it landed: its kept sets are current.
+    expect(keptSetsCurrent(w, landed.elements)).toBe(true);
+    const out1 = exportIfc({ model: landed, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    expect(out1.text).toContain("IFCMATERIALLAYERSETUSAGE");
+    expect(out1.text).toContain("'Qto_WallBaseQuantities'");
+    const after = landImport(empty(), importIfc(out1.text, { model: empty(), referenceId: "ref", sourceKey: "rt", ...READ }).records).model;
+    const w2 = Object.values(after.elements).find((e) => e.kind === "wall");
+    if (!w2) throw new Error("no wall back");
+    expect(layersOf([], w2, after)).toEqual(LIST);
+    expect(setNames(w2, after)).toEqual(expect.arrayContaining(["Pset_Survey", "Qto_WallBaseQuantities"]));
+    expect(keptSetsCurrent(w2, after.elements)).toBe(true);
+    const out2 = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    expect(layerLines(out2.text)).toEqual(layerLines(out1.text));
+    expect(out2.text).toContain("'Pset_Survey'");
+    expect(out2.text).toContain("'Qto_WallBaseQuantities'");
+    expect(out2.report.warnings.filter((x) => x.includes("Material layers") || x.includes("quantit"))).toEqual([]);
   });
 
   it("a native wall with no exterior side: its layers go out as a set without a usage, with a warning, and read back without them", () => {
