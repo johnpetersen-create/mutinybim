@@ -26,6 +26,7 @@ import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-varia
 import { showcaseDataHall } from "../src/seed/showcase-data-hall";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
+import { IFC_ROOM_IDS } from "../src/seed/showcase-ifc-rooms";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
@@ -994,6 +995,7 @@ describe("createShowcaseDemoModel", () => {
       "G-909",
       "G-910",
       "G-912",
+      "G-916",
       "M-101",
       "M-152",
       "M-201",
@@ -1057,7 +1059,10 @@ describe("createShowcaseDemoModel", () => {
       connectorSheet,
     ].sort());
 
-    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
+    // The building's lit rooms and spaces: G-916's imported rooms stand apart, west of the site, with no fixtures.
+    const imported = new Set<string>(Object.values(IFC_ROOM_IDS));
+    const lit = Object.values(model.elements).filter((e) => (e.kind === "room" || e.kind === "space") && !imported.has(e.id)).map((e) => e.id);
+    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true, spaceIds: lit });
     expect(normal.spaces.length).toBe(23); // 21 spaces + architect rooms Stair 1 and Roof Mechanical
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
@@ -1230,6 +1235,10 @@ describe("createShowcaseDemoModel", () => {
         // One table of what an imported wall kept from its IFC file, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/ /g, " ")).toContain("VALUE AS THE FILE GIVES IT");
+      } else if (sh.number === "G-916") {
+        // One table of imported rooms' heights and floor offsets, plus the note with the import's notes: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(30);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HEIGHT, FROM ITS BODY");
       } else if (sh.number === "M-305") {
         // A text sheet: the energy export's HVAC systems (object, zones, terminals, control zone, sizing source), no views.
         expect(scene.primitives.length).toBeGreaterThan(10);

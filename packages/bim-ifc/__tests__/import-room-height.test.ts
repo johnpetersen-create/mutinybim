@@ -39,6 +39,8 @@ interface Spec {
   readonly schema?: "IFC4" | "IFC2X3";
   /** The storey's placement turned this many degrees about the vertical. */
   readonly storeyTurnDeg?: number;
+  /** The extrusion's direction; absent: straight up. */
+  readonly along?: P3;
 }
 
 /** A profile with holes, as IfcArbitraryProfileDefWithVoids. */
@@ -61,7 +63,7 @@ function file(spec: Spec = {}): string {
   }
   const outline = spec.outline ?? RECT;
   const profile = spec.holes?.length ? holed(f, outline, spec.holes) : f.polygon(outline);
-  const sp = f.product("Level 1", "IFCSPACE", "101", [0, 0, spec.z ?? 0], f.body([f.extrude(profile, spec.height ?? 2700)]), ".ELEMENT.,.INTERNAL.,$", { tag: "Office" });
+  const sp = f.product("Level 1", "IFCSPACE", "101", [0, 0, spec.z ?? 0], f.body([f.extrude(profile, spec.height ?? 2700, null, spec.along ?? [0, 0, 1])]), ".ELEMENT.,.INTERNAL.,$", { tag: "Office" });
   if (spec.stated) {
     const qs = Object.entries(spec.stated).map(([name, mm]) => `#${f.add("IFCQUANTITYLENGTH", schema === "IFC2X3" ? `'${name}',$,$,${mm}.` : `'${name}',$,$,${mm}.,$`)}`);
     const set = f.add("IFCELEMENTQUANTITY", `${f.guid()},$,'${schema === "IFC2X3" ? "BaseQuantities" : "Qto_SpaceBaseQuantities"}',$,$,(${qs.join(",")})`);
@@ -137,6 +139,10 @@ describe("an imported room keeps its height and its floor's offset from the stor
   it("uses 10 mm, not 2 %, on a low body: 400 mm agrees with 409 and not with 411", () => {
     expect(importIfc(file({ height: 400, stated: { FinishCeilingHeight: 409 } }), opts()).report.notes.filter((n) => /FinishCeilingHeight/.test(n))).toEqual([]);
     expect(importIfc(file({ height: 400, stated: { FinishCeilingHeight: 411 } }), opts()).report.notes.filter((n) => /FinishCeilingHeight/.test(n))).toHaveLength(1);
+  });
+
+  it("keeps the height of a body extruded a hair off plumb (0.0000012, 0, 1)", () => {
+    expect(roomBody(only(importIfc(file({ z: 100, height: 2700, along: [0.0000012, 0, 1] }), opts())))).toEqual({ floorOffsetMm: 100, heightMm: 2700 });
   });
 
   it("no longer says a room off its level sits on its level", () => {
@@ -224,6 +230,14 @@ describe("a room over the point limit gets a true reason, or comes in cut to few
     const circle = Math.PI * 25;
     expect(Math.abs(room.areaSqM - circle) / circle).toBeLessThan(0.02);
     expect(plan.report.notes.filter((n2) => /corners/.test(n2))).toEqual([expect.stringMatching(new RegExp(`^101: its outline had ${n.toLocaleString("en-US")} corners, more than the ${max.toLocaleString("en-US")} a room here takes; it came in with [\\d,]+, every corner of the file's within [\\d.]+ mm of it and its area within [\\d.]+ %$`))]);
+  });
+
+  it("lands a cut room that its placement edit takes back unchanged", () => {
+    const plan = importIfc(file({ outline: ngon(3000) }), opts());
+    const room = only(plan);
+    const log = new Log(landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, plan.records).model);
+    log.ok({ type: "set_element_placement", elementId: room.id, placement: { kind: "area", levelId: "L1", outline: room.outline, offsetMm: 0, vertical: "bottom" } });
+    expect((log.head.elements[room.id] as Room).outline).toEqual(room.outline);
   });
 
   it("keeps a room linked when its corners can't be cut within 10 mm, naming the count and the limit", () => {

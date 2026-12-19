@@ -384,12 +384,12 @@ describe("what a room keeps of the file", () => {
     expect(linkedReasons(plan)).toEqual(["its outline crosses itself", "its outline crosses itself"]);
   });
 
-  it("a floor 1.2 m above its level comes in on the level, with a note", () => {
+  it("a floor 1.2 m above its level comes in 1.2 m above it, its faces' height kept, with no note", () => {
     const f = start();
     space(f, "M1", brep(f, prismFaces(SQ, 1200, 2000)));
     const plan = importIfc(f.text(), opts);
-    expect(rooms(plan).map((r) => r.areaSqM)).toEqual([12]);
-    expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([expect.stringMatching(/^M1: its floor is .+ above its level in the file, and a room here sits on its level$/)]);
+    expect(rooms(plan).map((r) => [r.areaSqM, r.heightMm, r.placement?.kind === "area" ? r.placement.offsetMm : 0])).toEqual([[12, 2000, 1200]]);
+    expect(plan.report.notes.filter((n) => n.startsWith("M1:"))).toEqual([]);
   });
 
   it("keeps a room linked when a separate opening makes its net area uncertain", () => {

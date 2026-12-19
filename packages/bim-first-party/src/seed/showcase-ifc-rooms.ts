@@ -122,7 +122,7 @@ export function showcaseIfcRoomsSheet(model: ModelState, notes: readonly string[
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-916", name: "IMPORTED ROOMS: HEIGHT AND FLOOR", discipline: "general", group: "General", sortOrder: 916, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-916", name: "IMPORTED IFC ROOMS", discipline: "general", group: "General", sortOrder: 916, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g916-ifc-rooms", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
