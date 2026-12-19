@@ -185,3 +185,18 @@ it('guides a disconnected author to reconnect before merging', async () => {
   expect(await screen.findByTestId('pr-merge-status')).toHaveTextContent('Reconnect to East lobby before merging into Wing.')
   expect(screen.getByTestId('pr-merge')).toBeDisabled()
 })
+
+it('clears the old project’s review list immediately when the same reviewer changes project', async () => {
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const request = jest.fn().mockResolvedValueOnce(result).mockResolvedValue({ ...result, pulls: [] })
+  const host = { ...local, data: { ...local.data, pullRequests: { request } } }
+  const desk = (projectId: string) => <EditorHostProvider host={host}>
+    <PullRequestDesk projectId={projectId} projectName={projectId} model={null}
+      connected canEdit blockedReason="" onShowInModel={jest.fn()} onOpenSheet={jest.fn()} />
+  </EditorHostProvider>
+  const { rerender } = render(desk('east'))
+  expect(await screen.findByTestId('pr-row-4')).toBeVisible()
+  rerender(desk('west'))
+  expect(screen.queryByTestId('pr-row-4')).toBeNull()
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+})

@@ -9,7 +9,8 @@ import {
 } from "@permitzip/bim-kernel/formats";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
 import type { ScriptExportedFile } from "../host";
-import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions } from "../render/job";
+import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "../render/job";
+import { reportLongCallProgress } from "./apply-ledger";
 
 export interface ExportArtifactToPersist {
   readonly request: ScriptExportRequest;
@@ -39,6 +40,11 @@ export interface ExportScriptRequestsOptions {
   readonly timeStamp?: string;
   /** Threads and time limit for render requests (`rendering.renderStill` / `renderFlythrough`). */
   readonly render?: PresentationRenderOptions;
+  /**
+   * Who makes render requests: a render machine's client (`renderServiceRenderer`)
+   * or, by default, a render job on this machine (`renderPresentation`).
+   */
+  readonly renderer?: PresentationRenderer;
 }
 
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
@@ -177,10 +183,19 @@ export async function exportScriptRequests(
   // Exported files leave the model's audience: export the outside-reader projection (no private notes).
   const shared = projectModelForAudience(model);
   const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact; readonly render?: PresentationRenderArtifact }[] = [];
+  const renders = requests.filter((r) => r.render).length;
+  let rendered = 0;
   for (const req of requests) {
     if (req.render) {
       // A presentation render: path traced in a render job from this saved revision, not written by an export target.
-      const render = await renderPresentation(shared, req, opts.render);
+      // Its progress reaches a long tool call (pending answers, MCP progress notifications) and the host's own hook.
+      const nth = rendered++;
+      const what = `${req.render.kind} ${JSON.stringify(req.label)}${renders > 1 ? ` (${nth + 1} of ${renders})` : ""}`;
+      const onProgress = (fraction: number) => {
+        reportLongCallProgress({ done: (nth + fraction) / renders, message: `Rendering ${what} on the server: ${Math.floor(fraction * 100)}% traced.` });
+        opts.render?.onProgress?.(fraction);
+      };
+      const render = await (opts.renderer ?? renderPresentation)(shared, req, { ...opts.render, onProgress });
       built.push({ req, artifact: renderArtifact(shared, req, render, timeStamp), render });
       continue;
     }

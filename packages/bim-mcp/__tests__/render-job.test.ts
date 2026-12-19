@@ -5,12 +5,13 @@
  * in a worker thread on the saved revision and comes back as an export file:
  * a PNG still of the size asked, a ZIP of PNG frames with flythrough.json,
  * labelled with its quality tier. A job over a limit, past its time, or with
- * nothing to draw is refused in words, and nothing is saved.
+ * nothing to draw is refused in words, and nothing is saved. A glowing
+ * material lights a closed room at night.
  */
 import { resolve } from "node:path";
 import { DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, PRESENTATION_RENDER_LIMITS, RENDER_QUALITY_TIER, type ScriptExportRequest } from "@permitzip/bim-script";
-import { PRESENTATION_RENDER_IMAGE, showcasePresentationRenderSheet } from "../../bim-first-party/src/seed/showcase-presentation-render";
+import { PRESENTATION_RENDER_DUSK_IMAGE, PRESENTATION_RENDER_IMAGE, showcasePresentationRenderSheet } from "../../bim-first-party/src/seed/showcase-presentation-render";
 import { SCENE_LIGHTING_PRESETS } from "../../bim-viewer-3d/src/scene-lighting";
 import { runExample } from "../src/examples";
 import { RenderJobError, renderLighting, renderPresentation } from "../src/render/job";
@@ -126,7 +127,7 @@ describe("presentation render job", () => {
   it("stops a job that runs past its time, and refuses a model over the triangle limit or with nothing to draw", async () => {
     await expect(renderPresentation(model, still({ width: 640, height: 360, samples: 64 }), { threads: 1, timeoutMs: 100 }))
       .rejects.toThrow("The render ran past 0.1 s and was stopped. Nothing was saved. Lower samples, size or bounces, and render again.");
-    await expect(renderPresentation(model, still(), { maxTriangles: 10 })).rejects.toThrow(/^The saved model is \d+ triangles; a render job traces at most 10\. .*Nothing was rendered\.$/);
+    await expect(renderPresentation(model, still(), { maxTriangles: 10 })).rejects.toThrow(/^The saved model is [\d,]+ triangles; a render job traces at most 10\. .*Nothing was rendered\.$/);
     // A host can lower the limit, never raise it.
     await expect(renderPresentation(model, still(), { maxTriangles: 1e9, threads: 1 })).resolves.toMatchObject({ mime: "image/png" });
     const empty: ModelState = { modelId: "empty", revision: 3 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -136,7 +137,15 @@ describe("presentation render job", () => {
 
   it("warns in words when the picture comes out nearly black", async () => {
     const done = await renderPresentation(model, still({ atmosphere: { lightingPreset: "night_blackout", useSolarTime: false, exposureOffset: -4 } }), { threads: 1 });
-    expect(done.warnings).toContainEqual(expect.stringMatching(/^The picture is nearly black\. Light fixtures don't emit in this renderer/));
+    expect(done.warnings).toContainEqual(expect.stringMatching(/^The picture is nearly black\. At evening or night, or in a view with no sky, only glowing \(emissive\) materials light the scene/));
+  }, 60_000);
+
+  it("reports how far it has traced, from 0 to 1", async () => {
+    const seen: number[] = [];
+    await renderPresentation(model, still({ width: 64, height: 64 }), { threads: 2, onProgress: (f) => seen.push(f) });
+    expect(seen[0]).toBe(0);
+    expect(seen.at(-1)).toBe(1);
+    expect(seen.every((f, i) => f >= 0 && f <= 1 && (i === 0 || f >= seen[i - 1]!))).toBe(true);
   }, 60_000);
 
   it("names what a request is missing", async () => {
@@ -148,6 +157,60 @@ describe("presentation render job", () => {
   it("describes a render in the export preview before anything runs", () => {
     expect(describeScriptExports([still()])).toEqual([`Render "Entry" on the server, path traced (view ${viewId}, 96 × 54 PNG, 4 samples) to "entry.png".`]);
   });
+});
+
+describe("glowing materials at night", () => {
+  // A closed 16 × 12 ft room, 10 ft high, with a 4 × 4 ft panel under the ceiling in the warm uplight lens material.
+  const GLOW_ROOM = `import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+  const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+  const ceiling = building.level(ctx, { name: "Ceiling", elevation: ft(10) });
+  const room = [at(0, 0), at(16, 0), at(16, 12), at(0, 12)];
+  building.floor(ctx, { level, points: room, thickness: inch(6) });
+  building.walls(ctx, { level, points: room, closed: true, thickness: inch(6), height: ft(10) });
+  building.floor(ctx, { level: ceiling, points: room, thickness: inch(6) });
+  const panel = building.floor(ctx, { level, points: [at(6, 4), at(10, 4), at(10, 8), at(6, 8)], baseOffset: ft(9.5), thickness: inch(2), mark: "GLOW" });
+  rendering.setMaterial(ctx, panel, "civil.uplight_2700k");
+  ctx.label("A closed room lit by a glowing panel");
+} });`;
+  let room: ModelState;
+  beforeAll(async () => {
+    room = (await runExample(GLOW_ROOM, { repoRoot: REPO_ROOT, modelId: "glow-room", runner })).model;
+  }, 120_000);
+
+  const inside = (): ScriptExportRequest => ({
+    target: "still",
+    scope: { kind: "model" },
+    label: "Glow room",
+    render: {
+      kind: "still", width: 64, height: 40, samples: 8, bounces: 2,
+      camera: { eyeMm: { x: 600, y: 600, z: 1500 }, targetMm: { x: 4300, y: 3000, z: 900 }, fovDeg: 75 },
+      atmosphere: { lightingPreset: "night_blackout", useSolarTime: false },
+    },
+  });
+
+  it("light the room they're in, the same on one thread and several", async () => {
+    const one = await renderPresentation(room, inside(), { threads: 1 });
+    const three = await renderPresentation(room, inside(), { threads: 3 });
+    expect(Buffer.from(one.bytes).equals(Buffer.from(three.bytes))).toBe(true);
+    const render = one.metadata.render as Record<string, unknown>;
+    expect(Number(render.glowing_triangles)).toBeGreaterThan(0);
+    // Twice the "nearly black" line, and no such warning.
+    expect(Number(render.mean_luma)).toBeGreaterThan(24);
+    expect(one.warnings.join(" ")).not.toMatch(/nearly black/);
+    expect(one.summary).toMatch(/glowing triangles? lighting the scene\)\.$/);
+  }, 60_000);
+
+  it("leave the same room dark without them", async () => {
+    const elements = Object.fromEntries(Object.entries(room.elements).filter(([, el]) => !JSON.stringify(el).includes("civil.uplight_2700k")));
+    expect(Object.keys(elements).length).toBe(Object.keys(room.elements).length - 1);
+    const dark = await renderPresentation({ ...room, elements }, inside(), { threads: 1 });
+    expect(dark.metadata.render).toMatchObject({ glowing_triangles: 0 });
+    expect(Number((dark.metadata.render as Record<string, unknown>).mean_luma)).toBeLessThan(12);
+    expect(dark.warnings).toContainEqual(expect.stringMatching(/^The picture is nearly black/));
+  }, 60_000);
 });
 
 describe("render light", () => {
@@ -187,6 +250,15 @@ describe("Showcase G-029", () => {
     expect(png.text.Description).toMatch(/^cpu_path_traced: 128 samples, 2 bounces, sun at 13:30 on day 172/);
   });
 
+  it("shows the amenity deck at dusk as the render job wrote it, lit by its glowing materials", () => {
+    const image = commands.find((c) => c.type === "add_drawing_item" && c.itemId === PRESENTATION_RENDER_DUSK_IMAGE) as { figure: { image: { uri: string; mime: string } } } | undefined;
+    const [head, data] = (image?.figure.image.uri ?? "").split(",");
+    expect(head).toBe("data:image/png;base64");
+    const png = decodePng(Buffer.from(data ?? "", "base64"));
+    expect([png.width, png.height, png.text.Software]).toEqual([480, 270, "MutinyBIM CPU path tracer"]);
+    expect(png.text.Description).toMatch(/^cpu_path_traced: 256 samples, 2 bounces, dusk light preset, exposure \+1 stops, with [\d,]+ glowing triangles lighting the scene$/);
+  });
+
   it("states the limits the job enforces", () => {
     const words = JSON.stringify(commands);
     const L = PRESENTATION_RENDER_LIMITS;
@@ -198,5 +270,11 @@ describe("Showcase G-029", () => {
     ]) expect(words).toContain(phrase);
     expect(L.still.maxPixels).toBe(2560 * 1440);
     expect(L.flythrough.maxPixels).toBe(1280 * 720);
+  });
+
+  it("says a hosted server may render on a render machine of its own, and how that one refuses", () => {
+    const words = JSON.stringify(commands);
+    expect(words).toContain("A hosted server may send its renders to a render machine of its own: the same render job, the same file byte for byte");
+    expect(words).toContain("When that machine is busy or out of reach, the render is refused in words.");
   });
 });

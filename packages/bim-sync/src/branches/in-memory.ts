@@ -460,6 +460,7 @@ export class InMemoryBranchHost {
             mainHead: computed.mainHead,
             autoMergedIds: computed.autoMergedIds,
             conflicts: [],
+            ...(computed.warnings ? { warnings: computed.warnings } : {}),
             message: computed.message,
           };
         }),

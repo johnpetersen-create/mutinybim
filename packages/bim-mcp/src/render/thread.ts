@@ -1,38 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createRequire } from "node:module";
+import { isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Worker, type ResourceLimits, type TransferListItem } from "node:worker_threads";
 
 /**
- * Start one render thread (`worker.ts`). The worker is TypeScript, so on a
- * host that runs this package from source (every host today) the thread
- * registers tsx before it loads the worker; a thread starts with none of its
- * parent's loaders. It starts with no command-line flags of its parent's.
+ * Some bundlers keep the original module URL, others give us the server
+ * bundle's URL or only its CommonJS filename. Never use the working directory
+ * as an anchor. Only the host location enters the bootstrap, never job inputs.
  */
+const launcher = import.meta.url || (typeof __filename === "string" && isAbsolute(__filename) ? pathToFileURL(__filename).href : null);
 
-const WORKER_URL = new URL("./worker.ts", import.meta.url);
-
-let loader: string | null | undefined;
-function tsxLoader(): string | null {
-  if (loader === undefined) {
-    try {
-      loader = createRequire(import.meta.url).resolve("tsx/esm/api");
-    } catch {
-      loader = null;
+// Resolve in Node, not in the bundler (which can turn modules into numeric IDs).
+// The package's entry is src/index.ts. A relocated bundle must retain that
+// dependency, including its render sources, even if it inlines the launcher.
+const boot = `
+  (async () => {
+    const source = new URL(${JSON.stringify(launcher)});
+    const { createRequire, globalPaths } = require("node:module");
+    const { existsSync } = require("node:fs");
+    const { join } = require("node:path");
+    const { pathToFileURL } = require("node:url");
+    // A pruned deployment must fail closed, never pick up a different
+    // installation from NODE_PATH or a user-global module directory.
+    function installed(base, name) {
+      const local = createRequire(base);
+      const found = local.resolve.paths(name).some(dir =>
+        !globalPaths.includes(dir) && existsSync(join(dir, name, "package.json")));
+      if (!found) throw new Error("Missing render dependency");
+      return local;
     }
-  }
-  return loader;
-}
+    const worker = source.pathname.endsWith("/thread.ts")
+      ? new URL("./worker.ts", source)
+      : new URL("./render/worker.ts", pathToFileURL(installed(source, "@permitzip/bim-mcp").resolve("@permitzip/bim-mcp")));
+    const local = installed(worker, "tsx");
+    local("tsx/esm/api").register();
+    await import(worker.href);
+  })().catch(() => {
+    require("node:worker_threads").parentPort.postMessage({
+      ok: false,
+      message: "The render job couldn't start. Check that the host includes the bim-mcp render sources, tsx and esbuild.",
+    });
+  });
+`;
 
 export function startRenderThread(workerData: unknown, options: { readonly transferList?: readonly TransferListItem[]; readonly resourceLimits?: ResourceLimits } = {}): Worker {
-  const needsTsx = WORKER_URL.pathname.endsWith(".ts");
-  const tsx = needsTsx ? tsxLoader() : null;
-  if (needsTsx && !tsx) throw new Error("This host can't start the render job: it runs from TypeScript source without tsx installed.");
-  const boot = [
-    tsx ? `require(${JSON.stringify(tsx)}).register();` : "",
-    `import(${JSON.stringify(WORKER_URL.href)}).catch((err) => {`,
-    `  require("node:worker_threads").parentPort.postMessage({ ok: false, message: "The render job couldn't start: " + (err && err.message ? err.message : String(err)) });`,
-    `});`,
-  ].join("\n");
   return new Worker(boot, {
     eval: true,
     workerData,

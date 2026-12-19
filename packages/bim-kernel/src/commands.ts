@@ -76,6 +76,7 @@ import "./kinds/records";
 import "./services/write-gate";
 import "./materials/gate";
 import "./validity/record-reliance";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 export * from "./command-core";
 
@@ -110,7 +111,7 @@ const editStepOptions = strictCommands([
     /** Leave the walls joined to it where they are (Revit's Disjoin); absent: their joined ends follow. */
     disjoin: z.boolean().optional(),
   }),
-  z.object({ type: z.literal("resize_riser"), riserId: z.string().min(1).max(200), profile: profileSchema }),
+  z.object({ type: z.literal("resize_riser"), riserId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), profile: profileSchema }),
   z.object({ type: z.literal("set_tag_text"), tagId: z.string().min(1), text: z.string().min(1).max(200) }),
   z.object({ type: z.literal("move_tag"), tagId: z.string().min(1), offset: vec2Schema }),
   ...partCommandSchemas,
@@ -392,7 +393,7 @@ export const editBatchCommandSchemas = [
     /** A reviewed batch must be decided on this exact head, never rebased. */
     expectedHeadRevision: z.number().int().min(0).optional(),
     /** Optional determination ids explicitly overridden by this batch when `strictProvenance` is enabled. */
-    overrideDeterminationIds: z.array(z.string().min(1).max(200)).max(200).optional(),
+    overrideDeterminationIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(200).optional(),
     /** For an exact saved-revision preview: refuse rather than rebasing this batch onto a newer head. */
     expectedRevision: z.number().int().min(0).optional(),
   }),
@@ -419,7 +420,7 @@ export const serverCommandSchemas = strictCommands([
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
     type: z.literal("publish_private_note"),
-    determinationId: z.string().trim().min(1).max(200),
+    determinationId: z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH),
     publicNote: z.string().trim().min(1).max(1000),
   }),
   /** One chunk of a linked model's import on a new branch (import/apply.ts); the records come in `CommandContext.importLanding`. */
@@ -674,7 +675,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (command.type === "merge_branch_part") {
     const landing = context.mergeLanding;
     if (!landing) return { ok: false, error: { code: "forbidden", message: SERVER_ONLY_COMMAND_REFUSAL, elementIds: [] } };
-    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }, landing.settings));
+    return guard(() => landMergePart(model, landing.writes, { add: landing.add, remove: landing.remove }, landing.settings, landing.asStored));
   }
   if (command.type === "publish_private_note") {
     const approved = context.privateNotePublication;

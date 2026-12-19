@@ -5,6 +5,7 @@ import {
   asElementId,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
+  leafSpaceIndex,
   loadAnchorOf,
   normalizeAzimuthDeg,
   opposingFaceOverlap,
@@ -73,6 +74,7 @@ import {
 import { canonicalizeEpJson } from "./canonicalize";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
 import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
+import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
 import { resolveSiteClimate, type ResolvedSiteClimate } from "../climate";
 
 export { canonicalizeEpJson } from "./canonicalize";
@@ -167,6 +169,44 @@ export interface EpJsonCompileCounts {
   readonly constructions: number;
 }
 
+/**
+ * A door or window the export could not write whole on one base surface: the
+ * part of an opening that crosses from one room's or wall's face onto the next
+ * (`split`), cut to fit inside its base surface (`clipped`), or with no part on
+ * it at all (no `fenestrationName`). Each row also has a line in `warnings`.
+ */
+export interface EpJsonOpeningFit {
+  readonly elementId: ElementId;
+  /** The opening's mark, else its id. */
+  readonly label: string;
+  readonly openingType: string;
+  readonly zoneName: string;
+  readonly surfaceName: string;
+  /** The FenestrationSurface:Detailed written for it; absent when no part of it fit this surface. */
+  readonly fenestrationName?: string;
+  /** Only part of the opening lies on this surface; the rest is on the next face of its wall. */
+  readonly split: boolean;
+  /** Cut by the export to fit inside its base surface (above a ceiling, past a wall's end). */
+  readonly clipped: boolean;
+  /** The whole opening as modelled, m². */
+  readonly openingAreaM2: number;
+  /** What was written on this surface, m². */
+  readonly exportedAreaM2: number;
+}
+
+/**
+ * A room split into sub-rooms (`split_space`): it keeps its own record but is
+ * not a zone. Its sub-rooms are, so its volume, loads and windows are written
+ * once, through them.
+ */
+export interface EpJsonSplitRoom {
+  readonly spaceId: ElementId;
+  /** "219 OPS OFFICE & BREAK": the room's number and name. */
+  readonly label: string;
+  /** The zones that hold it: one per sub-room in this export. */
+  readonly zoneNames: readonly string[];
+}
+
 export interface EpJsonCompileResult {
   /** The requested envelope ACH, if any, for the design-day input receipt. */
   readonly infiltrationAch?: number;
@@ -179,6 +219,10 @@ export interface EpJsonCompileResult {
   readonly designConditions: readonly SiteDesignCondition[];
   readonly watchedElementIds: readonly ElementId[];
   readonly warnings: readonly string[];
+  /** Doors and windows split across wall surfaces or cut to fit theirs; never dropped silently. */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /** Rooms split into sub-rooms, written as their sub-rooms' zones and never as a zone of their own. */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly counts: EpJsonCompileCounts;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
@@ -1086,6 +1130,40 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // Map `surfaceName::elementId` -> pre-allocated fenestration name for reciprocal interzone pairing.
   const subNameBySurfaceAndElement = new Map<string, string>();
   const pendingSubNames = new Map<string, Map<string, string>>();
+  const subFits = new Map<string, SubSurfaceFit>();
+  const openingFits: EpJsonOpeningFit[] = [];
+  const recordOpeningFit = (ps: PendingSurface, sub: AnalyticalSubSurface, fit: SubSurfaceFit, fenName: string | undefined): void => {
+    const split = sub.openingWidthMm !== undefined && sub.openingWidthMm > sub.widthMm + 1;
+    if (!split && fit.kind === "inside") return;
+    const el = model.elements[sub.elementId];
+    const mark = el && "mark" in el && typeof el.mark === "string" && el.mark.trim() ? el.mark.trim() : undefined;
+    const label = mark ?? sub.elementId;
+    const what = sub.openingType === "door" ? "Door" : sub.openingType === "window" ? "Window" : "Opening";
+    const openingAreaM2 = roundN(((sub.openingWidthMm ?? sub.widthMm) * sub.heightMm) / 1e6, 4);
+    const exportedAreaM2 = fit.kind === "outside" ? 0 : roundN(fit.kind === "clipped" ? fit.areaM2 : sub.grossAreaM2, 4);
+    const who = `${what} ${label}${mark ? ` (${sub.elementId})` : ""}`;
+    let message: string;
+    if (fit.kind === "outside") {
+      message = `${who} has no part inside wall surface ${ps.name} (it is above the room's ceiling or past the wall's end), so it is not written there: ${openingAreaM2} m² of it is not in the energy model on that surface.`;
+    } else if (fit.kind === "clipped") {
+      message = `${who} reaches past wall surface ${ps.name} (above the room's ceiling or past the wall's end): ${fenName} is cut to the ${exportedAreaM2} m² that fits${split ? ` of its part on this surface; the opening is ${openingAreaM2} m² and crosses onto the next face of its wall` : ` of its ${openingAreaM2} m²`}. The part cut off is not in the energy model.`;
+    } else {
+      message = `${who} crosses from wall surface ${ps.name} onto the next face of its wall (another room or wall): ${fenName} is its ${exportedAreaM2} m² part on this surface, of ${openingAreaM2} m² in all.`;
+    }
+    warnings.push(message);
+    openingFits.push({
+      elementId: sub.elementId,
+      label,
+      openingType: sub.openingType,
+      zoneName: ps.zoneName,
+      surfaceName: ps.name,
+      ...(fenName !== undefined ? { fenestrationName: fenName } : {}),
+      split,
+      clipped: fit.kind !== "inside",
+      openingAreaM2,
+      exportedAreaM2,
+    });
+  };
 
   let warnedAboutPairing = false;
   for (const ps of pendingSurfaces) {
@@ -1165,6 +1243,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const subMap = new Map<string, string>();
     for (const sub of sortedSubs) {
       if (sub.verticesMm.length < 3 || sub.grossAreaM2 < 1e-4) continue;
+      // EnergyPlus refuses a sub-surface its base surface does not contain.
+      const fit = fitSubSurfaceToBase(surface.verticesMm, sub.verticesMm);
+      subFits.set(sub.id, fit);
+      if (fit.kind === "outside") {
+        recordOpeningFit(ps, sub, fit, undefined);
+        continue;
+      }
       const fenName = makeUniqueName(`${ps.name}_${sub.elementId}`, usedFenNames);
       subMap.set(sub.id, fenName);
       if (!subNameBySurfaceAndElement.has(`${ps.name}::${sub.elementId}`)) {
@@ -1232,9 +1317,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       if (partnerFenName) {
         fenEntry.outside_boundary_condition_object = partnerFenName;
       }
-      const maxVerts = Math.min(sub.verticesMm.length, 4);
+      const fit = subFits.get(sub.id);
+      const fitted = fit && fit.kind !== "outside" ? fit.verticesMm : sub.verticesMm;
+      if (fit) recordOpeningFit(ps, sub, fit, fenName);
+      const maxVerts = Math.min(fitted.length, 4);
       for (let i = 0; i < maxVerts; i++) {
-        const v = sub.verticesMm[i]!;
+        const v = fitted[i]!;
         fenEntry[`vertex_${i + 1}_x_coordinate`] = roundN(v[0] / 1000, 4);
         fenEntry[`vertex_${i + 1}_y_coordinate`] = roundN(v[1] / 1000, 4);
         fenEntry[`vertex_${i + 1}_z_coordinate`] = roundN(v[2] / 1000, 4);
@@ -1452,11 +1540,22 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
     digest = payloadDigest(utf8Bytes(jsonText));
   }
+  // A split room is no zone (extractModelAnalyticalBoundaries reads leaf spaces); say which zones hold it.
+  const leavesOf = leafSpaceIndex(model.elements);
+  const splitRooms: EpJsonSplitRoom[] = [];
+  for (const el of elementsOfKind(model.elements, "space")) {
+    const leaves = leavesOf(el.id);
+    if (leaves.length === 1 && leaves[0] === el.id) continue;
+    const zoneNames = leaves.flatMap((id) => spaceToZoneName.get(id) ?? []);
+    if (zoneNames.length === 0) continue;
+    splitRooms.push({ spaceId: el.id, label: `${el.number} ${el.name}`.trim() || el.id, zoneNames });
+  }
+  splitRooms.sort((a, b) => byLex(a.spaceId, b.spaceId));
   const watchedElementIds = collectWatchedElementIds(
     model,
     sortedSpaces,
     sortedShadings,
-    hvacCompiled?.watchedElementIds,
+    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId)],
   );
 
   const counts: EpJsonCompileCounts = {
@@ -1479,6 +1578,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     designConditions,
     watchedElementIds,
     warnings,
+    openingFits,
+    splitRooms,
     counts,
     surfaceConstructionNames,
     surfaceThermalAssemblies,

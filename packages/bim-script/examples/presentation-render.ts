@@ -3,13 +3,18 @@
  * back as files: the server path traces the saved model and saves each render
  * as an export row, like a GLB.
  *
- * The script builds a small synthetic pavilion on a site pad, saves a
- * realistic 3D view of its entry, and asks for two renders: a PNG still from
- * that view in late-afternoon sun, and a 2-second approach along a camera path
- * as a ZIP of PNG frames (with `flythrough.json` and an ffmpeg line to make a
- * video). Nothing is rendered until the edits are saved: the renders come from
- * the saved revision, and the approved apply answers with each file's row
- * (`download_url` on a hosted server, a file path on your own computer).
+ * The script builds a small synthetic pavilion on a site pad with dusk
+ * lights at its entry (uplights, string lights and a fire pit), saves a
+ * realistic 3D view of the entry, and asks for two renders: a PNG still from
+ * that view at dusk, where the glowing lenses, bulbs and embers (emissive
+ * materials, `rendering.materials(ctx, { emissive: true })`) draw bright and
+ * light the scene, and a 2-second approach in late-afternoon sun along a
+ * camera path as a ZIP of PNG frames (with `flythrough.json` and an ffmpeg
+ * line to make a video). Nothing is rendered until the edits are saved: the
+ * renders come from the saved revision, and the approved apply answers with
+ * each file's row (`download_url` on a hosted server, a file path on your own
+ * computer). A render still running after about 40 s answers `pending`: send
+ * the same call again to read its files.
  *
  * The sizes here are small so the example runs in seconds. For a final
  * picture raise width, height and samples, up to the limits the reference
@@ -18,7 +23,7 @@
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- presentation-render`.
  */
-import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+import { building, civil, defineScript, rendering, units } from "@permitzip/bim-script";
 
 const { ft, in: inch } = units;
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -36,6 +41,11 @@ export default defineScript({
     building.door(ctx, { wall: walls.element(1), along: ft(20), width: inch(72), height: inch(84) });
     for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3) });
     building.roof(ctx, { level: roofLevel, points: [at(-3, -3), at(43, -3), at(43, 27), at(-3, 27)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.3, thickness: inch(10) });
+    // Dusk lights at the entry: in-grade uplights either side of the door, a string of bulbs along the
+    // front, and a fire pit on the pad. Their lenses, bulbs and embers glow (an emissive material) and light the scene.
+    for (const x of [16, 24]) civil.siteLight(ctx, { item: "uplight_2700k", level, at: at(x, -1.5) });
+    civil.siteLight(ctx, { item: "string_lights", level, at: at(20, -5), span: ft(36), hangHeight: ft(9), sag: inch(10) });
+    civil.amenity(ctx, { item: "fire_pit", level, at: at(8, -16) });
 
     // A saved 3D view: the still renders from its camera, inside its 3D box, in its light.
     const entry = rendering.realisticView(ctx, {
@@ -45,7 +55,8 @@ export default defineScript({
       fovDeg: 50,
       localTimeHours: 16.5,
     });
-    const still = rendering.renderStill(ctx, { view: entry, width: 640, height: 360, samples: 16, timeOfDay: 16.5, exposure: -0.6, fileName: "pavilion-entry.png" });
+    // At dusk the sun is low and dim: the glowing lenses show, and light what they face.
+    const still = rendering.renderStill(ctx, { view: entry, width: 640, height: 360, samples: 16, lighting: "dusk", fileName: "pavilion-entry.png" });
 
     // A short approach, rendered as frames in the same light.
     const path = rendering.cameraPath(ctx, {
@@ -58,7 +69,7 @@ export default defineScript({
     const frames = rendering.renderFlythrough(ctx, { path, width: 320, height: 180, samples: 2, fps: 6, timeOfDay: 16.5 });
 
     ctx.report("Renders", { still, frames });
-    ctx.note({ publicNote: "A synthetic pavilion with a path-traced still of its entry and a short approach flythrough, rendered from the saved model." });
-    ctx.label("Pavilion with a rendered still and approach flythrough");
+    ctx.note({ publicNote: "A synthetic pavilion with glowing entry uplights, a path-traced dusk still of its entry and a short approach flythrough, rendered from the saved model." });
+    ctx.label("Pavilion with a rendered dusk still and approach flythrough");
   },
 });

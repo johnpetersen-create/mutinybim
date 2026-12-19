@@ -224,11 +224,77 @@ describe("linked architectural geometry extraction & wall-face snapping", () => 
     expect(l1Spaces[0]!.name).toBe("Office 101");
     expect(l1Spaces[0]!.areaM2).toBeCloseTo(24, 3);
     expect(l1Spaces[0]!.polygon).toHaveLength(4);
+    expect(l1Spaces[0]!.footprintSource).toBe("bounding_box");
 
     const l2Spaces = extractLinkedSpaces([ARCH_SOURCE], { elevationMm: 3600 });
     expect(l2Spaces).toHaveLength(1);
     expect(l2Spaces[0]!.name).toBe("Conference 201");
     expect(l2Spaces[0]!.areaM2).toBeCloseTo(12, 3);
+    expect(l2Spaces[0]!.footprintSource).toBe("hull");
+  });
+
+  it("reports which footprint produced the area when a linked space has too few hull points", () => {
+    const room = {
+      globalId: "room", name: "Room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const,
+    };
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, hull: [0, 0, 4000, 0, 0, 3000] },
+      { ...room, globalId: "short", hull: [0, 0, 4000, 0] },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 },
+      { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+  });
+
+  it("does not treat an incomplete, collapsed or self-crossing footprint as a measured hull", () => {
+    const invalid = [
+      [0, 0, 4000, 0, 0, 3000, 7],                   // odd coordinate
+      [0, 0, 4000, 0, NaN, 3000, 0, 3000],          // deleting a pair would invent a triangle
+      [0, 0, 2000, 0, 4000, 0],                    // collinear
+      [0, 0, 4000, 0, 0, 0],                       // two distinct points
+      [0, 0, 4000, 0, 4000, 0.0001],               // collapses at script precision
+      [0, 0, 4000, 3000, 0, 3000, 2000, 0],        // unequal lobes, nonzero signed area
+    ];
+    const elements = invalid.map((hull, i) => ({
+      globalId: String(i), name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const, hull,
+    }));
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements }]);
+    expect(spaces).toHaveLength(invalid.length);
+    for (const room of spaces) {
+      expect(room).toMatchObject({ footprintSource: "bounding_box", areaM2: 12 });
+      expect(room.polygon).toEqual([{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }]);
+    }
+  });
+
+  it("preserves closed concave outlines and measures from a local origin at survey coordinates", () => {
+    const offset = 10_000_000_000;
+    const room = {
+      name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [offset, offset, 0, offset + 4000, offset + 3000, 3000] as const,
+    };
+    const hull = [0, 0, 0, 3000, 1000, 3000, 1000, 1000, 4000, 1000, 4000, 0, 0, 0].map((v) => v + offset);
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "notched", hull }, { ...room, globalId: "bounds" },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 }, { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+    expect(spaces[0]?.polygon[1]).toEqual({ x: offset + 4000, y: offset });
+    expect(spaces[0]?.polygon).toContainEqual({ x: offset + 1000, y: offset + 1000 });
+  });
+
+  it("omits unusable bounds instead of returning non-finite or zero-area fallback spaces", () => {
+    const room = { name: "Room", ifcClass: "IfcSpace", kind: "space" };
+    expect(extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "flat", box: [0, 0, 0, 0, 3000, 3000] },
+      { ...room, globalId: "below-report-precision", box: [0, 0, 0, 2, 4, 3000] },
+      { ...room, globalId: "reversed", box: [4000, 3000, 0, 0, 0, 3000] },
+      { ...room, globalId: "missing", box: [0, 0, 0, Infinity, 3000, 3000] },
+      { ...room, globalId: "overflow", box: [0, 0, 0, 1e300, 1e300, 3000] },
+    ] }])).toEqual([]);
   });
 
   it("snaps points flush to linked wall finish faces with +Y outward rotation matching native wallFaceFrame", () => {

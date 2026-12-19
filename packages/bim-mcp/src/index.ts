@@ -14,8 +14,10 @@ export { BASE_REVISION, BRANCH_ARG, TRADE_BASE_REVISION, TRADE_TARGET, PROJECT_S
 export { interestOf, withAreaSessionVia, type SessionOpener } from "./area";
 export { resolveAreaLevel, resolveLevelRef } from "./level-ref";
 export { registerBimScriptTools, approvalIo, SEALED_MACHINE_WORDS, type ScriptToolHelpers, type ScriptToolOptions } from "./scripts/tools";
-export { APPLY_ANSWER_MS } from "./scripts/apply-ledger";
+export { APPLY_ANSWER_MS, createApplyLedger, type ApplyLedger } from "./scripts/apply-ledger";
 export { renderScriptRequests, type RenderScriptRequestsOptions } from "./scripts/render-images";
+export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
+export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";
 export {
   exportScriptRequests,
   type ExportArtifactToPersist,

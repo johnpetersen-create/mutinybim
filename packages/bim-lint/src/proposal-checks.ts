@@ -18,9 +18,9 @@ import { readLintConfig, type Finding, type Severity } from "./types";
  *   branch changed: the sheet itself, a view placed on it, or a note or
  *   drawing item it or one of its views owns.
  *
- * A read: it never edits, and it never blocks. A check that can't run says
- * why in its summary and the others still run. Checks inform the review; a
- * merge stays possible whatever they find.
+ * This read never edits the model or prevents recording a proposal. Each
+ * skipped check explains why in its summary. The target's branch rules
+ * determine whether the results allow a merge.
  */
 
 export const MERGE_CHECKS_VERSION = 1;
@@ -71,7 +71,7 @@ export interface MergeProposalChecks {
   readonly checks: Readonly<Record<MergeCheckKind, MergeCheckSummary>>;
   /** The most severe findings first, at most `top` of them. */
   readonly top: readonly MergeCheckFinding[];
-  /** Checks inform the reviewer; they never block a merge. */
+  /** Findings do not block recording a proposal. The target may require passing checks to merge. */
   readonly blocking: false;
   /** Review summary, including any removals the checks could not inspect. */
   readonly words: string;

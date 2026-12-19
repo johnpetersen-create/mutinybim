@@ -27,6 +27,12 @@
  *   MUTINYBIM_WEB_MAIL_URL        SMTP server, e.g. smtps://user:password@smtp.example.com:465 or smtp://…:587 (STARTTLS
  *                                 is required unless the server is this computer); a secret, so set it as one
  *   MUTINYBIM_WEB_MAIL_FROM       sender, e.g. "MutinyBIM <no-reply@app.example.com>"; required when mail is on
+ *   MUTINYBIM_WEB_RENDER_URL      optional render machine, e.g. http://mutinybim-render.flycast (Fly's private network):
+ *                                 presentation renders run there instead of on this machine (README "Render machine")
+ *   MUTINYBIM_WEB_RENDER_SECRET   the secret this app and its render machine share (at least 32 characters); a secret
+ *   MUTINYBIM_WEB_RENDER_FALLBACK "refuse" (default): a render the render machine can't take is refused in words;
+ *                                 "local": it renders on this machine instead
+ *   MUTINYBIM_BUILD               this build's commit (a Docker build argument); the render machine refuses another build
  *
  * Provider and quote settings are addresses and labels only. No secret is
  * read here: providers are public clients (authorization code with PKCE,
@@ -114,7 +120,24 @@ export interface WebConfig {
   readonly trustProxy?: boolean;
   /** Outgoing mail (MUTINYBIM_WEB_MAIL). Absent or null: the app sends no email. */
   readonly mail?: MailConfig | null;
+  /** A render machine for presentation renders (MUTINYBIM_WEB_RENDER_URL). Absent or null: they render on this machine. */
+  readonly render?: RenderMachineConfig | null;
 }
+
+/** Where presentation renders run when not on this machine. */
+export type RenderMachineConfig =
+  | {
+      /** The render machine's address on the private network. */
+      readonly url: string;
+      /** The secret both machines share. Never logged. */
+      readonly secret: string;
+      /** When it can't be reached: refuse in words (default) or render here. */
+      readonly fallback: "refuse" | "local";
+      /** This build's id, sent so the render machine can refuse a different build. */
+      readonly build?: string;
+    }
+  /** Configured, but not usably: every render is refused with these words (the server still starts). */
+  | { readonly issue: string };
 
 /** The app's own outgoing mail. Absent: the app sends no email. */
 export interface MailConfig {
@@ -349,5 +372,34 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     supabase: parseSupabase(env),
     trustProxy: parseTrustProxy(env),
     mail: parseMail(env),
+    render: parseRender(env),
   };
+}
+
+/**
+ * The render machine. A half-set configuration doesn't stop the server: its
+ * renders are refused in words that name what to set, and the start-up log
+ * says the same. Neither ever shows the secret.
+ */
+export function parseRender(env: NodeJS.ProcessEnv): RenderMachineConfig | null {
+  const url = text(env.MUTINYBIM_WEB_RENDER_URL);
+  const secret = env.MUTINYBIM_WEB_RENDER_SECRET?.trim() || undefined;
+  const fallbackRaw = (text(env.MUTINYBIM_WEB_RENDER_FALLBACK) ?? "refuse").toLowerCase();
+  if (!url) {
+    return secret ? { issue: "This server has MUTINYBIM_WEB_RENDER_SECRET but no MUTINYBIM_WEB_RENDER_URL, so it doesn't know where its render machine is. Nothing was rendered. Ask the server's operator to set both, or neither." } : null;
+  }
+  const off = (why: string) => ({ issue: `This server's render machine isn't set up: ${why} Nothing was rendered. Ask the server's operator to fix it.` });
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return off("MUTINYBIM_WEB_RENDER_URL isn't an address.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return off("MUTINYBIM_WEB_RENDER_URL isn't http or https.");
+  if (parsed.username || parsed.password) return off("MUTINYBIM_WEB_RENDER_URL carries a user name or password; put the secret in MUTINYBIM_WEB_RENDER_SECRET.");
+  if (!secret) return off("MUTINYBIM_WEB_RENDER_SECRET isn't set.");
+  if (secret.length < 32) return off("MUTINYBIM_WEB_RENDER_SECRET is shorter than 32 characters.");
+  if (fallbackRaw !== "refuse" && fallbackRaw !== "local") return off(`MUTINYBIM_WEB_RENDER_FALLBACK is "refuse" or "local", not "${fallbackRaw}".`);
+  const build = text(env.MUTINYBIM_BUILD);
+  return { url: parsed.href.replace(/\/$/, ""), secret, fallback: fallbackRaw, ...(build ? { build } : {}) };
 }

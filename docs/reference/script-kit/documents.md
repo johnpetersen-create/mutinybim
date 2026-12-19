@@ -5409,7 +5409,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["part"] },
   parameters: {},
   run(ctx) {
-    equipment.place(ctx, { level: "L1", type: "builtin:panelboard-125-208-1ph@2", at: { x: units.ft(1), y: units.ft(13) }, mark: "LP-1" });
+    equipment.place(ctx, { level: "L1", type: "builtin:panelboard-125-208-1ph@3", at: { x: units.ft(1), y: units.ft(13) }, mark: "LP-1" });
     const panel = ctx.model.ofKind("part").find((p) => p.mark === "LP-1");
     if (!panel) throw new Error("No LP-1");
     const loads = ctx.read<{ rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });

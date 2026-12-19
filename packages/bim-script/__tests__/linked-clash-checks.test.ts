@@ -345,7 +345,7 @@ describe("bim-script linked-IFC clash detection", () => {
         // 4. Electrical panelboard whose NEC 110.26 working clearance is intruded by linked IFC column -> clearance-intrusion
         equipment.place(ctx, {
           level: "L1",
-          type: "builtin:panelboard-225-480@2",
+          type: "builtin:panelboard-225-480@3",
           at: { x: units.mm(2000), y: units.mm(1000) },
           mark: "HP-1",
         });

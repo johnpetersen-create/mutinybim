@@ -44,6 +44,11 @@ RUN groupadd --system --gid 10001 mutinybim \
   && useradd --system --uid 10001 --gid 10001 mutinybim \
   && mkdir -p /data && chown mutinybim:mutinybim /data && chown -R mutinybim:mutinybim /app/editor-build
 
+# The commit this image was built from (fly deploy --build-arg MUTINYBIM_BUILD=...), so the app and its
+# render machine (fly.render.toml, the same image with another command) refuse to work across builds.
+ARG MUTINYBIM_BUILD=""
+ENV MUTINYBIM_BUILD=${MUTINYBIM_BUILD}
+
 # Starts as root only to give the mounted /data to mutinybim, then runs the app as mutinybim (setpriv).
 COPY --chmod=0755 apps/mutinybim-web/docker-entrypoint.sh /usr/local/bin/mutinybim-entrypoint
 VOLUME ["/data"]

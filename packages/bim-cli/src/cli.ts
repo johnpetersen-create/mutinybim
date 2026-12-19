@@ -11,7 +11,7 @@ import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permit
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
-import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
+import { elementKindRefusal, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { runLocalSourceIntake } from "./source-intake";
@@ -250,6 +250,8 @@ async function cmdInfo(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
 async function cmdQuery(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const options = queryOptions(p.named);
   const model = await readModel(io, p.positional[0]);
+  const unknownKinds = options.kinds ? elementKindRefusal(model, options.kinds) : null;
+  if (unknownKinds) throw new Refusal(unknownKinds);
   const result = queryElements(model, options);
   const rows = result.rows.map((r) => `  ${r.id}  ${r.kind}  ${r.area}  ${Object.entries(r.facts).map(([k, v]) => `${k}=${String(v)}`).join(" ")}`);
   out(result, [`${plural(result.total, "element")} match; showing ${result.rows.length}.`, ...rows].join("\n"));

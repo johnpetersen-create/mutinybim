@@ -23,6 +23,7 @@ import {
 } from "./rich-text";
 import { resolveNote } from "./text-note";
 import { applyRichTextPatch, textReplaceOpsSchema } from "./text-patch";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands for rich text notes on a sheet (paper mm) or in a detail view
@@ -38,7 +39,7 @@ import { applyRichTextPatch, textReplaceOpsSchema } from "./text-patch";
  * one wrote), and someone else moving or resizing the box meanwhile merges.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 const width = z.number().finite().min(NOTE_LIMITS.minWidthMm).max(NOTE_LIMITS.maxWidthMm);
 const height = z.number().finite().min(NOTE_LIMITS.minHeightMm).max(NOTE_LIMITS.maxHeightMm).nullable();

@@ -44,6 +44,18 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     for (const e of mapped) expect(e.sizing).toBeDefined();
   });
 
+  it("lists room 219 as held by its sub-rooms 219A and 219B, never a zone of its own", () => {
+    const { splitRooms, zoneCount, roomOfZone } = showcaseHvacZones(model);
+    const room219 = splitRooms.find((r) => r.spaceId === "sp-219");
+    expect(room219?.zoneNames.map((z) => roomOfZone.get(z))).toEqual(["219A OPS OFFICE & BREAK", "219B OPS OFFICE & BREAK"]);
+    expect([...roomOfZone.values()]).not.toContain("219 OPS OFFICE & BREAK");
+    expect(zoneCount).toBe(roomOfZone.size);
+    const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain(`ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})`);
+    expect(note).toContain("219 OPS OFFICE & BREAK: zones of 219A OPS OFFICE & BREAK and 219B OPS OFFICE & BREAK; not a zone of its own.");
+    expect(note).toContain(`${zoneCount} zones, one per room or sub-room`);
+  });
+
   it("carries the roof assemblies as roof types", () => {
     for (const id of ["type-roof-flat-concrete", "type-roof-standing-seam"]) {
       expect(model.elements[id]).toMatchObject({ forKinds: ["architecture.roof"] });

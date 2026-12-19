@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
-import { elementValues, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementValues, OPENING_SILL_KEY, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, UTILITY_MATERIAL, UTILITY_SERVICE } from "@permitzip/bim-pack-civil";
 import { ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
@@ -931,7 +931,9 @@ export function showcaseDataHall(): readonly Command[] {
     {
       type: "set_element_values",
       elementIds: ["win-dh-lobby-w", "win-dh-lobby-e", "win-dh-noc-s1", "win-dh-noc-s2", "win-dh-noc-e1", "win-dh-noc-e2"],
-      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
+      // The sill the model reads is opening.sill_mm (else 900 mm). At 1 ft the 9 ft
+      // glazing heads out at the NOC and office's 10 ft ceilings instead of above them.
+      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
     },
 
     // 10 Real Mission-Critical Data Center Program Spaces

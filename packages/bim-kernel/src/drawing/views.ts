@@ -118,6 +118,7 @@ import { renderFieldBlock } from "../blocks/render";
 import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
 import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
+import { openingSillMm } from "../hosting/rows";
 
 /**
  * Drawing views and sheets from the model's view, sheet, viewport and drawing
@@ -1377,8 +1378,7 @@ function drawPlan(
     let excluded = !reached.has(el.id) && outsideRange?.(el) === true;
     let isUnderlayBelow = false;
     if (ceiling && !reached.has(el.id) && el.kind === "opening") {
-      const sillVal = el.values?.sill_height_mm;
-      const sill = typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : (el.openingType === "window" ? 914.4 : 0);
+      const sill = openingSillMm(el, model.elements);
       const topZ = ownFloor(model, el, floor) + sill + el.height;
       if (rcpBottomZ !== null && topZ < rcpBottomZ - 1) {
         excluded = true;

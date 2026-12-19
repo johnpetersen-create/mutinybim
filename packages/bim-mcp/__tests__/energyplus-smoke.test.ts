@@ -6,6 +6,10 @@
  * VPAK) compiles to epJSON that EnergyPlus 26.1 reads, sizes and simulates on
  * its design days with no severe error.
  *
+ * The full Showcase export runs too: its windows include one that crosses a
+ * room line (written once per room) and one cut to fit under a ceiling, which
+ * EnergyPlus refuses unless each fits inside its base surface.
+ *
  * Needs the EnergyPlus binary: `MUTINYBIM_ENERGYPLUS_BIN`, else `energyplus`
  * on the PATH; skipped otherwise. CI's EnergyPlus job installs 26.1.0 and sets
  * MUTINYBIM_ENERGYPLUS=required, so there a missing binary fails instead of
@@ -16,6 +20,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { compileModelToEpJson } from "@permitzip/bim-pack-thermal";
 import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -66,6 +71,21 @@ describe("energyplus-smoke", () => {
       expect(eio).toMatch(/AirLoopHVAC:UnitarySystem, AHU_AHU-1_UNITARYSYSTEM/i);
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalAirConditioner, PTAC_PTAC-1/i);
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalHeatPump, PTHP_VPAK-1/i);
+    }, 600_000);
+
+    it("simulates the full Showcase export with no severe error, every window inside its base surface", () => {
+      const compiled = compileModelToEpJson(createShowcaseDemoModel("energyplus-smoke-showcase"), { hvacMode: "auto" });
+      // The window across the 219A / 219B room line is written once per room, and reported.
+      const split = compiled.openingFits.filter((f) => f.elementId === "win-dh-noc-e1");
+      expect(split.map((f) => f.split)).toEqual([true, true]);
+      const input = join(dir, "showcase.epJSON");
+      writeFileSync(input, compiled.jsonText);
+      const out = join(dir, "showcase-out");
+      const run = spawnSync(BIN, ["-d", out, input], { encoding: "utf8", timeout: 300_000 });
+      const err = readFileSync(join(out, "eplusout.err"), "utf8");
+      const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
+      expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+      expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
     }, 600_000);
   });
 });

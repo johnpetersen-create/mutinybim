@@ -18,7 +18,7 @@ import "../part-model/unit-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
-import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
 import type { GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
@@ -51,7 +51,7 @@ import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-
  * model server doesn't store element-core fields yet.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (zz.section, material.layer_set)");
 const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]);

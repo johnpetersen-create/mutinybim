@@ -1647,8 +1647,10 @@ export const mechanical = {
     const detailRec = asRecord(res.run.detail);
     const spaceRows = Array.isArray(detailRec?.spaces) ? (detailRec.spaces as Record<string, unknown>[]) : [];
 
+    // A completed calculator run can still reject the requested load scope.
+    const ok = spaceRows.length > 0 && !res.run.issues.some((i) => i.severity === "error");
     let appliedLoadPoints = 0;
-    if (spec.apply && spaceRows.length > 0) {
+    if (spec.apply && ok) {
       const existingBySpace = onWorking(ctx, "mechanical.designDayLoads:existing", (m) => {
         const out = new Map<string, string>();
         for (const el of Object.values(m.elements)) {
@@ -1713,7 +1715,7 @@ export const mechanical = {
 
     const ft2 = res.run.values.find((row) => row.key === "ft2_per_ton")?.value;
     return {
-      ok: true,
+      ok,
       coolingTotalBtuh: val("cooling_total_btuh"),
       coolingTons: val("cooling_tons"),
       coolingSensibleBtuh: val("cooling_sensible_btuh"),

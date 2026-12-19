@@ -8,6 +8,7 @@ import { partTypeDefinitionSchema, partTypeIssues, retiredInstanceParams, type P
 import { strandedPartRun } from "./reload-impact";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type ElementId, type ModelState, type PartTypeElement } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * The project library: part types in the model. `save_part_types` writes one
@@ -29,7 +30,7 @@ export const partModelCommandSchemas = [
     /** Explicitly remove retired instance parameters and their stored values from placed parts in this undoable change. */
     allowDropInstanceParams: z.boolean().optional(),
     types: z
-      .array(z.object({ typeId: z.string().min(1).max(200), definition: partTypeDefinitionSchema }))
+      .array(z.object({ typeId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), definition: partTypeDefinitionSchema }))
       .min(1)
       .max(MAX_TYPES_PER_SAVE),
   }),

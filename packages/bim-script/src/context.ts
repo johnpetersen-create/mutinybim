@@ -1085,7 +1085,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
               : "Rebase current branch from Main"
             : chosen.summary
               ? `Propose merge: ${chosen.summary}`
-              : "Propose merge to Main";
+              : "Propose merge for review";
     return {
       kind: "branch_action",
       label: (label || defaultBranchLabel).slice(0, 160),

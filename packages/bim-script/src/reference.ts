@@ -116,11 +116,11 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.compileEpJson",
-    summary: "Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why.",
+    summary: "Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out.",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north", "zone mapping", "vpak", "ptac", "pthp", "unitary system", "air loop", "hard-sized", "autosize", "unmapped equipment"],
-    searchPhrases: ["interzone wall", "interzone walls", "infiltration", "air changes per hour", "infiltration ACH", "zero infiltration"],
+    searchPhrases: ["interzone wall", "interzone walls", "infiltration", "air changes per hour", "infiltration ACH", "zero infiltration", "window larger than wall", "window across two rooms", "opening too much area for base surface", "split room zones", "room split into sub-rooms energy model", "parent room counted twice"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
-    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });\n  },\n});\n`,
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });\n  },\n});\n`,
   },
   {
     name: "thermal.exportEpJson",
@@ -1672,14 +1672,14 @@ export interface MergeCheckCounts { readonly error: number; readonly warning: nu
 export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: boolean; readonly note?: string }
 /** check: "clash" (coordination lint), "validation" (model invariants, routing zones) or "sheet" (Print Proof). rule: the lint rule id, validation code or Print Proof kind. */
 export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
-/** Automated checks over what a branch changed, run when it is proposed. blocking is always false: checks inform the review. */
+/** Checks run when a branch is proposed. The blocking flag is false because a proposal can be recorded. Target rules may still prevent merging. */
 export interface MergeProposalChecks {
   readonly version: 1; readonly revision: number; readonly checked: number; readonly removed: number; readonly sheets: readonly string[];
   readonly counts: MergeCheckCounts; readonly total: number; readonly complete: boolean;
   readonly checks: { readonly clash: MergeCheckSummary; readonly validation: MergeCheckSummary; readonly sheet: MergeCheckSummary };
   readonly top: readonly MergeCheckFinding[]; readonly blocking: false; readonly words: string;
 }
-/** A branch's open merge proposal into Main, with the automated checks run when it was proposed. */
+/** A branch's open merge proposal into its parent, with the automated checks run when it was proposed. */
 export interface SliceBranchProposal {
   readonly id: string; readonly state: string; readonly summary?: string;
   readonly proposedBy?: string; readonly proposedAt?: string; readonly branchHead?: number; readonly mainHead?: number;
@@ -2663,6 +2663,8 @@ export interface LinkedOpening {
   readonly box: readonly [number, number, number, number, number, number];
 }
 export interface LinkedSpace {
+  /** Source of polygon and areaM2. Both can enclose space outside the room. */
+  readonly footprintSource: "hull" | "bounding_box";
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
@@ -4662,6 +4664,8 @@ export interface AnalyticalSubSurface {
   readonly sillMm: number;
   readonly alongStartMm: number;
   readonly alongEndMm: number;
+  /** Set when only part of a wider opening lies on this surface (it crosses onto the next room's face): the whole opening's width, mm. */
+  readonly openingWidthMm?: number;
   readonly withinHostBounds: boolean;
   readonly overlapsSiblingIds: readonly string[];
   readonly uValue: ParsedThermalValue;
@@ -5597,6 +5601,30 @@ export interface CompiledSurfaceThermalAssemblySummary {
   readonly massThicknessMm: number;
   readonly primaryMaterialId?: string;
 }
+export interface EpJsonOpeningFit {
+  readonly elementId: string;
+  /** The opening's mark, else its id. */
+  readonly label: string;
+  readonly openingType: string;
+  readonly zoneName: string;
+  readonly surfaceName: string;
+  /** The FenestrationSurface:Detailed written; absent when no part of it fit this surface. */
+  readonly fenestrationName?: string;
+  /** Only part of the opening lies on this surface; the rest is on the next face of its wall. */
+  readonly split: boolean;
+  /** Cut to fit inside its base surface (above a ceiling, past a wall's end). */
+  readonly clipped: boolean;
+  readonly openingAreaM2: number;
+  readonly exportedAreaM2: number;
+}
+/** A room split into sub-rooms: not a zone itself; its sub-rooms' zones hold it. */
+export interface EpJsonSplitRoom {
+  readonly spaceId: string;
+  /** The room's number and name. */
+  readonly label: string;
+  /** One zone per sub-room in this export. */
+  readonly zoneNames: readonly string[];
+}
 export interface CompileEpJsonSummary {
   readonly version: string;
   readonly digest: string;
@@ -5610,6 +5638,10 @@ export interface CompileEpJsonSummary {
   readonly designDayIds: readonly string[];
   readonly totalSurfaceAssemblies: number;
   readonly truncatedAssemblies: boolean;
+  /** Doors and windows split across wall surfaces (crossing from one room's face onto the next) or cut to fit their base surface, one row per surface; each also has a warning. First 50. */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /** Rooms split into sub-rooms, written as their sub-rooms' zones and never as a zone of their own (counts.zones leaves them out). First 50. */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly hvacTopology?: HvacTopologySummary;
   readonly annualRunPeriod?: {
     readonly name: string;

@@ -66,10 +66,11 @@ import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor, joinedFramesDeg } fr
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 export { chooseFitting };
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const portRefSchema = z.object({ elementId: idSchema, port: z.string().min(1).max(40) });
 

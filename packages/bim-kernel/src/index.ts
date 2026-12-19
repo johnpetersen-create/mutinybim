@@ -17,6 +17,7 @@ export * from "./parts";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
+export * from "./derived-id";
 export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
@@ -271,7 +272,7 @@ export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
 export { hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
 export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
-export { type KindCreateFace, type KindCreateInput, KIND_CREATE_PLACEMENTS } from "./registry/kind-row-faces";
+export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
@@ -369,3 +370,4 @@ export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
 export * from "./discard-branch-changes";
+export * from "./words";

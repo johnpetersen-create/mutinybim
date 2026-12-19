@@ -4,6 +4,7 @@ import type { ScriptPullComment, ScriptPullRequest, LinkedPointSample, Discovery
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
 import type { BranchActions } from "./branches";
+import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
 
 /**
@@ -316,6 +317,10 @@ export interface ScriptToolHost {
    * The apply carries on; the same call again reads its result.
    */
   readonly applyAnswerMs?: number;
+  /** Optional host-owned pending applies across transport reconnects. Bind the
+   * scope to the authenticated grant. The ledger owns timing and settlement.
+   * This does not share conversation history, approvals or branch checkouts. */
+  readonly applyResume?: { readonly ledger: ApplyLedger; readonly scopeId: string };
   /** Recheck a live connection grant after reading the model, before revealing an approval or cached result. */
   canReadApplyResult?(extra: unknown): Promise<boolean>;
   /**

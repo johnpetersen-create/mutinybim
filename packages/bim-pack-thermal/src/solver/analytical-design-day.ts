@@ -2,6 +2,7 @@
 
 import {
   extractModelAnalyticalBoundaries,
+  planAzimuthToTrueAzimuthDeg,
   siteBarometricPressurePa,
   siteOf,
   type AnalyticalSubSurface,
@@ -317,7 +318,7 @@ function evaluateSpaceCooling(
     for (const s of sp.surfaces) {
       if (s.adjacency.kind === "outside") {
         const u = surfaceUValueSi(s);
-        const trueAz = (((s.azimuthDeg + trueNorthDeg) % 360) + 360) % 360;
+        const trueAz = planAzimuthToTrueAzimuthDeg(s.azimuthDeg, trueNorthDeg);
         const irr = incidentSolarIrradianceWPerM2(latDeg, month, hour, trueAz, s.tiltDeg, clearness, 1.0);
         const solAirDelta = (SOLAR_ABSORPTANCE_OPAQUE * irr) / H_EXTERIOR_W_PER_M2K - (s.tiltDeg < 45 ? 3.5 : 0);
         const tSolAir = outdoorT + solAirDelta;
@@ -571,7 +572,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
 export class AnalyticalDesignDaySolver implements ThermalSolver {
   readonly id = "thermal.ashrae_design_day_reference";
   readonly engine = "ashrae_design_day_reference";
-  readonly engineVersion = "1.0.0";
+  readonly engineVersion = "1.0.1";
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();

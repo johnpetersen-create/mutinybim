@@ -1,4 +1,4 @@
-import { DEDICATED_SPACE_RULE, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import type { BodyRecord } from "../../index-state";
@@ -286,7 +286,7 @@ export const clearanceRules: readonly RuleDef[] = [
     version: 1,
     pack: "clearance",
     severity: "error",
-    title: "A duct, pipe or other foreign system in the dedicated space above electrical equipment (NEC 110.26(E))",
+    title: "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))",
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
@@ -316,23 +316,26 @@ export const clearanceRules: readonly RuleDef[] = [
           if (m.kind !== "overlap") continue;
           reported.add(body.key);
           const other = body.linked ? `${body.linked.name} (linked)` : ctx.name(body.elementId ?? "");
-          const depth = lengthText(top.topMm - zone.bottomMm, units);
+          const depth = lengthText(depthOf(zone), units);
+          const space = zone.fromFloor ? `dedicated space for ${owner}` : `dedicated space above ${owner}`;
           const reach =
             top.endsAt === "suspended_ceiling"
               ? `below its suspended ceiling`
               : top.endsAt === "structure"
                 ? `below the structure`
-                : top.structureAssumed
-                  ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
-                  : `within ${depth}`;
+                : zone.fromFloor
+                  ? `floor to ${depth} above ${zone.depthFromFace ? "equipment" : "floor"}${top.structureAssumed ? ", structural ceiling unknown" : ""}`
+                  : top.structureAssumed
+                    ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
+                    : `within ${depth}`;
           ctx.emit({
             rule: "dedicated-space-intrusion",
             severity: relation === "surrounds" ? "warning" : "error",
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the dedicated space above ${owner} (${reach}): ${cite}`),
-            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the space above ${owner} or above a suspended ceiling, or move ${owner}`, 120) },
+            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the ${space} (${reach}): ${cite}`),
+            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the ${space}, or move ${owner}`, 120) },
           });
         }
       }
@@ -374,13 +377,15 @@ function isForeign(ctx: RuleContext, body: BodyRecord, own: Discipline | null): 
   return d !== null && SYSTEM_DISCIPLINES.has(d) && d !== own;
 }
 
-/** The structure (lowest slab or roof underside above the zone's base) and a linked suspended ceiling over the zone's centre, as model elevations. */
+/** The structure (lowest slab or roof underside above the reference face) and a linked suspended ceiling over the zone's centre, as model elevations. */
 function buildingAbove(ctx: RuleContext, zone: PlacedClearance, x: number, y: number): { structureMm: number | null; suspendedCeilingMm: number | null } {
   let structureMm: number | null = null;
+  const face = clearanceFaceElevation(zone);
   for (const s of ctx.surfacesAt(x, y)) {
-    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= zone.bottomMm) continue;
+    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= face) continue;
     if (structureMm === null || s.bottom < structureMm) structureMm = s.bottom;
   }
+  if (!zone.endsAtSuspendedCeiling) return { structureMm, suspendedCeilingMm: null };
   let suspendedCeilingMm: number | null = null;
   const probe = { min: { x: x - 1, y: y - 1, z: zone.bottomMm }, max: { x: x + 1, y: y + 1, z: zone.topMm } };
   for (const b of ctx.bodiesNear(probe)) {

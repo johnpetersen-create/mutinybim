@@ -22,7 +22,7 @@ import { electricalStarterTypes } from "@permitzip/bim-pack-electrical";
 import { config, engineFor, FT, Model } from "../../bim-lint/__tests__/fixtures";
 
 const IN = 25.4;
-const TYPE = "builtin:panelboard-225-mcb@2";
+const TYPE = "builtin:panelboard-225-mcb@3";
 const def = electricalStarterTypes("1.0.0").find((t) => t.id === TYPE)!.definition;
 const W = Number(def.typeValues.width);
 const D = Number(def.typeValues.depth);

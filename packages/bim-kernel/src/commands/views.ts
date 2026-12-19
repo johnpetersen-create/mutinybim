@@ -108,9 +108,10 @@ import { diagramDefinitionSchema, diagramHintsSchema } from "../diagrams/definit
 import { SYSTEM_LINE_PATTERNS } from "../routing/system-graphics";
 import { categoryOverridesWritable } from "../categories/feature";
 import { VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SYMBOL_SCALE_FEATURE } from "../categories/types";
-import { isRegistryIdShape } from "../ids";
+import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH, isRegistryIdShape } from "../ids";
 import { diagramItemsOf } from "../diagrams/evaluate";
 import { diagramKindStoreRefusal } from "../diagrams/kinds";
+import { derivedId } from "../derived-id";
 
 /**
  * Views and sheets commands: create and change plan, ceiling, section, 3D and
@@ -132,7 +133,7 @@ export const PROJECT_DOCUMENT_LEVEL = "project";
 const MIN_SECTION_MM = 300;
 const MIN_VIEWPORT_PAPER_MM = 10;
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 /** Longest view name (plans, sections, schedules and static tables, drafting views), characters after trimming. */
 export const VIEW_NAME_MAX_CHARS = 120;
@@ -556,7 +557,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
     pinned: z.boolean().optional(),
     figure: sheetFigureSchema.optional(),
     block: fieldBlockSpecSchema.optional(),
@@ -712,7 +713,7 @@ export const viewCommandSchemas = [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
     pinned: z.boolean().optional(),
     /** Figures (shape "figure", sheets only): a live chart or a picture in the frame the two points span. */
     figure: sheetFigureSchema.optional(),
@@ -738,7 +739,7 @@ export const viewCommandSchemas = [
     component: componentPlacementSchema.optional(),
     batt: battSpecSchema.optional(),
     category: z.enum(DRAFTING_CATEGORIES).optional(),
-    detailGroup: z.string().min(1).max(120).nullable().optional(),
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).nullable().optional(),
     /** Pin (Move, trims and Delete refuse it) or unpin. */
     pinned: z.boolean().optional(),
     /** Replace a figure's chart or picture. */
@@ -1907,7 +1908,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         for (const item of docs().itemsByOwner.get(view.id) ?? []) {
-          const itemId = `${command.newViewId}~${item.id}`.slice(0, 200);
+          const itemId = derivedId(`${command.newViewId}~${item.id}`);
           mustBeNew(model, itemId);
           reader.find(item.id);
           write({ ...item, ...NEW_META, id: asElementId(itemId), ownerId: copy.id });
@@ -2481,7 +2482,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         for (const it of sources) refuseUngatedCallouts(it.id, it.category);
         const fromOwner = sources[0]?.ownerId;
         if (sources.some((it) => it.ownerId !== fromOwner)) fail("Copy items from one sheet or view at a time.", command.itemIds);
-        const newId = (old: string) => `${command.idPrefix}-${old}`.slice(0, 200);
+        const newId = (old: string) => derivedId(`${command.idPrefix}-${old}`);
         const copied = new Set(sources.map((it) => it.id as string));
         const d = command.offset ?? { x: 0, y: 0 };
         const shift = (p: Vec2) => roundVec({ x: p.x + d.x, y: p.y + d.y });
@@ -2503,7 +2504,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             ...(tag ? { tag } : {}),
             ...(it.dim ? { dim: { ...it.dim, ...(refs ? { refs } : {}) } } : {}),
             ...(note ? { note } : {}),
-            ...(detailGroup ? { detailGroup: `${command.idPrefix}-${detailGroup}`.slice(0, 120) } : {}),
+            ...(detailGroup ? { detailGroup: derivedId(`${command.idPrefix}-${detailGroup}`, DETAIL_GROUP_MAX_LENGTH) } : {}),
             partition: target.partition,
           });
         }

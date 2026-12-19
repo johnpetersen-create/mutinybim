@@ -13,9 +13,13 @@ const { id, label, discipline, placement, cut }: CutInput = JSON.parse(spec);
 const bytes = await readFile(file);
 const ifcToHostMetres = placement ? fromRowMajor(placement) : IDENTITY4;
 installFirstPartyAddOns();
+// web-ifc binds console.log at init, including for WASM diagnostics. The
+// isolated worker reserves stdout for exactly one JSON response.
+console.log = console.error;
 const api = new IfcAPI();
 await api.Init();
 const model = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false });
+let phase: "frame" | "cut" = "frame";
 try {
   const match = matchLinkedStorey(listStoreys(api, model, ifcToHostMetres), {
     level: cut.level, levelElevationMm: cut.levelElevationMm, linkLabel: label, chosen: cut.linkedStoreys?.[id],
@@ -25,6 +29,7 @@ try {
       linkId: id, level: cut.level, options: match.candidates.map(s => s.name),
     } }));
   } else {
+    phase = "cut";
     const { plan } = cutIfcPlan(api, model, {
       id, file: "linked.ifc", bytes, discipline, ifcToHostMetres,
       storeyName: match.storey.name, cutAboveLevelMm: cut.cutHeightMm,
@@ -35,6 +40,8 @@ try {
     });
     process.stdout.write(JSON.stringify({ label, plan }));
   }
+} catch {
+  process.stdout.write(JSON.stringify({ failure: phase }));
 } finally {
   api.CloseModel(model);
 }

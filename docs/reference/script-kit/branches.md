@@ -10,7 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch.
 - [`branches.checkout`](#branchescheckout): Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
-- [`branches.proposeMerge`](#branchesproposemerge): Requests proposing a merge of the current hosted branch into Main (a person approves the merge).
+- [`branches.proposeMerge`](#branchesproposemerge): Request a merge proposal for the current hosted branch.
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
@@ -51,7 +51,7 @@ export default defineScript({
 
 ## branches.list
 
-Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. These checks never block merging. An approved proposal can still be open. Check Merges in the editor for decisions.
+Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. An approved proposal can still be open. See Pull requests or Merges in the editor for decisions.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
@@ -140,7 +140,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is proposed the host runs the automated checks over what the branch changed, like CI on a pull request: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed. The result carries them as `checks` (counts by severity and the top findings); read them later on the branch's `proposal` in `branches.list` or `branches.current`. Checks inform the reviewer and never block the merge. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. Proposing an unchanged branch again refreshes it (`refreshed`). It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -159,8 +159,8 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    branches.proposeMerge(ctx, { summary: "Ready for review and merge into Main" });
-    ctx.label("Propose merge to Main");
+    branches.proposeMerge(ctx, { summary: "Ready for review" });
+    ctx.label("Propose merge for review");
   },
 });
 ```
@@ -169,7 +169,7 @@ export default defineScript({
 
 ## branches.rebaseFromMain
 
-Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge. Pass optional `resolutions` (`{ elementId, field?, choose: 'ours' | 'theirs' | 'custom', value? }`, where `ours` = Main and `theirs` = branch) to resolve real conflicts deterministically. Run in its own script without model edits.
+Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge. Pass optional `resolutions` (`{ elementId, field?, choose: 'ours' | 'theirs' | 'custom', value? }`, where `ours` = Main and `theirs` = branch) to resolve real conflicts deterministically. A stored record it carries unchanged is kept with a `warnings` entry, as `branches.rebase`. Run in its own script without model edits.
 
 ```ts
 rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void
@@ -295,7 +295,7 @@ export default defineScript({
 
 ## branches.rebase
 
-Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. Run in its own script without model edits.
+Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. A record this branch already stores that the rebase carries unchanged (the parent never touched it) is kept as stored even when it breaks a rule it was saved before (a part type body naming a material by display name): the saved result's `warnings` (`element_ids`, `words`) name each, so fix it on the branch. A record the rebase changes, a resolved conflict, or one the parent's change breaks is still checked and refused. Run in its own script without model edits.
 
 ```ts
 rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
@@ -303,7 +303,7 @@ rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 
 Topics: branch, branches, rebase, parent branch, pull, update, hosted branch, resolutions, conflicts
 
-Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch
+Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch, rebase refused old record, rebase warnings
 
 <details><summary>Example script</summary>
 

@@ -19,6 +19,7 @@ import type { PartModel3 } from "./part-model/schema-3";
 import type { PartSweep } from "./part-model/clearance";
 import type { UnitSystem } from "./display-units";
 import { canonicalJson } from "./canonical";
+import { PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX } from "./text-limits";
 import { clearanceZoneIssues, clearanceZonesSchema, partPositionIssues, partPositionsSchema } from "./part-model/clearance";
 import { INTAKE_KINDS, type IntakeKind } from "./part-model/intake-hood";
 import { mountedGeometry } from "./part-mount";
@@ -116,10 +117,7 @@ export const PARAM_UNITS = LEGACY_PARAM_UNITS;
 /** @deprecated The stored v1 name; the meaning is `paramUnitBinding(unit)`. */
 export type ParamUnit = (typeof PARAM_UNITS)[number];
 
-/** Default text parameter character limit (kept for older peers without `parts:long_text_values`). */
-export const PARAM_TEXT_DEFAULT_MAX = 400;
-/** Maximum text parameter character limit for structured text payloads when a field opts into `maxLength`. */
-export const PARAM_TEXT_LONG_MAX = 65_536;
+export { PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX };
 
 const paramValueSchema = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]);
 

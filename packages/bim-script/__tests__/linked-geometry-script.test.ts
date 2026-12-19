@@ -117,6 +117,7 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
           doorIds: doors.map((d) => d.globalId),
           openingCount: allOpenings.length,
           spaceAreaM2: spaces[0]?.areaM2 ?? 0,
+          footprintSource: spaces[0]?.footprintSource,
           coveringCount: coverings.length,
           snap: snap
             ? {
@@ -150,6 +151,7 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     expect(report.doorIds).toEqual(["d-1"]);
     expect(report.openingCount).toBe(2);
     expect(report.spaceAreaM2).toBeCloseTo(16, 3);
+    expect(report.footprintSource).toBe("bounding_box");
     expect(report.coveringCount).toBe(1);
     expect(report.linkedCeilingMm).toBe(2743);
 
@@ -171,6 +173,31 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     const rad = (snap.rotationDeg * Math.PI) / 180;
     expect(-Math.sin(rad)).toBeCloseTo(0, 5);
     expect(Math.cos(rad)).toBeCloseTo(-1, 5);
+  });
+
+  it("keeps linked area and footprint source together through serialized BIMScript reads", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, linked: true },
+      parameters: {},
+      run(ctx) {
+        const spaces = ctx.model.linkedSpaces({ modelId: "arch-ifc-1", levelId: "L1" });
+        ctx.report("rooms", spaces.map(({ globalId, footprintSource, areaM2 }) => ({ globalId, footprintSource, areaM2 })));
+      },
+    });
+    const room = { name: "Room", ifcClass: "IfcSpace", kind: "space", box: [0, 0, 0, 4000, 3000, 3000] as const };
+    const linkedSources = [{ ...LINKED_SOURCES[0]!, elements: [
+      { ...room, globalId: "triangular", hull: [0, 0, 0, 3000, 4000, 0] },
+      { ...room, globalId: "collapsed", hull: [0, 0, 2000, 0, 4000, 0] },
+    ] }];
+    const slice = sliceModel(baseModel(), script.manifest.reads, [], [], {}, { linkedSources });
+    const output = await runScript(script, {
+      slice: modelSliceSchema.parse(JSON.parse(JSON.stringify(slice))), values: {}, scriptHash: "linked-space-source",
+    });
+    expect(output).toMatchObject({ kind: "edits", report: [{ label: "rooms", value: [
+      { globalId: "triangular", footprintSource: "hull", areaM2: 6 },
+      { globalId: "collapsed", footprintSource: "bounding_box", areaM2: 12 },
+    ] }] });
   });
 
   it("commits the linked duplex example with a stable wall identity and exact cut placement", async () => {
@@ -209,6 +236,8 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
 
     const dts = kitDeclarations();
     expect(dts).toContain("linkedPointSamples(): readonly LinkedPointSample[]");
+    expect(dts).toContain('readonly footprintSource: "hull" | "bounding_box"');
+    expect(dts).toContain("linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[]");
     expect(dts).toContain("linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]");
     expect(dts).toContain("snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null");
   });

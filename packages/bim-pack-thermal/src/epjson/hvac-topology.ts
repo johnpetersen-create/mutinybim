@@ -4,6 +4,8 @@ import {
   asElementId,
   bagMeasure,
   elementsOfKind,
+  leafSpaceIndex,
+  leafSpaces,
   loadIndexOf,
   evaluatePerformanceCurve,
   orderedPartSections,
@@ -857,14 +859,20 @@ function findSpaceContainingPart(
   part: PartInstance,
   spaces: readonly Space[],
   spaceOutlinesBySpaceId: ReadonlyMap<ElementId, ReturnType<typeof spaceOutlines>>,
+  leavesOf: (spaceId: ElementId) => readonly ElementId[],
 ): ElementId | undefined {
-  // Explicit space_id parameter wins
+  // Explicit space_id parameter wins. A room split into sub-rooms is in the energy model as its
+  // sub-rooms: a unit naming it goes to the sub-room it sits in.
   const explicitSpace = part.values["space_id"] ?? part.values["thermal.space_id"] ?? part.values["mechanical.space_id"];
+  let within: ReadonlySet<ElementId> | undefined;
   if (typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space") {
-    return explicitSpace as ElementId;
+    const leaves = leavesOf(explicitSpace as ElementId);
+    if (leaves.length === 1) return leaves[0]!;
+    within = new Set(leaves);
   }
 
   for (const sp of spaces) {
+    if (within && !within.has(sp.id)) continue;
     if (sp.levelId && part.levelId && sp.levelId !== part.levelId) continue;
     const outlines = spaceOutlinesBySpaceId.get(sp.id) ?? [];
     for (const poly of outlines) {
@@ -1125,7 +1133,11 @@ export function compileHvacTopologyToEpJson(
     }
   }
 
-  const allSpaces = [...elementsOfKind(model.elements, "space")];
+  // The spaces that are zones: a room split into sub-rooms is represented by them, never beside them.
+  const allSpaces = leafSpaces(model.elements);
+  /** The zone spaces a zone or link names: a split room stands for its sub-rooms. */
+  const leavesOf = leafSpaceIndex(model.elements);
+  const zoneSpacesOf = (ids: readonly ElementId[]): ElementId[] => ids.flatMap((sid) => leavesOf(sid));
   const spaceOutlinesBySpaceId = new Map<ElementId, ReturnType<typeof spaceOutlines>>();
   for (const sp of allSpaces) {
     spaceOutlinesBySpaceId.set(sp.id, spaceOutlines(model.elements, sp));
@@ -1146,12 +1158,12 @@ export function compileHvacTopologyToEpJson(
   const directSpaceOfPart = (rp: ResolvedPart): ElementId | undefined => {
     const served = zonesServedByPart(rp.part.id);
     for (const z of served) {
-      for (const sid of zoneSpaceIds(z)) {
+      for (const sid of zoneSpacesOf(zoneSpaceIds(z))) {
         if (zoneBySpaceId.has(sid)) return sid;
       }
     }
     if (served.length > 0) return undefined;
-    const located = findSpaceContainingPart(model, rp.part, allSpaces, spaceOutlinesBySpaceId);
+    const located = findSpaceContainingPart(model, rp.part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
     if (located && zoneBySpaceId.has(located)) return located;
     return undefined;
   };
@@ -1173,7 +1185,7 @@ export function compileHvacTopologyToEpJson(
     let linked = zonesServedByPart(rp.part.id).length > 0;
     // 1. Explicit Zone.servedBy
     for (const z of zonesServedByPart(rp.part.id)) {
-      for (const sid of zoneSpaceIds(z)) {
+      for (const sid of zoneSpacesOf(zoneSpaceIds(z))) {
         if (zoneBySpaceId.has(sid)) result.add(sid);
       }
     }
@@ -1187,10 +1199,12 @@ export function compileHvacTopologyToEpJson(
         visited.add(childId);
         const el = model.elements[childId];
         if (!el) continue;
-        if (el.kind === "space" && zoneBySpaceId.has(el.id)) {
-          result.add(el.id);
+        if (el.kind === "space") {
+          for (const sid of zoneSpacesOf([el.id])) {
+            if (zoneBySpaceId.has(sid)) result.add(sid);
+          }
         } else if (el.kind === "zone") {
-          for (const sid of zoneSpaceIds(el)) {
+          for (const sid of zoneSpacesOf(zoneSpaceIds(el))) {
             if (zoneBySpaceId.has(sid)) result.add(sid);
           }
         } else if (el.kind === "part") {
@@ -1501,7 +1515,7 @@ export function compileHvacTopologyToEpJson(
     const placed = thermostats()
       .map((t) => {
         watchedIds.add(t.part.id);
-        const sid = findSpaceContainingPart(model, t.part, allSpaces, spaceOutlinesBySpaceId);
+        const sid = findSpaceContainingPart(model, t.part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
         return { ...t, zone: sid ? bySpace.get(sid) : undefined, linked: linkedTo.has(t.part.id) };
       })
       .filter((t) => t.zone !== undefined);

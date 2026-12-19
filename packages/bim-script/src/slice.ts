@@ -72,7 +72,7 @@ export interface SliceBranchInfo {
 }
 
 /**
- * The open merge proposal into Main on a branch, with the automated checks
+ * The open merge proposal into the parent of a branch, with the automated checks
  * the host ran over what the branch changed when it was proposed (like CI on
  * a pull request). Read on `branches.list` / `branches.current`.
  */
@@ -86,9 +86,9 @@ export interface SliceBranchProposal {
   readonly proposedAt?: string;
   /** The branch revision proposed (and checked). */
   readonly branchHead?: number;
-  /** Main's head when it was proposed; absent when the host couldn't preview the merge. */
+  /** The parent revision when the merge was proposed. Absent when the host couldn't preview the merge. */
   readonly mainHead?: number;
-  /** Clash, validation and Print Proof findings over what the branch changed. They inform the review and never block it. */
+  /** Clash, validation and Print Proof findings over what the branch changed. The target branch may require passing checks. */
   readonly checks?: MergeProposalChecks;
 }
 

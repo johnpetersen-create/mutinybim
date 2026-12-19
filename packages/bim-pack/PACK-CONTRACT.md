@@ -1036,6 +1036,34 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may declare the values `make`
+  reads that need more than 400 characters: `values: { [key]: { maxLength } }`
+  (`KindCreateValueDef`), `maxLength` a whole number from 1 to `PARAM_TEXT_LONG_MAX` (65,536, the
+  ceiling a part parameter's `maxLength` has). `create_element` and `create_elements` then hold that
+  value to its own `maxLength` instead of 400, and refuse one character over in words; every value a
+  face doesn't declare, every kernel kind's value and every `create_hosted` value still holds 400.
+  A value over 400 characters goes only to a peer advertising `elements:create_long_values`; an older
+  peer is refused in words. Conformance checks each declaration. `architecture.sweep` declares
+  `architecture.sweep_section` `SWEEP_SECTION_MAX_LENGTH` (2,321) long: 128 corners
+  (`SWEEP_SECTION_MAX_CORNERS`) and a repeated first one, each as wide as a corner within 20 m is
+  written at 0.1 mm, so a round section of 96 to 128 corners travels whole. Its legacy
+  `architecture.sweep_path` and `architecture.railing_path` stay at 400 (the `polyline` placement
+  carries a long path). No other add-on kind's create value needs more. No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. `architecture.railing` takes the `polyline` placement too (up to
+  `RAILING_PATH_MAX_POINTS`, 512), beside its `line` placement and `architecture.railing_path`
+  value, which still work for older peers and saved commands; giving the path both ways is refused.
+  A guard along a curved balcony or a rail round a round basin is one railing. A closed loop's
+  length, not the gap between its first corner and its last different one, must reach 100 mm.
+  No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may list a `polyline` placement
+  (`KIND_CREATE_PLACEMENTS`): `create_element` then hands `make` the plan path as geometry,
+  `{ kind: "polyline", points, closed }`, up to 2000 points rounded to 0.1 mm, no two neighbours the
+  same, a loop's first point not repeated. A path through many points (a swept cornice round a ring of
+  40 corners) no longer travels as text in a value, which holds at most 400 characters. Sent only to a
+  peer advertising `elements:create_polyline`; an older peer is refused in words. `architecture.sweep`
+  takes it (up to `SWEEP_PATH_MAX_POINTS`, 512) beside its `line` placement and
+  `architecture.sweep_path` value, which still work. Clash checks now test an add-on kind's `mesh` body
+  by its `convex` pieces (see the next entry). No stored record changes.
 - 1.14.0 (Dec 18 2026), additive. A line-only kind can supply
   `shape.polyline3d(el, elements)` in project millimetres. Repeat the first point
   to close a path. Return null when unresolved. IFC writes the path as a 3D

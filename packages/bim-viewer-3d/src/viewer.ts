@@ -884,14 +884,16 @@ export class ModelViewer3D {
     }
     const frameDirty = this.renderDirty || camMoved;
     this.renderDirty = false;
+    const realisticFrame = this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle;
+    // Before any pass draws the scene (reflections included): CSM re-suppresses the sun if a re-apply this frame lit it.
+    if (realisticFrame && this.sunCsm?.isActive()) {
+      this.sunCsm.update();
+    }
     if (this.mode === "3d" && cam instanceof THREE.PerspectiveCamera && this.planarReflectionController.activePlaneCount() > 0) {
       this.planarReflectionController.render(this.renderer, this.scene, cam);
     }
     let handled = false;
-    if (this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle) {
-      if (this.sunCsm?.isActive()) {
-        this.sunCsm.update();
-      }
+    if (realisticFrame && this.activeBackend && this.realisticStyle) {
       handled = this.activeBackend.render({
         renderer: this.renderer,
         scene: this.scene,
@@ -2401,6 +2403,17 @@ export class ModelViewer3D {
     return this.visualAssetModulePromise;
   }
 
+  /**
+   * The one place the viewer turns the single sun's shadow on or off. While
+   * cascaded shadow maps carry the sun, only the cascade lights may cast
+   * directional shadows (three's CSM shader sizes `CSM_cascades` by the
+   * cascade count), so the sun stays shadowless until CSM lets go of it.
+   */
+  private setSunCastShadow(on: boolean): void {
+    if (!this.sunLight) return;
+    this.sunLight.castShadow = on && !(this.sunCsm?.isActive() ?? false);
+  }
+
   private patchSceneMaterialsForCsm(): void {
     const csm = this.sunCsm;
     if (!csm || !csm.isActive()) return;
@@ -2468,6 +2481,7 @@ export class ModelViewer3D {
         this.sunCsm.dispose();
         this.sunCsm = null;
       }
+      this.lightingController?.setSunDrivenByCsm(false);
       if (this.physicalSky || hadCsm) {
         this.physicalSky?.setVisible(false);
         this.applyCurrentAtmosphereLighting();
@@ -2536,17 +2550,17 @@ export class ModelViewer3D {
           maxFarM: csmCfg.maxFarM,
           shadowMapSize: csmCfg.shadowMapSize,
           enabled: true,
+          replacesLights: this.sunLight ? [this.sunLight] : [],
         });
+        // The cascades carry the sun: no re-apply may give the single sun its shadow back.
+        this.lightingController?.setSunDrivenByCsm(csmActive);
         if (csmActive) {
-          if (this.sunLight) {
-            this.sunLight.castShadow = false;
-            this.sunLight.intensity = 0;
-          }
           this.patchSceneMaterialsForCsm();
         }
       } else if (this.sunCsm) {
         this.sunCsm.dispose();
         this.sunCsm = null;
+        this.lightingController?.setSunDrivenByCsm(false);
         if (this.sunLight) {
           this.sunLight.intensity = cfg.sunIntensity;
           this.sunLight.castShadow = this.shadowsEnabled && cfg.sunShadows && this.renderQuality !== "draft";
@@ -2777,7 +2791,7 @@ export class ModelViewer3D {
       const defaultCutM = this.defaultPlanCutM(work);
       const cutM = cutElevationMm !== undefined ? cutElevationMm * MM : defaultCutM;
       this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), cutM);
-      if (this.sunLight) this.sunLight.castShadow = false;
+      this.setSunCastShadow(false);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = false;
       this.lightingController?.apply(this.lightingController.getPreset(), {
         is3d: false,
@@ -2801,7 +2815,7 @@ export class ModelViewer3D {
     } else {
       this.cutPlane = null;
       const shadowsActive = this.shadowsEnabled && this.renderQuality !== "draft";
-      if (this.sunLight) this.sunLight.castShadow = shadowsActive;
+      this.setSunCastShadow(shadowsActive);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
       this.scene.background = this.palette.background;
       if (this.lightingController) {
@@ -3100,7 +3114,7 @@ export class ModelViewer3D {
   setShadows(enabled: boolean) {
     this.shadowsEnabled = enabled;
     const active = this.mode === "3d" && enabled && this.renderQuality !== "draft";
-    if (this.sunLight) this.sunLight.castShadow = active;
+    this.setSunCastShadow(active);
     if (this.groundShadowPlane) this.groundShadowPlane.visible = active;
     this.syncRealisticPipeline();
     this.invalidateShadows();
@@ -3115,7 +3129,7 @@ export class ModelViewer3D {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
       this.renderer.shadowMap.enabled = false;
       this.scene.environment = null;
-      if (this.sunLight) this.sunLight.castShadow = false;
+      this.setSunCastShadow(false);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = false;
     } else if (quality === "high") {
       this.renderer.toneMappingExposure = 1.12;
@@ -3130,7 +3144,7 @@ export class ModelViewer3D {
         this.sunLight.shadow.mapSize.set(4096, 4096);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
-        this.sunLight.castShadow = shadowsActive;
+        this.setSunCastShadow(shadowsActive);
       }
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
     } else {
@@ -3147,7 +3161,7 @@ export class ModelViewer3D {
         this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
-        this.sunLight.castShadow = shadowsActive;
+        this.setSunCastShadow(shadowsActive);
       }
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
     }

@@ -81,7 +81,7 @@ const input = z.object({
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
   summary:

@@ -672,10 +672,10 @@ export default defineScript({
 
 ## PartBuilder.clearance
 
-Keep space clear at one face. Width and height normally follow the face. A signed offset slides the zone. Limit upward zones at structure or a suspended ceiling, record a citation and choose whether to exclude all solids or only foreign systems. Purposes include service_access, combustible, economizer_access, working_space, keep_out, dedicated_space and mechanical.airflow (airflow with the mechanical add-on).
+Keep space clear at one face. Width and height normally follow the face. A signed offset slides the zone. On a top face, fromFloor starts at the floor. Add depthFromFace to measure depth above the part top. Limit upward zones at structure or a suspended ceiling, record a citation and choose whether to exclude all solids or only foreign systems. Purposes include service_access, combustible, economizer_access, working_space, keep_out, dedicated_space and mechanical.airflow (airflow with the mechanical add-on).
 
 ```ts
-clearance(zone: { id: string; name: string; purpose: string; face: Face; depth: Length; width?: Length; height?: Length; offset?: Length; fromFloor?: boolean; excludes?: "solid" | "foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string; basis?: { code: "nec_110_26"; edition: "2020" | "2023"; voltageToGround: number; condition: 1 | 2 | 3; depthMultiplier?: number } }): PartBuilder
+clearance(zone: { id: string; name: string; purpose: string; face: Face; depth: Length; width?: Length; height?: Length; offset?: Length; fromFloor?: boolean; depthFromFace?: boolean; excludes?: "solid" | "foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string; basis?: { code: "nec_110_26"; edition: "2020" | "2023"; voltageToGround: number; condition: 1 | 2 | 3; depthMultiplier?: number } }): PartBuilder
 ```
 
 Topics: clearance, service access, working space, keep clear, airflow

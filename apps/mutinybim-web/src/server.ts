@@ -95,6 +95,7 @@ app
       signup: config.signupOpen ? "open" : "closed",
       scripts: config.scripts?.mode ?? "sealed",
       mail: config.mail ? { kind: config.mail.kind, from: senderDomain(config.mail) } : "off",
+      renders: !config.render ? "this machine" : "issue" in config.render ? "refused: the render machine isn't set up" : `render machine at ${new URL(config.render.url).host}${config.render.fallback === "local" ? ", else this machine" : ""}`,
       starterTemplatesMs,
     });
   })

@@ -42,12 +42,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
-import { scriptPullRequestSchema } from "@permitzip/bim-script";
+import { scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
 import type { ModelStore } from "./models";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
@@ -64,6 +64,7 @@ import type { SaveModelExportInput, SavedModelExport } from "./model-file-store"
 import type { HostedScripts } from "./script-sandbox";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { digest } from "./secrets";
+import { MergeRefusal, stale } from "./hosted-pull-access";
 
 /** What a model connection can do to the side that opened it. */
 export interface ModelEndpoint {
@@ -113,6 +114,8 @@ export interface AssistantToolsOptions {
   readonly saveExport?: (input: SaveModelExportInput) => Promise<SavedModelExport>;
   /** Advertise the bearer header only when the file routes accept it. */
   readonly bearerExportDownloads?: boolean;
+  /** Who makes presentation renders (the render machine's client); absent: a render job on this machine. */
+  readonly renderer?: PresentationRenderer;
   /** Optional host-side executor for `ctx.analyze` / `thermal.runEnergyPlus` script requests. */
   readonly runAnalyses?: ScriptAnalysisRunner;
   /** Client IP lookup (uses Fly-Client-IP behind a trusted proxy). */
@@ -190,6 +193,11 @@ function hostedExportDestinationIssue(modelId: string | undefined): string | und
 const NOT_YOURS = "That model isn't in your account or shared with you. It may have been deleted, or its owner stopped sharing it.";
 const viewOnlyWords = (name: string) => `You can only view “${name}”: its owner shared it with you as view-only, so nothing was changed. Ask the owner for edit access.`;
 
+/** Checks the editor's store saved with a proposal, in the shape scripts read on `branch.proposal.checks`. */
+function isMergeChecks(checks: unknown): checks is MergeProposalChecks {
+  return typeof checks === "object" && checks !== null && "version" in checks && "checks" in checks && "words" in checks;
+}
+
 function baseModelOf(modelId: string): string {
   return parseBranchModelId(modelId)?.baseModelId ?? modelId;
 }
@@ -254,6 +262,14 @@ const approvedInCall = new AsyncLocalStorage<Set<string>>();
 const settleWhenEnded = new WeakMap<object, (result: unknown) => Promise<void>>();
 /** An apply that ended before its call's pending answer was handed back. */
 const endedFirst = new WeakMap<object, unknown>();
+
+async function settleApply(extra: unknown, result: unknown): Promise<void> {
+  if (typeof extra !== "object" || extra === null) return;
+  const settleIt = settleWhenEnded.get(extra);
+  settleWhenEnded.delete(extra);
+  if (settleIt) await settleIt(result);
+  else endedFirst.set(extra, result);
+}
 
 function isPendingAnswer(result: unknown): boolean {
   if (typeof result !== "object" || result === null) return false;
@@ -406,6 +422,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
   const sessions = new Map<string, Session>();
+  // A reconnect creates a fresh MCP server and run id, even when the grant
+  // is unchanged. Keep only pending work and its bounded receipts here.
+  const pendingApplies = createApplyLedger({
+    ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
+    ended: settleApply,
+  });
   const prepareSession = keyedQueue();
   /** One forwarded script run (or landing) at a time per person, like their runs here. */
   const inTurn = keyedQueue();
@@ -749,6 +771,95 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return merges.forAgent({ userId: person.id, actorId, actorName: grant.clientName, mayComment, current }, request);
     };
 
+    // The editor's review store. An approved script saves the proposal the editor's
+    // Propose merge would save for this person, with the assistant recorded as acting for them.
+    async function proposalStore(modelId: string) {
+      if (cli) return null;
+      const merges = await options.mergesFor?.(baseModelOf(modelId));
+      if (!merges) return null;
+      const current = async () => {
+        if (!await db.assistantGrantExists(grant.grantId)) return false;
+        const found = await accessTo(modelId);
+        return !!found && found.access !== "view";
+      };
+      return { merges, login: { userId: person.id, actorId, actorName: grant.clientName, mayComment: false, current } };
+    }
+    // A refusal names the parent only when this person can see it.
+    const refusedBy = (branchName: string, parentName?: string) => (err: unknown) => {
+      if (!(err instanceof MergeRefusal)) throw err;
+      return { status: "refused" as const, message: err.status === 404 || err.status === 401
+        ? `No proposal was made. Proposing “${branchName}” needs edit access to it and to ${parentName ?? "its parent"}. Ask the model's owner for access.`
+        : err.message === stale().message ? "No proposal was made: the branch or its parent changed after the preview. Preview the proposal again."
+        : `No proposal was made. ${err.message}` };
+    };
+    const sessionBranches = sessionBranchActions(activeBranches);
+    const branchActions: BranchActions = async (extra, projectId) => {
+      const own = await sessionBranches(extra, projectId);
+      if (cli) return own;
+      return {
+        ...own,
+        async planProposal({ session }) {
+          const branch = session.branch();
+          if (!branch) return { status: "refused", message: "Cannot propose a merge from Main. Create or switch to a hosted branch first." };
+          const store = await proposalStore(branch.modelId);
+          if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
+          try {
+            const { pin, targetName, parts, conflicts, checks, refreshes } = await store.merges.planForAgent(store.login, branch.branchId);
+            return {
+              status: "planned",
+              plan: {
+                branchId: pin.branchId, branchName: pin.branchName, targetName, baseRevision: pin.baseRevision,
+                branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,
+                parts: parts.map(p => ({ discipline: p.discipline, elementIds: p.elementIds, deltaDigest: p.deltaDigest })),
+                ...(refreshes ? { refreshes } : {}),
+              },
+            };
+          } catch (err) {
+            // The list carries each visible copy's parent. A directly shared copy may be absent from it.
+            const visible = await listSessionBranches(session);
+            const source = visible.find(b => b.modelId === branch.modelId);
+            const parent = source?.parentBranchId ? visible.find(b => b.branchId === source.parentBranchId) : undefined;
+            return refusedBy(branch.name, !source ? undefined : source.parentBranchId ? parent && `“${parent.name}”` : "Main")(err);
+          }
+        },
+        async proposeMerge({ session, plan, summary }) {
+          const branch = session.branch();
+          // Only a plan the person approved is saved. The store refuses one that is no longer current.
+          if (!branch || !plan || plan.branchId !== branch.branchId) return { status: "refused", message: "The branch changed during approval. Preview the proposal again." };
+          const store = await proposalStore(branch.modelId);
+          if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
+          try {
+            const saved = await store.merges.proposeForAgent(store.login, {
+              branchId: plan.branchId, branchName: plan.branchName, baseRevision: plan.baseRevision,
+              branchHead: plan.branchHead, mainHead: plan.targetHead, digests: plan.parts.map(p => p.deltaDigest),
+            }, summary);
+            const done = saved.refreshed ? `Updated the proposal to merge “${plan.branchName}” into ${plan.targetName}` : `Proposed merging “${plan.branchName}” into ${plan.targetName}`;
+            return {
+              status: "proposed", proposalId: saved.id, refreshed: saved.refreshed,
+              message: `${done} for review (Rev ${plan.branchHead} against ${plan.targetName} Rev ${plan.targetHead}), as ${person.display_name} through ${grant.clientName}. ` +
+                `Reviewers see it in the editor under Checklist › Merges waiting for you. Nothing was approved or applied: ${plan.targetName} changes only when the merge is reviewed and landed.` +
+                (plan.checksWords ? ` Automated checks: ${plan.checksWords}` : ""),
+            };
+          } catch (err) { return refusedBy(plan.branchName)(err); }
+        },
+        async proposals({ session }) {
+          const store = await proposalStore(session.model().modelId);
+          if (!store) return { waiting: [], complete: false };
+          try {
+            const waiting = await store.merges.waitingForAgent(store.login);
+            // Other proposals may sit on branches this person can't review, so a branch without one stays unknown.
+            return { complete: false, waiting: waiting.map((p): BranchProposalInfo => ({
+              branchId: p.branchId, id: p.id, state: p.state, proposedAt: p.proposedAt, branchHead: p.branchHead, mainHead: p.mainHead,
+              ...(p.summary ? { summary: p.summary } : {}), ...(isMergeChecks(p.checks) ? { checks: p.checks } : {}),
+            })) };
+          } catch (err) {
+            if (err instanceof MergeRefusal) return { waiting: [], complete: false };
+            throw err;
+          }
+        },
+      };
+    };
+
     const keptScripts = keptScriptsOf(person);
 
     const runner: ScriptRunnerHost = {
@@ -790,13 +901,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       approvals: approvalsGate,
       ...(options.applyAnswerMs !== undefined ? { applyAnswerMs: options.applyAnswerMs } : {}),
       canReadApplyResult: () => db.assistantGrantExists(grant.grantId),
-      async applyEnded(extra, result) {
-        if (typeof extra !== "object" || extra === null) return;
-        const settleIt = settleWhenEnded.get(extra);
-        settleWhenEnded.delete(extra);
-        if (settleIt) await settleIt(result);
-        else endedFirst.set(extra, result);
-      },
+      applyEnded: settleApply,
+      ...(!cli ? { applyResume: { ledger: pendingApplies, scopeId: grant.grantId } } : {}),
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
@@ -818,7 +924,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         },
       } : {}),
       ...(cli ? {} : { previews: () => keptScripts }),
-      branches: sessionBranchActions(activeBranches),
+      branches: branchActions,
       pullRequests: cli || !options.mergesFor ? undefined : {
         async read(modelId, selection) {
           const result = await review(modelId, selection === true ? { action: "pullList" } : { action: "pullGet", id: selection }, false);
@@ -833,11 +939,6 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (!result.pull || result.pull.id !== id || result.pull.version <= version) throw new Error("Unconfirmed comment");
           return { id, version: result.pull.version };
         },
-      },
-      // Script approval does not submit a proposal to the editor's review queue.
-      branchProposalRefusal: cli ? undefined : (branch, parent) => {
-        const action = parent ? `“Propose merge to ${parent}”` : "the Propose merge action for its parent";
-        return `No proposal was submitted. An editor with access to both copies can open “${branch}” and choose ${action} in the branch header.`;
       },
       renderImages: async (_extra, args, model, requests, context) => {
         const id = model.modelId;
@@ -873,6 +974,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
               const allowed = context?.pinnedSheet?.verify ?? (async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
               return exportScriptRequests(model, requests, {
                 ...(requests.some(r => r.target === "pdf") ? { project: { id: modelId, name: modelName } } : {}),
+                ...(options.renderer ? { renderer: options.renderer } : {}),
                 async loadBackgrounds(views) {
                   if (!options.ifcPlans) return {};
                   if (!read) throw new Error("Use a web assistant on Main or pin reads.linkedRevisions on a direct proposal.");

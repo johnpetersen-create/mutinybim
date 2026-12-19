@@ -8,8 +8,13 @@
  * - Monte Carlo path tracing over the same triangle mesh the GLB export
  *   writes (`extractExportScene`), through a binned-SAH bounding volume
  *   hierarchy.
- * - Light: the sun (a disk of real angular size, sampled for soft shadows)
- *   and an analytic sky dome. Light fixtures do not emit.
+ * - Light: the sun (a disk of real angular size, sampled for soft shadows),
+ *   an analytic sky dome, and glowing (emissive) surfaces: a light's lens, a
+ *   string-light bulb, a fire's glow. A glowing surface draws at its emissive
+ *   radiance (the colour times the intensity the 3D viewer reads) and lights
+ *   what it faces: each diffuse hit samples one glowing triangle, picked by
+ *   its power, and weighs it against the bounce ray that could also find it
+ *   (multiple importance sampling, power heuristic).
  * - Surfaces: Lambertian diffuse with the material's base color; metallic
  *   surfaces reflect a roughness-blurred mirror lobe; a see-through material
  *   (alpha below 1) lets light through without refraction.
@@ -32,6 +37,12 @@ export interface TraceMesh {
   readonly triMaterials: Uint16Array;
   /** Per material: linear r, g, b, alpha, metallic, roughness. */
   readonly materials: Float32Array;
+  /**
+   * Per material: emitted radiance, linear r, g, b (the emissive colour times
+   * its intensity; zero for a material that gives off no light). Absent: no
+   * material glows.
+   */
+  readonly emission?: Float32Array;
 }
 
 export interface TraceCropBox {
@@ -91,6 +102,18 @@ export interface TraceScene {
   readonly triOrder: Uint32Array;
   /** Scene bounding box diagonal, mm (sets the ray offset). */
   readonly diagonalMm: number;
+  /** The glowing triangles, or null when nothing glows. */
+  readonly lights: TraceLights | null;
+}
+
+/** Glowing triangles, picked in proportion to their power (area times luminance). */
+export interface TraceLights {
+  /** Leaf-order triangle per light. */
+  readonly tris: Uint32Array;
+  /** Running sum of power, normalised to end at 1. */
+  readonly cdf: Float64Array;
+  /** Total power: area (mm²) times luminance, summed. */
+  readonly power: number;
 }
 
 const LEAF_SIZE = 4;
@@ -272,7 +295,64 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
     triGeom[o + 6] = pos[c]! - pos[a]!; triGeom[o + 7] = pos[c + 1]! - pos[a + 1]!; triGeom[o + 8] = pos[c + 2]! - pos[a + 2]!;
   }
   const diagonalMm = triCount > 0 ? Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ) : 1;
-  return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm };
+  return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm, lights: buildLights(mesh, triGeom, order, options.shared === true) };
+}
+
+/** Rec. 709 luminance of linear rgb. */
+function luminance(r: number, g: number, b: number): number {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The glowing triangles in leaf order and their power distribution, or null when nothing glows. */
+function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array, shared: boolean): TraceLights | null {
+  const emission = mesh.emission;
+  if (!emission) return null;
+  const tris: number[] = [];
+  const power: number[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const m = mesh.triMaterials[order[i]!]! * 3;
+    const lum = luminance(emission[m] ?? 0, emission[m + 1] ?? 0, emission[m + 2] ?? 0);
+    if (!(lum > 0)) continue;
+    const q = i * 9;
+    const cx = triGeom[q + 4]! * triGeom[q + 8]! - triGeom[q + 5]! * triGeom[q + 7]!;
+    const cy = triGeom[q + 5]! * triGeom[q + 6]! - triGeom[q + 3]! * triGeom[q + 8]!;
+    const cz = triGeom[q + 3]! * triGeom[q + 7]! - triGeom[q + 4]! * triGeom[q + 6]!;
+    const area = Math.hypot(cx, cy, cz) / 2;
+    if (!(area > 0)) continue;
+    tris.push(i);
+    power.push(area * lum);
+  }
+  if (tris.length === 0) return null;
+  const n = tris.length;
+  const t = shared ? new Uint32Array(new SharedArrayBuffer(n * 4)) : new Uint32Array(n);
+  const cdf = shared ? new Float64Array(new SharedArrayBuffer(n * 8)) : new Float64Array(n);
+  let total = 0;
+  for (let i = 0; i < n; i += 1) {
+    t[i] = tris[i]!;
+    total += power[i]!;
+    cdf[i] = total;
+  }
+  for (let i = 0; i < n; i += 1) cdf[i] = cdf[i]! / total;
+  cdf[n - 1] = 1;
+  return { tris: t, cdf, power: total };
+}
+
+/** The light whose share of the power holds `u` in [0, 1): a binary search of the running sum. */
+function pickLight(cdf: Float64Array, u: number): number {
+  let lo = 0;
+  let hi = cdf.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cdf[mid]! > u) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+function insideBox(box: PreparedBox, x: number, y: number, z: number): boolean {
+  const rx = x - box.cx, ry = y - box.cy, rz = z - box.cz;
+  const lx = rx * box.c + ry * box.s, ly = -rx * box.s + ry * box.c;
+  return Math.abs(lx) <= box.hx && Math.abs(ly) <= box.hy && Math.abs(rz) <= box.hz;
 }
 
 function area(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
@@ -439,6 +519,8 @@ export interface TraceRows {
   readonly start?: number;
   /** Trace every `step`th row from `start` (default 1: every row). */
   readonly step?: number;
+  /** Called after each row this call traces, with how many it has traced so far. */
+  readonly onRow?: (rowsDone: number) => void;
 }
 
 /** Render one frame (or every `step`th row of it): linear radiance, 3 floats per pixel, rows from the top. */
@@ -482,6 +564,9 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const g = scene.triGeom;
   const sky = new Float64Array(3);
   const invPi = 1 / Math.PI;
+  const emission = scene.mesh.emission;
+  const lights = scene.lights;
+  let rowsDone = 0;
 
   for (let py = Math.max(0, Math.floor(rows.start ?? 0)); py < H; py += rowStep) {
     for (let px = 0; px < W; px += 1) {
@@ -507,6 +592,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
         let lr = 0, lg = 0, lb = 0;
         let depth = 0;
         let passes = 0;
+        // Solid-angle density of the diffuse bounce that cast this ray; 0 after the camera, a mirror or glass (no light sample could have found what it hits).
+        let bouncePdf = 0;
         for (;;) {
           let hit = false;
           if (clipToBox(box, ox, oy, oz, dx, dy, dz, far)) {
@@ -528,6 +615,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
             const tint = 0.85;
             tr *= tint * (0.5 + 0.5 * ar); tg *= tint * (0.5 + 0.5 * ag); tb *= tint * (0.5 + 0.5 * ab);
             ox = hx + dx * eps; oy = hy + dy * eps; oz = hz + dz * eps;
+            // A light sample's shadow ray stops at glass, so it never finds what lies behind it.
+            bouncePdf = 0;
             continue;
           }
           // Geometric normal facing the ray; smooth shading normal on the same side.
@@ -548,6 +637,20 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           nx /= nl; ny /= nl; nz /= nl;
           if (nx * gx + ny * gy + nz * gz < 0) { nx = -nx; ny = -ny; nz = -nz; }
           if (nx * gx + ny * gy + nz * gz < 0.2) { nx = gx; ny = gy; nz = gz; }
+          // A glowing surface: its light, from either face, weighed against the light sample that could also have found it.
+          if (emission) {
+            const e = triMat[tri]! * 3;
+            const er = emission[e]!, eg = emission[e + 1]!, eb = emission[e + 2]!;
+            if (er + eg + eb > 0) {
+              let mis = 1;
+              if (bouncePdf > 0 && lights) {
+                const cosL = -(gx * dx + gy * dy + gz * dz);
+                const lightPdf = cosL > 1e-6 ? (luminance(er, eg, eb) / lights.power) * hitT * hitT / cosL : 0;
+                mis = (bouncePdf * bouncePdf) / (bouncePdf * bouncePdf + lightPdf * lightPdf);
+              }
+              lr += tr * er * mis; lg += tg * eg * mis; lb += tb * eb * mis;
+            }
+          }
           const px0 = hx + gx * eps, py0 = hy + gy * eps, pz0 = hz + gz * eps;
           const specular = metal > 0 && rand() < metal;
           // Next-event estimation toward the sun (diffuse lobe only).
@@ -572,6 +675,49 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
               }
             }
           }
+          // Next-event estimation toward one glowing triangle, picked by power, a point uniform on it.
+          if (!specular && lights && emission) {
+            const j = pickLight(lights.cdf, rand());
+            const lt = lights.tris[j]!;
+            const r1 = rand(), r2 = rand();
+            const su = Math.sqrt(r1);
+            const bu = su * (1 - r2), bv = su * r2;
+            const lq = lt * 9;
+            const qx = g[lq]! + g[lq + 3]! * bu + g[lq + 6]! * bv;
+            const qy = g[lq + 1]! + g[lq + 4]! * bu + g[lq + 7]! * bv;
+            const qz = g[lq + 2]! + g[lq + 5]! * bu + g[lq + 8]! * bv;
+            let lx = qx - px0, ly = qy - py0, lz = qz - pz0;
+            const d2 = lx * lx + ly * ly + lz * lz;
+            const d = Math.sqrt(d2);
+            if (lt !== leaf && d > eps * 4 && (!box || insideBox(box, qx, qy, qz))) {
+              lx /= d; ly /= d; lz /= d;
+              const cos = nx * lx + ny * ly + nz * lz;
+              let lnx = g[lq + 4]! * g[lq + 8]! - g[lq + 5]! * g[lq + 7]!;
+              let lny = g[lq + 5]! * g[lq + 6]! - g[lq + 3]! * g[lq + 8]!;
+              let lnz = g[lq + 3]! * g[lq + 7]! - g[lq + 4]! * g[lq + 6]!;
+              const lnl = Math.hypot(lnx, lny, lnz) || 1;
+              lnx /= lnl; lny /= lnl; lnz /= lnl;
+              const cosL = Math.abs(lnx * lx + lny * ly + lnz * lz);
+              if (cos > 0 && gx * lx + gy * ly + gz * lz > 0 && cosL > 1e-6) {
+                let blocked = false;
+                if (clipToBox(box, px0, py0, pz0, lx, ly, lz, d - eps * 2)) {
+                  blocked = intersect(scene, px0, py0, pz0, lx, ly, lz, Math.max(eps, clipLo), clipHi, true);
+                }
+                if (!blocked) {
+                  const e = triMat[order[lt]!]! * 3;
+                  const er = emission[e]!, eg = emission[e + 1]!, eb = emission[e + 2]!;
+                  const lightPdf = (luminance(er, eg, eb) / lights.power) * d2 / cosL;
+                  // The bounce ray may find this light too unless the path ends here.
+                  const bsdfPdf = depth < bounces ? cos * invPi : 0;
+                  const mis = (lightPdf * lightPdf) / (lightPdf * lightPdf + bsdfPdf * bsdfPdf);
+                  const k = (cos * invPi * mis) / lightPdf;
+                  lr += tr * ar * er * k;
+                  lg += tg * ag * eg * k;
+                  lb += tb * ab * eb * k;
+                }
+              }
+            }
+          }
           if (depth >= bounces) break;
           depth += 1;
           if (specular) {
@@ -587,6 +733,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
             if (mx * gx + my * gy + mz * gz <= 0) break;
             dx = mx; dy = my; dz = mz;
             tr *= ar; tg *= ag; tb *= ab;
+            bouncePdf = 0;
           } else {
             // Cosine-weighted hemisphere: the Lambert weight is the albedo.
             const r1 = rand(), r2 = rand();
@@ -601,6 +748,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
             dx = bx * lx + cx * ly + nx * lz; dy = by * lx + cy * ly + ny * lz; dz = bz * lx + cz * ly + nz * lz;
             if (dx * gx + dy * gy + dz * gz <= 0) break;
             tr *= ar; tg *= ag; tb *= ab;
+            bouncePdf = lz * invPi;
           }
           ox = px0; oy = py0; oz = pz0;
           if (depth >= 2) {
@@ -616,6 +764,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
       out[o + 1] = accG / samples;
       out[o + 2] = accB / samples;
     }
+    rowsDone += 1;
+    rows.onRow?.(rowsDone);
   }
   return out;
 }

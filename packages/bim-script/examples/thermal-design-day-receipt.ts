@@ -13,7 +13,7 @@ const temp = (value: number) => units.of("temperature", value, "degF");
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["site"] },
   parameters: {},
   run(ctx) {
     ctx.label("Prepare a synthetic EnergyPlus design-day basis");
@@ -43,6 +43,11 @@ export default defineScript({
     if (!sealed.summary.valid || sealed.epJson?.["ZoneInfiltration:DesignFlowRate"]) {
       throw new Error("The zero ACH trial did not compile as a sealed envelope.");
     }
+    const site = building.siteLocation(ctx);
+    ctx.report("Solar orientation", {
+      clockwisePlanToTrueNorthDeg: site.trueNorthDeg,
+      energyPlusBuildingNorthAxisDeg: sealed.summary.buildingNorthAxisDeg,
+    });
     ctx.report("Zero ACH trial", { digest: sealed.summary.digest, zones: sealed.summary.counts.zones });
   },
 });

@@ -19,7 +19,7 @@ import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
 import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
-import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, TOOL_FAMILIES } from "@permitzip/bim-mcp";
+import { createDefaultThermalAnalysisRunner, RenderJobError, renderServiceRenderer, resolveThermalWorkerEnv, TOOL_FAMILIES, type PresentationRenderer, type RenderServiceClientOptions } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
   AnalyticalDesignDaySolver,
@@ -32,9 +32,10 @@ import { previewPart } from "@permitzip/bim-script-runner";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { principalForAgentKey, readClientMessage, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
+import { PlanCutFailure } from "./ifc-plan-backgrounds";
 import { hostedEditorInputs } from "./editor-inputs";
 import { BODY_LIMIT } from "./body-limit";
-import { mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
+import { errorSummary, mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
 import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
@@ -167,6 +168,30 @@ export interface AppOptions<Models extends WebModels = ModelStore> {
   readonly linkKeys?: LinkKeys | null;
   /** Delivers the app's email (tests pass a recording mailer). Default: SMTP when MUTINYBIM_WEB_MAIL=smtp; null: none. */
   readonly mailer?: Mailer | null;
+}
+
+/**
+ * Who makes presentation renders: the render machine when one is configured,
+ * else (undefined) a render job on this machine, as before. A render machine
+ * that can't be reached refuses the render in words unless the operator chose
+ * MUTINYBIM_WEB_RENDER_FALLBACK=local: rendering here instead would load the
+ * shared machine the render machine exists to spare, and hide the outage.
+ */
+export function renderMachineFor(
+  config: Pick<WebConfig, "render">,
+  log: (line: string) => void = (line) => console.warn(`[mutinybim-web] ${line}`),
+  /** Tests shorten how long a stopped render machine is waited for. */
+  client: Pick<RenderServiceClientOptions, "wakeMs"> = {},
+): PresentationRenderer | undefined {
+  const chosen = config.render;
+  if (!chosen) return undefined;
+  if ("issue" in chosen) {
+    log(chosen.issue);
+    return async () => {
+      throw new RenderJobError(chosen.issue);
+    };
+  }
+  return renderServiceRenderer({ ...client, url: chosen.url, secret: chosen.secret, fallback: chosen.fallback, ...(chosen.build ? { build: chosen.build } : {}), log });
 }
 
 /** The scripts setting as a runner: the sealed box (default), off, or this computer's own runner (loopback servers only). */
@@ -1102,8 +1127,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!planCuts.allow(actor.id)) throw new Refusal(429, "Wait before requesting another cut.");
           let input: unknown;
           try { input = JSON.parse(await readBody(req)); } catch { throw new Refusal(400, "Invalid view settings."); }
-          const result = await ifc.plans(model, input, async () => !!await grant()).catch(() => null);
+          const result = await ifc.plans(model, input, async () => !!await grant())
+            .catch((error: unknown) => error instanceof PlanCutFailure ? error : null);
           if (!result || !await grant()) return json(res, 409, { error: "The linked plan is unavailable. Check access and reload the view." });
+          if (result instanceof PlanCutFailure) return json(res, 409, { error: result.message });
           return json(res, 200, result);
         }
         if (method !== "POST" || id) throw new Refusal(405, "Method not allowed.");
@@ -1511,7 +1538,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         return json(res, 200, result);
       } catch (err) {
         if (err instanceof MergeRefusal) return json(res, err.status, { error: err.message });
-        console.error("[mutinybim-web] merge review unavailable", err);
+        console.error("[mutinybim-web] merge review unavailable", { action: input.request.action, ...errorSummary(err) });
         return json(res, 503, { error: "Merge review is unavailable. Try again." });
       }
     }
@@ -2930,6 +2957,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     attachConnection(person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts, { kind: "assistant" });
 
   const hostedScripts = options.scripts ?? scriptsFor(config);
+  const renderer = renderMachineFor(config);
   const thermalAnalysisRunner = createDefaultThermalAnalysisRunner({
     resolveWorker: () => resolveThermalWorkerEnv(process.env),
     fetchImpl: createThermalWorkerFetch(),
@@ -2944,6 +2972,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     canPublishFilesFrom: (modelId) => models.filesCanPublishFrom(modelId),
     bearerExportDownloads: !options.withVerifiedSession,
     setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input),
+    ...(renderer ? { renderer } : {}),
     ...(ifc ? { ifcPlans: ifc.plans, ifcSurfaces: ifc.surfaces } : {}),
     ...(ifc && uploads ? { ifcPlacement: { references: ifc, allow: (user: string) => fileUploads.allow(user) } } : {}),
     runAnalyses: thermalAnalysisRunner,

@@ -7,8 +7,8 @@ import type { Command } from "@permitzip/bim-kernel";
  * reading it: a second CRAH placed on top of CRAH-1 (a clash) and a new sheet
  * whose client line can't fit its title block (a Print Proof error).
  * Proposing it with `branches.proposeMerge` runs the checks and attaches them
- * to the proposal; Propose merge in the editor shows the same checks. They
- * inform the review and never block the merge.
+ * to the proposal; Propose merge in the editor shows the same checks. Target
+ * branch rules can require passing checks before merging.
  */
 export const SHOWCASE_CHECKS_BRANCH = "Merge checks demo (CRAH relocation)";
 
@@ -45,9 +45,9 @@ export function mergeChecksShowcaseCommands(): readonly Command[] {
         paragraph("LIKE CI ON A PULL REQUEST: THE REVIEWER SEES THE FINDINGS FIRST", true),
         paragraph(`1. Switch to the branch "${SHOWCASE_CHECKS_BRANCH}". It places a second CRAH on top of CRAH-1 and adds sheet M-711, whose client line is too long for its title block.`),
         paragraph("2. Open Propose merge to Main. Automated checks lists the findings over what the branch changed: clashes around the changed elements, validation issues naming them, and Print Proof on the sheets it changed, with counts by severity and the top findings."),
-        paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). A person approves the proposal; the result carries the checks."),
+        paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). The preview submits nothing. A person approves each apply, which saves the proposal step 2 would, in the same review list, with its checks."),
         paragraph("4. branches.list(ctx) carries each proposed branch's proposal and its checks (the example's default step). Each check says whether it ran; one that can't run never stops the others."),
-        paragraph("5. Checks inform the designer of record's review. They never block the merge: every part still merges only with its approvals."),
+        paragraph("5. Checks allow a proposal. If the target requires passing checks, fix errors and refresh the proposal before merging."),
       ],
     },
   ];

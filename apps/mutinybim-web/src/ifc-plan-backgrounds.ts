@@ -34,6 +34,14 @@ export type CutInput = {
 };
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };
 type Drawn = { label: string; plan: ReferencePlan };
+type WorkerFailure = { failure: "frame" | "cut" };
+export class PlanCutFailure extends Error {
+  constructor(phase: WorkerFailure["failure"]) {
+    super(phase === "frame"
+      ? "Could not verify the linked IFC placement. Check its units, levels and placed geometry."
+      : "Could not cut the linked IFC plan. Check the storey and view range.");
+  }
+}
 type Allowed = () => Promise<boolean>;
 const imageWorker = fileURLToPath(new URL("./ifc-plan-worker.mjs", import.meta.url));
 
@@ -50,6 +58,7 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
     active++;
     try {
       const backgrounds: Drawn[] = [], skipped: Skipped[] = [];
+      let failure: WorkerFailure | undefined;
       let total = 0;
       for (const ref of refs) {
         if (cut.excludeReferenceIds?.includes(ref.id)) continue;
@@ -73,7 +82,8 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
             ["--max-old-space-size=1536", worker, file, JSON.stringify(spec)], {
               timeout: 45000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
             });
-          const result = JSON.parse(stdout) as Drawn | Skipped;
+          const result = JSON.parse(stdout) as Drawn | Skipped | WorkerFailure;
+          if ("failure" in result) { failure = result; break; }
           if ("plan" in result) {
             if (!isReferencePlan(result.plan) || result.plan.id !== ref.id) throw new Error("Invalid drawing.");
             backgrounds.push(result);
@@ -81,6 +91,7 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
         } finally { await rm(folder, { recursive: true, force: true }); }
       }
       if (!await allowed() || JSON.stringify(refs) !== JSON.stringify(await list(model)) || !await allowed()) throw new Error("Plan changed.");
+      if (failure) throw new PlanCutFailure(failure.failure);
       return { backgrounds, skipped };
     } finally { active--; }
   };
@@ -98,7 +109,8 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
     if (!byCut.has(key)) {
       if (byCut.size >= 8) throw new Error("Render fewer linked plans together.");
       // Process failures can include the command line, local paths and user-supplied linked file labels.
-      const answer = await read(model.modelId, cut, allowed).catch(() => {
+      const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
+        if (error instanceof PlanCutFailure) throw error;
         throw new Error("The linked plan is unavailable. Check access and retry with fewer sheets.");
       });
       if (answer.skipped.length) throw new Error("Choose a linked storey in view properties before rendering.");

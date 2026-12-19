@@ -785,7 +785,7 @@ type ClearanceSpec = Omit<Readonly<ClearanceZone>, "depth" | "width" | "height" 
 
 const PART_CLEARANCE_OPTIONS = knownOptionKeys<ClearanceSpec>({
   id: true, name: true, purpose: true, face: true, depth: true, width: true, height: true, offset: true,
-  fromFloor: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
+  fromFloor: true, depthFromFace: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
 });
 
 const CONNECTOR_OPTIONS = {
@@ -1503,6 +1503,7 @@ export class PartBuilder {
       ...(zone.height !== undefined ? { height: mm(zone.height, `${zone.name} height`) } : {}),
       ...(zone.offset !== undefined ? { offset: mm(zone.offset, `${zone.name} offset`) } : {}),
       ...(zone.fromFloor !== undefined ? { fromFloor: zone.fromFloor } : {}),
+      ...(zone.depthFromFace !== undefined ? { depthFromFace: zone.depthFromFace } : {}),
       ...(zone.basis ? { basis: { ...zone.basis } } : {}),
       ...(zone.excludes !== undefined ? { excludes: zone.excludes } : {}),
       ...(zone.toStructure !== undefined ? { toStructure: zone.toStructure } : {}),

@@ -9,10 +9,11 @@ import { asElementId, type ModelState } from "../types";
 import { connectorSize, dist3, dot3, hostedPoints, partConnector, segmentAxis, withLink, worldConnector } from "./geometry";
 import { branchFitsTrunk, connectorDomainOf, systemRules } from "./rules";
 import { RUN_FACE_PORT, TAP_FITTING, type RunSegment } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 export const RUN_FACE_FEATURE = "routing:run_face";
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 export const attachRunFaceCommandSchema = z.object({
   type: z.literal("attach_run_face"),
   fittingId: id, segmentId: id, partId: id, connectorId: id,

@@ -46,7 +46,7 @@ assistant learns the kit instead of a hundred tools.
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
 | `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
-| `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
+| `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 

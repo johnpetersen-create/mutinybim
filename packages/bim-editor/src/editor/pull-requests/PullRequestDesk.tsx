@@ -43,7 +43,7 @@ export function PullRequestDesk(desk: DeskProps) {
   const host = useEditorHost()
   const port = host.data.pullRequests
   return port
-    ? <Workspace key={host.identity?.userId} desk={desk} port={port} />
+    ? <Workspace key={JSON.stringify([desk.projectId, host.identity?.userId])} desk={desk} port={port} />
     : <p className="p-5 text-sm">Pull requests are unavailable for this model.</p>
 }
 
@@ -65,6 +65,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
     if (read) setResult(undefined)
     try {
       await beforeRead?.()
+      if (sequence.current !== turn) return false
       let next = await port.request(action)
       if (branchId && sequence.current === turn) {
         // A branch has one review record. Reopen the existing discussion
@@ -87,12 +88,16 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
       if (sequence.current === turn) setBusy(false)
     }
   }, [port])
+  const invalidate = useCallback(() => {
+    ++sequence.current
+  }, [])
   useEffect(() => {
     const id = desk.focusRecordId
     if (id?.startsWith('branch:')) void request({ action: 'pullList' }, undefined, id.slice(7))
     else void request(id ? { action: 'pullGet', id } : { action: 'pullList' })
-    return () => { ++sequence.current }
-  }, [request, desk.focusRecordId])
+    // Invalidate every in-flight turn, including actions started after this effect ran.
+    return invalidate
+  }, [request, invalidate, desk.focusRecordId])
   useEffect(() => {
     if (top.current) top.current.scrollTop = 0
   }, [page, pull?.id])

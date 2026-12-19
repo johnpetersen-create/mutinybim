@@ -36,6 +36,8 @@ import {
   type EpJsonCompileCounts,
   type EpJsonCompileOptions,
   type EpJsonCompileResult,
+  type EpJsonOpeningFit,
+  type EpJsonSplitRoom,
   type EnvelopeCodeBasis,
   type EnvelopeCodeLimitSet,
   type EnvelopeOccupancy,
@@ -86,6 +88,8 @@ const DEFAULT_MAX_REPORTED_ASSEMBLIES = 50;
 const MAX_REPORTED_ASSEMBLIES_CAP = 500;
 const DEFAULT_MAX_REPORTED_WARNINGS = 50;
 const MAX_REPORTED_WARNINGS_CAP = 200;
+const MAX_REPORTED_OPENING_FITS = 50;
+const MAX_REPORTED_SPLIT_ROOMS = 50;
 
 export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
 
@@ -154,6 +158,18 @@ export interface CompileEpJsonSummary {
   readonly designDayIds: readonly string[];
   readonly totalSurfaceAssemblies: number;
   readonly truncatedAssemblies: boolean;
+  /**
+   * Doors and windows the export split across wall surfaces (an opening that
+   * crosses from one room's face onto the next) or cut to fit inside their base
+   * surface, one row per surface: none is dropped silently. First 50 rows.
+   */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /**
+   * Rooms split into sub-rooms: each is written as its sub-rooms' zones
+   * (`zoneNames`) and never as a zone of its own, so `counts.zones` leaves it
+   * out and its volume, loads and windows count once. First 50 rows.
+   */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly hvacTopology?: HvacTopologySummary;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
   /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
@@ -471,6 +487,8 @@ export const thermal = {
         designDayIds: compiled.designConditions.map((d) => d.id),
         totalSurfaceAssemblies: compiled.surfaceThermalAssemblies.size,
         truncatedAssemblies: compiled.surfaceThermalAssemblies.size > assemblyCount,
+        openingFits: compiled.openingFits.slice(0, MAX_REPORTED_OPENING_FITS),
+        splitRooms: compiled.splitRooms.slice(0, MAX_REPORTED_SPLIT_ROOMS),
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
         climate: compiled.climate,

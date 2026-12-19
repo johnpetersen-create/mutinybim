@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
-import { compileModelToEpJson, type HvacSizingRow, type HvacSizingSource, type HvacTopologyEquipmentSummary, type HvacUnitSizing } from "@permitzip/bim-pack-thermal";
+import { compileModelToEpJson, type EpJsonOpeningFit, type EpJsonSplitRoom, type HvacSizingRow, type HvacSizingSource, type HvacTopologyEquipmentSummary, type HvacUnitSizing } from "@permitzip/bim-pack-thermal";
 
 /**
  * M-305: how each HVAC unit is modelled in the energy export (its EnergyPlus
@@ -26,6 +26,12 @@ export interface ShowcaseHvacZones {
   readonly mapped: readonly HvacTopologyEquipmentSummary[];
   readonly unmapped: readonly HvacTopologyEquipmentSummary[];
   readonly roomOfZone: ReadonlyMap<string, string>;
+  /** Doors and windows written in parts (across a room line) or cut to fit their wall surface. */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /** EnergyPlus zones written: one per room or sub-room. */
+  readonly zoneCount: number;
+  /** Rooms split into sub-rooms: held by their sub-rooms' zones, never a zone of their own. */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
 }
 
 export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
@@ -38,7 +44,7 @@ export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
     roomOfZone.set(zoneName, sp ? `${sp.number} ${sp.name}`.trim() || spaceId : spaceId);
   }
   const infiltrationCount = Object.keys(compiled.epJson["ZoneInfiltration:DesignFlowRate"] ?? {}).length;
-  return { infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone };
+  return { infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
 }
 
 const SOURCE_WORDS: Record<HvacSizingSource, string> = {
@@ -87,9 +93,24 @@ function groupedReasons(unmapped: readonly HvacTopologyEquipmentSummary[]): stri
   });
 }
 
+/** "WDC-5 (15.05 m²): 219A OFFICE 7.52 m², 219B BREAK 7.52 m² (cut to fit)", one line per opening. */
+function openingFitLines(fits: readonly EpJsonOpeningFit[], room: (zone: string) => string): string[] {
+  const byOpening = new Map<string, EpJsonOpeningFit[]>();
+  for (const f of fits) byOpening.set(f.elementId, [...(byOpening.get(f.elementId) ?? []), f]);
+  return [...byOpening.values()].map((parts) => {
+    const pieces = parts.map((f) => `${room(f.zoneName)} ${f.fenestrationName ? `${f.exportedAreaM2.toFixed(2)} m²` : "none"}${f.clipped ? " (cut to fit its wall)" : ""}`);
+    return `${parts[0]!.label} (${parts[0]!.openingAreaM2.toFixed(2)} m²): ${pieces.join("; ")}.`;
+  });
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinWords(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 /** The M-305 sheet and its note. Run on the finished model. */
 export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
-  const { mapped, unmapped, roomOfZone, infiltrationCount } = showcaseHvacZones(model);
+  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms } = showcaseHvacZones(model);
   const room = (z: string): string => roomOfZone.get(z) ?? z;
   const rooms = (zones: readonly string[]): string => {
     const named = zones.map(room);
@@ -126,6 +147,12 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
         ...unitParagraphs,
         { runs: [{ bold: true, text: `NOT IN THE SIMULATION (${unmapped.length})` }] },
         ...(unmapped.length === 0 ? [{ runs: [{ text: "None." }] }] : groupedReasons(unmapped).map((text) => ({ runs: [{ text }] }))),
+        { runs: [{ bold: true, text: `WINDOWS ACROSS ROOM LINES OR PAST A CEILING (${new Set(openingFits.map((f) => f.elementId)).size})` }] },
+        { runs: [{ text: "A window that crosses a room line is written once per room, the part on each room's wall; one that reaches past its wall surface (above the ceiling, past the wall's end) is cut to fit. Each part is a warning row in thermal.compileEpJson's summary.openingFits, so none is dropped." }] },
+        ...(openingFits.length === 0 ? [{ runs: [{ text: "None." }] }] : openingFitLines(openingFits, room).map((text) => ({ runs: [{ text }] }))),
+        { runs: [{ bold: true, text: `ROOMS SPLIT INTO SUB-ROOMS (${splitRooms.length})` }] },
+        { runs: [{ text: `The export writes ${zoneCount} zones, one per room or sub-room. A room split into sub-rooms keeps its record (number, name, whole area) but is not a zone beside them: its volume, people, lights, infiltration and windows are written once, in its sub-rooms. thermal.compileEpJson's summary.splitRooms lists each with the zones that hold it; run the split-room-energy-zones example.` }] },
+        ...(splitRooms.length === 0 ? [{ runs: [{ text: "None." }] }] : splitRooms.map((r) => ({ runs: [{ text: `${r.label}: zones of ${joinWords(r.zoneNames.map(room))}; not a zone of its own.` }] }))),
         { runs: [{ text: "Ratings come from each unit's part type (heating_type, cooling_capacity_btuh, supply_airflow_cfm, seer2, eer2, hspf2; PartBuilder.hvacRatings in a script). A unit whose heating is not stated is left out, never guessed. Run the hvac-zone-map example: a ducted split heat pump serving two rooms (one air loop, two terminals), a PTAC with electric heat and a heat-pump VPAK." }] },
         { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Compare a 0 ACH run with the thermal-design-day-receipt example. Outdoor ventilation remains in both cases.` }] },
         { runs: [{ text: "Verify systems, sizing and controls with a licensed professional before relying on the model." }] },

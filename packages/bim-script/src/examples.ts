@@ -112,6 +112,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "closed-railing-deck", title: "Closed railing round a deck",
     builds: "Draws a raised 28 x 18 ft deck with a light well, a picket railing all the way round it with building.railing({ points, closed: true }) and a glass guard round the well (first corner repeated last): one continuous railing each, a post at every corner. Reports 92 ft and 32 ft of railing and 444 SF of deck net of the well.",
     topics: ["railing", "closed railing", "closed loop", "fence", "deck", "deck railing", "railing around deck", "perimeter railing", "guardrail", "light well", "opening guard", "corner posts", "closed: true", "loop"] },
+  { name: "curved-balcony-railing", title: "Curved railings: a half-round balcony guard and a basin rail",
+    builds: "Draws a half-round balcony 10 ft deep, 30 in. above Level 1, with a glass guard along its curved edge through all 49 points, and a picket rail round a 3 ft radius basin with building.railing({ points, closed: true }) round 40 corners: one continuous railing each, a post at every corner. A railing's path takes up to 512 points, so a curve is never split. Reports 31.41 ft of guard and 18.83 ft of rail.",
+    topics: ["railing", "curved railing", "curved balcony", "round balcony", "half-round balcony", "balcony guard", "curved guard", "glass guard", "fountain", "basin", "ring", "many points", "long path", "arc", "circle", "polygon", "closed: true", "guardrail"] },
   { name: "footing-clash", title: "Check a pipe through a footing", fixture: "showcase",
     builds: "Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.",
     topics: ["footing clash", "pipe through footing", "pipe below footing", "pad clash", "foundation clash", "S-101", "F2B", "checks.clashReport"] },
@@ -124,6 +127,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "mediterranean-facade", title: "Mediterranean facade: cornice, sill course, barrel tile roof",
     builds: "Draws a 24 x 16 ft stucco pavilion with a clay barrel tile gable roof, a cornice round its eaves as one closed sweep (building.sweep, side: \"outside\"), a sill course along the south wall (building.sweepAlongWall) and a half-round ridge cap, with sections from building.trimProfile. Reports 82.67 ft of cornice, 24.67 ft of sill course and 27 ft of ridge cap.",
     topics: ["sweep", "profile sweep", "wall sweep", "cornice", "band course", "string course", "sill course", "moulding", "molding", "trim", "facade trim", "ridge cap", "barrel tile", "clay tile", "mission tile", "spanish tile", "terracotta roof", "mediterranean", "building.sweep", "building.sweepAlongWall", "building.trimProfile"] },
+  { name: "rotunda-cornice", title: "Rotunda cornice: one sweep round 48 corners",
+    builds: "Draws a 48-sided rotunda of 8 in. stucco walls, 20 ft to their centreline, with a moulded cornice under the eaves and a band course at the sill line, each one closed sweep through all 48 corners (building.sweep, closed: true, side: \"outside\"), mitred at every corner with no joints. A sweep's path takes up to 512 points, so a ring is never split. Reports 127.67 ft of cornice and 127.67 ft of band course.",
+    topics: ["sweep", "cornice", "band course", "rotunda", "round building", "curved facade", "polygon", "ring", "many corners", "long path", "closed loop", "moulding", "trim", "facade trim", "building.sweep", "building.trimProfile"] },
+  { name: "column-cap-torus", title: "Pier mouldings: a torus and an astragal of 96 and 128 corners",
+    builds: "Draws a 16 in. square stucco pier 10 ft tall with two round mouldings round it, each one closed sweep mitred at its four corners (building.sweep, closed: true, side: \"outside\"): a torus at its base, a round section 6 in. across of 96 corners, and an astragal 8 ft up, a round bead 3 in. across of 128 corners, the most a section takes. A section that round is longer than 400 characters as text, so it needs a model server with elements:create_long_values. Reports 96 corners 6 x 6 in. and 128 corners 3 x 3 in., each 5.33 ft round.",
+    topics: ["sweep", "round section", "torus", "astragal", "bead", "column cap", "column base", "pier", "moulding", "molding", "trim", "many corners", "section corners", "building.sweep"] },
   { name: "railing-pieces", title: "A railing of many pieces keeps each piece's shape",
     builds: "Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.",
     topics: ["railing", "stair railing", "handrail", "guardrail", "balustrade", "baluster", "post", "rail", "sloped rail", "raked", "pieces", "several solids", "many solids", "oriented_extrusion", "parts.pieceAlong", "pushed along", "part type", "equipment.place", "clash", "checks.clashes", "bounding box", "IfcRailing", "IFC railing"] },
@@ -508,6 +517,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
   },
   {
+    name: "branch-rebase-warnings",
+    title: "Rebase a branch that stores an old record",
+    builds: "Reports the current branch (step \"inspect\"), then (step \"rebase\") pulls its parent's latest changes with branches.rebase. A record the branch already stores that the rebase carries unchanged, such as a part type whose body names a material by display name, is kept as stored: the saved result's warnings name it instead of refusing the rebase.",
+    topics: ["branch", "branches", "rebase", "rebase warnings", "stored record", "legacy material", "material name", "pull from main", "hosted branch"],
+  },
+  {
     name: "branch-approval-rule",
     title: "Branch approval rule",
     builds: "Reports whether agent work on this model's branches asks a person at each step (step \"inspect\"), or, for the model's owner on Main, sets it (step \"set\"): \"none\" lets ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval; \"each_step\" asks, as on Main. Main always asks.",
@@ -534,7 +549,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "merge-proposal-checks",
     title: "Automated checks on a merge proposal",
-    builds: "Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. Checks inform the review and never block the merge.",
+    builds: "Reports branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. The target branch can require complete checks with no errors on the latest revision.",
     topics: ["merge proposal", "pull request", "ci", "checks", "proposal checks", "propose merge", "clashes", "validation", "print proof", "review", "branch", "branches"],
   },
   {
@@ -820,6 +835,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units", "zero ACH trial"],
   },
   {
+    name: "split-room-energy-zones",
+    title: "A split room in the energy model",
+    builds: "Splits a 30 x 20 ft office into two sub-rooms with a window across the line, compiles epJSON and checks the sub-rooms are the zones and the office is not one beside them: summary.splitRooms names the zones that hold it and the window is written once. On Showcase it also lists room 219, held by 219A and 219B (M-305).",
+    topics: ["EnergyPlus", "epJSON", "split room", "sub-rooms", "split_space", "thermal zone", "zone count", "splitRooms", "counted twice", "M-305"],
+  },
+  {
     name: "hvac-zone-map",
     title: "HVAC systems in epJSON",
     builds: "One apartment with a ducted split heat pump air handler serving two rooms, a PTAC with electric heat and a heat-pump VPAK, each type carrying its ratings (PartBuilder.hvacRatings). Compiles epJSON with hvacMode auto and checks the split is one AirLoopHVAC with one UnitarySystem and a terminal per room, the PTAC is a PackagedTerminalAirConditioner and the VPAK a PackagedTerminalHeatPump, and reports each unit's control zone and what is hard-sized from product data or autosized.",
@@ -853,8 +874,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "presentation-render",
     title: "Rendered still and flythrough files",
-    builds: "A synthetic pavilion on a site pad with a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view in late-afternoon sun and a 2-second approach as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.",
-    topics: ["render", "rendering", "still", "final render", "presentation render", "path tracing", "path traced", "png", "image", "flythrough", "frames", "image sequence", "zip", "download", "time of day", "exposure", "G-029"],
+    builds: "A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.",
+    topics: ["render", "rendering", "still", "final render", "presentation render", "path tracing", "path traced", "png", "image", "flythrough", "frames", "image sequence", "zip", "download", "time of day", "exposure", "dusk", "night", "emissive", "glow", "uplight", "string lights", "fire pit", "pending", "G-029"],
   },
   {
     name: "export-sheet-pdf",
@@ -925,8 +946,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "opening-effective-sill",
     title: "Opening effective sill",
-    builds: "In Showcase, reads the existing A-1076 windows and A-1098 doors without edits. In an empty model, places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.",
-    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit", "rough opening", "door hole"],
+    builds: "In Showcase, reads the existing A-1076 windows and A-1098 doors without edits. In an empty model, places two windows without instance sills (900 mm default and 1100 mm inherited) and a third given its own 1500 mm sill with building.setOpeningSill (stored as opening.sill_mm), reads each with building.openingSill, and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.",
+    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit", "rough opening", "door hole", "opening.sill_mm", "building.openingSill", "building.setOpeningSill"],
   },
   {
     name: "sleeve-openings",

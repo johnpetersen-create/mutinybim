@@ -30,6 +30,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   compileModelToEpJson,
+  evaluateAnalyticalDesignDaySpaces,
   extractThermalEnvelopeAndAssumptions,
   validateEpJsonDocument,
 } from "../src";
@@ -432,6 +433,32 @@ describe("Thermal-mass Material compilation (#853)", () => {
 });
 
 describe("True North vs Plan North separation (#853)", () => {
+  it.each([36.24, -36.24, 0])("uses the EnergyPlus building rotation for design-day solar at %s°", (trueNorthDeg) => {
+    const model = makeRectRoom({ site: { trueNorthDeg }, walls: {} });
+    const compiled = compileModelToEpJson(model);
+    const base = makeRectRoom({ walls: {} });
+    expect(compiled.buildingNorthAxisDeg).toBeCloseTo((360 - trueNorthDeg) % 360, 4);
+    const relative = evaluateAnalyticalDesignDaySpaces({ model });
+    // Repeat on an unrotated site with the surface bearings already in the true frame.
+    const absolute = evaluateAnalyticalDesignDaySpaces({
+      model: base,
+      boundaries: {
+        ...compiled.boundaries,
+        spaces: compiled.boundaries.spaces.map((space) => ({
+          ...space,
+          surfaces: space.surfaces.map((surface) => ({
+            ...surface,
+            azimuthDeg: (surface.azimuthDeg + compiled.buildingNorthAxisDeg) % 360,
+          })),
+        })),
+      },
+    });
+    expect(relative.spaces).toHaveLength(1);
+    expect(relative.spaces[0]!.coolingTotalW).toBeGreaterThan(0);
+    expect(relative.spaces[0]!.coolingTotalW).toBe(absolute.spaces[0]!.coolingTotalW);
+    expect(relative.spaces[0]!.heatingTotalW).toBe(absolute.spaces[0]!.heatingTotalW);
+  });
+
   it("flows SiteElement.trueNorthDeg (36.24°) into EnergyPlus Building.north_axis while keeping Plan cardinals and True azimuths cleanly separated", () => {
     const southBrick = makeElementType("type-south-brick", "South Facade Brick", ["wall"], {
       "material.id": "architecture.brick_red",

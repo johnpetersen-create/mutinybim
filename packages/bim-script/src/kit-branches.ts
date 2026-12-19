@@ -9,7 +9,7 @@ import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } fr
  * hosted branches on the model, create a new branch (from Main or from another
  * branch), switch the connection's current branch, pull the parent's changes into
  * the active branch, merge one branch into another branch (never into Main),
- * propose merging the current branch into Main (each branch's open proposal
+ * propose merging the current branch into its parent (each branch's open proposal
  * and the automated checks the host ran on it ride on `list` and `current`),
  * or close a finished branch (read-only, history kept).
  *
@@ -96,7 +96,7 @@ export interface BranchMergeIntoSpec {
 
 /** Said when `branches.mergeInto` names Main as its target. */
 export const MERGE_INTO_MAIN_SCRIPT_ERROR =
-  "Main only changes through a reviewed merge. Use branches.proposeMerge(ctx) from the branch to send its work to Main; mergeInto merges a branch into another branch.";
+  "mergeInto only targets branches. For a proposal into Main, use branches.proposeMerge(ctx) from a branch whose parent is Main.";
 
 export interface BranchCheckoutSpec {
   /** Branch id, exact branch name, or `"main"`. */
@@ -164,9 +164,9 @@ export const branches = {
    * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
    * when none exist). `proposal` is a pending merge (`null`: none; absent: the
    * host can't tell). Approval decisions are separate. An approved proposal can still be open.
-   * A branch proposed into Main may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
+   * A branch proposed for review may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
    * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each
-   * check (clash, validation, sheet) and the top findings. Checks inform the reviewer and never block the merge.
+   * check (clash, validation, sheet) and the top findings. The target branch can require complete checks with no errors on the latest revision.
    */
   list(ctx: ScriptContext): readonly SliceBranchInfo[] {
     const known = workingSlice(ctx, "branches.list")?.branches;
@@ -266,9 +266,8 @@ export const branches = {
   },
 
   /**
-   * Requests proposing a merge of the current hosted branch into Main (a person approves the merge). When it is
-   * proposed the host runs the automated checks over what the branch changed and attaches them to the proposal
-   * (the result's `checks`; read them later on the branch's `proposal` in `branches.list`). They never block the merge.
+   * Requests a merge proposal into the parent branch or Main. The person approves each apply; it never applies the merge.
+   * Read available checks on the branch proposal in `branches.list`. The target branch can require complete checks with no errors on the latest revision.
    */
   proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void {
     let summary: string | undefined;
@@ -381,7 +380,7 @@ export const branches = {
    * on Main; a person approves it, it lands as one revision in Main's
    * history, and anyone else is refused by the model server. No-op when the
    * rule is already `approvals`. Sign-offs and locks, library writes, file
-   * exports, proposing a merge to Main and closing a branch ask every time
+   * exports, proposing a merge and closing a branch ask every time
    * whatever the rule.
    */
   setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {

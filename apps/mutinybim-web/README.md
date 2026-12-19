@@ -109,6 +109,14 @@ by address and the person signs in; there is no key to paste.
   under a short id, so the assistant names the id to preview it, to fix it
   (exact replacements) and to land it, also after a restart. Only the
   person who sent it can use the id.
+- **Pending saves.** Repeat the exact `apply_with.args` from a pending
+  `bim_apply_output` to check its result. For an explicit model and branch
+  or a direct copy ID, the same signed-in assistant can reconnect under
+  the same grant and read the original result. Access is checked again.
+  This applies to the native Web assistant, not CLI grants or linked servers.
+  The running app retains up to 256 pending-call results for up to 24 hours.
+  A restart clears this memory. Check the model before retrying after a
+  restart, a new sign-in or a long delay.
 - **Its name.** The assistant's changes, and the editor's list of who is
   here, carry the name it registered with ("Claude", "ChatGPT"), marked as an
   agent.
@@ -176,6 +184,10 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
 | `MUTINYBIM_WEB_UPLOAD_BACKEND` | unset | Stable backend ID for [optional hosted uploads](#optional-hosted-uploads). |
 | `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
+| `MUTINYBIM_WEB_RENDER_URL` | none (renders on this machine) | A [render machine](#render-machine) for presentation renders, such as `http://mutinybim-render.flycast`. |
+| `MUTINYBIM_WEB_RENDER_SECRET` | none | The secret this app and its render machine share: 32+ random characters, set as a secret on both. With only one of the two set, every render is refused in words that say which is missing; the server still starts. |
+| `MUTINYBIM_WEB_RENDER_FALLBACK` | `refuse` | `local` renders on this machine when the render machine can't be reached; `refuse` says so in words instead. |
+| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render machine refuse to work across different builds. |
 
 ### Supabase Auth & Google sign-in
 
@@ -909,6 +921,70 @@ fly certs add app.mutinybim.com --app mutinybim-web
 Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
+
+### Render machine
+
+Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)
+path trace on the CPU for up to 180 s. On the app's own shared-CPU machine a
+large one uses up its burst, Fly then throttles the whole machine, and the
+editor and everyone's scripts slow down with it. `fly.render.toml` is a
+second Fly app, `mutinybim-render`, that runs the same image with another
+command (`src/render-server.ts`): the same render job, on 8 dedicated
+processors, with no volume and nothing kept.
+
+- **What crosses.** The app sends the saved revision it renders (the
+  outside-reader projection, as JSON, gzipped) and the request; the render
+  machine sends back the file and its description. The Showcase is 4.6 MB of
+  JSON, 0.7 MB sent. The file is the same, byte for byte, as a render on the
+  app's machine.
+- **Who can reach it.** It has no public address: only a private (flycast)
+  one on the organization's network, and no `http_service`. Every request is
+  signed with HMAC-SHA-384 under the shared secret, which never crosses the
+  wire, and checked in constant time; every answer is signed back. Model data
+  stays on Fly's private network and is never logged.
+- **How much.** Two renders at once (as `MUTINYBIM_WEB_SCRIPT_RUNS`), four
+  threads each, two more waiting; any more are refused in words ("busy …
+  Render again in a minute"). A request takes at most 64 MB gzipped and
+  256 MB of JSON. A render ends by the 180 s the app allows, counted from
+  when the app asked.
+- **When idle.** Fly stops the machine when no request is open and starts it
+  on the next one, so it costs money only while it renders (plus its disk
+  while stopped). A cold start took 8.4 s to listen locally (2.3 s with the
+  TypeScript cache warm), plus Fly's start of a stopped machine; the app keeps
+  sending the same job for up to a minute meanwhile, and a long call answers
+  `pending` until the file is ready.
+- **When it can't be reached.** The render is refused in words, and nothing
+  renders on the app's machine: rendering there would load the very machine
+  the render machine exists to spare, and would hide an outage. Set
+  `MUTINYBIM_WEB_RENDER_FALLBACK=local` on `mutinybim-web` to render there
+  instead.
+
+From the repository root, once (no secret value is typed or shown):
+
+```bash
+fly apps create mutinybim-render
+fly ips allocate-v6 --private --app mutinybim-render        # http://mutinybim-render.flycast
+secret="$(openssl rand -hex 32)"
+fly secrets set --stage --app mutinybim-render MUTINYBIM_RENDER_SECRET="$secret"
+fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_RENDER_SECRET="$secret" MUTINYBIM_WEB_RENDER_URL=http://mutinybim-render.flycast
+unset secret
+```
+
+Then on every release, both apps from the same commit, the render machine
+first:
+
+```bash
+build="$(git rev-parse HEAD)"
+fly deploy . --config apps/mutinybim-web/fly.render.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build"
+fly ips list --app mutinybim-render                          # one private address, no public one
+fly logs --app mutinybim-web --no-tail | grep "renders"      # "render machine at mutinybim-render.flycast"
+```
+
+To change its secret, run the first block's `secret=…` and both
+`fly secrets set` lines without `--stage`, then `unset secret`. To stop
+using it, `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_RENDER_URL MUTINYBIM_WEB_RENDER_SECRET`:
+renders run on the app's machine again.
 
 ## Embedded storage backends
 

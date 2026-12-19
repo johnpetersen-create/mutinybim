@@ -123,8 +123,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Three shards of about 22 minutes each (tools/jest/sequencer.cjs splits by measured time),
-        # so a runner 1.5x slower than usual still finishes inside the limit.
+        # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
+        # refresh it with `node tools/jest/durations.cjs --from-ci`).
         shard: [1, 2, 3]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
@@ -272,7 +272,7 @@ jobs:
             "$RUNNER_TEMP/energyplus/energyplus" --version'
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      # A ducted split as one air loop, a PTAC and a PTHP, simulated on design days: no severe error.
+      # A ducted split as one air loop, a PTAC and a PTHP, then the full Showcase export, simulated on design days: no severe error.
       - name: EnergyPlus smoke test
         env:
           MUTINYBIM_ENERGYPLUS: required

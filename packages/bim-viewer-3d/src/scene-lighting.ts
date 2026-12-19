@@ -725,6 +725,11 @@ export class SceneLightingController {
   private maxSpotShadows = 0;
   private maxIesSpotMaps = 0;
   private iesProjection = false;
+  /** True while cascaded shadow maps carry the sun: the single sun light stays dark and shadowless. */
+  private sunDrivenByCsm = false;
+  /** What the applied preset asks of the single sun; restored when CSM lets go of it. */
+  private sunWantsShadow = false;
+  private sunWantsIntensity = 0;
   private readonly envCache = new Map<"day" | "evening" | "night", THREE.Texture | null>();
   /** Fixed-size pre-allocated SpotLight pool reassigned in-place by camera frustum + focus proximity (zero shader recompiles on orbit/zoom). */
   private spotPool: THREE.SpotLight[] = [];
@@ -753,6 +758,8 @@ export class SceneLightingController {
     private readonly dayBackground: THREE.Color,
   ) {
     this.envCache.set("day", defaultDayEnv);
+    this.sunWantsShadow = sunLight.castShadow;
+    this.sunWantsIntensity = sunLight.intensity;
   }
 
   getPreset(): SceneLightingPreset {
@@ -865,8 +872,9 @@ export class SceneLightingController {
     const horiz = Math.cos(el) * dist;
     this.sunLight.position.set(Math.cos(az) * horiz, Math.sin(el) * dist, Math.sin(az) * horiz);
     this.sunLight.color.setHex(active.sunColorHex);
-    this.sunLight.intensity = active.sunIntensity;
-    this.sunLight.castShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.sunWantsIntensity = active.sunIntensity;
+    this.sunWantsShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.applySunState();
 
     this.fillLight.color.setHex(active.fillColorHex);
     this.fillLight.intensity = active.fillIntensity;
@@ -879,6 +887,35 @@ export class SceneLightingController {
     this.rebuildEmitters(options.is3d, options.renderQuality);
 
     return cfg;
+  }
+
+  /**
+   * Hand the sun to cascaded shadow maps (`true`) or take it back (`false`).
+   *
+   * Three's CSM shader indexes its `CSM_cascades[CSM_CASCADES]` array once per
+   * shadow-casting directional light, so a sun that still casts beside the
+   * cascades fails every CSM material's compile ("array index out of range").
+   * While driven by CSM, every preset, solar or enclosure re-apply keeps the
+   * sun dark and shadowless; on release it gets what the current preset asks.
+   */
+  setSunDrivenByCsm(driven: boolean): void {
+    if (this.sunDrivenByCsm === driven) return;
+    this.sunDrivenByCsm = driven;
+    this.applySunState();
+  }
+
+  isSunDrivenByCsm(): boolean {
+    return this.sunDrivenByCsm;
+  }
+
+  private applySunState(): void {
+    if (this.sunDrivenByCsm) {
+      this.sunLight.castShadow = false;
+      this.sunLight.intensity = 0;
+    } else {
+      this.sunLight.castShadow = this.sunWantsShadow;
+      this.sunLight.intensity = this.sunWantsIntensity;
+    }
   }
 
   /** Enable/disable realistic-mode interior spotlight shadows and IES photometric projection cookies within WebGL's texture unit budget. */

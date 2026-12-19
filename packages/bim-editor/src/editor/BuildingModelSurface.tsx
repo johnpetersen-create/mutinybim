@@ -19,7 +19,7 @@ import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messag
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
 import type { LoadedReference, ModelViewer3D, Pick as ViewerPick, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
-import { currentHeapUtilization, elevationCut, getDeviceBudgets, kernelToScene, livePlanCutMm, liveView, type Projection } from '@permitzip/bim-viewer-3d/light'
+import { currentHeapUtilization, elevationCut, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
@@ -1188,15 +1188,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     const returning = previousKey === cameraKey
     if (shownCamera.current?.viewer === viewer) topDownPlan.current.switching(viewer, shownCamera.current.key, cameraKey)
     shownCamera.current = { viewer, key: cameraKey }
-    let cancelled = false
     const { openView: view, level: levelFilter, elevationOf: elevation, cameraFor } = latest.current
     const current = currentModel()
+    const placement = cameraPlacing.current.startView()
     const run = async () => {
       if (cameraKey.startsWith('model:')) {
         const planCamera = topDownPlan.current.cameraFor(viewer, cameraKey)
+        placement.beginMove()
         await openWholeModel(viewer, cameraKey === 'model:plan' ? 'plan' : '3d', levelFilter, { frame: !returning, planCamera })
         // The model's own 3D reopens where this person left it.
-        if (cameraKey !== 'model:3d' || cancelled) return
+        if (cameraKey !== 'model:3d' || placement.cancelled) return
         // Let the publication overlay frame its own bounds after the mode switch.
         // Restoring a saved camera or fitting the site can hide a proposed addition.
         if (publicationPreview) {
@@ -1209,7 +1210,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           const pose = pendingInspection.current
           pendingInspection.current = null
           await viewer.previewCameraPose(pose)
-          if (!cancelled) cameraPlacing.current.didFitFree3d(viewer)
+          if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
           return
         }
         const left = cameraFor(FREE_3D_KEY)
@@ -1218,60 +1219,61 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         else if (fit) {
           const session = sessionRef.current
           if (session?.viewer !== viewer) return
-          const applied = await session.frameWork(() => !cancelled && sessionRef.current === session && shownRef.current.kind === 'model' && shownRef.current.mode === '3d')
+          const applied = await session.frameWork(() => !placement.cancelled && sessionRef.current === session && shownRef.current.kind === 'model' && shownRef.current.mode === '3d')
           if (applied) cameraPlacing.current.didFitFree3d(viewer)
         }
         return
       }
       if (!view || !current) return
+      // Saved plans need native solids to set their cut. Keep that geometry
+      // out of the editor shell and ignore a late import after a tab change.
+      const { livePlanCutMm, liveView } = await import('@permitzip/bim-viewer-3d/light')
+      if (placement.cancelled) return
       const props = view.props ?? {}
       // The same levels and floor the view's drawing uses, so what prints is what you edit.
       const shown = liveView(current, view)
       const floor = shown.floorMm ?? (await elevation(props.level))
-      if (cancelled) return
+      if (placement.cancelled) return
+      placement.beginMove()
       viewer.setAuthoredLevels(shown.levels)
       if (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan') {
         await viewer.setVerticalSection(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
+        if (placement.cancelled) return
         const cut = livePlanCutMm(current, view, floor)
         viewer.setMode('plan', cut)
         viewer.setPlanCut(cut)
         await viewer.framePlanRect(view.cropMin, view.cropMax, { animate: false })
         // Crop view on: the live model is cut at the crop box too, as it prints.
-        if (!cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
+        if (!placement.cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
       } else if ((view.viewType === 'section' || view.viewType === 'elevation') && props.section) {
         await viewer.isolateLevel(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.setVerticalSection({ ...props.section, eyeElevationMm: floor + 1600 })
       } else if (view.viewType === 'three_d') {
         await viewer.setVerticalSection(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         viewer.setMode('3d')
         viewer.setPlanCrop(null)
         await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
+        if (placement.cancelled) return
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
         const camera = cameraFor(view.id) ?? viewCamera3d(current, view)
         if (camera) await viewer.setCamera3d(camera)
         else await viewer.framePlanRect(view.cropMin, view.cropMax)
-        if (!cancelled && startsGameWalk(view)) {
+        if (!placement.cancelled && startsGameWalk(view)) {
           viewer.setGameWalk?.(true)
         }
       }
     }
-    const placementToken = cameraPlacing.current.start()
     void run().catch((err: unknown) => {
+      if (placement.cancelled) return
       console.error('[BuildingModelSurface] opening the view in the canvas failed', { cameraKey, err })
       toast.error("The view couldn't be shown in the canvas. Its printed drawing is still available.")
-    }).finally(() => {
-      cameraPlacing.current.finish(placementToken)
-    })
-    return () => {
-      cancelled = true
-    }
+    }).finally(placement.finish)
+    return placement.cancel
   }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publicationPreview])
 
   // Remember where this person is in a 3D view each time the camera rests (saved per person, per view, in the database).

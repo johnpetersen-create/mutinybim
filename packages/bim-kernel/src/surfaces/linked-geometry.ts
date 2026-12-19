@@ -1,6 +1,8 @@
 import { classifyLinkedOpening, isLinkedSpace, isLinkedWall, type LinkedOpeningKind } from "./linked-models";
 import { DEFAULT_CUT_HEIGHT_MM } from "../documents";
 import { round, roundVec } from "../geometry";
+import { simpleRingSignedAreaMm2 } from "../placement/area-holes";
+import { signedPolygonArea } from "../placement/area-pieces";
 import { convexHullCcw, lineLikeOf } from "../reference-geometry/index-geometry";
 import { linkedWallFrame, wallFaceFrame, wallFaceSideToward, wallStationOf, type LinkedWallHost } from "../spatial";
 import type { Vec2 } from "../types";
@@ -47,6 +49,8 @@ export interface LinkedOpening {
 }
 
 export interface LinkedSpace {
+  /** Source of polygon and areaM2. Both can enclose space outside the room. */
+  readonly footprintSource: "hull" | "bounding_box";
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
@@ -113,16 +117,6 @@ function boxFootprint(box: readonly [number, number, number, number, number, num
     { x: x1, y: y1 },
     { x: x0, y: y1 },
   ];
-}
-
-function signedPolygonArea(poly: readonly Vec2[]): number {
-  let sum = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i] as Vec2;
-    const b = poly[(i + 1) % poly.length] as Vec2;
-    sum += a.x * b.y - b.x * a.y;
-  }
-  return sum / 2;
 }
 
 function minAreaRect(outline: readonly Vec2[]): {
@@ -372,6 +366,24 @@ export function extractLinkedOpenings(
   return out;
 }
 
+/** Validate the points the script will actually receive. Dropping one bad pair
+ * must not turn an incomplete boundary into a different, plausible room. */
+function spaceFootprint(el: LinkedSurfaceElement): Pick<LinkedSpace, "footprintSource" | "polygon" | "areaM2"> | null {
+  const points = hullPointsOf(el);
+  if (points.length >= 3 && points.length * 2 === el.hull?.length) {
+    const polygon = points.map(roundVec);
+    const signed = simpleRingSignedAreaMm2(polygon);
+    if (signed !== null) {
+      if (signed < 0) polygon.reverse();
+      return { footprintSource: "hull", polygon, areaM2: round(Math.abs(signed) / 1_000_000, 4) };
+    }
+  }
+  const polygon = boxFootprint(el.box).map(roundVec);
+  const areaMm2 = signedPolygonArea(polygon);
+  if (!(areaMm2 > 0) || !Number.isFinite(areaMm2)) return null;
+  return { footprintSource: "bounding_box", polygon, areaM2: round(areaMm2 / 1_000_000, 4) };
+}
+
 /** Extract room/space footprints and areas from linked model sources. */
 export function extractLinkedSpaces(
   sources: readonly LinkedSurfaceSource[],
@@ -382,23 +394,23 @@ export function extractLinkedSpaces(
     if (opts.modelId !== undefined && source.modelId !== opts.modelId) continue;
     for (const el of source.elements) {
       if (!isLinkedSpace(el) || !hasFiniteBox(el.box)) continue;
-      const [, , z0, , , z1] = el.box;
+      const [x0, y0, z0, x1, y1, z1] = el.box;
+      if (x1 <= x0 || y1 <= y0 || z1 < z0) continue;
       if (!matchesElevation(z0, z1, opts.elevationMm, opts.toleranceMm, false)) continue;
-      const rawPts = hullPointsOf(el);
-      const poly = rawPts.length >= 3 ? [...rawPts] : boxFootprint(el.box);
-      const areaMm2 = signedPolygonArea(poly);
-      if (areaMm2 < 0) poly.reverse();
-      const roundedPoly = poly.map((p) => roundVec(p));
+      const baseMm = round(z0);
+      const topMm = round(z1);
+      if (!Number.isFinite(baseMm) || !Number.isFinite(topMm)) continue;
+      const footprint = spaceFootprint(el);
+      if (!footprint || footprint.areaM2 <= 0) continue;
       out.push({
         linkedModelId: source.modelId,
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,
         box: el.box,
-        polygon: roundedPoly,
-        baseMm: round(z0),
-        topMm: round(z1),
-        areaM2: round(Math.abs(areaMm2) / 1_000_000, 4),
+        ...footprint,
+        baseMm,
+        topMm,
       });
     }
   }

@@ -35,7 +35,7 @@ export const PRESENTATION_RENDER_LIMITS = {
 /** The quality tier every server render is made at, and what it means. */
 export const RENDER_QUALITY_TIER = "cpu_path_traced";
 export const RENDER_QUALITY_NOTE =
-  "Path traced on the server's CPU from the saved revision: sun and sky light, soft sun shadows, diffuse and metallic surfaces, indirect light. Light fixtures don't emit, and there are no textures or refraction; glass lets light through untinted by refraction.";
+  "Path traced on the server's CPU from the saved revision: sun and sky light, soft sun shadows, glowing (emissive) materials that draw bright and light what they face, diffuse and metallic surfaces, indirect light. A light fixture lights the scene only through an emissive material (its photometry is not traced), and there are no textures or refraction; glass lets light through untinted by refraction.";
 
 const point3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict();
 const sizeFields = {
