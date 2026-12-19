@@ -28,7 +28,8 @@ export const IFC_HOLES_ORIGIN = { x: -200_000, y: 262_000 } as const;
 const X0 = IFC_HOLES_ORIGIN.x;
 const Y0 = IFC_HOLES_ORIGIN.y;
 const LENGTH = 6000;
-const THICK = 200;
+// 203 (8"), a thickness the Showcase's plain "Wall" rows already have, so A-103's wall type schedule gains no row.
+const THICK = 203;
 const HEIGHT = 2800;
 
 const pt = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
