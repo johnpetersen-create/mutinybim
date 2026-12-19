@@ -39,7 +39,7 @@ it("brings S-1 in top layer first, and W-3 without the layers that don't fit it,
   expect(el("w3")).toMatchObject({ kind: "wall", thickness: 200 });
   // The same import, landed on a model without it, says why.
   const before = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !id.startsWith("imp.g913.") && !id.startsWith("etype:layer_set:project.brick_cavity") && !id.startsWith("etype:layer_set:project.concrete_floor") && !/^etype:material:project\.(facing_brick|ventilated_cavity|mineral_wool_batt|concrete_block|concrete_c30_37|sand_cement_screed)/.test(id))) };
-  expect(landIfcLayers(before).notes).toContain("Material layers left off 1 wall: the layers add up to a different thickness than the element is (by more than 10 mm, or 2 % of a thicker one); each came in without them");
+  expect(landIfcLayers(before).notes).toContain("Material layers left off 1 wall: the layers add up to a different thickness than the element is (by more than 0.394\", or 2 % of a thicker one); each came in without them");
 });
 
 it("holds the plan and the layers read from the model on G-913, its labels clear", () => {

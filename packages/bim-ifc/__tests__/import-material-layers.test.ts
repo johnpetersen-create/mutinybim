@@ -146,7 +146,10 @@ describe("material layers on a converted wall", () => {
     const p = plan(f);
     const walls = p.records.filter((r) => r.kind === "wall");
     expect(walls.map((w) => valueOf(w, "material.layer_set") !== undefined)).toEqual([true, false, true, false, true]);
-    expect(p.report.notes).toContain("Material layers left off 2 walls: the layers add up to a different thickness than the element is (by more than 10 mm, or 2 % of a thicker one); each came in without them");
+    expect(p.report.notes).toContain("Material layers left off 2 walls: the layers add up to a different thickness than the element is (by more than 0.394\", or 2 % of a thicker one); each came in without them");
+    // The tolerance in the model's own units: a metric model reads it in millimetres.
+    const metric = plan(f, { ...opts.model, settings: { ...opts.model.settings, unitSystem: "metric" } });
+    expect(metric.report.notes).toContain("Material layers left off 2 walls: the layers add up to a different thickness than the element is (by more than 10 mm, or 2 % of a thicker one); each came in without them");
     // The wall keeps its drawn thickness; the layers keep the file's.
     expect(walls[0]).toMatchObject({ thickness: 200 });
     expect(layersOf(p.records, walls[0])).toEqual([["Brick", 109.9], ["Gypsum Board", 100]]);

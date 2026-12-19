@@ -12,6 +12,7 @@ import {
   projectMaterialRecordId,
   projectMaterials,
 } from "../materials/project";
+import { fineLengthText, type UnitSystem } from "../display-units";
 import { allMaterials, materialLayerSetCatalogue } from "../materials/registry";
 import { GLOBAL_PARTITION } from "../partition";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type ElementId, type MaterialLayer, type MaterialLayerSet, type ParamValue } from "../types";
@@ -47,7 +48,17 @@ export const IMPORTED_MATERIAL_COLOR = "#a6a6a6";
 export const UNNAMED_MATERIAL = "Unnamed material";
 
 /** The element kinds a build-up lands on, and which way their layers run. A roof is an add-on's kind. */
-const LAYER_HOSTS: Readonly<Record<string, "across" | "up">> = { wall: "across", slab: "up", "architecture.roof": "up" };
+/**
+ * Which way an element's layers run: across a wall, up a slab, or up a roof. A roof converts to an add-on's kind, so
+ * it is known by its file's entity (`IfcRoof`, or an `IfcSlab` of type `ROOF`), not by the kind the kernel can't name.
+ */
+function layerHost(product: ImportProduct, own: BimElement): { readonly host: "across" | "up"; readonly what: string } | null {
+  if (own.kind === "wall") return { host: "across", what: "wall" };
+  if (own.kind === "slab") return { host: "up", what: "slab" };
+  const entity = product.entity.toUpperCase();
+  if (entity.startsWith("IFCROOF") || (entity.startsWith("IFCSLAB") && product.predefinedType?.toUpperCase() === "ROOF")) return { host: "up", what: "roof" };
+  return null;
+}
 
 function thicknessOf(el: BimElement): number | null {
   const r = el as unknown as { readonly thickness?: unknown; readonly thicknessMm?: unknown };
@@ -97,10 +108,9 @@ type LeftOff =
   | "all_zero"
   | "too_many";
 
-const LEFT_OFF_WORDS: Readonly<Record<LeftOff, string>> = {
+const LEFT_OFF_WORDS: Readonly<Record<Exclude<LeftOff, "thickness">, string>> = {
   no_usage: "the file gives the layers without saying which way they run (no IfcMaterialLayerSetUsage), so which face each is on is unknown",
   unread: "the file's layer set can't be read",
-  thickness: `the layers add up to a different thickness than the element is (by more than ${LAYER_TOLERANCE_MM} mm, or ${LAYER_TOLERANCE_SHARE * 100} % of a thicker one)`,
   place: "the layers don't lie where the element's body is (the file's offset puts them beside it)",
   direction_wall: "the layers don't run straight across the wall",
   direction_up: "the layers don't run straight up and down (a sloped or turned element)",
@@ -108,6 +118,11 @@ const LEFT_OFF_WORDS: Readonly<Record<LeftOff, string>> = {
   all_zero: "every layer is 0 mm thick",
   too_many: `the file gives more than the ${MAX_PROJECT_LAYERS} layers a layer set holds`,
 };
+
+/** Why layers that add up to another thickness are left off, the tolerance in the model's units. */
+function thicknessWords(units: UnitSystem): string {
+  return `the layers add up to a different thickness than the element is (by more than ${fineLengthText(LAYER_TOLERANCE_MM, units)}, or ${LAYER_TOLERANCE_SHARE * 100} % of a thicker one)`;
+}
 
 /** What the planner needs from the plan around it. */
 export interface ImportLayerPlannerContext {
@@ -119,6 +134,8 @@ export interface ImportLayerPlannerContext {
   readonly records: () => readonly BimElement[];
   /** Add a record to the plan (a material or a layer set), ahead of the element that names it. */
   readonly push: (r: BimElement) => void;
+  /** The model's unit system, for lengths in the notes. */
+  readonly units: UnitSystem;
 }
 
 /**
@@ -151,11 +168,11 @@ export class ImportLayerPlanner {
   attach(product: ImportProduct, own: BimElement | undefined): BimElement | undefined {
     const layers = product.materialLayers;
     if (!own || !layers) return own;
-    const host = LAYER_HOSTS[own.kind];
-    if (!host) return own;
+    const hosted = layerHost(product, own);
+    if (!hosted) return own;
+    const { host, what } = hosted;
     const thickness = thicknessOf(own);
     if (thickness === null) return own;
-    const what = own.kind === "wall" ? "wall" : own.kind === "slab" ? "slab" : "roof";
     const fit = this.fit(layers, own, host, thickness);
     if (typeof fit === "string") {
       this.leave(fit, what);
@@ -176,7 +193,7 @@ export class ImportLayerPlanner {
     const out: string[] = [];
     for (const [why, kinds] of this.leftOff) {
       const counts = [...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ");
-      out.push(`Material layers left off ${counts}: ${LEFT_OFF_WORDS[why]}; each came in without them`);
+      out.push(`Material layers left off ${counts}: ${why === "thickness" ? thicknessWords(this.ctx.units) : LEFT_OFF_WORDS[why]}; each came in without them`);
     }
     return out;
   }

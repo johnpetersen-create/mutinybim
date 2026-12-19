@@ -416,7 +416,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (notes.size < 200) notes.add(text);
   };
   // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
-  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push });
+  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units: unitSystemOf(opts.model) });
   const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
