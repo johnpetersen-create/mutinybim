@@ -81,7 +81,9 @@ export function createCopyExportStore(store: ObjectStore, origin: string, author
     }
     // Only the receipt makes a file listable. A role change during rendering
     // can never index bytes as a Main file or give the caller a download.
-    if (!await authorize(input)) throw new Error("Access to this copy changed. No download was published.");
+    if (!await authorize(input) || (input.verifySource && !await input.verifySource())) {
+      throw new Error("Access to this copy or source changed. No download was published.");
+    }
     const receipt = valueOrThrow(await store.put(metaKey, new TextEncoder().encode(JSON.stringify(file)), { contentType: "application/json", ifAbsent: true }));
     if (receipt.existed) {
       const previous = await get(input.modelId, fileId);

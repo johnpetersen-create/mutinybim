@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { isReferencePlan, type Level, type SheetReference, type ViewBackgrounds, type ViewElement } from '@permitzip/bim-kernel'
 import { getDeviceBudgets } from '@permitzip/bim-viewer-3d/light'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
@@ -153,6 +153,10 @@ export function pruneViewBackgroundCache(keepKeys?: ReadonlySet<string>): number
   return evicted
 }
 
+function cutKey(req: ViewBackgroundCut, revision?: string) {
+  return revision ? JSON.stringify([revision, req]) : JSON.stringify(req)
+}
+
 const NO_LEVELS: readonly Level[] = []
 
 type Slot = { readonly kind: 'ready'; readonly answer: Answer } | { readonly kind: 'error'; readonly message: string }
@@ -172,9 +176,9 @@ export function useViewBackgroundsFrom(
     () =>
       views.flatMap((v) => {
         const req = backgroundCutFor(v, levels, [], elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined)
-        return req ? [{ viewId: v.id, req, key: JSON.stringify(req) }] : []
+        return req ? [{ viewId: v.id, req, key: cutKey(req, context?.referenceRevision) }] : []
       }),
-    [views, levels, elements, projectReferenceIds],
+    [views, levels, elements, projectReferenceIds, context?.referenceRevision],
   )
   const [slots, setSlots] = useState<Readonly<Record<string, Slot>>>(() => {
     const held: Record<string, Slot> = {}
@@ -184,19 +188,19 @@ export function useViewBackgroundsFrom(
     }
     return held
   })
-  /** The last cut each view drew, kept on screen while its next cut is made. */
-  const shown = useRef(new Map<string, string>())
+  /** Keep old cuts during view edits only. Never show an obsolete placement after source replacement. */
+  const shown = useMemo(() => new Map<string, string>(), [projectId, context?.referenceRevision])
 
   useEffect(() => {
     // Prune stale cut slots from previously visited views (or views where all linked models were hidden) so React state doesn't retain evicted backgrounds forever.
     const activeViewIds = new Set<string>(keyed.map((entry) => entry.viewId))
-    for (const viewId of [...shown.current.keys()]) {
-      if (!activeViewIds.has(viewId)) shown.current.delete(viewId)
+    for (const viewId of [...shown.keys()]) {
+      if (!activeViewIds.has(viewId)) shown.delete(viewId)
     }
     const activeKeys = new Set<string>()
     for (const { viewId, key } of keyed) {
       activeKeys.add(key)
-      const previousKey = shown.current.get(viewId)
+      const previousKey = shown.get(viewId)
       if (previousKey) activeKeys.add(previousKey)
     }
     setSlots((prev) => {
@@ -214,7 +218,7 @@ export function useViewBackgroundsFrom(
       }
       return next
     })
-  }, [keyed])
+  }, [keyed, shown])
 
   useEffect(() => {
     let live = true
@@ -243,7 +247,7 @@ export function useViewBackgroundsFrom(
     }
     for (const { viewId, key } of keyed) {
       const slot = slotOf(key)
-      const previousKey = shown.current.get(viewId)
+      const previousKey = shown.get(viewId)
       const previous = previousKey && previousKey !== key ? slotOf(previousKey) : undefined
       if (slot?.kind === 'ready') {
         backgrounds[viewId] = slot.answer.references
@@ -261,12 +265,12 @@ export function useViewBackgroundsFrom(
       }
     }
     return { backgrounds, states }
-  }, [keyed, slots, projectId])
+  }, [keyed, slots, projectId, shown])
 
   // Remember what each view drew, once its cut arrived; a later change keeps it on screen until the next one does.
   useEffect(() => {
-    for (const { viewId, key } of keyed) if (slots[key]?.kind === 'ready' || settled.has(cacheKey(projectId, key))) shown.current.set(viewId, key)
-  }, [keyed, slots, projectId])
+    for (const { viewId, key } of keyed) if (slots[key]?.kind === 'ready' || settled.has(cacheKey(projectId, key))) shown.set(viewId, key)
+  }, [keyed, slots, projectId, shown])
 
   return result
 }
@@ -299,13 +303,13 @@ export function useWarmViewBackgroundsFrom(
       if (out.length >= warmMax) break
       const req = backgroundCutFor(v, levels, [], cutContext)
       if (!req) continue
-      const key = JSON.stringify(req)
+      const key = cutKey(req, context?.referenceRevision)
       if (seen.has(key)) continue
       seen.add(key)
       out.push({ req, key })
     }
     return out
-  }, [views, levels, warmMax, elements, projectReferenceIds])
+  }, [views, levels, warmMax, elements, projectReferenceIds, context?.referenceRevision])
 
   useEffect(() => {
     if (!port || !enabled || pending.length === 0) return

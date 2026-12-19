@@ -613,6 +613,21 @@ conversions update the shared reference. A model can have 50 references and
 50 versions per reference. All branches see the same references. Unlinking
 clears converted views while retaining the uploaded sources.
 
+Hosted floor and reflected ceiling plans use the current IFC source at its
+saved placement. Choose a linked storey in **View properties → Linked models**
+if the level is ambiguous. The sheet canvas and hosted Main script previews
+use the same plan cutter. To compare an existing plan sheet in a script, run
+
+```ts
+documents.renderSheet(ctx, "M-101", { linkedModels: true });
+documents.renderSheet(ctx, "M-101", { linkedModels: false });
+```
+
+A previous upload and a hidden reference are excluded. When a source cannot
+be read, inspect the linked model status before printing. Hosted cuts use at
+most eight links, 150 MiB of visible IFC files and two concurrent requests.
+Section drawings and fabrication clearance checks use separate paths.
+
 With managed IFC references, a signed-in assistant can use the built-in
 Web script on `/mcp`. Get examples with
 `bim_script_reference({topic:"ifc-placement"})`. Use a native model on Main.
@@ -1047,3 +1062,31 @@ context, a changed revision/copy, disconnection or a lost review watch closes
 the comparison. Before/After and Open in model do not apply a proposal or grant
 access to a private branch. Unsupported element kinds are withheld. This path
 does not enable the development proposal queue or its apply/rebase endpoints.
+
+### Export a saved sheet from the core script tools
+
+On Main, use `bim_script_reference({ example: "export-sheet-pdf" })`. The example
+prints Showcase M-101. For another sheet, set its number explicitly in the script.
+
+```ts
+documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });
+```
+
+This writes one review PDF per request in **Files → Sheet PDFs**. Download it
+while signed in to the model. No revision or issue mark is added. For a script
+that edits the model, the export follows the approved save.
+
+For a saved sheet on an open proposal based directly on Main, run
+`branch-ifc-revisions` on Main first. With edit access to the proposal,
+use the complete revision array as `reads.linkedRevisions` on the branch.
+A read-only script can call `documents.renderSheet` or export a sheet PDF.
+The web assistant reads the saved proposal views, cuts Main's current IFC
+and keeps the PDF with the proposal. Other exports and edits require a
+separate script. Refresh the revisions if a file or placement changes.
+
+Plan and reflected ceiling plan viewports use the same authorized IFC cuts as
+the web plan renderer. A missing or ambiguous storey must be resolved before
+printing. Check the returned linked plan count and print notes. Section and 3D
+viewports print native geometry only. Keep the original sheet and linked
+sources for coordination. The legacy single-sheet pack tool stores a local
+file and does not use this route.

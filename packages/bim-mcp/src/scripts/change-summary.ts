@@ -70,7 +70,9 @@ export const BRANCH_MERGE_INTO_APPROVAL_REASON = "Merging one branch into anothe
 export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
   const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
   const tier: ScriptApprovalTier =
-    output.branchAction.action === "propose_merge"
+    output.branchAction.action === "pull_comment"
+      ? { tier: "ask_every_time", reasons: ["Publishing a comment to a model pull request requires approval each time."] }
+      : output.branchAction.action === "propose_merge"
       ? { tier: "ask_every_time", reasons: ["Proposing a merge to Main requires approval each time."] }
       : output.branchAction.action === "close"
         ? { tier: "ask_every_time", reasons: [BRANCH_CLOSE_APPROVAL_REASON] }

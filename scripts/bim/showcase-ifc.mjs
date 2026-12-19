@@ -28,8 +28,14 @@ function studioCut() {
     api.CloseModel(id);
   }
 }
-const source = studioCut();
-if (!source.elements.length) throw new Error("The studio IFC cut contains no wall.");
+const wallCut = studioCut();
+if (!wallCut.elements.length) throw new Error("The studio IFC cut contains no wall.");
+// The plan cut contains only walls. Add one clearly labelled synthetic ceiling
+// to the opt-in local demo so P-108 can exercise printed overhead context.
+const source = { ...wallCut, elements: [...wallCut.elements, {
+  globalId: "showcase-ceiling", name: "Synthetic ceiling for P-108", ifcClass: "IFCCOVERING",
+  kind: "covering", box: [-1500, 750, 2400, 2300, 3800, 2450],
+}] };
 const started = await startCli(options, fileURLToPath(new URL("../../", import.meta.url)), undefined, {
   server: remoteModelServer(address, options.models),
   where: "local Showcase with the studio IFC",

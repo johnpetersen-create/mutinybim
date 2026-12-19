@@ -1239,7 +1239,7 @@ export function extractThermalEnvelopeAndAssumptions(
 
     const spaceEl = model.elements[sp.spaceId];
     if (spaceEl?.kind === "space") {
-      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure });
+      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch: compiled.infiltrationAch });
       const areaFt2 = sp.floorAreaM2 * M2_TO_FT2;
       const volumeFt3 = sp.volumeM3 * M3_TO_FT3;
       const ceilingHeightFt = (sp.verticalBounds.heightMm / 1000) * M_TO_FT;

@@ -1,4 +1,4 @@
-import { add, perp, scale, sub, unit } from "../geometry";
+import { add, dot, perp, scale, sub, unit } from "../geometry";
 import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
@@ -675,10 +675,13 @@ function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, sca
   else place();
 }
 
+function runLabelHalfExtents(text: string, size: number, scaleMmPerPaperMm: number): Vec2 {
+  return { x: Math.max(size * 0.8, text.length * size * 0.36) * scaleMmPerPaperMm, y: size * 0.72 * scaleMmPerPaperMm };
+}
+
 /** Place a run size/flex label avoiding existing marks and symbols in `taken`. */
 function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex): { at: Vec2; size: number } {
-  const halfW = Math.max(sizeMm * 0.8, text.length * sizeMm * 0.36) * scaleMmPerPaperMm;
-  const halfH = sizeMm * 0.72 * scaleMmPerPaperMm;
+  const { x: halfW, y: halfH } = runLabelHalfExtents(text, sizeMm, scaleMmPerPaperMm);
   const boxAt = (c: Vec2, k = 1): PartLabelBox => ({ min: { x: c.x - halfW * k, y: c.y - halfH * k }, max: { x: c.x + halfW * k, y: c.y + halfH * k } });
   const step = Math.max(halfH * 2.2, 4.0 * scaleMmPerPaperMm);
   const candidates: Vec2[] = [
@@ -987,9 +990,41 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     const txt = opts?.labelText ?? sizeLabel(seg.size, model.settings.unitSystem);
     const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
     const mid = scale(add(a, b), 0.5);
-    const offset = scale(n, (!singleLine ? w / 2 : 0) + 6 * scaleMmPerPaperMm);
-    const baseAt = add(mid, offset);
-    drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts, sub(mid, offset));
+    // A schematic line has no drawn throat or vanes to protect. Let the
+    // existing label solver keep its preferred side and avoid nearby symbols
+    // and inline system codes, even when a branch crosses the midpoint.
+    if (singleLine) {
+      const offset = scale(n, 6 * scaleMmPerPaperMm);
+      drawRunLabel(label, add(mid, offset), txt, tagSz, scaleMmPerPaperMm, opts, sub(mid, offset));
+      return;
+    }
+    // Text stays horizontal. Clear the drawn edges even on a north-south run.
+    const half = runLabelHalfExtents(txt, tagSz, scaleMmPerPaperMm);
+    const extent = (axis: Vec2) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y;
+    const clearance = Math.max(6 * scaleMmPerPaperMm, extent(n) + 1.5 * scaleMmPerPaperMm);
+    const offset = scale(n, w / 2 + clearance);
+    const primary = add(mid, offset);
+    const opposite = sub(mid, offset);
+    // A main's size printed on a takeoff can read as the branch size and
+    // obscure the fitting. Prefer the free side, using only this run's taps.
+    let primaryBusy = false;
+    let oppositeBusy = false;
+    for (const id of seg.branches) {
+      const fitting = model.elements[id];
+      if (fitting?.kind !== "run_fitting") continue;
+      for (const port of fitting.ports) {
+        if (Math.abs(dot(sub(port.position, mid), u)) > extent(u) + sizeWidth(port.size) / 2) continue;
+        const side = dot(port.direction, n);
+        if (side > 1e-6) primaryBusy = true;
+        if (side < -1e-6) oppositeBusy = true;
+      }
+    }
+    const clip = opts?.clipBounds;
+    const flip = primaryBusy && !oppositeBusy && (!clip || (
+      opposite.x - half.x >= clip.min.x && opposite.x + half.x <= clip.max.x &&
+      opposite.y - half.y >= clip.min.y && opposite.y + half.y <= clip.max.y
+    ));
+    drawRunLabel(label, flip ? opposite : primary, txt, tagSz, scaleMmPerPaperMm, opts, flip ? primary : opposite);
   }
 }
 

@@ -32,7 +32,34 @@ export interface ExampleRun {
   readonly kinds: Readonly<Record<string, number>>;
   /** Results reported by the example during preview. */
   readonly report?: readonly ScriptReport[];
+  /** Files the approved apply exported (`ctx.export`): the local host writes each one and names its path. */
+  readonly exported?: readonly ExampleExportedFile[];
 }
+
+/** One file an example's apply exported, as `exported_files` reports it. */
+export interface ExampleExportedFile {
+  readonly label: string;
+  readonly target: string;
+  readonly fileName: string;
+  readonly mime: string;
+  readonly sizeBytes: number;
+  readonly filePath?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+const exportedFiles = z.array(z.object({
+  label: z.string(),
+  target: z.string(),
+  file_name: z.string(),
+  mime: z.string(),
+  size_bytes: z.number(),
+  file_path: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+})).transform((files) => files.map((f): ExampleExportedFile => ({
+  label: f.label, target: f.target, fileName: f.file_name, mime: f.mime, sizeBytes: f.size_bytes,
+  ...(f.file_path ? { filePath: f.file_path } : {}),
+  ...(f.metadata ? { metadata: f.metadata } : {}),
+})));
 
 export class ExampleRunError extends Error {
   constructor(stage: string, body: unknown) {
@@ -123,6 +150,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
   const savedPartIds = run.stage === "bim_save_part_type"
     ? z.array(z.object({ type_id: z.string() })).min(1).parse(run.applied?.parts).map(part => part.type_id)
     : undefined;
+  const exported = run.applied?.exported_files === undefined ? [] : exportedFiles.parse(run.applied.exported_files);
   return {
     ...(savedPartIds ? { savedPartIds } : {}),
     label: String(run.preview?.label ?? (savedPartIds ? "Saved to temporary example library" : "")),
@@ -130,6 +158,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
     model,
     kinds,
     ...(previewReport && (reported || previewReport.length > 0) ? { report: previewReport } : {}),
+    ...(exported.length ? { exported } : {}),
   };
 }
 

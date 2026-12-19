@@ -53,6 +53,8 @@ export interface ApprovalProposal {
   readonly previewBinding?: string;
   /** Existing approval gate retry binding for an exact, staged model action. */
   readonly reviewedActionReceipt?: string;
+  /** Publication to a shared review requires the signed-in person's confirmation on the host. */
+  readonly pullComment?: true;
   /**
    * The ids this result changes and the ids its script read explicitly (at
    * most MAX_TOUCHED_IDS; absent when there are more). A host that keeps an
@@ -89,7 +91,7 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
   return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
     grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
-    !proposal.changesBranchApprovals && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+    !proposal.changesBranchApprovals && !proposal.pullComment && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
 }
 
 /** Said on a result that landed under the branch rule. */

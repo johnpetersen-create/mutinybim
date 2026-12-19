@@ -1,4 +1,4 @@
-import { elementsOfKind, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostState, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
@@ -12,6 +12,12 @@ import type { RuleContext, RuleDef } from "../registry";
  * their `kernel.surface_face` rows, as `surfacesAt` reads them). With no
  * surfaces near a part's height there is nothing to compare with, and these
  * rules stay quiet rather than guess.
+ *
+ * A part mounted on a face of a wall is held up by that wall, on whichever
+ * face, so it is in the building wherever its centre falls: a wall cap or
+ * a stone surround on the outside face of a facade stands past the slab's
+ * edge by design. Whether it is still on the face is the floating rule's
+ * (`hostFinding`), and when its wall is gone that rule says so.
  */
 
 const MM_PER_IN = 25.4;
@@ -41,6 +47,13 @@ export function mountingOf(part: PartInstance, type: PartTypeElement): Mounting 
   }
   if (def.category === "plumbing_fixture" && /floor/i.test(def.familyName)) return "standing";
   return "unknown";
+}
+
+/** A part mounted on a face of a wall that is there (ours or a linked model's). */
+function onWallFace(ctx: RuleContext, part: PartInstance): boolean {
+  const host = part.host;
+  if (host?.kind !== "wall_face" && host?.kind !== "linked_wall_face") return false;
+  return hostState(ctx.model, part).status !== "missing";
 }
 
 function isSite(part: PartInstance, type: PartTypeElement): boolean {
@@ -167,7 +180,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
 export const placementRules: readonly RuleDef[] = [
   {
     id: "outside-building",
-    version: 2,
+    version: 3,
     pack: "placement",
     severity: "error",
     title: "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building",
@@ -175,7 +188,7 @@ export const placementRules: readonly RuleDef[] = [
     kinds: ["part"],
     run: (ctx, el) => {
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type)) return;
+      if (!p || isSite(p.part, p.type) || onWallFace(ctx, p.part)) return;
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
       // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.

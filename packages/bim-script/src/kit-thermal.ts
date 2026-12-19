@@ -99,6 +99,8 @@ export interface CompileEpJsonAnnualSpec {
 }
 
 export interface CompileEpJsonSpec {
+  /** Trial envelope ACH (0–50). Zero excludes infiltration, leaving ventilation unchanged. */
+  readonly infiltrationAch?: number;
   /** Override EnergyPlus `Version.version_identifier` (default `"26.1"`). */
   readonly version?: string;
   /** Building terrain roughness class (default `"Suburbs"`). */
@@ -398,6 +400,7 @@ export const thermal = {
       const annualResolved = resolveAnnualCompileOptions(model, opts.annual);
       const annualOpts = annualResolved?.options;
       const compileOpts: EpJsonCompileOptions = {
+        ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
         ...(opts.version !== undefined ? { version: opts.version } : {}),
         ...(opts.terrain !== undefined ? { terrain: opts.terrain } : {}),
         ...(opts.timestepsPerHour !== undefined ? { timestepsPerHour: opts.timestepsPerHour } : {}),

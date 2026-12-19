@@ -2,11 +2,14 @@ import {
   asBranchState,
   branchAcceptsEdits,
   branchClosedMessage,
+  branchWriteRefusal,
   forkState,
+  pullRuleFor,
   type BimElement,
   type BranchRef,
   type Changeset,
   type ModelState,
+  type PullRules,
 } from "@permitzip/bim-kernel";
 import {
   lineageChain,
@@ -73,6 +76,8 @@ export class InMemoryLineageActs implements LineageActRecorder {
 }
 
 export interface InMemoryLineageOptions {
+  /** Latest server-owned rules. Read in the decision queue, even on open sockets. */
+  readonly pullRules?: () => PullRules | undefined;
   /** Where copies' checkpoints live; absent: copies replay from their fork. */
   readonly checkpoints?: LineageCheckpointStore;
   /** Own revisions between checkpoints (default LINEAGE_CHECKPOINT_EVERY). */
@@ -140,6 +145,7 @@ export class InMemoryBranchHost {
   static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | InMemoryMergeSession | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistence: InMemoryHostPersistence | null = null): Promise<InMemoryBranchHost> {
     const store = InMemoryBranchHost.storeFor(restored ? restored.main.head : initial, restored ? restored.main.history : [], persistence);
     const sequencer = await Sequencer.start(store);
+    sequencer.setWriteGate(write => branchWriteRefusal(pullRuleFor(lineageOptions.pullRules?.(), ROOT_LINEAGE_ID), write));
     const registry = new InMemoryBranchRegistry(undefined, restored?.registry);
     const modelId = restored ? restored.main.head.modelId : initial.modelId;
     const served: { host: InMemoryBranchHost | null } = { host: null };
@@ -375,9 +381,10 @@ export class InMemoryBranchHost {
     const store = InMemoryBranchHost.storeFor(opened.model, own, this.persistence);
     const sequencer = await Sequencer.start(store);
     sequencer.onCommit(() => this.changed("edit"));
-    sequencer.setWriteGate(() => {
+    const rule = () => pullRuleFor(this.lineageOptions.pullRules?.(), ref.branchId);
+    sequencer.setWriteGate(write => {
       const state = this.registry.stateOf(modelId) ?? "closed";
-      return branchAcceptsEdits(state) ? null : branchClosedMessage(state);
+      return branchAcceptsEdits(state) ? branchWriteRefusal(rule(), write) : branchClosedMessage(state);
     });
     const parentHistory = (await this.line(parentRow.lineage.id)).history;
     const ownHistory = branchHistory(() => this.registry.baseRevisionOf(modelId) ?? pin, store, parentHistory);
@@ -435,6 +442,9 @@ export class InMemoryBranchHost {
               message: computed.message,
             };
           }
+          // Rebasing can change records without submitting a sequencer command.
+          const refusal = branchWriteRefusal(rule(), "direct");
+          if (refusal) throw new BranchRefusal(refusal);
           const ownNext = computed.ownChangeset ? [computed.ownChangeset] : [];
           await store.replaceBranchState(computed.model, ownNext);
           this.ownLog.set(modelId, ownNext);

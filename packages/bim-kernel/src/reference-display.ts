@@ -15,6 +15,14 @@ import type { ViewElement } from "./types";
 export const MAX_REFERENCE_TRANSPARENCY_PCT = 90;
 export const MAX_REFERENCE_CATEGORY_OVERRIDES = 64;
 export const IFC_CATEGORY_PATTERN = /^IFC[A-Z0-9]{2,60}$/;
+
+const OVERHEAD_CATEGORIES = new Set(["IFCSLAB", "IFCROOF", "IFCCOVERING", "IFCPLATE"]);
+
+/** Base IFC categories that need an explicit opt-in above a printed 3D crop's midpoint. */
+export function isOverheadReferenceCategory(category: string): boolean {
+  return OVERHEAD_CATEGORIES.has(category);
+}
+
 /** What a view stores for one linked model (`set_view_properties`, `create_3d_view`). */
 export const referenceDisplaySchema = z
   .object({

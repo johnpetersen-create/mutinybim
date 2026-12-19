@@ -73,6 +73,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.",
     topics: ["level area", "mezzanine", "setback", "basement", "floor coverage"],
   },
+  { name: "branch-ifc-revisions", title: "Read IFC revisions on Main",
+    builds: "Reports every hosted IFC revision for a read-only clash report, sheet proof or sheet PDF on an open direct proposal. Refresh on Main after any replacement or placement change.",
+    topics: ["linkedRevisions", "branch", "linked IFC", "registration", "clashes", "branch sheet PDF", "IFC sheet background"] },
   { name: "linked-wall-receptacle", title: "Linked wall receptacle",
     builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
     topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
@@ -109,6 +112,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "closed-railing-deck", title: "Closed railing round a deck",
     builds: "Draws a raised 28 x 18 ft deck with a light well, a picket railing all the way round it with building.railing({ points, closed: true }) and a glass guard round the well (first corner repeated last): one continuous railing each, a post at every corner. Reports 92 ft and 32 ft of railing and 444 SF of deck net of the well.",
     topics: ["railing", "closed railing", "closed loop", "fence", "deck", "deck railing", "railing around deck", "perimeter railing", "guardrail", "light well", "opening guard", "corner posts", "closed: true", "loop"] },
+  { name: "footing-clash", title: "Check a pipe through a footing", fixture: "showcase",
+    builds: "Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.",
+    topics: ["footing clash", "pipe through footing", "pipe below footing", "pad clash", "foundation clash", "S-101", "F2B", "checks.clashReport"] },
   { name: "footing-concrete-volume", title: "Footing concrete volume",
     builds: "Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.",
     topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "CY", "qto.volume", "footing schedule", "struct.footing", "struct.footing_thickness_mm", "footing thickness", "imported footing", "IFC footing", "IfcFooting", "takeoff", "building.footing", "documents.schedule", "scheduleRows"] },
@@ -520,6 +526,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "merge into", "branch to branch", "merge branch into branch", "branch from branch", "parent branch", "rebase", "integrate trades", "conflicts", "resolutions", "hosted branch", "locked on target", "pinned element", "keep target copy"],
   },
   {
+    name: "model-pull-requests",
+    title: "Review a hosted model pull request",
+    builds: "List visible requests, inspect checks and discussion, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.",
+    topics: ["model PR", "pull requests", "review discussion", "comment", "thread", "request review", "finding"],
+  },
+  {
     name: "merge-proposal-checks",
     title: "Automated checks on a merge proposal",
     builds: "Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. Checks inform the review and never block the merge.",
@@ -805,13 +817,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "thermal-design-day-receipt",
     title: "Thermal design day receipt",
     builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
-    topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units"],
+    topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units", "zero ACH trial"],
   },
   {
     name: "hvac-zone-map",
-    title: "HVAC zones in epJSON",
-    builds: "One apartment, two HVAC options side by side: a ducted split air handler ducted to its living-room diffusers from a closet on the bedroom side, and a VPAK in the bedroom, under a roof drawn with its own roof type. Compiles epJSON with hvacMode auto and checks each unit is in the zone it serves and none is unmapped.",
-    topics: ["EnergyPlus", "epJSON", "hvacMode", "zone mapping", "thermal zone", "ducted split", "air handler", "VPAK", "packaged terminal unit", "unmapped equipment", "roof type", "create_element_type"],
+    title: "HVAC systems in epJSON",
+    builds: "One apartment with a ducted split heat pump air handler serving two rooms, a PTAC with electric heat and a heat-pump VPAK, each type carrying its ratings (PartBuilder.hvacRatings). Compiles epJSON with hvacMode auto and checks the split is one AirLoopHVAC with one UnitarySystem and a terminal per room, the PTAC is a PackagedTerminalAirConditioner and the VPAK a PackagedTerminalHeatPump, and reports each unit's control zone and what is hard-sized from product data or autosized.",
+    topics: ["EnergyPlus", "epJSON", "hvacMode", "zone mapping", "thermal zone", "ducted split", "air handler", "heat pump", "air loop", "unitary system", "PTAC", "PTHP", "VPAK", "packaged terminal unit", "hvacRatings", "heating type", "sizing", "unmapped equipment", "roof type", "create_element_type"],
   },
 
   {
@@ -837,6 +849,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Presentation flythrough video",
     builds: "A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.",
     topics: ["flythrough", "presentation", "video", "animation", "walkthrough", "camera path", "storyboard", "captions", "title card", "soundtrack", "music", "render", "export video", "webm", "fly-through", "county", "planning"],
+  },
+  {
+    name: "presentation-render",
+    title: "Rendered still and flythrough files",
+    builds: "A synthetic pavilion on a site pad with a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view in late-afternoon sun and a 2-second approach as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.",
+    topics: ["render", "rendering", "still", "final render", "presentation render", "path tracing", "path traced", "png", "image", "flythrough", "frames", "image sequence", "zip", "download", "time of day", "exposure", "G-029"],
+  },
+  {
+    name: "export-sheet-pdf",
+    title: "Print a sheet to PDF",
+    builds: "Save a native paper-size review PDF from Showcase M-101 or a saved sheet in your own model.",
+    topics: ["pdf", "print pdf", "sheet pdf", "print sheet", "review print", "export pdf", "vector pdf"],
   },
   {
     name: "export-3d-object",
@@ -986,10 +1010,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["exhaust fan", "roof curb", "curb", "shaft", "shaft opening", "slab opening", "slab hole", "hole", "host", "onSlab", "floating-equipment", "placement", "has nothing under it", "roof hatch"],
   },
   {
+    name: "window-trim-on-wall-face",
+    title: "Window trim on a facade's outside face",
+    builds: "A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.",
+    topics: ["window trim", "opening accessory", "opening_accessory", "window surround", "stone surround", "facade trim", "sill pan", "window install", "frame anchors", "sealant joint", "rough opening", "wall face", "onWall", "outside-building", "clash-hard", "LOD 400", "placement"],
+  },
+  {
     name: "open-face-check",
     title: "Check an opening against folded sheet faces",
     builds: "Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.",
     topics: ["checks.surfaceContacts", "open face", "sheet thickness", "opening check", "folded sheet", "boundary contact"],
+  },
+  {
+    name: "linked-run-crossings",
+    title: "Check straight runs through linked roofs and slabs",
+    builds: "Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.",
+    topics: ["linked roof penetration", "linked slab crossing", "vertical duct", "mesh face", "riser", "IFC clash", "checks.clashReport"],
   },
   {
     name: "clashes-near-ids",

@@ -98,10 +98,10 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 1 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 2 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 1 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 2 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
@@ -163,7 +163,7 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 2 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `outside-building` | error | 3 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 2 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |

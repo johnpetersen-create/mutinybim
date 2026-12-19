@@ -83,6 +83,8 @@ const DivergenceBadge = dynamic(() => import('./submittals/DivergenceBadge').the
 const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then((m) => m.DrawingCanvas), { ssr: false })
 const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
 const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
+import type { PinnedBranchComparison } from './branches/VisualBranchDiff'
+import { recordLandedFrom } from '../contracts/bim/responsibilities/client'
 const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
 const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
 const ProjectHubSurface = dynamic(() => import('./hub/ProjectHubSurface').then((m) => m.ProjectHubSurface), { ssr: false })
@@ -1033,8 +1035,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** The model's levels: a plan's linked background follows the linked level a person chose for its level. */
   const backgroundLevels = useMemo(() => (documentsModel ? modelLevels(documentsModel) : []), [documentsModel])
   const backgroundCutContext = useMemo(
-    () => ({ elements: documentsModel?.elements, projectReferenceIds }),
-    [documentsModel?.elements, projectReferenceIds],
+    () => ({
+      elements: documentsModel?.elements, projectReferenceIds,
+      referenceRevision: JSON.stringify(currentReferences.map(r => [r.id, r.url, r.ifcPlacement, r.discipline])),
+    }),
+    [documentsModel?.elements, projectReferenceIds, currentReferences],
   )
   const { backgrounds, states: backgroundStates } = useViewBackgroundsFrom(
     host.data.viewBackgrounds,
@@ -1063,6 +1068,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
   const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
+  const [pinnedComparison, setPinnedComparison] = useState<PinnedBranchComparison | null>(null)
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
   const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue))
   const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
@@ -1625,6 +1631,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     (item: OpenItem, display?: ViewDisplay, remember = true) => {
       setLibraryOpen(false)
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
+      if (item.kind === 'hub' && item.section === 'pull-requests') {
+        setReviewDrawer('none')
+        setPinnedComparison(null)
+        setCompareBranchSeed(null)
+      }
       shownRef.current = item
       setOpen(item)
       setRedlineReview(null)
@@ -1651,6 +1662,22 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     },
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
+
+  // The desk has its own Back and list navigation. Re-selecting a badge is
+  // a new navigation even when the requested discussion id hasn't changed.
+  const [pullNavigation, setPullNavigation] = useState(0)
+  const openPullRequest = (id: string) => {
+    setHubFocusRecordId(id)
+    setPullNavigation(n => n + 1)
+    openItem({ kind: 'hub', section: 'pull-requests' })
+  }
+  const openMergeReview = () => {
+    if (!host.data.pullRequests || !connectedBranch) {
+      setHistoryDialog('propose_merge')
+      return
+    }
+    openPullRequest('branch:' + connectedBranch.branchId)
+  }
 
   const prevInitialViewRef = useRef(initialView)
   useEffect(() => {
@@ -4429,10 +4456,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onBranchesLoaded={setKnownBranches}
               projectName={projectName}
               projectId={projectId}
-              proposalsRefreshKey={proposalsRefreshKey}
-              onReviewProposal={() => setCoordinationOpen(true)}
+              proposalsRefreshKey={open.kind === 'hub' && open.section === 'pull-requests' ? -1 : proposalsRefreshKey}
+              onReviewProposal={(_branch, proposal) => {
+                if (host.data.pullRequests && proposal.pullNumber !== undefined) {
+                  openPullRequest(proposal.id)
+                } else setCoordinationOpen(true)
+              }}
               mergeBlocked={mergeBlocked}
-              onProposeMerge={() => setHistoryDialog('propose_merge')}
+              onProposeMerge={openMergeReview}
               railWidth={studio ? 264 : railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
               actions={
                 <>
@@ -4440,6 +4471,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     size="sm"
                     variant={reviewDrawer === 'branch_diff' ? 'secondary' : 'ghost'}
                     onClick={() => {
+                      setPinnedComparison(null)
                       setReviewDrawer((cur) => {
                         const next = cur === 'branch_diff' ? 'none' : 'branch_diff'
                         if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
@@ -4505,7 +4537,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     <TooltipContent>{mergeBlocked}</TooltipContent>
                   </Tooltip>
                 ) : (
-                  <Button size="sm" variant="outline" onClick={() => setHistoryDialog('propose_merge')} data-testid="propose-merge-open">
+                  <Button size="sm" variant="outline" onClick={openMergeReview} data-testid="propose-merge-open">
                     Propose merge to {mergeTarget.name}
                   </Button>
                 )
@@ -4706,6 +4738,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           <div
             ref={canvasRef}
             data-testid="building-model-canvas"
+            style={pinnedComparison && reviewDrawer === 'branch_diff' && live3dOpen
+              ? { right: besidePropertiesRight(propertiesOpen, propertiesWidth) } : undefined}
             data-camera={cameraStill ? 'still' : 'moving'}
             className={showDrawing ? 'hidden' : 'absolute inset-0 touch-none'}
             onPointerDown={onPointerDown}
@@ -5082,7 +5116,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                   >
                     <ArrowLeft className="size-3" data-icon="inline-start" />
-                    {focusIsolation.returnTo.kind === 'hub' ? 'Back to Hub' : 'Back to Sheet'}
+                    {focusIsolation.returnTo.kind !== 'hub' ? 'Back to Sheet'
+                      : focusIsolation.returnTo.section === 'pull-requests' ? 'Back to pull request' : 'Back to Hub'}
                   </Button>
                 )}
                 <Button
@@ -5295,6 +5330,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               <ModelFromStore store={modelStore}>
                 {(hubModel) => (
                   <ProjectHubSurface
+                    key={open.section === 'pull-requests' ? pullNavigation : 'hub'}
                     projectId={projectId}
                     projectName={projectName ?? 'Building Model'}
                     model={hubModel}
@@ -5308,10 +5344,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     submit={submitWithUndo}
                     selectedIds={selectedIds}
                     focusRecordId={hubFocusRecordId}
-                    onShowInModel={(ids, label) => {
-                      focusElementsIn3d(ids, label, { kind: 'hub', section: open.section, recordId: hubFocusRecordId ?? undefined })
+                    onShowInModel={(ids, label, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      focusElementsIn3d(ids, label, { kind: 'hub', section: open.section, recordId: pullId ?? hubFocusRecordId ?? undefined })
                     }}
-                    onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId }, 'drawing')}
+                    onOpenSheet={(sheetId, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      openItem({ kind: 'sheet', id: sheetId }, 'drawing')
+                    }}
                     onOpenView={(viewId) => openItem({ kind: 'view', id: viewId }, 'model')}
                     onOpenDialog={(dialog) => {
                       if (dialog === 'phases') setOrganizationDialog('phases')
@@ -5348,13 +5388,43 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       openBranch(targetId)
                       openItem({ kind: 'model', mode: '3d' })
                     }}
+                    requestMergePreview={requestMergePreview}
+                    onOpenPullRequestBranch={(branchId, pullId) => {
+                      personChose(branchId)
+                      setHubFocusRecordId(pullId ?? null)
+                      openBranch(branchId)
+                    }}
+                    onComparePullRequest={(comparison) => {
+                      setHubFocusRecordId(comparison.id)
+                      setPinnedComparison(comparison)
+                      setCompareBranchSeed(comparison.branchId)
+                      openItem({ kind: 'model', mode: '3d' })
+                      setReviewDrawer('branch_diff')
+                      setReviewRailExpandNonce((n) => n + 1)
+                    }}
+                    onMergePullRequest={async (proposalId) => {
+                      if (mergeBlocked) throw new Error(mergeBlocked)
+                      if (!host.data.responsibilities) throw new Error('Merge review is unavailable for this model.')
+                      const result = await requestMergeApply(proposalId)
+                      if (result.landed.length) {
+                        try {
+                          await recordLandedFrom(host.data.responsibilities, projectId, proposalId, result)
+                        } catch {
+                          throw new Error('The target changed. Reopen it to confirm the saved merge before trying again.')
+                        }
+                      }
+                      if (!result.allLanded) throw new Error(result.landed.length
+                        ? 'Some changes merged. Review the remaining changes before merging again.'
+                        : 'No changes merged. Refresh the review and check the remaining requirements.')
+                    }}
                     onCompareBranch={(branchId) => {
+                      setPinnedComparison(null)
                       setCompareBranchSeed(branchId)
                       openItem({ kind: 'model', mode: '3d' })
                       setReviewDrawer('branch_diff')
                       setReviewRailExpandNonce((n) => n + 1)
                     }}
-                    onProposeMerge={() => mergeBlocked ? toast(mergeBlocked) : setHistoryDialog('propose_merge')}
+                    onProposeMerge={() => mergeBlocked ? toast(mergeBlocked) : openMergeReview()}
                     onCreateBranchFrom={(revision) => {
                       // A graph node is a concrete snapshot even if nobody saved a named version.
                       setStartFrom({ key: `history:${revision}`, nonce: Date.now() })
@@ -5608,33 +5678,41 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               ) : !redlineReview && reviewDrawer === 'branch_diff' ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
-                    <VisualBranchDiff
-                      docked
-                      overlayHost={sheetDiffHost}
-                      rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
-                      channel={syncChannel}
-                      connected={socketLive}
-                      model={shown}
-                      currentBranch={onBranch}
-                      branches={knownBranches}
-                      initialCompareBranchId={compareBranchSeed}
-                      viewer={viewer}
-                      open
-                      onOpenChange={(isOpen) => {
-                        if (!isOpen) {
+                    <>
+                      {pinnedComparison && <Button variant="outline" size="sm" onClick={() => {
+                        openPullRequest(pinnedComparison.id)
+                      }}>Back to pull request</Button>}
+                      <VisualBranchDiff
+                        key={pinnedComparison?.id ?? 'manual'}
+                        pinned={pinnedComparison}
+                        docked
+                        overlayHost={sheetDiffHost}
+                        rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                        channel={syncChannel}
+                        connected={socketLive}
+                        model={shown}
+                        currentBranch={onBranch}
+                        branches={knownBranches}
+                        initialCompareBranchId={compareBranchSeed}
+                        viewer={viewer}
+                        open
+                        onOpenChange={(isOpen) => {
+                          if (!isOpen) {
+                            setReviewDrawer('none')
+                            setPinnedComparison(null)
+                            setCompareBranchSeed(null)
+                          }
+                        }}
+                        onShowInModel={(ids, label) => {
+                          openItem({ kind: 'model', mode: '3d' })
+                          focusElementsIn3d(ids, label)
+                        }}
+                        onOpenSheet={(sheetId) => {
                           setReviewDrawer('none')
-                          setCompareBranchSeed(null)
-                        }
-                      }}
-                      onShowInModel={(ids, label) => {
-                        openItem({ kind: 'model', mode: '3d' })
-                        focusElementsIn3d(ids, label)
-                      }}
-                      onOpenSheet={(sheetId) => {
-                        setReviewDrawer('none')
-                        openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
-                      }}
-                    />
+                          openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                        }}
+                      />
+                    </>
                   )}
                 </ModelFromStore>
               ) : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available ? (
@@ -5838,7 +5916,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onClose={() => setCoordinationOpen(false)}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
                       setCoordinationOpen(false)
-                      setHistoryDialog('propose_merge')
+                      openMergeReview()
                     } : undefined}
                     questions={{
                       model: shown,

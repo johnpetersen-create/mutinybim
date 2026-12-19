@@ -11,12 +11,14 @@ import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
 import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
+import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
+import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
 import { ceilingBody, slabBody } from "../drawing/layer-bodies";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -309,21 +311,35 @@ class MeshBuilder {
         indices: Uint32Array.from(this.idx),
       };
     }
-    const parts = [[undefined, this] as const, ...this.surfaces].filter(([, part]) => part.idx.length > 0);
-    if (!parts.length) return null;
-    const positions = new Float32Array(parts.reduce((n, [, part]) => n + part.pos.length, 0));
-    const normals = new Float32Array(positions.length);
-    const indices = new Uint32Array(parts.reduce((n, [, part]) => n + part.idx.length, 0));
-    let vertexStart = 0, indexStart = 0;
-    const materialGroups = parts.map(([ref, part]) => {
-      positions.set(part.pos, vertexStart * 3);
-      normals.set(part.nrm, vertexStart * 3);
-      for (let i = 0; i < part.idx.length; i++) indices[indexStart + i] = vertexStart + part.idx[i]!;
-      const group = { materialIndex: material(ref), vertexStart, vertexCount: part.pos.length / 3, indexStart, indexCount: part.idx.length };
-      vertexStart += group.vertexCount;
-      indexStart += group.indexCount;
-      return group;
-    });
+    // Surfaces that resolve to one material (a lens naming its housing's own finish,
+    // or a material that doesn't resolve) share one group: one primitive per material.
+    const byMaterial = new Map<number, MeshBuilder[]>();
+    let positionCount = 0, totalIndices = 0;
+    for (const [ref, part] of [[undefined, this] as const, ...this.surfaces]) {
+      if (!part.idx.length) continue;
+      const key = material(ref);
+      const group = byMaterial.get(key);
+      if (group) group.push(part);
+      else byMaterial.set(key, [part]);
+      positionCount += part.pos.length;
+      totalIndices += part.idx.length;
+    }
+    if (!byMaterial.size) return null;
+    const positions = new Float32Array(positionCount);
+    const normals = new Float32Array(positionCount);
+    const indices = new Uint32Array(totalIndices);
+    let vertex = 0, index = 0;
+    const materialGroups: ExportMaterialGroup[] = [];
+    for (const [materialIndex, parts] of byMaterial) {
+      const vertexStart = vertex, indexStart = index;
+      for (const part of parts) {
+        positions.set(part.pos, vertex * 3);
+        normals.set(part.nrm, vertex * 3);
+        for (const i of part.idx) indices[index++] = vertex + i;
+        vertex += part.pos.length / 3;
+      }
+      materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
+    }
     return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
       ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
@@ -1038,6 +1054,18 @@ function appendElementGeometry(
 }
 
 function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (msg: string) => void, missing: (id: ElementId) => void): BimElement[] {
+  if (scope.kind === "view") {
+    const view = model.elements[scope.viewId];
+    if (!view || view.kind !== "view" || view.deleted) {
+      warn(`View "${scope.viewId}" was not found in the model.`);
+      return [];
+    }
+    // Match the drawing's template, phase, category and individual visibility.
+    // A hidden part type is never a stand-alone body in a placed view.
+    return visibleViewLevelElements(model, view)
+      .filter((el) => el.kind !== "part_type")
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
   if (scope.kind === "elements") {
     const seen = new Set<ElementId>();
     const out: BimElement[] = [];
@@ -1074,6 +1102,10 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
 export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+  return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
+}
+
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;

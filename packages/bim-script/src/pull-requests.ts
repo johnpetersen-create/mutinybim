@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+import { z } from "zod";
+
+// A script receives only the review projection. Membership and model settings
+// never enter the runner, and a write has no author or decision field.
+const person = z.object({ id: z.string(), name: z.string() });
+const revision = z.number().int().nonnegative();
+const anchor = z.object({
+  kind: z.enum(["element", "sheet", "view", "revision"]),
+  id: z.string().min(1).max(200), revision, label: z.string().max(300).optional(),
+});
+const purpose = z.enum(["request_review", "finding"]).optional();
+const comment = z.object({
+  purpose, recipients: z.array(person).optional(),
+  id: z.string(), author: person, agent: person.optional(), body: z.string(), createdAt: z.string(),
+});
+
+export const scriptPullRequestSchema = z.object({
+  id: z.string().uuid(), number: revision, version: revision, title: z.string(), body: z.string(),
+  status: z.enum(["draft", "open", "closed", "merged"]), author: person,
+  createdAt: z.string(), updatedAt: z.string(),
+  branchId: z.string(), branchName: z.string(), targetId: z.string().nullable(), targetName: z.string(),
+  branchHead: revision, mainHead: revision, baseRevision: revision,
+  elementIds: z.array(z.string()), blockers: z.array(z.string()), canComment: z.boolean(),
+  reviewers: z.array(person.extend({ state: z.enum(["pending", "approved", "changes_requested"]) })),
+  checks: z.object({
+    revision, complete: z.boolean(), total: revision, words: z.string(),
+    counts: z.object({ error: revision, warning: revision, info: revision }),
+    top: z.array(z.object({
+      check: z.string(), severity: z.string(), rule: z.string(), message: z.string(),
+      elementIds: z.array(z.string()), sheet: z.string().optional(), level: z.string().optional(),
+    })),
+  }).nullable(),
+  threads: z.array(z.object({
+    id: z.string(), anchor: anchor.optional(), resolved: z.boolean(), comments: z.array(comment),
+  })),
+  events: z.array(comment.extend({ kind: z.string(), branchHead: revision, mainHead: revision })),
+});
+export type ScriptPullRequest = z.infer<typeof scriptPullRequestSchema>;
+
+export const scriptPullCommentSchema = z.object({
+  action: z.literal("pull_comment"), purpose,
+  id: z.string().uuid(), version: revision, body: z.string().trim().min(1).max(4000),
+  anchor: anchor.omit({ label: true }).strict().optional(), threadId: z.string().uuid().optional(),
+}).strict();
+export type ScriptPullComment = z.infer<typeof scriptPullCommentSchema>;
+export type ScriptPullAnchor = NonNullable<ScriptPullComment["anchor"]>;

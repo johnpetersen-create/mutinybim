@@ -101,6 +101,8 @@ export interface SaveModelExportInput {
   readonly createdAt?: string;
   /** A saved edit or part write still requires write access to this destination. */
   readonly approvedWrite?: boolean;
+  /** Recheck any source guard after writing bytes, before a copy receipt becomes visible. */
+  readonly verifySource?: () => Promise<boolean>;
 }
 
 export interface SavedModelExport {

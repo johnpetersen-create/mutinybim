@@ -7,6 +7,7 @@
  * - Single-object and `part_type` exports auto-center at origin with base on ground (`z = 0`).
  * - Walls with openings, slabs with holes, runs, and PBR materials export cleanly.
  * - Emissive materials keep their light in GLB (`emissiveFactor`, `KHR_materials_emissive_strength`).
+ * - A part drawn in several materials exports one glTF primitive per distinct material.
  * - Every target is byte-deterministic for identical inputs.
  */
 import { MeshCache, readGltf, readObj } from "@permitzip/bim-geometry";
@@ -14,14 +15,17 @@ import {
   DEFAULT_SETTINGS,
   asElementId,
   asRevision,
+  exampleFoldingLeaves,
   exampleRooftopUnit,
   executeCommand,
+  partMaterialMeshes,
   partMesh,
   setPartMeshProvider,
   withUpgradePolicy,
   type Command,
   type ModelState,
   type PartInstance,
+  type PartTypeDefinition,
   type PartTypeElement,
   type Slab,
 } from "../src";
@@ -301,6 +305,191 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
     expect(again.scene.materials).toEqual(bright.scene.materials);
     expect(writeGlb(again.scene)).toEqual(writeGlb(bright.scene));
     expect(readGltf(writeGlb(bright.scene), { mmPerUnit: 1000, upAxis: "y" }).triangleCount).toBe(bright.scene.triangleCount);
+  });
+
+  describe("parts drawn in more than one material", () => {
+    // A housing and its glowing lens, as the Showcase troffer is drawn.
+    const fixtures = definePack({ id: "testfixture", name: "Test Fixtures", version: "1.0.0", kernel: "^1.11.0" }, [
+      contribute(MATERIAL_POINT, [
+        { id: "testfixture.housing", name: "Fixture Housing", color: "#f2f2f0", metalness: 0.2, roughness: 0.5 },
+        { id: "testfixture.lens", name: "Fixture Lens", color: "#fff9ed", emissive: "#fff4d6", emissiveIntensity: 1.2 },
+      ]),
+    ]);
+    type Primitive = { attributes: { POSITION: number; NORMAL: number }; indices: number; material: number; mode: number };
+    type GltfJson = { meshes: Array<{ primitives: Primitive[] }>; materials: Array<Record<string, unknown>>; accessors: Array<{ count: number }>; nodes: Array<{ mesh: number; extras: Record<string, unknown> }> };
+
+    function withPart(definition: PartTypeDefinition, values: PartInstance["values"] = {}): ModelState {
+      const m = buildModel();
+      const res = withPackSet(PackSet.create([fixtures]), () => withUpgradePolicy(() => true, () => executeCommand(m, { type: "place_part", partId: "fx-1", typeId: "type-fx", partType: definition, levelId: "L1", position: { x: 2000, y: 2000 }, mark: "FX-1" })));
+      if (!res.ok) throw new Error(res.error.message);
+      const part = res.model.elements["fx-1"];
+      if (part?.kind !== "part") throw new Error("expected the placed part");
+      return { ...res.model, elements: { ...res.model.elements, [part.id]: { ...part, values: { ...part.values, ...values } } } };
+    }
+
+    function troffer(lens: string | null = "testfixture.lens"): PartTypeDefinition {
+      const base = exampleRooftopUnit();
+      const { model: _modeled, ...rest } = base;
+      return {
+        ...rest,
+        typeName: "Test troffer",
+        category: "lighting_fixture",
+        connectors: [],
+        typeParams: [...base.typeParams, { name: "material_id", label: "Housing", kind: "text" }],
+        typeValues: { ...base.typeValues, material_id: "testfixture.housing" },
+        geometry: [
+          { kind: "box", center: [0, 0, 45], size: [1200, 600, 80] },
+          { kind: "box", center: [0, 0, 3], size: [1160, 560, 6], ...(lens ? { material: lens } : {}) },
+        ],
+      };
+    }
+
+    function glbOf(model: ModelState, id = "fx-1") {
+      return withPackSet(PackSet.create([fixtures]), () => {
+        const { bytes, scene } = exportGlb(model, { kind: "elements", ids: [asElementId(id)] }, { detail: "coarse" });
+        return { bytes, scene, json: parseGlbJson(bytes).json as unknown as GltfJson };
+      });
+    }
+
+    it("exports a housing and its lens as two glTF primitives, each with its own material, the lens lit", () => {
+      const { bytes, scene, json } = glbOf(withPart(troffer()));
+      expect(json.nodes).toHaveLength(1);
+      expect(json.nodes[0]!.extras).toEqual({ mutinybimId: "fx-1", kind: "part" });
+      const primitives = json.meshes[json.nodes[0]!.mesh]!.primitives;
+      expect(primitives).toHaveLength(2);
+      const [housing, lens] = primitives.map((p) => json.materials[p.material]!);
+      expect(primitives[0]!.material).not.toBe(primitives[1]!.material);
+      expect(housing!.name).toBe("Fixture Housing");
+      expect(housing).not.toHaveProperty("emissiveFactor");
+      expect(lens!.name).toBe("Fixture Lens");
+      expect(lens!.emissiveFactor).toHaveLength(3);
+      expect(lens!.extensions).toEqual({ KHR_materials_emissive_strength: { emissiveStrength: 1.2 } });
+      // A box is 12 triangles; each primitive carries its own 24 vertices.
+      expect(primitives.map((p) => json.accessors[p.indices]!.count)).toEqual([36, 36]);
+      expect(primitives.map((p) => json.accessors[p.attributes.POSITION]!.count)).toEqual([24, 24]);
+      expect(scene.nodes[0]!.materialGroups?.map((g) => g.materialIndex)).toEqual(primitives.map((p) => p.material));
+
+      // Importers read every primitive; the bytes are deterministic.
+      expect(readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" }).triangleCount).toBe(scene.triangleCount);
+      expect(glbOf(withPart(troffer())).bytes).toEqual(bytes);
+    });
+
+    it("keeps one primitive for a part in one material, and for a part painted as a whole", () => {
+      // No primitive names a material: the element's one, a single primitive, as before.
+      const plain = glbOf(withPart(troffer(null)));
+      expect(plain.json.meshes[0]!.primitives).toHaveLength(1);
+      expect(plain.scene.nodes[0]!.materialGroups).toBeUndefined();
+      expect(plain.json.materials.map((m) => m.name)).toEqual(["Fixture Housing"]);
+      // The lens names the housing's own material: still one primitive, the same bytes.
+      const same = glbOf(withPart(troffer("testfixture.housing")));
+      expect(same.bytes).toEqual(plain.bytes);
+      // A material set on the part itself paints all of it, as the 3D view draws it.
+      const painted = glbOf(withPart(troffer(), { "material.id": "testfixture.lens" }));
+      expect(painted.json.meshes[0]!.primitives).toHaveLength(1);
+      expect(painted.json.materials.map((m) => m.name)).toEqual(["Fixture Lens"]);
+    });
+
+    it("writes the same triangles to OBJ and STL, which carry no materials", () => {
+      const twoMaterials = withPart(troffer());
+      const oneMaterial = withPart(troffer(null));
+      withPackSet(PackSet.create([fixtures]), () => {
+        const scope = { kind: "elements" as const, ids: [asElementId("fx-1")] };
+        expect(exportObj(twoMaterials, scope).bytes).toEqual(exportObj(oneMaterial, scope).bytes);
+        expect(exportStl(twoMaterials, scope).bytes).toEqual(exportStl(oneMaterial, scope).bytes);
+        expect(new TextDecoder().decode(exportObj(twoMaterials, scope).bytes)).not.toMatch(/usemtl|mtllib/);
+      });
+    });
+
+    it("keeps each feature's finish on a modeled part's stand-in boxes when the solid engine isn't loaded", () => {
+      setPartMeshProvider(null);
+      const rtu = exampleRooftopUnit();
+      const model = rtu.model;
+      if (!model || !("features" in model)) throw new Error("expected a modeled part");
+      const features = model.features.map((f) => (f.id === "body" ? { ...f, material: "testfixture.lens" } : f));
+      const { scene, json } = glbOf(withPart({ ...rtu, model: { ...model, features } } as PartTypeDefinition));
+      expect(scene.warnings.some((w) => w.includes("solid geometry engine is not loaded"))).toBe(true);
+      // The cabinet's box glows in its own finish; the unnamed curb keeps the part's.
+      expect(json.meshes[0]!.primitives.map((p) => json.materials[p.material]!.name)).toEqual(["Part default", "Fixture Lens"]);
+    });
+
+    it("keeps the source finish through a pattern and a mirror of that pattern with either geometry provider", async () => {
+      const base = exampleRooftopUnit();
+      if (!base.model) throw new Error("expected example model");
+      const definition: PartTypeDefinition = {
+        ...base, connectors: [], model: {
+          ...base.model, schema: 2, symbols: [],
+          profiles: [{ id: "panel", name: "Panel", sketch: "footprint", outer: { edges: ["footprint_rect"] } }],
+          features: [
+            { kind: "extrude", id: "case", name: "Case", operation: "join", profile: "panel", start: 0, end: 10 },
+            { kind: "extrude", id: "lens", name: "Lens", operation: "join", profile: "panel", start: 20, end: 30, material: "testfixture.lens" },
+            { kind: "pattern", id: "copies", name: "Copies", features: ["lens"], arrangement: { kind: "linear", axis: "x", count: 2, spacing: 3000 } },
+            { kind: "mirror", id: "pair", name: "Pair", plane: "center_lr", features: ["copies"] },
+          ],
+        },
+      };
+      const model = withPart(definition);
+      for (const provider of [null, new MeshCache(await nodeManifoldEngine())]) {
+        setPartMeshProvider(provider);
+        const { scene } = glbOf(model);
+        const groups = scene.nodes[0]!.materialGroups!;
+        expect(groups.map(g => [scene.materials[g.materialIndex]!.name, g.indexCount])).toEqual([
+          ["Part default", 36], ["Fixture Lens", 108],
+        ]);
+      }
+    });
+
+    it("keeps a moving leaf's finish and pose separate from the unpainted track", async () => {
+      setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+      const definition = exampleFoldingLeaves();
+      const design = structuredClone(definition.model);
+      if (!design || !("schema" in design) || design.schema !== 3) throw new Error("expected moving leaves");
+      const leaf = design.features.find(f => f.id === "first_leaf");
+      if (!leaf || !("operation" in leaf)) throw new Error("expected a solid leaf");
+      leaf.material = "testfixture.lens";
+      const painted = { ...definition, model: design };
+      for (const fold_q of [0, 1]) {
+        const parts = partMaterialMeshes(painted, { fold_q });
+        expect(parts.map(part => [part.material, part.mesh.triangleCount])).toEqual([[undefined, 24], ["testfixture.lens", 12]]);
+        const bounds = parts[1]!.mesh.bounds;
+        expect(bounds.max[fold_q]! - bounds.min[fold_q]!).toBeCloseTo(1200);
+      }
+    });
+
+    it("combines non-adjacent surfaces that refer to one finish by name and id", () => {
+      const def = troffer();
+      const [housing, lens] = def.geometry;
+      const { scene } = glbOf(withPart({ ...def, geometry: [
+        { ...lens!, material: "Fixture Lens" }, housing!, { ...lens!, center: [0, 0, 90], kind: "box", size: [100, 30, 8] },
+      ] }));
+      const groups = scene.nodes[0]!.materialGroups!;
+      expect(groups.map(g => [scene.materials[g.materialIndex]!.name, g.indexCount])).toEqual([
+        ["Fixture Housing", 36], ["Fixture Lens", 72],
+      ]);
+    });
+
+    it("splits a modeled part's solid by feature material, one primitive each", async () => {
+      setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+      const rtu = exampleRooftopUnit();
+      const model = rtu.model;
+      if (!model || !("features" in model)) throw new Error("expected a modeled part");
+      const materials = { body: "testfixture.housing", curb_ring: "testfixture.lens" } as Record<string, string>;
+      const features = model.features.map((f) => (f.id in materials ? { ...f, material: materials[f.id] } : f));
+      const twoMaterials = { ...rtu, model: { ...model, features } } as PartTypeDefinition;
+
+      const { bytes, scene, json } = glbOf(withPart(twoMaterials));
+      const primitives = json.meshes[0]!.primitives;
+      expect(primitives.map((p) => json.materials[p.material]!.name)).toEqual(["Fixture Housing", "Fixture Lens"]);
+      const imported = readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" });
+      expect(imported.triangleCount).toBe(scene.triangleCount);
+      // Every triangle is in exactly one primitive.
+      const counts = primitives.map((p) => json.accessors[p.indices]!.count);
+      expect(counts.reduce((a, b) => a + b, 0)).toBe(scene.triangleCount * 3);
+      expect(glbOf(withPart(twoMaterials)).bytes).toEqual(bytes);
+
+      // The stock unit names one finish on its cabinet; its unnamed curb keeps the part's own.
+      const plain = glbOf(withPart(rtu));
+      expect(plain.json.meshes[0]!.primitives.map((p) => plain.json.materials[p.material]!.name)).toEqual(["Part default", "Galvanized Steel"]);
+    });
   });
 
   it("keeps isolated closed ducts watertight and outward under a rigid move", () => {

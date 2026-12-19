@@ -50,6 +50,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import { HVAC_HEATING_TYPES, HVAC_RATING_PARAMS, HVAC_RATING_PARAM_DEFS, type HvacHeatingType } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
@@ -543,6 +544,48 @@ const PARAMETER_OPTIONS = {
 const PART_PARAM_OPTIONS = knownOptionKeys<TypeParameter>({ ...PARAMETER_OPTIONS, value: true });
 const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<InstanceParameter>({ ...PARAMETER_OPTIONS, default: true, showDefaultAsBlank: true });
 const TERMINAL_PARAM_OPTIONS = knownOptionKeys<{ readonly airflow?: number }>({ airflow: true });
+
+/**
+ * A unit's manufacturer ratings for the energy model (`PartBuilder.hvacRatings`).
+ * `heating` is required: the export never guesses a packaged terminal unit's or
+ * an air handler's heat. Capacities are AHRI net ratings.
+ */
+export interface HvacRatings {
+  readonly heating: HvacHeatingType;
+  /** Rated (AHRI, net) cooling capacity, Btu/h. */
+  readonly coolingBtuh?: number;
+  /** Rated heating output, Btu/h (a heat pump at 47 °F, a furnace's output, an electric coil's output). */
+  readonly heatingBtuh?: number;
+  /** A heat pump's supplemental electric heat, kW. */
+  readonly supplementalHeatKw?: number;
+  /** Rated supply airflow, cfm. */
+  readonly airflowCfm?: number;
+  /** Outdoor airflow, cfm, when the unit brings in outdoor air. */
+  readonly outdoorAirCfm?: number;
+  readonly seer2?: number;
+  readonly eer2?: number;
+  readonly hspf2?: number;
+  /** EER (AHRI 310/380, packaged terminal units). */
+  readonly eer?: number;
+  /** Heating COP at 47 °F (AHRI 310/380). */
+  readonly cop47?: number;
+  /** AFUE or thermal efficiency, percent. */
+  readonly afue?: number;
+}
+const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, string>> = {
+  coolingBtuh: HVAC_RATING_PARAMS.coolingCapacityBtuh,
+  heatingBtuh: HVAC_RATING_PARAMS.heatingCapacityBtuh,
+  supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
+  airflowCfm: HVAC_RATING_PARAMS.airflowCfm,
+  outdoorAirCfm: HVAC_RATING_PARAMS.outdoorAirCfm,
+  seer2: HVAC_RATING_PARAMS.seer2,
+  eer2: HVAC_RATING_PARAMS.eer2,
+  hspf2: HVAC_RATING_PARAMS.hspf2,
+  eer: HVAC_RATING_PARAMS.eer,
+  cop47: HVAC_RATING_PARAMS.cop47,
+  afue: HVAC_RATING_PARAMS.afue,
+};
+const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
 /** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
 const TERMINAL_AIRFLOW = "airflow";
 const TERMINAL_ROOM = "room";
@@ -887,6 +930,33 @@ export class PartBuilder {
     this.instanceParam(TERMINAL_AIRFLOW, { kind: "number", label: "Airflow", unit: "cfm", min: 0, max: TERMINAL_MAX_CFM, default: cfm });
     this.instanceParam(TERMINAL_ROOM, { kind: "text", label: "Room" });
     this.terminal = true;
+    return this;
+  }
+
+  /**
+   * The unit's manufacturer ratings as typed type parameters the energy export
+   * reads (`thermal.compileEpJson`): `heating_type` (heat_pump,
+   * electric_resistance, gas, hot_water, none) and, where given, rated
+   * capacities, airflow and SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE. A rated
+   * value becomes a hard-sized EnergyPlus input; one left out is autosized.
+   */
+  hvacRatings(ratings: HvacRatings): this {
+    assertKnownOptions(ratings, HVAC_RATING_OPTIONS, "PartBuilder.hvacRatings");
+    if (!(HVAC_HEATING_TYPES as readonly string[]).includes(ratings.heating)) {
+      throw new PartBuildError(`hvacRatings: heating is one of ${HVAC_HEATING_TYPES.join(", ")} (got ${describeInvalidValue(ratings.heating)}).`);
+    }
+    const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
+    const heating = def(HVAC_RATING_PARAMS.heatingType);
+    this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
+    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating">, string][]) {
+      const v = ratings[key];
+      if (v === undefined) continue;
+      const d = def(name);
+      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (d.max !== undefined && v > d.max)) {
+        throw new PartBuildError(`hvacRatings: ${key} is a positive number${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      }
+      this.param(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+    }
     return this;
   }
 

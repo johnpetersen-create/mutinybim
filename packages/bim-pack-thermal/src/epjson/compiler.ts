@@ -124,6 +124,8 @@ export const EPJSON_VERSION = "26.1";
 export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban";
 
 export interface EpJsonCompileOptions {
+  /** Trial envelope rate in ACH (0–50) for exposed zones. Omit to keep each space's rate. */
+  readonly infiltrationAch?: number;
   /** Override EnergyPlus `Version.version_identifier` (default `"26.1"`). */
   readonly version?: string;
   /** Building terrain roughness class (default `"Suburbs"`). */
@@ -166,6 +168,8 @@ export interface EpJsonCompileCounts {
 }
 
 export interface EpJsonCompileResult {
+  /** The requested envelope ACH, if any, for the design-day input receipt. */
+  readonly infiltrationAch?: number;
   readonly epJson: Record<string, unknown>;
   readonly jsonText: string;
   readonly digest: string;
@@ -707,6 +711,10 @@ function collectWatchedElementIds(
  * air, and IdealLoadsAirSystem sizing definitions.
  */
 export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptions = {}): EpJsonCompileResult {
+  const { infiltrationAch } = opts;
+  if (infiltrationAch !== undefined && (!Number.isFinite(infiltrationAch) || infiltrationAch < 0 || infiltrationAch > 50)) {
+    throw new RangeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
+  }
   const warnings: string[] = [];
   const rawBoundaries = extractModelAnalyticalBoundaries(model, {
     ...(opts.materialLayerSets ? { materialLayerSets: opts.materialLayerSets } : {}),
@@ -856,7 +864,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const spaceEl = model.elements[sp.spaceId];
     if (spaceEl?.kind === "space") {
       const hasExteriorExposure = sp.surfaces.some((s) => s.adjacency.kind === "outside");
-      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure });
+      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch });
       if (loads.occupants > 0) {
         peopleObj[`People_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
@@ -1464,6 +1472,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     epJson,
     jsonText,
     digest,
+    ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
     boundaries: rawBoundaries,
     spaceToZoneName,
     zoneNameToSpaceId,
@@ -1496,6 +1505,9 @@ function isOptionRecord(v: unknown): v is Record<string, unknown> {
  */
 export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCompileOptions {
   const opts = input.options ?? {};
+  if (opts.infiltrationAch !== undefined && typeof opts.infiltrationAch !== "number") {
+    throw new TypeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
+  }
   const terrainRaw = typeof opts.terrain === "string" ? opts.terrain : undefined;
   const terrain = terrainRaw && VALID_EXPORT_TERRAINS.has(terrainRaw) ? (terrainRaw as BuildingTerrain) : undefined;
   const version = typeof opts.version === "string" && opts.version.trim().length > 0 ? opts.version.trim() : undefined;
@@ -1522,6 +1534,7 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
   const annual = isOptionRecord(opts.annual) ? (opts.annual as AnnualRunPeriodOptions) : undefined;
 
   return {
+    ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
     ...(version !== undefined ? { version } : {}),
     ...(terrain !== undefined ? { terrain } : {}),
     ...(timestepsPerHour !== undefined ? { timestepsPerHour } : {}),

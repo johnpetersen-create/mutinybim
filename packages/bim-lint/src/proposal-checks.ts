@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { LintEngine } from "./engine";
 import { readLintConfig, type Finding, type Severity } from "./types";
 
@@ -216,7 +216,7 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
       blocking: false, words: `Checks didn't run. ${note}`,
     };
   }
-  const unique = [...new Set(changedIds)].sort();
+  const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
   const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000));

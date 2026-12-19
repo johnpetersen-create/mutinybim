@@ -5,7 +5,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { referenceSurfaceContacts } from "@permitzip/bim-kernel";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
+import { hostedPlans } from "../src/ifc-plan-backgrounds";
+import { OccurrenceFaces } from "../src/ifc-faces";
 import { Elevations } from "../src/ifc-elevations";
 import { fragmentReader, hostedSurfaces } from "../src/ifc-surfaces";
 
@@ -91,6 +94,33 @@ test("a rotated and translated pitched roof returns local mesh elevations, inclu
     }], read);
     const result = await load("m-1", allow, [10000, 9200, 8490, 8390].map(xMm => ({ xMm, yMm: 4000 })));
     if (!result.samples) throw new Error("Missing hosted samples");
+    const roof = result.sources[0]?.elements.find(e => e.kind === "roof");
+    if (!roof?.trianglesMm) throw new Error("Missing transformed roof faces");
+    // A pinned branch read keeps the same geometry without point samples
+    // and must still recheck the registration and access before publication.
+    let allowed = true;
+    const pinned = await load("m-1", async () => allowed, undefined, result.sources.map(s => String(s.revision)));
+    expect(pinned.sources[0]?.elements.find(e => e.kind === "roof")?.trianglesMm).toEqual(roof.trianglesMm);
+    expect(await pinned.verify?.()).toBe(true);
+    allowed = false;
+    expect(await pinned.verify?.()).toBe(false);
+    const verts = roof.trianglesMm;
+    for (let axis = 0; axis < 3; axis++) {
+      const column = verts.filter((_, i) => i % 3 === axis);
+      expect(Math.min(...column)).toBeCloseTo(roof.box[axis]!, 2);
+      expect(Math.max(...column)).toBeCloseTo(roof.box[axis + 3]!, 2);
+    }
+    // Both probes overlap the adjusted occurrence box. Only one intersects
+    // the actual slope after the link and instance transforms.
+    const triangles = Array.from({ length: verts.length / 9 }, (_, i) => [0, 3, 6].map(offset => {
+      const j = 9 * i + offset;
+      return { x: verts[j]!, y: verts[j + 1]!, z: verts[j + 2]! };
+    }));
+    const contacts = (x: number) => referenceSurfaceContacts({
+      min: { x: x - 25, y: 3975, z: 4550 }, max: { x: x + 25, y: 4025, z: 4900 },
+    }, triangles).contacts;
+    expect(contacts(9200).some(c => c.kind === "interior")).toBe(true);
+    expect(contacts(9870)).toHaveLength(0);
     expect(result.samples.map(s => s.status)).toEqual(["hit", "hit", "hit", "no_hit"]);
     expect(result.samples[0]?.hits[0]).toMatchObject({
       modelId: "roof", ifcClass: "IFCROOF", globalId: "7YvctVUKr0kugbFTf53O9L", revision: result.sources[0]?.revision,
@@ -154,4 +184,69 @@ test("multiple references stay distinct, incomplete reads stay partial and revok
   expect(await revoked("m-1", async () => stillAllowed, points)).not.toHaveProperty("samples");
   expect(await load("m-1~copy", allow, points)).not.toHaveProperty("samples");
   expect(await load("m-1", allow, Array(33).fill(points[0]))).not.toHaveProperty("samples");
+});
+
+test("branch pins bind the full active set, Main identity, file revision and transform before reading", async () => {
+  const first = fixture("a"), second = fixture("b");
+  let refs = [first, second];
+  const read = jest.fn(async () => ({ elements: [], skipped: 0 }));
+  const load = hostedSurfaces(async () => refs, read);
+  const pins = (await load("m-1", allow)).sources.map(s => String(s.revision));
+  expect(pins).toHaveLength(2);
+  read.mockClear();
+  const rejected = async (expected: string[], id = "m-1") => {
+    expect((await load(id, allow, undefined, expected)).sources).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+  };
+  await rejected(pins, "m-2");
+  await rejected([]);
+  await rejected(pins.slice(1));
+  await rejected([...pins, ...pins]);
+  await rejected([pins[0]!, pins[0]!]);
+  refs = [first, { ...second, currentVersionId: "b-old" }];
+  await rejected(pins);
+  refs = [first, { ...second, adjustment: { ...second.adjustment, rotationDeg: 17 } }];
+  await rejected(pins);
+  refs = [second, first];
+  let allowed = true;
+  const result = await load("m-1", async () => allowed, undefined, pins);
+  expect(result.sources).toHaveLength(2);
+  expect(await result.verify?.()).toBe(true);
+  allowed = false;
+  expect(await result.verify?.()).toBe(false);
+  allowed = true;
+  refs = [second];
+  expect(await result.verify?.()).toBe(false);
+});
+
+
+test("a stale or partial branch registration never opens IFC source bytes to cut a plan", async () => {
+  const refs = [fixture("north"), fixture("south")];
+  const list = async () => refs;
+  const load = hostedSurfaces(list, async () => ({ elements: [], skipped: 0 }));
+  const pins = (await load("m-1", allow)).sources.map(s => String(s.revision));
+  const find = jest.fn(async () => null);
+  const plans = hostedPlans(list, { find, open: async () => null }, () => null);
+  const cut = { kind: "plan", level: "Level 1", cutHeightMm: 1200 };
+  await expect(plans("m-1", cut, allow, pins.slice(1))).rejects.toThrow("Plan changed.");
+  await expect(plans("m-2", cut, allow, pins)).rejects.toThrow("Plan changed.");
+  await expect(plans("m-1", cut, async () => false, pins)).rejects.toThrow("Plan unavailable.");
+  expect(find).not.toHaveBeenCalled();
+  await expect(plans("m-1", cut, allow, pins)).rejects.toThrow("Missing IFC.");
+  expect(find).toHaveBeenCalledWith("m-1", "private");
+});
+
+test("a missing or over-budget instance part withholds the whole occurrence mesh", () => {
+  const xyz = new Float64Array([1,2,3, 4,5,6, 7,8,12]);
+  const faces = new OccurrenceFaces(9);
+  faces.add(xyz, [1,2,0]);
+  expect(faces.trianglesMm).toEqual([4,5,6, 7,8,12, 1,2,3]);
+  faces.add(xyz);
+  expect(faces.trianglesMm).toBeUndefined();
+  for (const bad of [[0,1,3], [0,1], []]) {
+    const broken = new OccurrenceFaces(54);
+    broken.add(xyz);
+    broken.add(xyz, bad);
+    expect(broken.trianglesMm).toBeUndefined();
+  }
 });

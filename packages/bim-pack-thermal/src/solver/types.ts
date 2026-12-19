@@ -97,8 +97,15 @@ export interface ThermalSolveRequest {
   readonly indoorRelativeHumidity?: number;
   /** Supply-air cooling ΔT across zone, K (default 11.1 K / 20 °F). */
   readonly supplyAirDeltaTC?: number;
-  /** Envelope infiltration rate, air changes per hour (default 0.30 ACH). */
+  /** Envelope infiltration rate in ACH. Omit to preserve individual space rates. */
   readonly infiltrationAch?: number;
+}
+
+/** Keep the worker input, digest and receipt on the same per-run rate. */
+export function solveCompileOptions(request: ThermalSolveRequest): EpJsonCompileOptions {
+  return request.infiltrationAch === undefined
+    ? request.compileOptions ?? {}
+    : { ...request.compileOptions, infiltrationAch: request.infiltrationAch };
 }
 
 export interface ThermalSolveResult {

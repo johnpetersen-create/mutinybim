@@ -18,6 +18,12 @@ function twiceArea(a: Point3, b: Point3, c: Point3): number {
   return Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
 }
 
+/** An individual measured face must have a finite non-zero area. */
+export function isReferenceTriangle(tri: readonly Point3[]): boolean {
+  return Array.isArray(tri) && tri.length === 3 && valid(tri[0]!) && valid(tri[1]!) && valid(tri[2]!) &&
+    twiceArea(tri[0]!, tri[1]!, tri[2]!) > 0;
+}
+
 /** Contacts with supplied triangles only. No back faces, volume, thickness or allowance. */
 export function referenceSurfaceContacts(
   { min, max }: Aabb3, triangles: readonly (readonly Point3[])[],
@@ -36,17 +42,25 @@ export function referenceSurfaceContacts(
   const contacts: ReferenceContact[] = [];
   for (let i = 0; i < triangles.length; i++) {
     const tri = triangles[i];
-    if (!Array.isArray(tri) || tri.length !== 3 || !valid(tri[0]) || !valid(tri[1]) || !valid(tri[2]) || !twiceArea(tri[0], tri[1], tri[2])) {
+    if (!tri || !isReferenceTriangle(tri)) {
       throw new Error(`Give three noncollinear points within ±2 km for triangle ${i}.`);
     }
-    const polygon = clipPolygon3(tri, planes, 0);
-    if (!polygon.length) continue;
-    // A convex clipped triangle's vertex average is interior unless the entire
-    // result is on a boundary. Allow for roundoff at model coordinates only.
-    const mean = (axis: keyof Point3) => polygon.reduce((s, p) => s + p[axis], 0) / polygon.length;
-    const pointMm = { x: mean("x"), y: mean("y"), z: mean("z") };
-    const boundary = planes.some(pl => side(pl, pointMm) <= 1e-8);
-    contacts.push({ triangleIndex: i, kind: boundary ? "boundary" : "interior", pointMm });
+    const contact = clippedFaceContact(tri, planes);
+    if (contact) contacts.push({ triangleIndex: i, ...contact });
   }
   return { checked: triangles.length, contacts };
+}
+
+/** Witness on a face clipped to a convex region in host mm. Unit inward
+ * normals keep the boundary test independent of the region's orientation. */
+export function clippedFaceContact(tri: readonly Point3[], planes: readonly KeepPlane[]): Omit<ReferenceContact, "triangleIndex"> | null {
+  if (!isReferenceTriangle(tri)) return null;
+  const polygon = clipPolygon3(tri, planes, 0);
+  if (!polygon.length) return null;
+  // A convex clipped triangle's vertex average is interior unless the entire
+  // result is on a boundary. Allow for roundoff at model coordinates only.
+  const mean = (axis: keyof Point3) => polygon.reduce((s, p) => s + p[axis], 0) / polygon.length;
+  const pointMm = { x: mean("x"), y: mean("y"), z: mean("z") };
+  const boundary = planes.some(pl => side(pl, pointMm) <= 1e-8);
+  return { kind: boundary ? "boundary" : "interior", pointMm };
 }

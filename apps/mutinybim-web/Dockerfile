@@ -29,6 +29,11 @@ RUN npm ci --include=dev --no-audit --no-fund
 ENV MUTINYBIM_WEB_BUILD=/app/editor-build
 RUN node --import tsx apps/mutinybim-web/src/build-editor.ts
 
+# Keep the IFC cutter outside the public editor build. Each cut still uses a
+# fresh, credential-free process and a private scratch directory.
+RUN node --import tsx --input-type=module -e 'import { packagePlanWorker } from "./apps/mutinybim-web/src/ifc-plan-package.ts"; await packagePlanWorker("apps/mutinybim-web/src");' \
+  && chmod 0444 apps/mutinybim-web/src/ifc-plan-worker.mjs
+
 # The script runner's two files, root-owned and read-only: the box runs only this copy.
 RUN node --import tsx packages/bim-script-runner/src/build.ts /usr/local/lib/mutinybim/script-runner \
   && chown -R root:root /usr/local/lib/mutinybim \

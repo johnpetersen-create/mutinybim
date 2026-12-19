@@ -569,6 +569,44 @@ function teeVanePlates(
   return plates;
 }
 
+/** A symmetric throat turns toward both ends of the header. Keep each
+ * quarter bend inside its own half of the collar. Successive arcs step
+ * away from both axes so the double-wall chords stay apart too. As for
+ * other takeoffs, this is a fitted drawing profile, not a shop layout. */
+function bullheadVanes(
+  face: RunPoint,
+  n: RunPoint,
+  trunk: RunPoint,
+  half: number,
+  depth: number,
+  length: number,
+  rf: ResolvedFitting,
+): Plate[] {
+  const axis = cross3(trunk, n);
+  if (len3(axis) < 1e-6) return [];
+  const extrude = scale3(unit3(axis), depth);
+  const base = sub3(face, scale3(extrude, 0.5));
+  const radius = Math.min(num(rf.params, "vane_radius_mm", 50.8), Math.min(half, length) * 0.65);
+  const count = Math.max(1, Math.min(3, Math.floor(half / (radius * 1.4))));
+  const plates: Plate[] = [];
+  for (let i = 1; i <= count; i++) {
+    const t = i / (count + 1);
+    const left: RunPoint[] = [];
+    const right: RunPoint[] = [];
+    for (let j = 0; j <= 6; j++) {
+      const angle = j * Math.PI / 12;
+      const along = t * (half - radius) + radius * (1 - Math.sin(angle));
+      const out = t * (length - radius) + radius * (1 - Math.cos(angle));
+      const mid = add3(base, scale3(n, out));
+      const offset = scale3(trunk, along);
+      left.push(sub3(mid, offset));
+      right.push(add3(mid, offset));
+    }
+    plates.push(vaneSheet(left, extrude, rf), vaneSheet(right, extrude, rf));
+  }
+  return plates;
+}
+
 /** Keep the mouth at the tangent plane for a flared tap and extend its
  * skirt to the cylinder. A straight collar needs only the curved edge.
  * Never clamp a rim which overhangs the host into an apparently valid fit. */
@@ -628,8 +666,9 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       };
     }
     case "bullhead_tee": {
-      const e = Math.min(L * 0.8, (alongIsA ? d.w : d.h) * 0.45);
-      const plates = wantsVanes ? teeVanePlates(face, n, trunk, alongIsA, L, d, rf) : [];
+      const span = alongIsA ? d.w : d.h;
+      const e = Math.min(L * 0.8, span * 0.45);
+      const plates = wantsVanes ? bullheadVanes(face, n, trunk, span / 2, alongIsA ? d.h : d.w, L, rf) : [];
       return {
         ...base,
         plates,

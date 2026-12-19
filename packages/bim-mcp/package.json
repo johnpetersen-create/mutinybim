@@ -42,6 +42,7 @@
     "@permitzip/bim-plugin": "*",
     "@permitzip/bim-script": "*",
     "@permitzip/bim-script-runner": "*",
+    "@permitzip/bim-sheets": "*",
     "@permitzip/bim-sync": "*",
     "tsx": "*",
     "zod": "^4.0.0"

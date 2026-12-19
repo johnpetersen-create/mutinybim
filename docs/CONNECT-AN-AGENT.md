@@ -153,7 +153,10 @@ not provide this snapshot receipt.
 Start `npm run demo` and wait for Showcase to connect. In another terminal
 at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
 Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
-studio IFC at 1219.2 mm and supplies it to the local Showcase script host.
+studio IFC at 1219.2 mm and supplies the cut wall to the local Showcase script host.
+The launcher also supplies a synthetic ceiling at 2400 mm for the P-108 printed
+3D view. Compare `documents.renderSheet` with and without `linkedModels: false`.
+The ceiling is a demo fixture added separately from the wall cut.
 It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
 to change the default ports of 3095 and 3397.
 

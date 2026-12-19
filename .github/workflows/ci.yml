@@ -242,6 +242,54 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  energyplus:
+    name: EnergyPlus smoke run (epJSON HVAC)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI_JOB_KEY: energyplus
+      CI_JOB_NAME: EnergyPlus smoke run (epJSON HVAC)
+      # The version the thermal worker runs (services/thermal-worker/Dockerfile), pinned by digest.
+      ENERGYPLUS_URL: https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.1.0/EnergyPlus-26.1.0-6f2e40d102-Linux-Ubuntu24.04-x86_64.tar.gz
+      ENERGYPLUS_SHA256: b651f4197bfc147a0f66dc92c58895d1748bdadb7a0288145fa9d50375edfbca
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install EnergyPlus 26.1.0
+        run: |
+          $REPORT --kind lines --name "Install EnergyPlus" -- bash -c '
+            set -euo pipefail
+            curl -fsSL -o "$RUNNER_TEMP/energyplus.tar.gz" "$ENERGYPLUS_URL"
+            echo "$ENERGYPLUS_SHA256  $RUNNER_TEMP/energyplus.tar.gz" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/energyplus"
+            tar -xzf "$RUNNER_TEMP/energyplus.tar.gz" -C "$RUNNER_TEMP/energyplus" --strip-components=1
+            "$RUNNER_TEMP/energyplus/energyplus" --version'
+      - name: Install
+        run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
+      # A ducted split as one air loop, a PTAC and a PTHP, simulated on design days: no severe error.
+      - name: EnergyPlus smoke test
+        env:
+          MUTINYBIM_ENERGYPLUS: required
+        run: |
+          export MUTINYBIM_ENERGYPLUS_BIN="$RUNNER_TEMP/energyplus/energyplus"
+          $REPORT --kind jest --name "EnergyPlus smoke test" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
+            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts \
+              --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
+      - name: Upload the full log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs-${{ env.CI_JOB_KEY }}
+          path: ${{ runner.temp }}/ci-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
   secret-scan:
     name: Secret scan
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -344,7 +392,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [lint, typecheck, test, model-server, script-runner, secret-scan]
+    needs: [lint, typecheck, test, model-server, script-runner, energyplus, secret-scan]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5

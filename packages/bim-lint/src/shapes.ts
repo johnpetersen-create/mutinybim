@@ -660,6 +660,16 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       if (pieces.length === 0) return null;
       return { role: "architecture", ...w.layer, box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
     }
+    case "component": {
+      // A class may supply structural material below its datum. Never use the
+      // generic display box when the class withholds a body from checks.
+      const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
+      const parts = classSolidsOf(el, { elements, floorMm }, activeClassRegistry(), "check");
+      if (!parts?.length) return null;
+      const pieces = classSolidConvexes(parts.filter(p => p.shape.category === "structure"));
+      if (!pieces.length) return null;
+      return { role: "structure", ...(layer === null ? {} : { layer }), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
+    }
     case "column": {
       const named = levelElevationByName(el.partition?.level ?? "");
       const floor = named ?? 0;

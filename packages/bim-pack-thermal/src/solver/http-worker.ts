@@ -5,6 +5,7 @@ import { compileModelToEpJson } from "../epjson/compiler";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
   type ThermalSolveRequest,
@@ -67,7 +68,7 @@ export class HttpThermalSolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
@@ -137,7 +138,7 @@ export class HttpThermalSolver implements ThermalSolver {
           indoorHeatingTempC: request.indoorHeatingTempC,
           indoorRelativeHumidity: request.indoorRelativeHumidity,
           supplyAirDeltaTC: request.supplyAirDeltaTC,
-          infiltrationAch: request.infiltrationAch,
+          infiltrationAch: compiled.infiltrationAch,
         },
       });
 

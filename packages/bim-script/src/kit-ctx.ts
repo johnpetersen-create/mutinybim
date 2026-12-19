@@ -1,6 +1,7 @@
 import { ScriptRunError } from "./context";
 import { units } from "./define";
 import { acoustics } from "./kit-acoustics";
+import { pullRequests } from "./kit-pull-requests";
 import { branches } from "./kit-branches";
 import { building, equipment } from "./kit-building";
 import { checks } from "./kit-checks";
@@ -56,6 +57,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   sightlines,
   ifc,
   branches,
+  pullRequests,
 };
 
 /** One namespace function that takes the script context first, with its parameter names as the reference declares them. */

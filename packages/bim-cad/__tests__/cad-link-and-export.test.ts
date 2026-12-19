@@ -497,6 +497,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       "a1097-wall-l1-0", "a1097-wall-l1-1", "a1097-wall-l1-2", "a1097-wall-l1-3", "a1097-partition-under-floor", "a1097-partition-under-hole",
       // A-1077's partitions under their own slab at (300 m, 300 m), away from the campus.
       "showcase-heads-as-drawn", "showcase-heads-to-level", "showcase-heads-to-slab",
+      // A-1101's window-trim facade sits outside the campus DWG at (560 m, 560 m).
+      "a1101-facade",
     ];
     // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
     // So does A-202's strip of partitions and the two walls its tee bears on.

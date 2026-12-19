@@ -316,7 +316,7 @@ export class ModelStore {
     } while (records !== opened.records);
     records = nextRecords ?? records;
     const file: ModelFile = { format: FILE_FORMAT, host,
-      ...(records.reviews.length ? { mergeRecords: records } : {}),
+      ...(records.reviews.length || records.protection ? { mergeRecords: records } : {}),
       ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
     if (requiredRevision !== undefined && file.host.main.head.revision !== requiredRevision) return false;
     const target = this.file(modelId);
@@ -375,7 +375,9 @@ export class ModelStore {
       return writing;
     }, records => { opened.records = records; }) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
-    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {}, saved.host ?? undefined, { save: () => saver.save() });
+    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {
+      pullRules: () => opened.records.protection,
+    }, saved.host ?? undefined, { save: () => saver.save() });
     const stopSaving = host.onChange((what) => {
       if (what === "records") void saver.save().catch(() => {});
     });
@@ -416,7 +418,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly directOpenProposal?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -426,7 +428,12 @@ export class ModelStore {
     });
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
-    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
+    const branch = parseBranchModelId(modelId);
+    const root = chain[1]?.lineage;
+    const directOpenProposal = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
+      chain.length === 2 && root?.parent === null && root.state === "open" && here.lineage.parent?.lineageId === root.id &&
+      here.lineage.state === "open" && here.lineage.role === "proposal";
+    return mine.has("read") ? { ...(directOpenProposal ? { directOpenProposal } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

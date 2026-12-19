@@ -16,6 +16,7 @@ import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLo
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
   type ThermalSolveRequest,
@@ -574,7 +575,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       engineVersion: this.engineVersion,
@@ -583,7 +584,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       indoorHeatingTempC: request.indoorHeatingTempC ?? 21.1,
       indoorRelativeHumidity: request.indoorRelativeHumidity ?? 0.5,
       supplyAirDeltaTC: request.supplyAirDeltaTC ?? 11.1,
-      infiltrationAch: request.infiltrationAch ?? 0.3,
+      infiltrationAch: compiled.infiltrationAch ?? 0.3,
     });
     const floorAreaBySpace = new Map<ElementId, number>(compiled.boundaries.spaces.map((s) => [s.spaceId, s.floorAreaM2]));
 
@@ -618,7 +619,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       ...(request.indoorHeatingTempC !== undefined ? { indoorHeatingTempC: request.indoorHeatingTempC } : {}),
       ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
       ...(request.supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC: request.supplyAirDeltaTC } : {}),
-      ...(request.infiltrationAch !== undefined ? { infiltrationAch: request.infiltrationAch } : {}),
+      ...(compiled.infiltrationAch !== undefined ? { infiltrationAch: compiled.infiltrationAch } : {}),
     });
 
     const diagnostics: ThermalAnalysisDiagnostic[] = [

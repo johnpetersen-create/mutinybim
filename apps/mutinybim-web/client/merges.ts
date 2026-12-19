@@ -1,3 +1,4 @@
+import type { PullRequestPort } from '@permitzip/bim-sync'
 import { z } from 'zod'
 import type { EditorResponsibilitiesPort } from '@permitzip/bim-editor-host'
 import { jsonAnswer } from '@permitzip/bim-editor/host/local'
@@ -13,8 +14,8 @@ const receipt = z.object({ allLanded: z.boolean(), landed: digests })
 
 /** Preview and apply use the editor's existing model socket. The web session
  * owns the review record. The header only detects a change of signed-in user. */
-export function hostedResponsibilities(modelId: string, userId: string, send: typeof fetch = fetch): EditorResponsibilitiesPort {
-  const post = async (projectId: string, request: unknown, signal?: AbortSignal) => {
+function mergeTransport(modelId: string, userId: string, send: typeof fetch) {
+  return async (projectId: string, request: unknown, signal?: AbortSignal) => {
     if (projectId !== modelId) return jsonAnswer({ error: 'The open model changed. Reopen the merge.' }, 409)
     return send('/api/hosted/merges', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
@@ -22,6 +23,24 @@ export function hostedResponsibilities(modelId: string, userId: string, send: ty
       body: JSON.stringify({ projectId, request }),
     })
   }
+}
+
+export function hostedPullRequests(modelId: string, userId: string, send: typeof fetch = fetch): PullRequestPort {
+  const post = mergeTransport(modelId, userId, send)
+  return {
+    async request(action) {
+      const response = await post(modelId, action)
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !Array.isArray(body?.pulls) || body.viewerId !== userId) {
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Reopen this model to load pull requests for your account.')
+      }
+      return body
+    },
+  }
+}
+
+export function hostedResponsibilities(modelId: string, userId: string, send: typeof fetch = fetch): EditorResponsibilitiesPort {
+  const post = mergeTransport(modelId, userId, send)
   // Do not inherit local simulated assignments alongside real approvals.
   const unavailable = async () => jsonAnswer({ error: 'The model owner reviews these merges. Responsibility assignments are unavailable here.' }, 403)
   return {
