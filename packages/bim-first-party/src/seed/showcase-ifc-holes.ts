@@ -60,7 +60,8 @@ const wallHole = (sourceId: string, tag: string | undefined, from: number, to: n
 function product(sourceId: string, entity: string, name: string, tag: string, body: ReturnType<typeof prism>, features: readonly ImportFeature[], predefinedType: string): ImportProduct {
   return {
     sourceId, entity, physical: true, predefinedType, objectType: null, name, longName: null, tag,
-    storeyId: "showcase-ifc-holes-level-1", typeId: null, typeName: null, hostId: null, groupIds: [],
+    storeyId: "showcase-ifc-holes-level-1", // The wall takes the Showcase's plain "Wall" type, so it adds no row to A-103's wall type schedule.
+    typeId: null, typeName: entity === "IfcWall" ? "Wall" : null, hostId: null, groupIds: [],
     geometry: { extrusions: [body.extrusion], bounds: body.bounds, unread: null },
     placement: { origin: body.points[0]!, xAxis: pt(1, 0, 0), zAxis: pt(0, 0, 1), bounds: body.bounds },
     openings: features.length, features,

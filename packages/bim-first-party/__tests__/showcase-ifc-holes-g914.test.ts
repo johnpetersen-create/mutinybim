@@ -15,6 +15,8 @@ const demoIds = new Set([IFC_HOLES_WALL_ID, IFC_HOLES_SLAB_ID, ...IFC_HOLES_OPEN
 it("lands the wall with its three openings, each the file's opening element, cut to the wall", () => {
   const wall = model.elements[IFC_HOLES_WALL_ID];
   expect(wall?.kind).toBe("wall");
+  // The Showcase's plain wall type, so A-103's wall type schedule gains no row.
+  expect(wall).toMatchObject({ wallType: "Wall" });
   const holes = hostVoidsOf(model.elements, IFC_HOLES_WALL_ID).map((v) => {
     const xs = v.profile.map((q) => q.x), ys = v.profile.map((q) => q.y);
     return [v.elementId, Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
