@@ -1,4 +1,4 @@
-import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
+import { MESH_FILE_LIMITS, MESH_SEPARATE_SOLIDS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
@@ -92,8 +92,15 @@ const MESH_MAX_PIECES = 20000;
  * products place it: about 110 MB of corners. Past it, a mesh-shaped product stays linked and says so.
  */
 export const MESH_IMPORT_TRIANGLES = 1_500_000;
+
+/**
+ * Corners one face of a mesh may have (its outer loop and holes together). Splitting a face into triangles costs about
+ * the square of its corners, and meshes from modelling tools give triangles or small polygons, so a face past this
+ * keeps the product linked, quickly, rather than slowing the whole import.
+ */
+export const MESH_FACE_CORNERS = 1_000;
 /** `ShapeReading.unread` for a mesh written as several solids (face sets), none of them the whole product. */
-export const SEPARATE_SOLIDS = "a mesh of several separate solids";
+export const SEPARATE_SOLIDS = MESH_SEPARATE_SOLIDS;
 /** Why a product stays linked when reading one of its items threw. */
 export const UNREADABLE_ITEM = "a shape that couldn't be read";
 /** A face set or shell read as one prism has at most this many corners, counted face by face. */
@@ -351,6 +358,11 @@ export class GeometryReader {
   private facesToMesh(faces: MeshFace[] | string): ImportMesh {
     if (typeof faces === "string") return { unread: `its faces couldn't be read (${faces})` };
     if (this.meshTriangles > MESH_IMPORT_TRIANGLES) return { unread: `the file has more mesh than one import reads (${MESH_IMPORT_TRIANGLES.toLocaleString("en-US")} triangles)` };
+    for (const face of faces) {
+      let corners = 0;
+      for (const loop of face.loops) corners += loop.length;
+      if (corners > MESH_FACE_CORNERS) return { unread: `a face of it has more than ${MESH_FACE_CORNERS.toLocaleString("en-US")} corners` };
+    }
     const triangles: number[] = [];
     for (const face of faces) {
       const tris = faceTriangles(face.loops);

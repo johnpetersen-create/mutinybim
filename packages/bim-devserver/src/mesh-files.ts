@@ -55,7 +55,14 @@ export function localMeshFiles(dir: string): LocalMeshFiles {
         res.writeHead(405, { allow: "GET, HEAD" }).end();
         return true;
       }
-      const digest = decodeURIComponent(url.pathname.slice(MESH_FILES_ROUTE.length));
+      let digest: string;
+      try {
+        digest = decodeURIComponent(url.pathname.slice(MESH_FILES_ROUTE.length));
+      } catch {
+        // Broken %-escapes: a bad request, not a server fault.
+        res.writeHead(400, { "content-type": "text/plain", "cache-control": "no-store" }).end("This isn't a mesh file name.");
+        return true;
+      }
       const bytes = CONTENT_DIGEST_RE.test(digest) ? await get(digest) : null;
       if (!bytes) {
         res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" }).end("No mesh file with this digest is kept here.");

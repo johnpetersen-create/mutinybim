@@ -27,7 +27,7 @@ import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
-import { checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
+import { MESH_SEPARATE_SOLIDS, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
 import { elementSolid } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, type OpeningCutSide } from "../hosting/rows";
@@ -2459,7 +2459,7 @@ function meshSeat(p: ImportProduct, ctx: ImportRuleContext): MeshSeat | string |
   });
   const indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
   const checked = checkMesh(positions, indices);
-  if (typeof checked === "string") return `its shape is a mesh that isn't one closed solid: ${checked}`;
+  if (typeof checked === "string") return checked === MESH_SEPARATE_SOLIDS ? `its shape is ${checked}` : `its shape is a mesh that isn't one closed solid: ${checked}`;
   const { bytes, info } = meshFileOf(checked);
   const [x0, y0, z0] = info.bounds.min;
   const [x1, y1, z1] = info.bounds.max;

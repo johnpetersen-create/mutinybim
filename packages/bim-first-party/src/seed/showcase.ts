@@ -8388,7 +8388,7 @@ function buildShowcase(modelId: string): ModelState {
   // quantity set the file gave it; the sheet's table is read from the wall.
   m = showcaseKeptIfcWall(m);
   m = runCmds(m, showcaseKeptIfcDataSheet(m));
-  // Sheet G-913: site objects shaped by a free-form mesh in their IFC file, each kept exactly as a mesh file.
+  // Sheet G-917: site objects shaped by a free-form mesh in their IFC file, each kept exactly as a mesh file.
   m = showcaseIfcMeshParts(m);
   m = runCmds(m, showcaseIfcMeshSheet(m));
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.

@@ -7,6 +7,7 @@
  * drawn, never drawing its box instead.
  */
 import {
+  MESH_SEPARATE_SOLIDS,
   MESH_FILE_LIMITS,
   MeshFileBodies,
   PartModelError,
@@ -141,9 +142,41 @@ describe("checkMesh: one closed solid, wound outward", () => {
     expect(m.volumeMm3).toBeCloseTo(27e9 - 1e9, 2);
   });
 
+  it("a hollow given all inside out (shell inward, hollow outward) is turned whole and stays a hollow", () => {
+    const outer = cube(3000);
+    const inner = cube(1000, [1000, 1000, 1000]);
+    const outerIn = outer.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]!);
+    const m = checked({ positions: [...outer.positions, ...inner.positions], indices: [...outerIn, ...inner.indices.map((k) => k + 8)] });
+    expect(m.volumeMm3).toBeCloseTo(27e9 - 1e9, 2);
+    expect(m.turned).toBe(24);
+  });
+
+  it("several pieces other than a shell and its hollows are refused as several separate solids", () => {
+    const flipped = (c: { indices: number[] }, by: number) => c.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]! + by);
+    const big = cube(1000);
+    const small = cube(500, [2000, 0, 0]);
+    // Two solids side by side, both outward.
+    expect(checkMesh([...big.positions, ...small.positions], [...big.indices, ...small.indices.map((k) => k + 8)])).toBe(MESH_SEPARATE_SOLIDS);
+    // A loose cube wound inward beside the other: no hollow, since it isn't inside it. (Before: kept, its volume taken off.)
+    expect(checkMesh([...big.positions, ...small.positions], [...big.indices, ...flipped(small, 8)])).toBe(MESH_SEPARATE_SOLIDS);
+    // A hollow given outward: two overlapping solids, not a hollow.
+    const inside = cube(500, [250, 250, 250]);
+    expect(checkMesh([...big.positions, ...inside.positions], [...big.indices, ...inside.indices.map((k) => k + 8)])).toBe(MESH_SEPARATE_SOLIDS);
+    // Two hollows, each inside the shell, are one solid.
+    const a = cube(200, [100, 100, 100]);
+    const b = cube(200, [600, 600, 600]);
+    const two = checked({ positions: [...big.positions, ...a.positions, ...b.positions], indices: [...big.indices, ...flipped(a, 8), ...flipped(b, 16)] });
+    expect(two.volumeMm3).toBeCloseTo(1e9 - 2 * 8e6, 2);
+  });
+
   it("a face given twice, back to back, encloses nothing", () => {
     const tri = [0, 0, 0, 1000, 0, 0, 0, 1000, 0];
-    expect(checkMesh(tri, [0, 1, 2, 0, 2, 1])).toBe("part of it encloses no volume (a face given twice, back to back)");
+    expect(checkMesh(tri, [0, 1, 2, 0, 2, 1])).toBe("part of it encloses next to no volume: a face given twice, back to back, or a piece too thin or too small beside the rest to measure");
+  });
+
+  it("a sliver a billionth of a millimetre thick says why in words that fit it", () => {
+    const sliver = [0, 0, 0, 1000, 0, 0, 0, 1000, 0, 300, 300, 1e-9];
+    expect(checkMesh(sliver, [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3])).toContain("too thin or too small beside the rest");
   });
 
   it("one triangle is open", () => {

@@ -1005,7 +1005,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-mesh",
     title: "Read the mesh file of an object imported as a free-form mesh",
-    builds: "Reads the two planters and the faceted boulder on Showcase G-913, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
+    builds: "Reads the two planters and the faceted boulder on Showcase G-917, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
   },

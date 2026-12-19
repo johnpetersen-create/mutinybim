@@ -2,7 +2,7 @@ import { meshBounds, type TriangleMesh } from "@permitzip/bim-geometry";
 import { parseContentDigest } from "../authorship/canonical";
 import { sha384Digest } from "../authorship/sha384";
 import { mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
-import { asElementId, type BimElement, type ElementId, type ImportProvenance, type ModelElementBase, type Vec2 } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelElementBase, type Vec2 } from "../types";
 import { addImportedBodyFallback, importedBodiesChanged } from "./bodies";
 import type { PartTypeDefinition } from "../parts";
 import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2 } from "./schema-2";
@@ -65,9 +65,11 @@ export interface MeshFileInfo {
 /** A mesh file the model names (a record outside the element union, `kinds/records/rows.ts`). */
 export interface MeshFileRecord extends ModelElementBase {
   readonly kind: typeof MESH_FILE_KIND;
+  /**
+   * Everything it holds, all read from the file. No import's provenance: a record is named and written by its content
+   * alone, so two imports sharing a shape (two linked files, two branches) add the very same record.
+   */
   readonly mesh: MeshFileInfo;
-  /** The linked model the import that made it read (an import lands only records that say so). */
-  readonly provenance?: ImportProvenance;
 }
 
 /** A mesh read back from its file. */
@@ -146,7 +148,7 @@ export interface CheckedMesh extends MeshFileMesh {
  * Check triangles (`positions` mm, `indices` three per triangle) as one exact solid, as a mesh file holds it, or say
  * why they aren't one. In order:
  *
- * 1. Corners at exactly the same place are one corner (files repeat them per face); nothing is moved.
+ * 1. Corners at exactly the same place are one corner (files repeat them per face); nothing is moved. A −0 is 0.
  * 2. A triangle with two corners in one place has no area and is left out (its edges pair with each other).
  * 3. Every edge must be shared by exactly two triangles: the surface is closed (no gap) and nowhere three or more
  *    faces meet on one edge (non-manifold).
@@ -154,6 +156,8 @@ export interface CheckedMesh extends MeshFileMesh {
  *    given, and the few wound against it are turned. Where that can't be done (a one-sided surface) it isn't a
  *    solid. A piece holding nothing (a face given twice, back to back) isn't one either. If the whole comes out inside
  *    out (a negative volume), every triangle is turned. A hollow's inner shell, given inwards, stays a hollow.
+ *    More than one piece is one solid only as an outer shell (the largest) with hollows: every other piece wound
+ *    against it and inside it. Anything else is "a mesh of several separate solids".
  * 5. Its volume must be more than nothing, and within the limits.
  */
 export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<number>): CheckedMesh | string {
@@ -165,7 +169,8 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   const remap = new Uint32Array(nIn);
   const kept: number[] = [];
   for (let i = 0; i < nIn; i++) {
-    const x = positionsIn[i * 3] ?? NaN, y = positionsIn[i * 3 + 1] ?? NaN, z = positionsIn[i * 3 + 2] ?? NaN;
+    // `+ 0` makes a −0 corner 0: the same place, and the same bytes however a file wrote it (an export writes no −0).
+    const x = (positionsIn[i * 3] ?? NaN) + 0, y = (positionsIn[i * 3 + 1] ?? NaN) + 0, z = (positionsIn[i * 3 + 2] ?? NaN) + 0;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return "it has a corner that isn't a number";
     const key = `${x},${y},${z}`;
     let k = at.get(key);
@@ -275,9 +280,27 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   }
   let volume = 0;
   for (const v of pieces) volume += v;
-  // A piece that holds nothing is a face given twice, back to back.
+  // A piece that holds next to nothing (under a millionth of a millionth of the box's cube): a face given twice, back to
+  // back, a sliver, or a speck beside the rest. Its volume can't be told from rounding, so it isn't kept.
   const scale = Math.max(1, ...[0, 1, 2].map((a) => box.max[a]! - box.min[a]!)) ** 3;
-  if (pieces.some((v) => Math.abs(v) <= scale * 1e-12)) return "part of it encloses no volume (a face given twice, back to back)";
+  if (pieces.some((v) => Math.abs(v) <= scale * 1e-12)) return "part of it encloses next to no volume: a face given twice, back to back, or a piece too thin or too small beside the rest to measure";
+  // Several pieces are one solid only as one outer shell with hollows: the largest piece is the shell, and every other
+  // piece is wound against it and lies inside it. Two solids side by side, a loose piece wound inward, or a hollow
+  // given outward are not one solid.
+  if (pieces.length > 1) {
+    const outer = pieces.reduce((best, v, k) => (Math.abs(v) > Math.abs(pieces[best]!) ? k : best), 0);
+    const sign = Math.sign(pieces[outer]!);
+    if (pieces.some((v, k) => k !== outer && Math.sign(v) === sign)) return MESH_SEPARATE_SOLIDS;
+    const shell: number[] = [];
+    const usedByShell = new Uint8Array(nv);
+    for (let t = 0; t < nt; t++) if (pieceOf[t] === outer) for (let e = 0; e < 3; e++) { shell.push(corner(t, e)); usedByShell[corner(t, e)] = 1; }
+    for (let k = 0; k < pieces.length; k++) {
+      if (k === outer) continue;
+      let probe = -1;
+      for (let t = 0; t < nt && probe < 0; t++) if (pieceOf[t] === k) for (let e = 0; e < 3; e++) if (!usedByShell[corner(t, e)]) { probe = corner(t, e); break; }
+      if (probe < 0 || !insideShell(positionsOut, mid, shell, probe)) return MESH_SEPARATE_SOLIDS;
+    }
+  }
   // Inside out as a whole: every triangle turned.
   const outward = volume < 0 ? -1 : 1;
   volume = Math.abs(volume);
@@ -295,6 +318,38 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
     area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
   }
   return { positions: Float64Array.from(positionsOut), indices, volumeMm3: volume, areaMm2: area, turned, collapsed, merged: nIn - kept.length / 3 };
+}
+
+/** Why a mesh of more than one piece, other than a shell and its hollows, isn't one solid. */
+export const MESH_SEPARATE_SOLIDS = "a mesh of several separate solids";
+
+/**
+ * Whether corner `probe` lies inside the closed shell whose triangles are `shell` (three corner indices each, into
+ * `positions`): a ray from it crosses the shell an odd number of times. The ray runs along a direction no face of a
+ * drawn object is likely to hold, and corners are taken from the middle of the box (`mid`) as for the volume.
+ */
+function insideShell(positions: readonly number[], mid: readonly number[], shell: readonly number[], probe: number): boolean {
+  const q = (k: number, a: number) => (positions[k * 3 + a] as number) - (mid[a] as number);
+  const o = [q(probe, 0), q(probe, 1), q(probe, 2)];
+  const d = [0.5773502691896258 + 1e-3, 0.6180339887498949, 0.5310681335950587];
+  let crossings = 0;
+  for (let i = 0; i < shell.length; i += 3) {
+    const a = shell[i] as number, b = shell[i + 1] as number, c = shell[i + 2] as number;
+    const e1 = [q(b, 0) - q(a, 0), q(b, 1) - q(a, 1), q(b, 2) - q(a, 2)];
+    const e2 = [q(c, 0) - q(a, 0), q(c, 1) - q(a, 1), q(c, 2) - q(a, 2)];
+    const h = [d[1]! * e2[2]! - d[2]! * e2[1]!, d[2]! * e2[0]! - d[0]! * e2[2]!, d[0]! * e2[1]! - d[1]! * e2[0]!];
+    const det = e1[0]! * h[0]! + e1[1]! * h[1]! + e1[2]! * h[2]!;
+    if (det === 0) continue;
+    const s = [o[0]! - q(a, 0), o[1]! - q(a, 1), o[2]! - q(a, 2)];
+    const u = (s[0]! * h[0]! + s[1]! * h[1]! + s[2]! * h[2]!) / det;
+    if (u < 0 || u > 1) continue;
+    const r = [s[1]! * e1[2]! - s[2]! * e1[1]!, s[2]! * e1[0]! - s[0]! * e1[2]!, s[0]! * e1[1]! - s[1]! * e1[0]!];
+    const v = (d[0]! * r[0]! + d[1]! * r[1]! + d[2]! * r[2]!) / det;
+    if (v < 0 || u + v > 1) continue;
+    const t = (e2[0]! * r[0]! + e2[1]! * r[1]! + e2[2]! * r[2]!) / det;
+    if (t > 0) crossings++;
+  }
+  return crossings % 2 === 1;
 }
 
 interface Point3 {
@@ -381,9 +436,9 @@ export function meshFileOf(mesh: MeshFileMesh): { readonly bytes: Uint8Array; re
   return { bytes, info };
 }
 
-/** The record naming a mesh file. */
-export function meshFileRecord(info: MeshFileInfo, partition?: ModelElementBase["partition"], provenance?: ImportProvenance): BimElement {
-  const record: MeshFileRecord = { id: meshFileId(info.digest), kind: MESH_FILE_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), mesh: info, ...(provenance ? { provenance } : {}) };
+/** The record naming a mesh file: the same record for the same file, whoever adds it. */
+export function meshFileRecord(info: MeshFileInfo, partition?: ModelElementBase["partition"]): BimElement {
+  const record: MeshFileRecord = { id: meshFileId(info.digest), kind: MESH_FILE_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), mesh: info };
   // A record kind outside the element union (`kinds/records/rows.ts`), stored like the others there.
   return record as unknown as BimElement;
 }

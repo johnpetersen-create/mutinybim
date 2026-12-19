@@ -94,11 +94,12 @@ describe("localMeshFiles", () => {
     expect(result.missing.find((m) => m.digest === other.digest)?.why).toMatch(/digest/);
   });
 
-  it("answers 404 for a digest it doesn't keep or a name that isn't a digest, and 405 for a write", async () => {
+  it("answers 404 for a digest it doesn't keep or a name that isn't a digest, 400 for a name that isn't even text, and 405 for a write", async () => {
     const files = localMeshFiles(dir);
     await serve(files);
     expect((await fetch(`${base}${MESH_FILES_ROUTE}sha384:${"0".repeat(96)}`)).status).toBe(404);
     expect((await fetch(`${base}${MESH_FILES_ROUTE}..%2F..%2Fetc%2Fpasswd`)).status).toBe(404);
+    expect((await fetch(`${base}${MESH_FILES_ROUTE}%E0%A4%A`)).status).toBe(400);
     expect((await fetch(`${base}${MESH_FILES_ROUTE}sha384:${"0".repeat(96)}`, { method: "PUT", body: "x" })).status).toBe(405);
     expect((await fetch(`${base}/api/other`)).status).toBe(418);
   });

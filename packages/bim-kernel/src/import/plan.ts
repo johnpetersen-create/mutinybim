@@ -199,7 +199,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (!meshFiles.has(file.info.digest)) {
       const have = opts.model.elements[id];
       if (have && meshFileInfoOf(have)?.digest !== file.info.digest) return "its mesh file's record id is taken by another record";
-      if (!have) push(meshFileRecord(file.info, GLOBAL_PARTITION, { ifcReferenceId: opts.referenceId, source: source.id }));
+      // Named and written by its content alone, with no import's provenance: two imports (two linked files, two
+      // branches) that share a shape add the very same record, so their merge has nothing to settle.
+      if (!have) push(meshFileRecord(file.info, GLOBAL_PARTITION));
       meshFiles.set(file.info.digest, file.bytes);
     }
     return null;

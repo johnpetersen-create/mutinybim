@@ -468,7 +468,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Quantities still describe the wall"]).toBe(true);
   }, 120_000);
 
-  it("ifc-mesh reads the mesh files of the objects imported as triangles on Showcase G-913, without edits", async () => {
+  it("ifc-mesh reads the mesh files of the objects imported as triangles on Showcase G-917, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-mesh"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });

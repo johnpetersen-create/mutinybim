@@ -21,6 +21,7 @@ import {
   meshFileBodies,
   meshFileBodyOf,
   meshFileInfoOf,
+  partTypeDefinitionSchema,
   withUpgradePolicy,
   type BimElement,
   type PartInstance,
@@ -238,6 +239,52 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
     expect(six / 6).toBeCloseTo(PYRAMID_VOLUME, 3);
   });
 
+  it("two separate solids, or a loose one wound inward, stay linked as several separate solids", () => {
+    const cube = (s: number, [x, y, z]: V): { corners: V[]; tris: number[][] } => ({
+      corners: [[x, y, z], [x + s, y, z], [x + s, y + s, z], [x, y + s, z], [x, y, z + s], [x + s, y, z + s], [x + s, y + s, z + s], [x, y + s, z + s]],
+      tris: [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]],
+    });
+    const big = cube(1000, [0, 0, 0]);
+    const small = cube(500, [2000, 0, 0]);
+    for (const inward of [false, true]) {
+      const t = start();
+      const tris = [...big.tris, ...small.tris.map((tri) => (inward ? [tri[0]!, tri[2]!, tri[1]!] : tri).map((k) => k + 8))];
+      proxy(t, [0, 0, 0], faceSet(t, [...big.corners, ...small.corners], tris));
+      const plan = importIfc(text(t), opts);
+      expect(meshRecords(plan.records)).toEqual([]);
+      expect(linkedReasons(plan)).toContain("its shape is a mesh of several separate solids");
+    }
+  });
+
+  it("a mesh with a face of more than 1,000 corners stays linked, quickly, without splitting it", () => {
+    const n = 1200;
+    const ring: V[] = Array.from({ length: n }, (_, i) => [Math.round(1000 * Math.cos((2 * Math.PI * i) / n) * 1e3) / 1e3, Math.round(1000 * Math.sin((2 * Math.PI * i) / n) * 1e3) / 1e3, 0] as V);
+    const apex: V = [0, 0, 1500];
+    const t = start();
+    proxy(t, [0, 0, 0], brep(t, [[...ring].reverse(), ...ring.map((c, i) => [c, ring[(i + 1) % n]!, apex])]));
+    const t0 = performance.now();
+    const plan = importIfc(text(t), opts);
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(meshRecords(plan.records)).toEqual([]);
+    expect(linkedReasons(plan)).toContain("its shape is a mesh, and a face of it has more than 1,000 corners");
+  });
+
+  it("a −0 corner comes in as 0: export → import → export gives the same file", () => {
+    const t = start();
+    const corners = PYRAMID.corners.map((c) => c.map((n) => (n === 0 ? -0 : n)) as unknown as V);
+    const list = t.add("IFCCARTESIANPOINTLIST3D", `(${corners.map((c) => `(${c.map((n) => (Object.is(n, -0) ? "-0." : `${n}.`)).join(",")})`).join(",")}),$`);
+    const set = t.add("IFCTRIANGULATEDFACESET", `#${list},$,.T.,(${PYRAMID.tris.map((tri) => `(${tri.map((i) => i + 1).join(",")})`).join(",")}),$`);
+    proxy(t, [0, 0, 0], t.body([set], "Body", "Tessellation"));
+    expect(text(t)).toContain("-0.");
+    const first = importIfc(text(t), opts);
+    const [digest] = [...(first.meshFiles?.keys() ?? [])];
+    const plain = start();
+    proxy(plain, [0, 0, 0], faceSet(plain, PYRAMID.corners, PYRAMID.tris));
+    expect([...(importIfc(text(plain), opts).meshFiles?.keys() ?? [])]).toEqual([digest]);
+    const bytes = first.meshFiles!.get(digest!)!;
+    expect(new Float64Array(bytes.slice(16, 16 + 5 * 24).buffer).some((n) => Object.is(n, -0))).toBe(false);
+  });
+
   it("an exact simple solid still wins: an upright prism given as a triangulated face set comes in as an extrusion", () => {
     const t = start();
     const box: V[] = [[0, 0, 0], [600, 0, 0], [600, 400, 0], [0, 400, 0], [0, 0, 900], [600, 0, 900], [600, 400, 900], [0, 400, 900]];
@@ -353,11 +400,11 @@ describe("a mesh file record through edits, undo and branches", () => {
     if (!d.ok) throw new Error(`refused: ${d.error.message}`);
     return { model: d.model, changeset: d.changeset };
   }
-  function landed(corners: readonly V[] = PYRAMID.corners, copies = 2): ModelState {
+  function landed(corners: readonly V[] = PYRAMID.corners, copies = 2, from: Partial<typeof opts> = {}): ModelState {
     const t = start();
     const shape = faceSet(t, corners, PYRAMID.tris);
     for (let i = 0; i < copies; i++) proxy(t, [3000 * i, 0, 0], shape, undefined, undefined, `P${i}`);
-    const plan = importIfc(text(t), opts);
+    const plan = importIfc(text(t), { ...opts, ...from });
     return withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
   }
   const ids = (m: ModelState, kind: string) => Object.values(m.elements).filter((e) => String(e.kind) === kind && !(e as { deleted?: boolean }).deleted).map((e) => e.id);
@@ -367,13 +414,30 @@ describe("a mesh file record through edits, undo and branches", () => {
     const model = landed();
     const [file] = ids(model, MESH_FILE_KIND);
     const [type] = ids(model, "part_type");
-    for (const policy of ["refuse", "cascade"]) {
+    for (const policy of ["refuse", "cascade", "disconnect"]) {
       const refused = run(model, { type: "delete_elements", ids: [file], policy });
       expect(refused.ok).toBe(false);
       if (!refused.ok) expect(refused.error.message).toContain("still takes its shape from this mesh file");
     }
     const all = run(model, { type: "delete_elements", ids: [file, type, ...ids(model, "part")], policy: "refuse" });
     expect(all.ok).toBe(true);
+  });
+
+  it("a mesh part type parses as a part type, and saved again renamed (as the part editor does) it lands", () => {
+    const model = landed(PYRAMID.corners, 1);
+    const [typeId] = ids(model, "part_type");
+    const type = model.elements[typeId!] as PartTypeElement;
+    expect(meshFileBodyOf(type.definition)?.contentHash).toMatch(/^sha384:[a-f0-9]{96}$/);
+    expect(partTypeDefinitionSchema.safeParse(type.definition).success).toBe(true);
+    const renamed = { ...type.definition, typeName: "Renamed pyramid" };
+    const saved = commit(model, { type: "save_part_types", label: "Rename", types: [{ typeId: type.id, definition: renamed }] });
+    expect((saved.model.elements[typeId!] as PartTypeElement).definition.typeName).toBe("Renamed pyramid");
+    expect(meshFileBodyOf((saved.model.elements[typeId!] as PartTypeElement).definition)).toEqual(meshFileBodyOf(type.definition));
+    // A full sha512 digest is taken too; a bare string over 100 characters still isn't.
+    const body = meshFileBodyOf(type.definition)!;
+    const withHash = (contentHash: string) => ({ ...type.definition, model: { ...type.definition.model!, features: (type.definition.model as { features: readonly { kind: string }[] }).features.map((f) => f.kind === "imported" ? { ...f, body: { ...body, contentHash } } : f) } });
+    expect(partTypeDefinitionSchema.safeParse(withHash(`sha512:${"a".repeat(128)}`)).success).toBe(true);
+    expect(partTypeDefinitionSchema.safeParse(withHash("x".repeat(101))).success).toBe(false);
   });
 
   it("a part moved, copied and deleted keeps naming the same file; undo after deleting brings the record back", () => {
@@ -408,7 +472,23 @@ describe("a mesh file record through edits, undo and branches", () => {
     const merged = threeWayMerge(at(base) as never, at(main) as never, at(branch) as never, changed(branch), changed(main));
     expect(merged.conflicts.filter((c) => both.has(String(c.elementId)))).toEqual([]);
     expect(merged.writes.map((w) => String(w.record?.kind ?? "")).filter((k) => k === MESH_FILE_KIND)).toHaveLength(1);
-    const same = threeWayMerge(at(base) as never, at(main) as never, at(main) as never, changed(main), changed(main));
-    expect(same.conflicts).toEqual([]);
+  });
+
+  it("the same mesh from two different imports on two branches is one record: the merge has nothing to settle", () => {
+    const base = opts.model;
+    // Two linked files, two reference ids, two imports: one copy of the pyramid in one, three in the other.
+    const main = landed(PYRAMID.corners, 1, { referenceId: "ref-a", sourceKey: "a", sourceId: "file-a" });
+    const branch = landed(PYRAMID.corners, 3, { referenceId: "ref-b", sourceKey: "b", sourceId: "file-b" });
+    const [onMain] = ids(main, MESH_FILE_KIND);
+    expect(ids(branch, MESH_FILE_KIND)).toEqual([onMain]);
+    expect(JSON.stringify(main.elements[onMain!])).toBe(JSON.stringify(branch.elements[onMain!]));
+    const at = (m: ModelState) => (id: string) => m.elements[id] ?? null;
+    const changed = (m: ModelState) => Object.keys(m.elements).filter((id) => !base.elements[id]) as Parameters<typeof threeWayMerge>[3] extends readonly (infer T)[] ? T[] : never;
+    const merged = threeWayMerge(at(base) as never, at(main) as never, at(branch) as never, changed(branch), changed(main));
+    expect(merged.conflicts.filter((c) => String(c.elementId) === onMain)).toEqual([]);
+    expect(merged.writes.filter((w) => String(w.record?.kind ?? "") === MESH_FILE_KIND)).toHaveLength(0);
+    // Both imports' parts take their shape from it.
+    const named = (m: ModelState) => ofKind(Object.values(m.elements), "part_type").map((t) => meshFileBodyOf(t.definition)?.fileId);
+    expect([...named(main), ...named(branch)].every((f) => f === onMain)).toBe(true);
   });
 });

@@ -13984,7 +13984,7 @@ export default defineScript({
 
 ## Read the mesh file of an object imported as a free-form mesh
 
-Reads the two planters and the faceted boulder on Showcase G-913, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.
+Reads the two planters and the faceted boulder on Showcase G-917, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.
 
 Run it: `npm run example -- ifc-mesh --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-mesh.ts`](../../packages/bim-script/examples/ifc-mesh.ts).
 
@@ -13994,7 +13994,7 @@ Run it: `npm run example -- ifc-mesh --showcase`, or paste it to an assistant co
  * Run with npm run example -- ifc-mesh --showcase
  *
  * Reads the mesh files of objects imported from an IFC file. Showcase sheet
- * G-913 has two planters and a faceted boulder whose shape in their file was a
+ * G-917 has two planters and a faceted boulder whose shape in their file was a
  * free-form mesh (triangles, not a box or an extrusion). Each came in as a
  * native part whose shape is a mesh file: named by its content digest, kept
  * beside the model, never inside it. The two planters share one file.
