@@ -4729,6 +4729,14 @@ export default defineScript({
     topics: ["ifc", "import", "imported", "property", "quantity", "pset", "qto", "fire rating", "net side area"],
   },
   {
+    name: "ifc.holes",
+    summary: "The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. Read-only.",
+    signature: "holes(ctx: ScriptContext, hostId: string): IfcHolesRead",
+    example: KIT_EXAMPLE_SOURCES["ifc-holes"] ?? "",
+    searchPhrases: ["openings in an imported wall", "IFC opening with nothing in it", "slab holes from the IFC file"],
+    topics: ["ifc", "import", "opening", "IfcOpeningElement", "hole", "shaft", "pass-through"],
+  },
+  {
     name: "rendering.materials",
     summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).",
     signature: "materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]",

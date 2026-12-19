@@ -1143,6 +1143,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const grids: GridLine[] = [];
   /** The hole each hosted record cuts through its host, as a box in that record's own frame; by its id. */
   const voidBoxes = new Map<string, { readonly min: Vec3; readonly max: Vec3 }>();
+  /** Openings nothing fills, written as the opening element itself (its hole), by id. */
+  const holeProducts = new Set<string>();
 
   // Remember the physical ends used for each body so its IFC ports meet the same faces.
   const segmentEnds = new Map<string, Pick<RunSegment, "start" | "end">>();
@@ -1233,7 +1235,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const routeHint = el.kind === "run_segment" ? profile?.segment : el.kind === "run_fitting" && el.fittingType === "elbow" ? profile?.elbow : undefined;
     const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint);
     // A separation line bounds rooms and is never built.
-    const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
+    let cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
     const placementLevelId = placementLevelOf(el);
     const frame = frameOf(placementLevelId);
@@ -1354,6 +1356,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const mark = el.mark.trim() || null;
       const kindWords = el.openingType.replace(/[_\s]+/g, " ").trim();
       const openingName = mark ?? (cls.entity === PROXY && kindWords ? kindWords.charAt(0).toUpperCase() + kindWords.slice(1) : null);
+      // An opening nothing fills, that no class writes as an element of its own, is the hole itself: written as the
+      // opening element, with the hole as its body, it voids its host and is never a solid box standing in the hole.
+      if (v?.role === "open" && cls.entity === PROXY) {
+        const box = voidBoxes.get(el.id);
+        cls = { ...cls, entity: "IfcOpeningElement", predefinedType: "OPENING", objectType: el.openingType === "opening" ? null : el.openingType, typeEntity: null, note: null };
+        holeProducts.add(el.id);
+        product = writeElement(el, cls, openingName, mark, placement, box ? geo.box(box.min, box.max) : null);
+      } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
         if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
@@ -1384,6 +1394,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ...(el.openingType === "window" ? statedEnum("PartitioningType", elementTypeValue(els, el, "architecture.window_partitioning")) : {}),
       };
       product = writeElement(el, cls, openingName, mark, placement, body, extraOpening);
+      }
     } else if (el.kind === "run_segment") {
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
       const s = el.size;
@@ -1623,7 +1634,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       product = writeElement(el, cls, name, mark, placement, body);
     }
 
-    const elementType = el.kind === "part" ? null : namedElementType(els, el);
+    // A hole has no type here: its type's values stay on the model.
+    const elementType = el.kind === "part" || holeProducts.has(el.id) ? null : namedElementType(els, el);
     if (elementType) {
       const tb = new PropertyBag();
       parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
@@ -1656,7 +1668,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
-    if (typical) {
+    // A hole is never contained in a storey: it is in the building through what it voids.
+    if (holeProducts.has(el.id)) {
+      // Nothing to contain.
+    } else if (typical) {
       const t = typicalMembers.get(typical.groupId) ?? { levelId, items: [] };
       t.items.push(product.ref);
       typicalMembers.set(typical.groupId, t);
@@ -1725,6 +1740,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       }
       for (const o of out.objects) {
         if (synthetic.has(o.key)) continue;
+        // The record already went out as this opening element: the relations name it.
+        if (o.entity === "IfcOpeningElement" && owner && holeProducts.has(el.id)) {
+          synthetic.set(o.key, { ref: owner.ref, guid: owner.guid });
+          continue;
+        }
         const guid = guids.derived(`synthetic:${o.key}`);
         const members = predefinedTypes(o.entity);
         const tail = ownAttributes(o.entity).map((a): StepValue => {

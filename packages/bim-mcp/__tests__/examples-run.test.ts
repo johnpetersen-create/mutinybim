@@ -468,6 +468,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Quantities still describe the wall"]).toBe(true);
   }, 120_000);
 
+  it("ifc-holes lists the holes the imported wall and slab on Showcase G-914 came in with, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-holes"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Wall openings"]).toEqual([
+      { kind: "opening", globalId: "3hOlEsPaSs0dQX3x8vUa1L", from: 900, to: 2100, bottom: 0, top: 2400 },
+      { kind: "opening", globalId: "3hOlEsDuCt0dQX3x8vUa1L", from: 3000, to: 3400, bottom: 1800, top: 2100 },
+      { kind: "opening", globalId: "3hOlEsArCh0dQX3x8vUa1L", from: 4900, to: 6000, bottom: 0, top: 2100 },
+    ]);
+    expect(report["Slab holes"]).toEqual(expect.arrayContaining([{ corners: 4, areaM2: 1.5 }, { corners: 6, areaM2: 3.69 }]));
+  }, 120_000);
+
   it("beam-concrete-volume schedules plain beams' concrete: rectangles, a named section, and a blank for the unsized beam", async () => {
     const result = await run("beam-concrete-volume");
     expect(result.model.elements).toBeDefined();

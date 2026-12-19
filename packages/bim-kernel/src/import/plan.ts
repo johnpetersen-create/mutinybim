@@ -578,7 +578,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     const made = namedClass(result.records, cls.id, product, registry, planned);
     // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
-    const clash = takenId(made.records);
+    const clash = takenId([...made.records, ...(result.hosted ?? [])]);
     if (clash) {
       const reason = clashReason(clash);
       stay(cls.id, cls.id, cls.label, reason);
@@ -594,6 +594,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     } else {
       for (const r of made.records) push(r);
     }
+    // Right after their host, so they land with it or after it.
+    for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);

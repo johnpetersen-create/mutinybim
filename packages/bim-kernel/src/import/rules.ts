@@ -167,16 +167,20 @@ const BIGGEST_LEFT_OUT = 100_000;
  * 0.1 m² on its face, so a long wall can't hide a big hole. Then `note` says what it came in without; otherwise
  * `reason` says why it stays linked.
  */
-function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: number): { reason: string } | { note: string } | null {
-  const features = p.features ?? [];
+function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: number, features: readonly ImportFeature[] = p.features ?? [], emptyWhy: readonly string[] = []): { reason: string } | { note: string } | null {
   if (features.length === 0) return null;
   const count = (kind: ImportFeature["kind"], one: string, many: string) => {
     const n = features.filter((f) => f.kind === kind).length;
     return n === 0 ? null : `${n} ${n === 1 ? one : many}`;
   };
-  const parts = [count("empty", "opening with nothing in it", "openings with nothing in them"), count("unplaced", "opening whose fill cannot be placed", "openings whose fills cannot be placed"), count("recess", "recess", "recesses"), count("projection", "projection", "projections")]
-    .filter((x): x is string => x !== null);
-  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  const why = [...new Set(emptyWhy)];
+  const empty = count("empty", "opening with nothing in it", "openings with nothing in them");
+  const listOf = (emptyText: string | null) => {
+    const parts = [emptyText, count("unplaced", "opening whose fill cannot be placed", "openings whose fills cannot be placed"), count("recess", "recess", "recesses"), count("projection", "projection", "projections")]
+      .filter((x): x is string => x !== null);
+    return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  };
+  const list = listOf(empty);
   const own = Math.min(trimmedVolume ?? Infinity, p.geometry.extrusions.reduce((sum, x) => sum + extrusionVolume(x), 0));
   const host = wallFeatureFrame(p, axis);
   let changed = 0, biggest = 0;
@@ -188,7 +192,9 @@ function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: numbe
   if (own > 0 && changed <= FEATURES_LEFT_OUT * own && biggest <= BIGGEST_LEFT_OUT) {
     return { note: `${nameOf(p)}: came in without the file's ${list} (under 2% of its volume, none larger than 0.1 m²)` };
   }
-  return { reason: `the file gives it ${list}, and a wall here only holds a hole a door or window fills, so it would come in solid there` };
+  // Why each opening with nothing in it isn't one the wall can hold, when that is known.
+  const said = listOf(empty && why.length > 0 ? `${empty} (${why.join("; ")})` : empty);
+  return { reason: `the file gives it ${said}, and a wall here only holds a door, a window, or an opening that is a box cut right through it square to it, so it would come in solid there` };
 }
 
 /** The profile can turn inside the product placement. Bound every extrusion in
@@ -290,7 +296,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
       return fail(geometry.extrusions.length === 0 ? "the file gives it no body to build it from, only other representations (such as its axis line)" : NOT_ONE_PIECE);
     }
     if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
-    const unheld = featuresNotHeld(p, run);
+    const unheld = featuresNotHeld(p, run, undefined, p.features, (p.features ?? []).filter((f) => f.kind === "empty").map(() => EMPTY_IN_PIECES));
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(run.angledFootprint ? { angled: { label: nameOf(p), footprint: run.angledFootprint } } : {}) });
@@ -320,15 +326,140 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
     const conflict = footConflict(axis, body, ctx.openingsIn?.(p) ?? []);
     if (conflict) return fail(conflict);
   }
+  const record = straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined);
+  let hosted: Opening[] = [];
   if (p.features?.length) {
+    // Openings with nothing in them that are boxes cut right through it come in as its own openings; the rest it can't hold.
+    const held = emptyOpeningsHeld(p, ctx, level, record, body);
+    if ("reason" in held) return fail(held.reason);
+    hosted = held.openings;
     // Compare with what is left after both cuts. An invalid profile gives no allowance.
     const face = body.stations ? profileAreaMm2(body.stations, (s) => s.top - s.base) : length * (body.top - body.bottom);
-    const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness);
+    const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness, held.rest, held.why);
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
   }
   rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
-  return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined)] };
+  return { ok: true, records: [record], ...(hosted.length > 0 ? { hosted } : {}) };
+}
+
+/** Why an opening with nothing in it isn't brought into a wall as an opening of its own, in words for `featuresNotHeld`. */
+const EMPTY_IN_PIECES = "the file draws the wall in pieces";
+const EMPTY_NOT_LEVEL = "its wall's top or foot isn't level";
+const EMPTY_NO_BODY = "its body couldn't be read as straight solids";
+const EMPTY_NO_ID = "it has no GlobalId";
+const EMPTY_NOT_BOX = "it isn't a box square to the wall";
+const EMPTY_PART_WAY = "it stops part way through the wall";
+const EMPTY_MISSES = "it misses the wall";
+
+/** Why a wall stays linked when two of its holes would overlap: the model keeps the holes in a wall apart. */
+export const EMPTY_OPENINGS_OVERLAP = "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart";
+
+/** An opening type a file this exporter wrote names in an opening element's ObjectType (`cased_opening`): a plain lower-case word. */
+const OPENING_TYPE_WORD = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** The default sill a plain opening is drawn at when it states none (`hosting/rows.ts`). */
+const PLAIN_OPENING_SILL_MM = 900;
+
+/**
+ * The openings with nothing in them (`ImportFeature` "empty") that come into a converted wall as its own openings,
+ * the model's plain `opening`: each one a box cut right through the wall square to it (every corner of its body on
+ * its bounding box in the wall's frame within 1 mm, all eight there, as a door's hole is read), across the whole
+ * thickness. What it cuts past the wall's ends, top or foot takes nothing from the wall, so the opening is that box
+ * clipped to the wall: exact. The rest (`rest`, each with `why` it isn't one) are left to `featuresNotHeld`. A wall
+ * whose top or foot isn't level brings none in. Two holes that would overlap, these or a door's or a window's, keep
+ * the wall linked (`reason`), as `create_hosted` refuses them.
+ */
+function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody): { openings: Opening[]; rest: ImportFeature[]; why: string[] } | { reason: string } {
+  const openings: Opening[] = [];
+  const rest: ImportFeature[] = [];
+  const why: string[] = [];
+  const leave = (f: ImportFeature, because: string) => {
+    rest.push(f);
+    if (f.kind === "empty") why.push(because);
+  };
+  const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dy);
+  const ux = dx / length, uy = dy / length;
+  const along = (q: ImportPoint) => (q.x - wall.start.x) * ux + (q.y - wall.start.y) * uy;
+  const across = (q: ImportPoint) => -(q.x - wall.start.x) * uy + (q.y - wall.start.y) * ux;
+  // The wall's base and top as the model keeps them (a bottom within 1 mm of its level is on it), world mm.
+  const base = level.elevationMm + wallBaseAtMm(wall, 0);
+  const top = base + wall.height;
+  const holes: { a: number; b: number; lo: number; hi: number }[] = [];
+  for (const f of p.features ?? []) {
+    if (f.kind !== "empty") {
+      rest.push(f);
+      continue;
+    }
+    if (body.stations) { leave(f, EMPTY_NOT_LEVEL); continue; }
+    if (!f.extrusions) { leave(f, EMPTY_NO_BODY); continue; }
+    if (!f.sourceId) { leave(f, EMPTY_NO_ID); continue; }
+    const box = squareBox(f.extrusions.flatMap(({ base: b, along: up }) => b.flatMap((q) => [q, { x: q.x + up.x, y: q.y + up.y, z: q.z + up.z }])), along, across);
+    if (!box) { leave(f, EMPTY_NOT_BOX); continue; }
+    if (box.min[1] > -wall.thickness / 2 + CUT_MATCH_MM || box.max[1] < wall.thickness / 2 - CUT_MATCH_MM) { leave(f, EMPTY_PART_WAY); continue; }
+    const a = Math.max(0, steady(box.min[0])), b = Math.min(length, steady(box.max[0]));
+    const lo = Math.max(base, box.min[2]), hi = Math.min(top, box.max[2]);
+    if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_MISSES); continue; }
+    const width = round(b - a);
+    // Flush with an end, it stays on it: the model refuses an opening even a hair past its wall's end.
+    const offset = a === 0 ? width / 2 : b === length ? length - width / 2 : (a + b) / 2;
+    const sill = Math.max(0, steady(lo - base));
+    const height = round(Math.min(hi - base, wall.height) - sill);
+    holes.push({ a: offset - width / 2, b: offset + width / 2, lo: sill, hi: sill + height });
+    const word = f.objectType && OPENING_TYPE_WORD.test(f.objectType) && f.objectType !== "door" && f.objectType !== "window" ? f.objectType : "opening";
+    openings.push({
+      id: ctx.idFor(f.sourceId),
+      version: 0,
+      authoredRev: {},
+      partition: ctx.partition(level),
+      provenance: ctx.provenance({ ...p, sourceId: f.sourceId }),
+      kind: "opening",
+      openingType: word,
+      mark: (f.tag ?? "").slice(0, MARK_MAX_LENGTH),
+      hostId: wall.id,
+      offset,
+      width,
+      height,
+      position: roundPlan({ x: wall.start.x + ux * offset, y: wall.start.y + uy * offset }),
+      ...(sill !== PLAIN_OPENING_SILL_MM ? { values: { [OPENING_SILL_KEY]: sill } } : {}),
+    });
+  }
+  if (openings.length === 0) return { openings, rest, why };
+  // The holes the file cuts for its doors and windows, and their bodies, above the wall's base.
+  const others: { a: number; b: number; lo: number; hi: number }[] = [];
+  for (const o of ctx.openingsIn?.(p) ?? []) {
+    const span = openingSpan(o.geometry, wall.start, ux, uy);
+    const bb = o.geometry.bounds;
+    if (span && bb) others.push({ a: span.from, b: span.to, lo: bb.min.z - base, hi: bb.max.z - base });
+    const hole = o.filledOpening ? squareBox(o.filledOpening.points, along, across) : null;
+    if (hole) others.push({ a: hole.min[0], b: hole.max[0], lo: hole.min[2] - base, hi: hole.max[2] - base });
+  }
+  const meet = (h: { a: number; b: number; lo: number; hi: number }, o: { a: number; b: number; lo: number; hi: number }) =>
+    h.a < o.b - CUT_MATCH_MM && o.a < h.b - CUT_MATCH_MM && h.lo < o.hi - CUT_MATCH_MM && o.lo < h.hi - CUT_MATCH_MM;
+  for (const [i, h] of holes.entries()) {
+    if (holes.some((o, j) => j > i && meet(h, o)) || others.some((o) => meet(h, o))) return { reason: EMPTY_OPENINGS_OVERLAP };
+  }
+  return { openings, rest, why };
+}
+
+/**
+ * The box `points` make in a wall's frame (`along`, `across`, height), when they are a box square to it: every point
+ * on a corner of their bounding box within `CUT_MATCH_MM`, all eight corners there. Null for any other shape (a
+ * trapezoid, one turned in plan, a sloped extrusion).
+ */
+function squareBox(points: readonly ImportPoint[], along: (q: ImportPoint) => number, across: (q: ImportPoint) => number): { min: [number, number, number]; max: [number, number, number] } | null {
+  if (points.length < 8) return null;
+  const qs = points.map((q) => [along(q), across(q), q.z] as const);
+  const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!))) as [number, number, number];
+  const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!))) as [number, number, number];
+  const corners = new Set<string>();
+  for (const q of qs) {
+    const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+    if (code.includes("x")) return null;
+    corners.add(code);
+  }
+  return corners.size === 8 && max[0] > min[0] && max[1] > min[1] && max[2] > min[2] ? { min, max } : null;
 }
 
 /** Whether a wall's line runs the way its layers do (within about half a degree). */
@@ -519,15 +650,19 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    // IfcRelVoidsElement can remove material even when the slab's own profile is complete.
-    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so importing the slab outline alone would fill them in");
     const prism = slabPrism(p.geometry);
+    // IfcRelVoidsElement can remove material even when the slab's own profile is complete: each opening must be a
+    // hole the slab can keep, or it stays linked.
+    const cut = (p.openings ?? 0) > 0 ? slabOpeningHoles(p, typeof prism === "string" ? null : prism) : [];
+    if (typeof cut === "string") return fail(cut);
     if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
     // Holes cut right through it (a stair or a shaft) are the area placement's holes, clockwise, as the slab commands keep them.
-    const holes = prism.holes.map((h) => clockwise(h.map(roundPlan)));
+    const own = prism.holes.map((h) => clockwise(h.map(roundPlan)));
+    // An opening the file also draws as a hole in the slab's own outline is that hole, once.
+    const holes = [...own, ...cut.filter((h) => !own.some((g) => sameLoop(h, g)))];
     const problem = areaHolesProblem(outline, holes);
-    if (problem) return fail(`its holes can't be kept (${problem})`);
+    if (problem) return fail(cut.length > 0 ? `the holes its openings cut can't be kept (${problem})` : `its holes can't be kept (${problem})`);
     // Native slabs are placed by their top face. The IFC extrusion may start on
     // either face, and containment alone does not place its solid at storey height.
     const offsetMm = steady(prism.top - level.elevationMm);
@@ -538,6 +673,40 @@ const slab: ImportRuleDef = {
     return { ok: true, records: [record] };
   },
 };
+
+/** Why a slab whose file cuts openings separately stays linked, when they aren't all holes it can keep. */
+export const SLAB_OPENINGS_NOT_EMPTY = "the file cuts openings separately, and not all of them are openings with nothing in them, so importing the slab outline alone would fill them in";
+export const SLAB_OPENING_NOT_PRISM = "an opening the file cuts through it isn't one upright solid of straight edges, which is the only hole a slab here keeps";
+export const SLAB_OPENING_ROUND = "an opening the file cuts through it is round, and a slab here keeps only holes of straight edges";
+export const SLAB_OPENING_PART_WAY = "an opening the file cuts into it stops part way through it, and a slab here only keeps holes right through it";
+
+/**
+ * The holes the file's openings cut right through a flat slab, as the slab keeps its holes (plan corners, rounded,
+ * clockwise): each opening one upright extrusion of straight edges (a box, an L, any polygon) reaching from the
+ * slab's underside to its top or past them, so its plan outline is exactly the hole. Else, in words, why the slab
+ * stays linked: an opening something fills, a recess, a round or sloped opening, or one that stops part way.
+ */
+function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] | string {
+  const empties = (p.features ?? []).filter((f) => f.kind === "empty");
+  if (empties.length !== p.openings) return SLAB_OPENINGS_NOT_EMPTY;
+  const holes: Vec2[][] = [];
+  for (const f of empties) {
+    const [solid] = f.extrusions ?? [];
+    if (!solid || f.extrusions?.length !== 1) return SLAB_OPENING_NOT_PRISM;
+    if (solid.circle) return SLAB_OPENING_ROUND;
+    const up = solid.along;
+    const rise = Math.abs(up.z);
+    // Upright: straight up or down, its corners all on one level; within 1 mm over its height, as a wall is read.
+    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - (solid.base[0] as ImportPoint).z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
+    if (prism) {
+      const z0 = Math.min(solid.base[0]!.z, solid.base[0]!.z + up.z), z1 = Math.max(solid.base[0]!.z, solid.base[0]!.z + up.z);
+      if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
+    }
+    const ring = solid.base.length > 1 && Math.hypot(solid.base[0]!.x - solid.base[solid.base.length - 1]!.x, solid.base[0]!.y - solid.base[solid.base.length - 1]!.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
+    holes.push(clockwise(ring.map((q) => roundPlan({ x: q.x, y: q.y }))));
+  }
+  return holes;
+}
 
 /** What is wrong with an outline or a hole the commands refuse, to follow "its outline" or "one of its holes". */
 const OUTLINE_FAULTS: Readonly<Record<HoleFault, string>> = {
@@ -929,24 +1098,15 @@ function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: Wall, offset
   const uy = dy / length;
   const along = (x: number, y: number) => (x - host.start.x) * ux + (y - host.start.y) * uy;
   if (p.filledOpening) {
-    const across = (x: number, y: number) => -(x - host.start.x) * uy + (y - host.start.y) * ux;
-    const qs = p.filledOpening.points.map((q) => [along(q.x, q.y), across(q.x, q.y), q.z] as const);
-    const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!)));
-    const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!)));
-    // The model cuts through the full wall. A recess, even a rectangular
-    // one, cannot justify shifting the door or enlarging its through-hole.
-    if (min[1]! > -host.thickness / 2 + CUT_MATCH_MM || max[1]! < host.thickness / 2 - CUT_MATCH_MM) return null;
+    const across = (q: ImportPoint) => -(q.x - host.start.x) * uy + (q.y - host.start.y) * ux;
     // Only a box square to the wall: every corner on its bounding box's, all eight there. A hole of another shape (a
     // trapezoid, one turned in plan, a sloped extrusion) isn't one the model can cut: the door cuts its own size.
-    const corners = new Set<string>();
-    for (const q of qs) {
-      const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
-      if (code.includes("x")) return null;
-      corners.add(code);
-    }
-    const [from, , lo] = min as [number, number, number];
-    const [to, , hi] = max as [number, number, number];
-    return corners.size === 8 && to > from && hi > lo ? { from, to, lo, hi } : null;
+    const box = squareBox(p.filledOpening.points, (q) => along(q.x, q.y), across);
+    if (!box) return null;
+    // The model cuts through the full wall. A recess, even a rectangular
+    // one, cannot justify shifting the door or enlarging its through-hole.
+    if (box.min[1] > -host.thickness / 2 + CUT_MATCH_MM || box.max[1] < host.thickness / 2 - CUT_MATCH_MM) return null;
+    return { from: box.min[0], to: box.max[0], lo: box.min[2], hi: box.max[2] };
   }
   const wall = p.hostId ? ctx.product?.(p.hostId) : null;
   const run = wall ? pieceRun(wall.geometry) : null;

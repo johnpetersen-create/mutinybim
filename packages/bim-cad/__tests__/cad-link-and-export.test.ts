@@ -530,6 +530,11 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(Math.max(partition.start.x, partition.end.x) + partition.thickness / 2)
       .toBeLessThan(extents.min.x - searchRadiusMm);
     offCampus.push(partition.id);
+    // So is G-914's imported wall with its openings, 12 m north of it.
+    const holed = showcase.elements["imp.showcase-ifc-holes.3hOlEsWaLl0dQX3x8vUa1L"];
+    if (holed?.kind !== "wall") throw new Error("Missing G-914 imported wall");
+    expect(Math.max(holed.start.x, holed.end.x) + holed.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(holed.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

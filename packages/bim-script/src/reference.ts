@@ -6069,6 +6069,13 @@ export interface IfcKeptSetsRead {
   /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
   readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
 }
+/** A hole in a wall (its opening, kind, file GlobalId, span along and up) or a slab (its plan corners and area). */
+export interface IfcHole {
+  readonly elementId?: string; readonly openingType?: string; readonly ifcGlobalId?: string | null;
+  readonly from?: number; readonly to?: number; readonly bottom?: number; readonly top?: number;
+  readonly corners?: readonly { readonly x: number; readonly y: number }[]; readonly areaM2?: number;
+}
+export interface IfcHolesRead { readonly hostId: string; readonly kind: "wall" | "slab"; readonly ifcGlobalId: string | null; readonly holes: readonly IfcHole[] }
 export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; readonly emissive?: boolean; }
 export interface RenderingLayerSetFilter { readonly query?: string; }

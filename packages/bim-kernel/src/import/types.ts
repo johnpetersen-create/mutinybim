@@ -130,6 +130,17 @@ export interface ImportFeature {
   readonly points: readonly ImportPoint[];
   /** Its body's volume when that is one closed solid the reader measured, mm³. */
   readonly volume?: number;
+  /** The file's stable id for the opening, recess or projection element (an IFC GlobalId), when it has one. */
+  readonly sourceId?: string;
+  /** Its Tag and ObjectType, as the file writes them. Absent: none. */
+  readonly tag?: string;
+  readonly objectType?: string;
+  /**
+   * Its body as the reader traced it, in world coordinates, when it could read every solid of it (`unread` null):
+   * a rule that brings in a hole of its own (a native opening in a wall, a hole in a slab) checks it is exactly that.
+   * Absent: it couldn't.
+   */
+  readonly extrusions?: readonly ImportExtrusion[];
 }
 
 /**
@@ -556,6 +567,11 @@ export type ImportRuleResult =
       readonly records: readonly BimElement[];
       /** Its parts (`ImportProduct.parts`) these records are made of: they come in with it, not on their own. */
       readonly madeOf?: readonly string[];
+      /**
+       * Records hosted in its own record (the last of `records`) that the file draws as elements of their own with no
+       * class here (a wall's openings nothing fills): planned right after it, each with its own provenance. Absent: none.
+       */
+      readonly hosted?: readonly BimElement[];
     }
   | { readonly ok: false; readonly reason: string };
 
