@@ -9,15 +9,20 @@
  * material lights a closed room at night.
  */
 import { resolve } from "node:path";
-import { DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, PRESENTATION_RENDER_LIMITS, RENDER_QUALITY_TIER, type ScriptExportRequest } from "@permitzip/bim-script";
 import { PRESENTATION_RENDER_DUSK_IMAGE, PRESENTATION_RENDER_IMAGE, showcasePresentationRenderSheet } from "../../bim-first-party/src/seed/showcase-presentation-render";
 import { SCENE_LIGHTING_PRESETS } from "../../bim-viewer-3d/src/scene-lighting";
+import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost } from "../src";
 import { runExample } from "../src/examples";
+import { createLocalHost, startInMemoryModelServer } from "../src/local";
 import { RenderJobError, renderLighting, renderPresentation } from "../src/render/job";
 import { exportScriptRequests } from "../src/scripts/export-files";
 import { describeScriptExports } from "../src/scripts/deferred-export";
 import { withSuiteRunner } from "../testing/local-runner";
+import { modeledPartModel } from "../testing/modeled-part";
 import { decodePng, readZip } from "../testing/render-files";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -159,6 +164,68 @@ describe("presentation render job", () => {
   });
 });
 
+describe("modeled parts", () => {
+  // One round tank drawn from a solid model (a curved side of many triangles), whose simplified geometry is its 12-triangle box.
+  const tank = modeledPartModel();
+  const overview: ScriptExportRequest = { target: "still", scope: { kind: "model" }, label: "Tank", render: { kind: "still", width: 48, height: 32, samples: 1, bounces: 1 } };
+  const NOT_LOADED = /the solid geometry engine is not loaded/;
+  afterAll(() => setPartMeshProvider(null));
+
+  it("are traced from their solids: the render job loads the engine itself, as a render machine that never opened a model must", async () => {
+    setPartMeshProvider(null);
+    const done = await renderPresentation(tank, overview, { threads: 1 });
+    expect(partGeometryReady()).toBe(true);
+    expect(done.warnings.join("\n")).not.toMatch(NOT_LOADED);
+    expect(done.counts.triangles).toBeGreaterThan(12);
+  }, 60_000);
+
+  it("say in words when the engine can't load, and only then fall back to their simplified bounding geometry", async () => {
+    setPartMeshProvider(null);
+    const done = await renderPresentation(tank, overview, { threads: 1, solidEngine: () => Promise.reject(new Error("manifold-3d is missing")) });
+    expect(done.warnings[0]).toBe("The solid geometry engine didn't load on the machine that made this render (manifold-3d is missing), so modeled parts were traced from their simplified bounding geometry, as the notes below name. Render again; if this note comes back, tell the server's operator.");
+    expect(done.warnings).toContainEqual('unit: the solid geometry engine is not loaded, so "Tank" was exported from its simplified bounding geometry.');
+    expect(done.counts.triangles).toBe(12);
+  }, 60_000);
+
+  it("draw from their solids in a run's ctx.render picture too: the run loads the engine before it draws a view or sheet", async () => {
+    const models = startInMemoryModelServer();
+    await models.seed({ ...model, modelId: "render-picture" });
+    const order: string[] = [];
+    const base = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, partGeometry: async () => {} });
+    const host: BimToolHost = {
+      ...base,
+      drawingEngine: async () => void order.push("engine"),
+      renderImages: async (...args) => {
+        order.push("picture");
+        return base.renderImages!(...args);
+      },
+    };
+    const server = createBimToolServer({ schemas: LOCAL_SCHEMAS, host });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "render-picture-test", version: "1.0.0" });
+    try {
+      await Promise.all([server.connect(b), client.connect(a)]);
+      const source = `import { defineScript } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { kinds: ["view"] }, parameters: {}, run(ctx) {
+  ctx.render({ kind: "view", targetId: ${JSON.stringify(viewId)}, label: "Entry" });
+} });`;
+      const read = await client.callTool({ name: "bim_run_script", arguments: { model_id: "render-picture", script: { source } } });
+      expect((read.content as { type: string }[]).some((c) => c.type === "image")).toBe(true);
+      expect(order).toEqual(["engine", "picture"]);
+    } finally {
+      await client.close();
+      await models.close();
+    }
+  }, 120_000);
+
+  it("leave a model without modeled parts alone: no engine is asked for", async () => {
+    setPartMeshProvider(null);
+    const load = jest.fn(() => Promise.resolve());
+    await renderPresentation(model, still(), { threads: 1, solidEngine: load });
+    expect(load).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
 describe("glowing materials at night", () => {
   // A closed 16 × 12 ft room, 10 ft high, with a 4 × 4 ft panel under the ceiling in the warm uplight lens material.
   const GLOW_ROOM = `import { building, defineScript, rendering, units } from "@permitzip/bim-script";
@@ -276,5 +343,9 @@ describe("Showcase G-029", () => {
     const words = JSON.stringify(commands);
     expect(words).toContain("A hosted server may send its renders to a render machine of its own: the same render job, the same file byte for byte");
     expect(words).toContain("When that machine is busy or out of reach, the render is refused in words.");
+  });
+
+  it("says modeled parts are traced from their solids on whichever machine renders", () => {
+    expect(JSON.stringify(commands)).toContain("Modeled parts are traced from their solids, as the 3D viewer draws them, on whichever machine renders. If the solid geometry engine can't load there, the file's warnings say so.");
   });
 });

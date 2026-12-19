@@ -13,7 +13,14 @@ import { levelElevationOf, OPENING_ACCESSORY_PARAM, OPENING_SILL_KEY, type Comma
  * mounted on the wall, a window cuts its rough opening through the wall as a
  * plain wall opening does, so kit IK-1 inside W-1's opening meets no wall. Kit IK-2 is 100 mm wider than
  * W-2's opening and runs into its jambs: still a hard clash, and the message
- * says the window is too small for it. Synthetic, far outside the campus.
+ * says the window is too small for it.
+ *
+ * Above the windows, an eave bracket row (EB-1) is placed free, not hosted:
+ * five brackets bolted to the outside face, projecting outdoors. Hosting it
+ * on the face would turn its local +Y into the room. Its body bears on the
+ * wall's outside face, so the check reads it as held up by the wall: not
+ * outside the building, and touching the face is no clash. Synthetic, far
+ * outside the campus.
  */
 const X0 = 560_000;
 const Y0 = 560_000;
@@ -39,17 +46,23 @@ export const WINDOW_TRIM_IDS = {
   kit1: "a1101-ik-1",
   surround2: "a1101-sr-2",
   kitTooWide: "a1101-ik-2",
+  bracketRow: "a1101-eb-1",
 } as const;
 const GROUP = "group-a1101-window-trim";
 const ALONG = { [WINDOW_TRIM_IDS.window1]: 1500, [WINDOW_TRIM_IDS.window2]: 3500 } as const;
-export const WINDOW_TRIM_TYPES = { surround: "showcase:a1101-window-surround@1", kit: "showcase:a1101-window-kit@1", kitTooWide: "showcase:a1101-window-kit-wide@1" } as const;
+export const WINDOW_TRIM_TYPES = {
+  surround: "showcase:a1101-window-surround@1",
+  kit: "showcase:a1101-window-kit@1",
+  kitTooWide: "showcase:a1101-window-kit-wide@1",
+  bracketRow: "showcase:a1101-eave-brackets@1",
+} as const;
 
 type Box = readonly [readonly [number, number, number], readonly [number, number, number]];
 
 /** A wall-face part of boxes [centre, size]: x along the face, y out from it, z up from the part's base. */
-function faceType(familyName: string, typeName: string, boxes: readonly Box[]): PartTypeDefinition {
+function faceType(familyName: string, typeName: string, boxes: readonly Box[], hosting: "wall_face" | "free" = "wall_face"): PartTypeDefinition {
   return {
-    familyName, typeName, category: "generic", hosting: "wall_face",
+    familyName, typeName, category: "generic", hosting,
     typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
     geometry: boxes.map(([c, s]) => ({ kind: "box" as const, center: [c[0], c[1], c[2]] as [number, number, number], size: [s[0], s[1], s[2]] as [number, number, number] })),
     symbol: boxes.map(([c, s]) => ({ kind: "rect" as const, center: [c[0], c[1]] as [number, number], size: [s[0], s[1]] as [number, number] })),
@@ -77,7 +90,15 @@ const kit = (width: number): PartTypeDefinition => ({
   typeValues: { [OPENING_ACCESSORY_PARAM.name]: true },
 });
 
-/** The slab, the facade, its two windows and the four trim parts. */
+/** The eave bracket row: 150 mm wide, 300 mm out from the face and 250 mm tall, every 1 m; base 2.5 m up, under the wall's 3 m top. */
+const BRACKET = { width: 150, out: 300, height: 250, base: 2500, along: [500, 1500, 2500, 3500, 4500] } as const;
+const BRACKET_ROW = faceType(
+  "Eave bracket row", "Five brackets, 300 mm projection",
+  BRACKET.along.map((x): Box => [[x - 2500, BRACKET.out / 2, BRACKET.height / 2], [BRACKET.width, BRACKET.out, BRACKET.height]]),
+  "free",
+);
+
+/** The slab, the facade, its two windows, the four trim parts and the eave bracket row. */
 export function showcaseWindowTrim(): readonly Command[] {
   const window = (elementId: string, mark: string): Command => ({
     type: "create_hosted", elementId, kind: "opening", openingType: "window", mark, hostId: WINDOW_TRIM_IDS.wall,
@@ -106,6 +127,11 @@ export function showcaseWindowTrim(): readonly Command[] {
     onFace(WINDOW_TRIM_IDS.kit1, WINDOW_TRIM_IDS.window1, WINDOW_TRIM_TYPES.kit, kit(w - 10), WINDOW.sill, "IK-1"),
     onFace(WINDOW_TRIM_IDS.surround2, WINDOW_TRIM_IDS.window2, WINDOW_TRIM_TYPES.surround, undefined, WINDOW.sill - BAND, "SR-2"),
     onFace(WINDOW_TRIM_IDS.kitTooWide, WINDOW_TRIM_IDS.window2, WINDOW_TRIM_TYPES.kitTooWide, kit(w + 100), WINDOW.sill, "IK-2"),
+    // Placed free on the outside face's line, turned to face outdoors (its local +Y south): no host.
+    {
+      type: "place_part", partId: WINDOW_TRIM_IDS.bracketRow, typeId: WINDOW_TRIM_TYPES.bracketRow, partType: BRACKET_ROW, levelId: "L1",
+      position: placed(2500, -half), rotationDeg: 180, offsetMm: BRACKET.base, mark: "EB-1", discipline: "architecture",
+    },
   ];
 }
 
@@ -145,7 +171,8 @@ export function showcaseWindowTrimSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "1. SR-1 and SR-2 stand past the slab's edge but are held up by the wall they are mounted on: not outside the building." }] },
         { runs: [{ text: "2. IK-1 is mounted on the wall and sits inside W-1's rough opening, as a declared opening accessory. A duct or a wall sleeve passing through the glass still clashes." }] },
         { runs: [{ text: "3. IK-2 is 100 mm wider than W-2's opening and runs into its jambs: a hard clash, and the message says the window is too small for it." }] },
-        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\", \"hard\", \"soft\"] }), or the window-trim-on-wall-face script." }] },
+        { runs: [{ text: "4. EB-1, an eave bracket row, is placed free (not hosted) with its brackets bolted to the outside face. It bears on the wall: not outside the building, and touching the face is no clash. 300 mm off the face it would be outside the building." }] },
+        { runs: [{ text: "Run it: checks.clashes(ctx, { types: [\"placement\", \"hard\", \"soft\"] }), or the window-trim-on-wall-face and facade-bracket-placement scripts." }] },
       ],
     },
   ];

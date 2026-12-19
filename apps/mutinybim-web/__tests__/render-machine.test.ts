@@ -9,6 +9,7 @@
  * words naming what to set. A render machine that can't be reached refuses
  * in words; only MUTINYBIM_WEB_RENDER_FALLBACK=local renders here instead.
  */
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -17,12 +18,13 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { RenderJobError } from "@permitzip/bim-mcp";
-import { startRenderService, type StartedRenderService } from "@permitzip/bim-mcp/render-service";
+import { renderServiceRenderer, startRenderService, type StartedRenderService } from "@permitzip/bim-mcp/render-service";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { createApp, renderMachineFor, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import { parseRender, type WebConfig } from "../src/config";
 import { localScripts } from "../src/script-sandbox";
+import { modeledPartModel } from "../../../packages/bim-mcp/testing/modeled-part";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
@@ -74,6 +76,44 @@ describe("the render machine's settings", () => {
       .rejects.toThrow(`The render machine (127.0.0.1:${port}) can't be reached: ECONNREFUSED. Nothing was rendered.`);
     expect(lines).toEqual([`render machine at 127.0.0.1:${port} unreachable (ECONNREFUSED); render refused`]);
   }, 30_000);
+});
+
+describe("the render machine's own process", () => {
+  let child: ChildProcess | null = null;
+  const lines: string[] = [];
+  afterAll(() => {
+    child?.kill("SIGTERM");
+  });
+
+  it("traces modeled parts from their solids: it loads the solid geometry engine though it never opens a model", async () => {
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", () => r()));
+    const { port } = probe.address() as { port: number };
+    await new Promise<void>((r) => probe.close(() => r()));
+    // The entrypoint fly.render.toml runs, as its own process: nothing else has loaded the engine in it.
+    child = spawn(process.execPath, ["--import", "tsx", "apps/mutinybim-web/src/render-server.ts"], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_HOST: "127.0.0.1", MUTINYBIM_RENDER_PORT: String(port), MUTINYBIM_RENDER_THREADS: "1", TSX_TSCONFIG_PATH: "apps/mutinybim-web/tsconfig.runtime.json" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const loaded = new Promise<void>((resolve, reject) => {
+      const read = (chunk: Buffer) => {
+        lines.push(...chunk.toString("utf8").split("\n").filter(Boolean));
+        if (lines.some((l) => /solid geometry engine loaded in \d+ ms/.test(l))) resolve();
+      };
+      child!.stdout!.on("data", read);
+      child!.stderr!.on("data", read);
+      child!.once("exit", (code) => reject(new Error(`the render machine stopped (exit ${code}): ${lines.join(" | ")}`)));
+    });
+    await loaded;
+    expect(lines.join("\n")).not.toContain(SECRET);
+    const request = { target: "still", scope: { kind: "model" }, label: "Tank", render: { kind: "still", width: 48, height: 32, samples: 1, bounces: 1 } } as const;
+    const made = await renderServiceRenderer({ url: `http://127.0.0.1:${port}`, secret: SECRET })(modeledPartModel(), request);
+    expect(made.mime).toBe("image/png");
+    expect(made.warnings.join("\n")).not.toMatch(/solid geometry engine/);
+    // Its curved side, not its 12-triangle box.
+    expect(made.counts.triangles).toBeGreaterThan(12);
+  }, 120_000);
 });
 
 describe("a script's render on the hosted app's render machine", () => {

@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CameraPath, ModelState } from "@permitzip/bim-kernel";
+import { partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
 import { KIT_EXAMPLE_SOURCES, type ScriptExportRequest } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost } from "../src";
 import { parseArgs, type CliOptions } from "../src/cli";
@@ -30,6 +30,7 @@ import { RenderJobError, renderPresentation, type PresentationRenderOptions, typ
 import { RENDER_SERVICE_LIMITS, renderServiceOptionsFromEnv, renderServiceRenderer, startRenderService, type StartedRenderService } from "../src/render/service";
 import { exportScriptRequests } from "../src/scripts/export-files";
 import { withSuiteRunner } from "../testing/local-runner";
+import { modeledPartModel } from "../testing/modeled-part";
 import { readZip } from "../testing/render-files";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -189,6 +190,25 @@ describe("a render machine", () => {
       expect(line).not.toContain(SECRET);
     }
   });
+});
+
+describe("modeled parts on the render machine", () => {
+  afterAll(() => setPartMeshProvider(null));
+
+  it("are traced from their solids by its own render job, though no model was ever opened there", async () => {
+    // The machine as it starts: no engine loaded, and the default render job (no test renderer).
+    setPartMeshProvider(null);
+    const started = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: 0, threads: 1 });
+    try {
+      const request: ScriptExportRequest = { target: "still", scope: { kind: "model" }, label: "Tank", render: { kind: "still", width: 48, height: 32, samples: 1, bounces: 1 } };
+      const remote = await renderServiceRenderer({ url: started.url, secret: SECRET })(modeledPartModel(), request);
+      expect(partGeometryReady()).toBe(true);
+      expect(remote.warnings.join("\n")).not.toMatch(/solid geometry engine/);
+      expect(remote.counts.triangles).toBeGreaterThan(12);
+    } finally {
+      await started.close();
+    }
+  }, 60_000);
 });
 
 describe("who may ask the render machine", () => {
@@ -361,6 +381,29 @@ describe("the app's side of the render machine", () => {
     expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET })).toEqual({ secret: SECRET, host: "127.0.0.1", port: 3200 });
     expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_HOST: "0.0.0.0", MUTINYBIM_RENDER_PORT: "3201", MUTINYBIM_RENDER_JOBS: "2", MUTINYBIM_RENDER_QUEUE: "2", MUTINYBIM_RENDER_THREADS: "4", MUTINYBIM_BUILD: "abc123" }))
       .toEqual({ secret: SECRET, host: "0.0.0.0", port: 3201, maxRunning: 2, maxQueued: 2, threads: 4, build: "abc123" });
+  });
+
+  it("accepts requests signed with previousSecret during zero-downtime rotation and signs back with the matched secret", async () => {
+    const OLD_SECRET = "o".repeat(64);
+    const started = await startRenderService({ secret: SECRET, previousSecret: OLD_SECRET, host: "127.0.0.1", port: 0, threads: 1 });
+    try {
+      const withOld = await renderServiceRenderer({ url: started.url, secret: OLD_SECRET })(model, still());
+      expect(withOld.mime).toBe("image/png");
+      const withNew = await renderServiceRenderer({ url: started.url, secret: SECRET })(model, still());
+      expect(withNew.mime).toBe("image/png");
+      await expect(renderServiceRenderer({ url: started.url, secret: "x".repeat(64) })(model, still()))
+        .rejects.toThrow(/don't share the same secret/);
+    } finally {
+      await started.close();
+    }
+  });
+
+  it("reads optional MUTINYBIM_RENDER_SECRET_PREVIOUS and rejects one shorter than 32 characters", () => {
+    const prev = "p".repeat(64);
+    expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: prev }).previousSecret).toBe(prev);
+    expect(renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: "   " }).previousSecret).toBeUndefined();
+    expect(() => renderServiceOptionsFromEnv({ MUTINYBIM_RENDER_SECRET: SECRET, MUTINYBIM_RENDER_SECRET_PREVIOUS: "short" }))
+      .toThrow(/MUTINYBIM_RENDER_SECRET_PREVIOUS/);
   });
 
   it("refuses an app from a different build when both say theirs", async () => {

@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { asRevision, DEFAULT_SETTINGS, executeCommand, type BranchRef, type ModelState } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, type BranchRef, type ModelState } from '@permitzip/bim-kernel'
 import type { PullRequestView } from '@permitzip/bim-sync'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
 import { PullRequestChanges, PullRequestFindings } from '../src/editor/pull-requests/PullRequestChanges'
+import { ReviewSurface } from '../src/editor/pull-requests/ReviewSurface'
 import { readPinnedComparison, reviewFields } from '../src/editor/branches/pinned-comparison'
 
 function fixture() {
@@ -88,8 +89,82 @@ test('no fallback to a sibling or a later head after an empty, refused or incomp
       .mockResolvedValueOnce({ type: 'state_at_result', revision: 2, elements: { upper: null } })
     await expect(readPinnedComparison(branchChannel, pin)).rejects.toThrow('could not be verified')
   }
-  request.mockResolvedValueOnce({ type: 'changed_between_result', ids: Array(STATE_AT_MAX_IDS + 1).fill('upper'), truncated: false })
+  request.mockResolvedValueOnce({ type: 'changed_between_result', ids: ['upper'], truncated: true })
   await expect(readPinnedComparison(branchChannel, pin)).rejects.toThrow('too large')
+})
+
+test('a large review opens all sheets and can focus the last record without mounting thousands of rows', async () => {
+  const props = fixture()
+  const levelIds = Array.from({ length: 7028 }, (_, i) => `level-${i.toString().padStart(4, '0')}`)
+  const level = props.model.elements.upper
+  if (level?.kind !== 'level') throw new Error('Expected the upper level')
+  const levels = Object.fromEntries(levelIds.map(id => [id, { ...level, id: asElementId(id), name: id }]))
+  const plan = props.model.elements.plan
+  if (plan?.kind !== 'sheet') throw new Error('Expected the mechanical plan')
+  const removed = { ...plan, id: asElementId('old-plan'), number: 'M-100' }
+  const ids = [...levelIds, removed.id]
+  const model = { ...props.model, elements: { ...props.model.elements, ...levels } }
+  const request = props.branchChannel.request.mockReset()
+    .mockResolvedValueOnce({ type: 'changed_between_result', ids, truncated: false })
+    .mockImplementation(async ({ revision, ids: batch }: { revision: number; ids: string[] }) => ({
+      type: 'state_at_result', revision,
+      elements: Object.fromEntries(batch.map(id => {
+        const before = id === removed.id ? removed : null
+        return [id, revision === 4 ? before : levels[id] ?? null]
+      })),
+    }))
+  render(<PullRequestChanges {...props} model={model} pullRequest={{ ...props.pullRequest, elementIds: ids }} />)
+  expect(await screen.findByTestId('impacted-sheet-M-101')).toBeEnabled()
+  expect(screen.getByTestId('pull-request-compare-3d')).toBeEnabled()
+  expect(screen.getByTestId('visual-branch-diff-counts')).toHaveTextContent('+7028 added')
+  expect(screen.getByTestId('visual-branch-diff-counts')).toHaveTextContent('-1 removed')
+  const removedSheet = screen.getByTestId('impacted-sheet-M-100')
+  expect(removedSheet).toHaveTextContent('Open to compare revisions')
+  fireEvent.click(removedSheet)
+  expect(screen.getByRole('dialog', { name: 'Compare sheet M-100' })).toHaveTextContent('Sheet removed')
+  fireEvent.click(screen.getByTestId('sheet-diff-close'))
+  expect(request.mock.calls.slice(1).map(([message]) => message)).toEqual(
+    [ids.slice(0, STATE_AT_MAX_IDS), ids.slice(STATE_AT_MAX_IDS)].flatMap(batch => [
+      { type: 'state_at', model: { branchId: 'west' }, revision: 4, ids: batch },
+      { type: 'state_at', model: { branchId: 'office' }, revision: 2, ids: batch },
+    ]),
+  )
+  expect(screen.getAllByTestId('visual-branch-diff-row')).toHaveLength(100)
+  const ranges = screen.getByLabelText<HTMLSelectElement>('Changed record range')
+  fireEvent.change(ranges, { target: { value: ranges.options[ranges.length - 1]!.value } })
+  fireEvent.click(screen.getByText('level-7027'))
+  expect(props.onCompare).toHaveBeenCalledWith(expect.objectContaining({ focusIds: ['level-7027'] }))
+  expect(request).toHaveBeenCalledTimes(5)
+})
+
+test('a missing record on a later page invalidates the whole comparison and stops further reads', async () => {
+  const { branchChannel, pullRequest } = fixture()
+  const ids = Array.from({ length: 2 * STATE_AT_MAX_IDS + 1 }, (_, i) => String(i))
+  const request = branchChannel.request.mockReset()
+    .mockResolvedValueOnce({ type: 'changed_between_result', ids, truncated: false })
+    .mockImplementation(async ({ revision, ids: batch }: { revision: number; ids: string[] }) => ({
+      type: 'state_at_result', revision,
+      elements: Object.fromEntries(batch.filter(id => revision !== 2 || id !== String(STATE_AT_MAX_IDS)).map(id => [id, null])),
+    }))
+  await expect(readPinnedComparison(branchChannel, { ...pullRequest, targetId: null })).rejects.toThrow('could not be verified')
+  expect(request).toHaveBeenCalledTimes(5)
+  expect(request.mock.calls[3]?.[0]).toMatchObject({ model: 'main', revision: 4 })
+})
+
+test('leaving a review stops the next pair of snapshot reads', async () => {
+  const { branchChannel, pullRequest } = fixture()
+  const controller = new AbortController()
+  const ids = Array.from({ length: STATE_AT_MAX_IDS + 1 }, (_, i) => String(i))
+  const elements = Object.fromEntries(ids.slice(0, STATE_AT_MAX_IDS).map(id => [id, null]))
+  const request = branchChannel.request.mockReset()
+    .mockResolvedValueOnce({ type: 'changed_between_result', ids, truncated: false })
+    .mockResolvedValueOnce({ type: 'state_at_result', revision: 4, elements })
+    .mockImplementationOnce(async () => {
+      controller.abort()
+      return { type: 'state_at_result', revision: 2, elements }
+    })
+  await expect(readPinnedComparison(branchChannel, pullRequest, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(request).toHaveBeenCalledTimes(3)
 })
 
 test('check findings open the reviewed element or numbered sheet, never another working copy', () => {
@@ -122,9 +197,39 @@ test('archived comparisons require the exact reviewed source and remain read-onl
   const review = { ...props, currentBranch: merged, branchChannel: channel, pullRequest }
   const { rerender } = render(<PullRequestChanges {...review} model={{ ...props.model, revision: asRevision(3) }} />)
   expect(screen.getByRole('status')).toHaveTextContent('1 record · Office Rev 2 against West wing Rev 4')
-  expect(screen.getByRole('status')).toHaveTextContent('Activity')
+  expect(screen.getByRole('status')).toHaveTextContent('Conversation')
   expect(channel.request).not.toHaveBeenCalled()
   rerender(<PullRequestChanges {...review} />)
   expect(await screen.findByTestId('impacted-sheet-M-101')).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
+})
+
+test('live review from Main opens nested revisions inline and keeps the selected sheet and swipe on comment refresh', async () => {
+  const { model, pullRequest, onComment } = fixture()
+  const added = executeCommand(model, { type: 'create_sheet', sheetId: 'section', name: 'Section', number: 'M-102' })
+  if (!added.ok) throw new Error(added.error.message)
+  const before = { ...model, modelId: 'hall~west', revision: asRevision(4) }
+  const after = { ...added.model, revision: asRevision(2) }
+  const request = jest.fn(async () => ({ pull: pullRequest, comparison: { before, after },
+    viewerId: 'editor', canConfigure: false, candidates: [], pulls: [pullRequest] }))
+  const props = { port: { live: true, request }, pull: pullRequest, comment: onComment }
+  const { rerender } = render(<ReviewSurface {...props} />)
+  expect(await screen.findByTestId('sheet-diff-mode-side-by-side')).toHaveAttribute('aria-pressed', 'true')
+  expect(request).toHaveBeenCalledWith({ action: 'pullGet', live: true, id: 'review', compare: { branchHead: 2, mainHead: 4 } })
+  expect(screen.getByTestId('impacted-sheet-M-102')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByTestId('sheet-diff-mode-swipe'))
+  fireEvent.click(screen.getByLabelText('Next sheet'))
+  rerender(<ReviewSurface {...props} visible={false} />)
+  expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
+  rerender(<ReviewSurface {...props} pull={{ ...pullRequest, version: 2 }} />)
+  expect(request).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByLabelText('Expand comparison'))
+  expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Upper floor/)
+  expect(screen.getByTestId('impacted-sheet-M-101')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('sheet-diff-swipe-slider')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+  expect(onComment).toHaveBeenCalledWith({ kind: 'sheet', id: 'plan', label: 'M-101', revision: 2 })
+  rerender(<ReviewSurface {...props} pull={{ ...pullRequest, branchHead: 3 }} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('revisions changed')
+  expect(screen.queryByTestId('sheet-diff-viewer')).toBeNull()
 })

@@ -11,7 +11,7 @@
  * (MUTINYBIM_RENDER_SECRET, _HOST, _PORT, _JOBS, _QUEUE, _THREADS).
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { renderServiceOptionsFromEnv, startRenderService } from "@permitzip/bim-mcp/render-service";
+import { loadSolidEngine, renderServiceOptionsFromEnv, startRenderService } from "@permitzip/bim-mcp/render-service";
 
 const log = (line: string) => console.log(`[mutinybim-render] ${line}`);
 
@@ -28,6 +28,12 @@ installFirstPartyAddOns();
 const started = await startRenderService({ ...options, log });
 const { threads } = started.service.stats();
 log(`rendering at ${options.host}:${new URL(started.url).port}: ${options.maxRunning ?? 2} at once, ${options.maxQueued ?? options.maxRunning ?? 2} waiting, ${threads} thread(s) each${options.build ? `, build ${options.build.slice(0, 12)}` : ""}`);
+// Modeled parts are traced from their solids. Each render job awaits the engine itself; loading it now overlaps the first job's upload.
+const engineAt = Date.now();
+loadSolidEngine().then(
+  () => log(`solid geometry engine loaded in ${Date.now() - engineAt} ms`),
+  (err: unknown) => log(`the solid geometry engine didn't load (${err instanceof Error ? err.message : String(err)}); each render tries again and says so if it can't`),
+);
 
 let stopping = false;
 const stop = (signal: string) => {

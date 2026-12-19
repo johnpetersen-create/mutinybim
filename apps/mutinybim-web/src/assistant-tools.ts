@@ -927,7 +927,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       branches: branchActions,
       pullRequests: cli || !options.mergesFor ? undefined : {
         async read(modelId, selection) {
-          const result = await review(modelId, selection === true ? { action: "pullList" } : { action: "pullGet", id: selection }, false);
+          const result = await review(modelId, selection === true ? { action: "pullList" } : { action: "pullGet", id: selection, live: true }, false);
           const rows = selection === true ? result.pulls : result.pull?.id === selection ? [result.pull] : [];
           const copy = parseBranchModelId(modelId);
           const visible = copy ? rows.filter(p => p.branchId === copy.branchId) : rows;

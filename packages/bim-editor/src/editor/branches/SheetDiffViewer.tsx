@@ -42,7 +42,7 @@ export interface SheetDiffViewerProps {
   readonly focusRequest?: { readonly elementId: string; readonly nonce: number } | null
   /** Live pixel width of the docked right-hand `]` rail so the diff viewer stops flush at its edge. */
   readonly rightInsetPx?: number
-  readonly onClose: () => void
+  readonly onClose?: () => void
   readonly closeLabel?: string
   readonly onOpenSheet?: (sheetId: string) => void
 }
@@ -411,10 +411,10 @@ export function SheetDiffViewer({
             </Button>
           ) : null}
 
-          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
+          {onClose && <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
             <X className="mr-1 size-3" aria-hidden />
             {closeLabel}
-          </Button>
+          </Button>}
         </div>
       </div>
 
