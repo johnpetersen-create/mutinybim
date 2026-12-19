@@ -1,4 +1,4 @@
-import { MESH_FILE_LIMITS, MESH_SEPARATE_SOLIDS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
+import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
@@ -100,7 +100,7 @@ export const MESH_IMPORT_TRIANGLES = 1_500_000;
  */
 export const MESH_FACE_CORNERS = 1_000;
 /** `ShapeReading.unread` for a mesh written as several solids (face sets), none of them the whole product. */
-export const SEPARATE_SOLIDS = MESH_SEPARATE_SOLIDS;
+export const SEPARATE_SOLIDS = "a mesh of several separate solids";
 /** Why a product stays linked when reading one of its items threw. */
 export const UNREADABLE_ITEM = "a shape that couldn't be read";
 /** A face set or shell read as one prism has at most this many corners, counted face by face. */

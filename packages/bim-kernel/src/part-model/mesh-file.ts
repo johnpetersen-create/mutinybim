@@ -152,12 +152,11 @@ export interface CheckedMesh extends MeshFileMesh {
  * 2. A triangle with two corners in one place has no area and is left out (its edges pair with each other).
  * 3. Every edge must be shared by exactly two triangles: the surface is closed (no gap) and nowhere three or more
  *    faces meet on one edge (non-manifold).
- * 4. Triangles are wound one way round each piece of the surface: a piece keeps the way most of its triangles are
- *    given, and the few wound against it are turned. Where that can't be done (a one-sided surface) it isn't a
+ * 4. Triangles are wound one way round the surface: it keeps the way most of its triangles are given, and the few
+ *    wound against it are turned. Where that can't be done (a one-sided surface) it isn't a
  *    solid. A piece holding nothing (a face given twice, back to back) isn't one either. If the whole comes out inside
- *    out (a negative volume), every triangle is turned. A hollow's inner shell, given inwards, stays a hollow.
- *    More than one piece is one solid only as an outer shell (the largest) with hollows: every other piece wound
- *    against it and inside it. Anything else is "a mesh of several separate solids".
+ *    out (a negative volume), every triangle is turned. More than one piece (two solids, or a shell with a hollow
+ *    inside it) is "a mesh of several pieces" and isn't kept.
  * 5. Its volume must be more than nothing, and within the limits.
  */
 export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<number>): CheckedMesh | string {
@@ -256,8 +255,11 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
       }
     }
   }
-  // Each piece keeps the way round most of its triangles are given in the file (a few wound against it are turned),
-  // so a hollow's inner shell, given inwards, stays a hollow.
+  // One piece only. A hollow (a shell with another inside it) would be one solid, but telling a hollow from a piece
+  // beside, across or touching the shell needs an exact inside test that edges and touching faces can fool, and real
+  // nested hollows are rare in imported objects. So any mesh of more than one piece stays linked, saying so.
+  if (pieces.length > 1) return MESH_SEVERAL_PIECES;
+  // The piece keeps the way round most of its triangles are given in the file (a few wound against it are turned).
   const against = new Array<number>(pieces.length).fill(0);
   const size = new Array<number>(pieces.length).fill(0);
   for (let t = 0; t < nt; t++) {
@@ -284,23 +286,6 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   // back, a sliver, or a speck beside the rest. Its volume can't be told from rounding, so it isn't kept.
   const scale = Math.max(1, ...[0, 1, 2].map((a) => box.max[a]! - box.min[a]!)) ** 3;
   if (pieces.some((v) => Math.abs(v) <= scale * 1e-12)) return "part of it encloses next to no volume: a face given twice, back to back, or a piece too thin or too small beside the rest to measure";
-  // Several pieces are one solid only as one outer shell with hollows: the largest piece is the shell, and every other
-  // piece is wound against it and lies inside it. Two solids side by side, a loose piece wound inward, or a hollow
-  // given outward are not one solid.
-  if (pieces.length > 1) {
-    const outer = pieces.reduce((best, v, k) => (Math.abs(v) > Math.abs(pieces[best]!) ? k : best), 0);
-    const sign = Math.sign(pieces[outer]!);
-    if (pieces.some((v, k) => k !== outer && Math.sign(v) === sign)) return MESH_SEPARATE_SOLIDS;
-    const shell: number[] = [];
-    const usedByShell = new Uint8Array(nv);
-    for (let t = 0; t < nt; t++) if (pieceOf[t] === outer) for (let e = 0; e < 3; e++) { shell.push(corner(t, e)); usedByShell[corner(t, e)] = 1; }
-    for (let k = 0; k < pieces.length; k++) {
-      if (k === outer) continue;
-      let probe = -1;
-      for (let t = 0; t < nt && probe < 0; t++) if (pieceOf[t] === k) for (let e = 0; e < 3; e++) if (!usedByShell[corner(t, e)]) { probe = corner(t, e); break; }
-      if (probe < 0 || !insideShell(positionsOut, mid, shell, probe)) return MESH_SEPARATE_SOLIDS;
-    }
-  }
   // Inside out as a whole: every triangle turned.
   const outward = volume < 0 ? -1 : 1;
   volume = Math.abs(volume);
@@ -320,37 +305,8 @@ export function checkMesh(positionsIn: ArrayLike<number>, indicesIn: ArrayLike<n
   return { positions: Float64Array.from(positionsOut), indices, volumeMm3: volume, areaMm2: area, turned, collapsed, merged: nIn - kept.length / 3 };
 }
 
-/** Why a mesh of more than one piece, other than a shell and its hollows, isn't one solid. */
-export const MESH_SEPARATE_SOLIDS = "a mesh of several separate solids";
-
-/**
- * Whether corner `probe` lies inside the closed shell whose triangles are `shell` (three corner indices each, into
- * `positions`): a ray from it crosses the shell an odd number of times. The ray runs along a direction no face of a
- * drawn object is likely to hold, and corners are taken from the middle of the box (`mid`) as for the volume.
- */
-function insideShell(positions: readonly number[], mid: readonly number[], shell: readonly number[], probe: number): boolean {
-  const q = (k: number, a: number) => (positions[k * 3 + a] as number) - (mid[a] as number);
-  const o = [q(probe, 0), q(probe, 1), q(probe, 2)];
-  const d = [0.5773502691896258 + 1e-3, 0.6180339887498949, 0.5310681335950587];
-  let crossings = 0;
-  for (let i = 0; i < shell.length; i += 3) {
-    const a = shell[i] as number, b = shell[i + 1] as number, c = shell[i + 2] as number;
-    const e1 = [q(b, 0) - q(a, 0), q(b, 1) - q(a, 1), q(b, 2) - q(a, 2)];
-    const e2 = [q(c, 0) - q(a, 0), q(c, 1) - q(a, 1), q(c, 2) - q(a, 2)];
-    const h = [d[1]! * e2[2]! - d[2]! * e2[1]!, d[2]! * e2[0]! - d[0]! * e2[2]!, d[0]! * e2[1]! - d[1]! * e2[0]!];
-    const det = e1[0]! * h[0]! + e1[1]! * h[1]! + e1[2]! * h[2]!;
-    if (det === 0) continue;
-    const s = [o[0]! - q(a, 0), o[1]! - q(a, 1), o[2]! - q(a, 2)];
-    const u = (s[0]! * h[0]! + s[1]! * h[1]! + s[2]! * h[2]!) / det;
-    if (u < 0 || u > 1) continue;
-    const r = [s[1]! * e1[2]! - s[2]! * e1[1]!, s[2]! * e1[0]! - s[0]! * e1[2]!, s[0]! * e1[1]! - s[1]! * e1[0]!];
-    const v = (d[0]! * r[0]! + d[1]! * r[1]! + d[2]! * r[2]!) / det;
-    if (v < 0 || u + v > 1) continue;
-    const t = (e2[0]! * r[0]! + e2[1]! * r[1]! + e2[2]! * r[2]!) / det;
-    if (t > 0) crossings++;
-  }
-  return crossings % 2 === 1;
-}
+/** Why a mesh of more than one piece (side by side, one inside another, touching at a corner) isn't kept. */
+export const MESH_SEVERAL_PIECES = "a mesh of several pieces";
 
 interface Point3 {
   readonly x: number;

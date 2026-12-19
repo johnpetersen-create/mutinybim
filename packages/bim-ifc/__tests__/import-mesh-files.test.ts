@@ -239,20 +239,21 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
     expect(six / 6).toBeCloseTo(PYRAMID_VOLUME, 3);
   });
 
-  it("two separate solids, or a loose one wound inward, stay linked as several separate solids", () => {
+  it("a mesh of several pieces stays linked: two solids, a loose one wound inward, or a cube with a hollow", () => {
     const cube = (s: number, [x, y, z]: V): { corners: V[]; tris: number[][] } => ({
       corners: [[x, y, z], [x + s, y, z], [x + s, y + s, z], [x, y + s, z], [x, y, z + s], [x + s, y, z + s], [x + s, y + s, z + s], [x, y + s, z + s]],
       tris: [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]],
     });
     const big = cube(1000, [0, 0, 0]);
     const small = cube(500, [2000, 0, 0]);
-    for (const inward of [false, true]) {
+    const hollow = cube(500, [250, 250, 250]);
+    for (const [second, inward] of [[small, false], [small, true], [hollow, true]] as const) {
       const t = start();
-      const tris = [...big.tris, ...small.tris.map((tri) => (inward ? [tri[0]!, tri[2]!, tri[1]!] : tri).map((k) => k + 8))];
-      proxy(t, [0, 0, 0], faceSet(t, [...big.corners, ...small.corners], tris));
+      const tris = [...big.tris, ...second.tris.map((tri) => (inward ? [tri[0]!, tri[2]!, tri[1]!] : tri).map((k) => k + 8))];
+      proxy(t, [0, 0, 0], faceSet(t, [...big.corners, ...second.corners], tris));
       const plan = importIfc(text(t), opts);
       expect(meshRecords(plan.records)).toEqual([]);
-      expect(linkedReasons(plan)).toContain("its shape is a mesh of several separate solids");
+      expect(linkedReasons(plan)).toContain("its shape is a mesh of several pieces");
     }
   });
 

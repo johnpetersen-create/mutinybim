@@ -7,7 +7,7 @@
  * drawn, never drawing its box instead.
  */
 import {
-  MESH_SEPARATE_SOLIDS,
+  MESH_SEVERAL_PIECES,
   MESH_FILE_LIMITS,
   MeshFileBodies,
   PartModelError,
@@ -134,39 +134,59 @@ describe("checkMesh: one closed solid, wound outward", () => {
     expect(m.volumeMm3).toBeCloseTo(1e9, 3);
   });
 
-  it("a hollow's inner shell, wound inward, stays a hollow", () => {
-    const outer = cube(3000);
-    const inner = cube(1000, [1000, 1000, 1000]);
-    const inward = inner.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]! + 8);
-    const m = checked({ positions: [...outer.positions, ...inner.positions], indices: [...outer.indices, ...inward] });
-    expect(m.volumeMm3).toBeCloseTo(27e9 - 1e9, 2);
-  });
-
-  it("a hollow given all inside out (shell inward, hollow outward) is turned whole and stays a hollow", () => {
-    const outer = cube(3000);
-    const inner = cube(1000, [1000, 1000, 1000]);
-    const outerIn = outer.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]!);
-    const m = checked({ positions: [...outer.positions, ...inner.positions], indices: [...outerIn, ...inner.indices.map((k) => k + 8)] });
-    expect(m.volumeMm3).toBeCloseTo(27e9 - 1e9, 2);
-    expect(m.turned).toBe(24);
-  });
-
-  it("several pieces other than a shell and its hollows are refused as several separate solids", () => {
-    const flipped = (c: { indices: number[] }, by: number) => c.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]! + by);
+  it("any mesh of more than one piece is refused: hollows, solids side by side, touching, half outside, edge-aligned", () => {
+    type Shape = { positions: number[]; indices: number[] };
+    const inward = (c: Shape): Shape => ({ positions: c.positions, indices: c.indices.map((_, i, all) => all[i - (i % 3) + [0, 2, 1][i % 3]!]!) });
+    const join = (...shapes: Shape[]): Shape => {
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (const sh of shapes) {
+        const off = positions.length / 3;
+        positions.push(...sh.positions);
+        indices.push(...sh.indices.map((k) => k + off));
+      }
+      return { positions, indices };
+    };
+    /** A tetrahedron with its corner 0 exactly at `p`. */
+    const tetra = ([x, y, z]: readonly number[], size: number): Shape => ({
+      positions: [x!, y!, z!, x! + size, y!, z!, x!, y! + size, z!, x!, y!, z! + size],
+      indices: [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2],
+    });
+    const several = (sh: Shape) => checkMesh(sh.positions, sh.indices);
     const big = cube(1000);
-    const small = cube(500, [2000, 0, 0]);
-    // Two solids side by side, both outward.
-    expect(checkMesh([...big.positions, ...small.positions], [...big.indices, ...small.indices.map((k) => k + 8)])).toBe(MESH_SEPARATE_SOLIDS);
-    // A loose cube wound inward beside the other: no hollow, since it isn't inside it. (Before: kept, its volume taken off.)
-    expect(checkMesh([...big.positions, ...small.positions], [...big.indices, ...flipped(small, 8)])).toBe(MESH_SEPARATE_SOLIDS);
-    // A hollow given outward: two overlapping solids, not a hollow.
-    const inside = cube(500, [250, 250, 250]);
-    expect(checkMesh([...big.positions, ...inside.positions], [...big.indices, ...inside.indices.map((k) => k + 8)])).toBe(MESH_SEPARATE_SOLIDS);
-    // Two hollows, each inside the shell, are one solid.
-    const a = cube(200, [100, 100, 100]);
-    const b = cube(200, [600, 600, 600]);
-    const two = checked({ positions: [...big.positions, ...a.positions, ...b.positions], indices: [...big.indices, ...flipped(a, 8), ...flipped(b, 16)] });
-    expect(two.volumeMm3).toBeCloseTo(1e9 - 2 * 8e6, 2);
+    // A hollow, wound inward or with the whole given inside out; two hollows.
+    expect(several(join(cube(3000), inward(cube(1000, [1000, 1000, 1000]))))).toBe(MESH_SEVERAL_PIECES);
+    expect(several(join(inward(cube(3000)), cube(1000, [1000, 1000, 1000])))).toBe(MESH_SEVERAL_PIECES);
+    expect(several(join(big, inward(cube(200, [100, 100, 100])), inward(cube(200, [600, 600, 600]))))).toBe(MESH_SEVERAL_PIECES);
+    // Two solids side by side; a loose cube wound inward beside one; a hollow given outward (overlapping solids).
+    expect(several(join(big, cube(500, [2000, 0, 0])))).toBe(MESH_SEVERAL_PIECES);
+    expect(several(join(big, inward(cube(500, [2000, 0, 0]))))).toBe(MESH_SEVERAL_PIECES);
+    expect(several(join(big, cube(500, [250, 250, 250])))).toBe(MESH_SEVERAL_PIECES);
+    // Two solids touching at one corner.
+    expect(several(join(big, cube(500, [1000, 1000, 1000])))).toBe(MESH_SEVERAL_PIECES);
+    // Q2: an inward piece face-on-face with the shell, and one with a corner on the shell's edge.
+    expect(several(join(big, inward(cube(500, [0, 250, 250]))))).toBe(MESH_SEVERAL_PIECES);
+    expect(several(join(big, inward(tetra([0, 0, 500], 200))))).toBe(MESH_SEVERAL_PIECES);
+    // Q4: an inward piece half outside the shell, its corner 0 inside.
+    expect(several(join(big, inward(tetra([900, 900, 900], 400))))).toBe(MESH_SEVERAL_PIECES);
+    // Q7: an inward tetrahedron outside the cube, placed so a ray from its corner 0 along the old test's direction runs
+    // exactly through a face diagonal, an edge or the corner of the cube. None may pass.
+    const d = [0.5773502691896258 + 1e-3, 0.6180339887498949, 0.5310681335950587];
+    const targets: number[][] = [[0, 0, 0]];
+    for (let k = 1; k < 40; k++) {
+      const t = (1000 * k) / 40;
+      targets.push([t, t, 0], [t, 0, 0], [0, t, 0], [0, 0, t], [t, 0, t], [0, t, t]);
+    }
+    let tried = 0;
+    for (const target of targets) {
+      for (const back of [1, 7, 100, 333.3]) {
+        const p = target.map((v, i) => v - back * d[i]!);
+        if (p.every((v) => v >= 0)) continue;
+        tried++;
+        expect(several(join(big, inward(tetra(p, 0.5))))).toBe(MESH_SEVERAL_PIECES);
+      }
+    }
+    expect(tried).toBeGreaterThan(900);
   });
 
   it("a face given twice, back to back, encloses nothing", () => {
