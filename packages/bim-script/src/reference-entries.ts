@@ -1534,6 +1534,14 @@ export default defineScript({
     topics: ["material flow", "production", "storage", "room", "receiving", "dispatch", "layout"],
   },
   {
+    name: "building.pathOfTravel",
+    summary: "Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point). Goes through door gaps (the body may narrow to `doorWidth` in a doorway) and round everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor: walls cut at their doors, columns, furniture, casework, equipment, an add-on's bodies. `keepOut` zones are kept clear too: occupied seats, a queue, a parked cart. Each route is checked exactly: every straight piece keeps half the width clear of every body. Per start: reached (length, plan points, doors passed through, least clearance, and the narrowest width outside doorways with what bounds it either side), no_route (the start is inside a body, named), not_found (none found at the grid step: not a proof that none exists) or not_checked. With `limit`, withinLimit compares only this route’s length. Check clear and startMoved too. `unread` lists elements that should have a body the read could not take; while any is listed no route is called clear. `obstructedDoors` names anything standing in a doorway, the opening and half the width past each face (a cabinet, a unit mounted in front of the door). Use `area` to bound the route centreline, including endpoints. The grid may coarsen to fit the cell budget. A layout check, not a code determination: needs licensed review. Reads the whole model: declare reads: { all: true }. Read-only.",
+    signature: "pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOfTravelResult",
+    example: KIT_EXAMPLE_SOURCES["path-of-travel"] ?? "",
+    searchPhrases: ["route from every seat to the exit", "can everyone get out when the room is full", "egress path past the furniture", "travel distance to the exit door", "is there a 36 inch route to each table", "server path through the dining room", "accessible route width between tables", "narrowest point on the way out"],
+    topics: ["path of travel", "egress", "exit access", "travel distance", "common path", "accessible route", "wheelchair", "aisle", "aisle accessway", "clear width", "circulation", "pedestrian flow", "occupied seating", "restaurant", "dining room", "furniture layout", "door clear width", "pinch point", "exit", "route", "life safety"],
+  },
+  {
     name: "building.curtainWall",
     summary: "A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.",
     signature: "curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string",
@@ -1638,6 +1646,20 @@ export default defineScript({
     signature: "door(ctx: ScriptContext, spec: DoorSpec): string",
     example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101", operation: "SINGLE_SWING_RIGHT", swing: "inward", glazedLeaf: true, glazingDividers: { horizontal: [0.4], vertical: [0.5] } });\n    building.door(ctx, { wall: walls.element(3), along: units.ft(10), width: units.ft(6), height: units.ft(7), mark: "102", operation: "DOUBLE_DOOR_SINGLE_SWING", swing: "outward" });`),
     topics: ["door", "opening", "architecture", "swing", "handing", "operation", "double door", "sliding door", "overhead door", "glass door", "glazed swing door", "door glazing", "balcony door", "glazedLeaf", "divided glazing", "divided light door", "glass panes"],
+  },
+  {
+    name: "building.setOpeningHole",
+    summary: "Make the hole a door, window or opening cuts in its wall larger than the door itself: `reach` says how far past it on each side (`start` and `end` along the wall from its start, `below`, `above`), each 0 or more. The door keeps its own size and schedules the same; its frame fills the rest of the hole beside and above it in plan and 3D, and a reach below is left open (the floor's build-up). IFC export writes the opening element at the hole's size and the door at its own, and import reads them back the same. A side not given goes back to 0; null gives the hole the door's size again. Refused: a hole past the wall's end or below its base, or into another opening's hole. Stored as `opening.cut_start_mm`, `cut_end_mm`, `cut_below_mm`, `cut_above_mm`. Or give `hole` when creating with `building.door`, `building.window` or `building.wallOpening`.",
+    signature: "setOpeningHole(ctx: ScriptContext, openingId: string, reach: OpeningHoleReach | null): void",
+    example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.mm(930), height: units.mm(2100) });\n    building.setOpeningHole(ctx, door, { start: units.mm(57.5), end: units.mm(57.5), above: units.mm(90) });\n    ctx.report("Hole", building.openingHole(ctx, door));`),
+    topics: ["door", "window", "opening", "rough opening", "hole", "frame opening", "leaf smaller than opening", "fitting gap", "door frame", "wall cut", "imported door size"],
+  },
+  {
+    name: "building.openingHole",
+    summary: "Read the hole a door, window or opening cuts in its wall, mm: `from`..`to` along the wall from its start and `bottom`..`top` above the wall's base, the opening's own `width` and `height`, and `reach`, how far the hole goes past it on each side (all 0 when the hole is its own size). An imported door whose file draws a larger opening around its leaf reads its reach here. Include the opening in reads.",
+    signature: "openingHole(ctx: ScriptContext, openingId: string): OpeningHole",
+    example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.mm(930), height: units.mm(2100), hole: { start: units.mm(20), end: units.mm(180) } });\n    ctx.report("Hole", building.openingHole(ctx, door));`),
+    topics: ["door", "window", "opening", "hole", "rough opening", "read hole", "wall cut", "imported door"],
   },
   {
     name: "building.glazingDividers",
@@ -4094,10 +4116,10 @@ export default defineScript({
   },
   {
     name: "mechanical.placeDamper",
-    summary: "Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: \"passthrough\"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.",
+    summary: "Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. On vertical round ducts the generated ports and cylinder follow the riser or drop. See vertical-round-damper. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: \"passthrough\"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.",
     signature: "placeDamper(ctx: ScriptContext, spec: PlaceDamperSpec): PlaceMechanicalAccessoryResult",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(24), y: units.ft(0) }] });\n    mechanical.placeDamper(ctx, { segment: main.segment(1), at: units.ft(12), kind: "fire", mark: "FD-1" });`),
-    topics: ["mechanical", "hvac", "damper", "fire damper", "smoke damper", "volume damper", "backdraft damper", "duct accessory", "passthrough", "airflow"],
+    topics: ["mechanical", "hvac", "damper", "vertical damper", "riser damper", "round damper", "duct drop", "fire damper", "smoke damper", "volume damper", "backdraft damper", "duct accessory", "passthrough", "airflow"],
   },
   {
     name: "mechanical.placeAccessory",
@@ -5801,6 +5823,20 @@ const authoredRecipes = defineRecipes([
     uses: ["branches.current", "branches.list", "branches.create", "branches.checkout", "branches.rebase", "branches.rebaseFromMain", "branches.mergeInto", "branches.proposeMerge", "branches.close", "branches.ownRevisions", "branches.undo", "branches.discardChanges"],
     topics: ["branch", "branches", "hosted branch", "create branch", "checkout", "switch branch", "rebase", "update from main", "propose merge", "merge", "close branch", "main", "isolation"],
     example: layout(`    const current = branches.current(ctx);\n    const all = branches.list(ctx);\n    ctx.report("Branch state", { current, knownCount: all.length });\n    branches.create(ctx, { name: "Design Option B" });\n    ctx.label("Create Design Option B branch");`, "{}"),
+  },
+  {
+    name: "Path of travel past furniture",
+    task: "path of travel",
+    summary: "Route every seat, room or point on a level to the nearest exit door for a body of a given width, past the walls, furniture and equipment there and past zones kept clear (occupied seats), each route checked exactly; report its length, the narrowest place and what pinches it, and any start with no route.",
+    steps: [
+      "Declare reads: { all: true }: anything standing on the level can narrow a route.",
+      "Run building.pathOfTravel(ctx, { level, from, to, width, doorWidth }) with each start as a plan point or a space, and the exits as door ids or marks.",
+      "Model a full room by passing keepOut zones for occupied seats, queues or parked carts; compare with the empty room.",
+      "Read each route's status, length, narrowest width and between, and draw the routes on a plan with drafting.chain if wanted.",
+    ],
+    uses: ["building.pathOfTravel", "building.furniture", "documents.planView", "drafting.chain", "documents.sheet", "documents.place"],
+    topics: ["path of travel", "egress", "travel distance", "accessible route", "aisle", "occupied seating", "restaurant", "circulation", "exit", "clear width"],
+    example: KIT_EXAMPLE_SOURCES["path-of-travel"] ?? "",
   },
   {
     name: "Line-of-sight study",

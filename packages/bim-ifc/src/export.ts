@@ -14,6 +14,7 @@ import {
   fieldProviderRegistry,
   hostLineOf,
   hostVoidsOf,
+  openingCutOf,
   ifcRelationRowsFor,
   kindNatureOf,
   kindRowOf,
@@ -1301,7 +1302,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const hostEl = els[el.hostId];
       const line = hostEl ? hostLineOf(hostEl, els) : null;
       const v = hostVoidsOf(els, el.hostId).find((x) => x.elementId === el.id);
-      const sill = v ? Math.min(...v.profile.map((q) => q.y)) : 0;
+      // The door's or window's own bottom: the hole can reach below it (`OPENING_CUT_KEYS`), and the box below is the hole's.
+      const sill = v ? Math.min(...v.profile.map((q) => q.y)) + openingCutOf(el, els).below : 0;
       // The host's base is measured from the host's level; the opening is placed in its own level's frame, which
       // can be another storey (a door on Level 2 in a wall standing on Level 1). Move the base into that frame.
       const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);

@@ -31,6 +31,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setFurnitureHeight`](#buildingsetfurnitureheight): Set a piece of furniture's or casework's own height, from its base; its base and plan box stay.
 - [`building.compareMaterialFlowAlternatives`](#buildingcomparematerialflowalternatives): Compare two ordered native plan paths from the same declared origin to the same destination.
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
+- [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
@@ -46,6 +47,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.lockCategory`](#buildinglockcategory): Lock or unlock an entire canonical view category across the model.
 - [`building.elements`](#buildingelements): Any kind the registry draws on a line (a beam, a grid line, a pack's own kind), by its id, along the points.
 - [`building.door`](#buildingdoor): A door in a wall with its centre `along` the wall from its start.
+- [`building.setOpeningHole`](#buildingsetopeninghole): Make the hole a door, window or opening cuts in its wall larger than the door itself: `reach` says how far past it on each side (`start` and `end` along the wall from its start, `below`, `above`), each 0 or more.
+- [`building.openingHole`](#buildingopeninghole): Read the hole a door, window or opening cuts in its wall, mm: `from`..`to` along the wall from its start and `bottom`..`top` above the wall's base, the opening's own `width` and `height`, and `reach`, how far the hole goes past it on each side (all 0 when the hole is its own size).
 - [`building.glazingDividers`](#buildingglazingdividers): Read the horizontal and vertical divider positions of a glazed single swing door, including values inherited from its type.
 - [`building.setGlazingDividers`](#buildingsetglazingdividers): Divide the glass in a glazed single swing door.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
@@ -1074,6 +1077,149 @@ export default defineScript({
 
 </details>
 
+## building.pathOfTravel
+
+Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point). Goes through door gaps (the body may narrow to `doorWidth` in a doorway) and round everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor: walls cut at their doors, columns, furniture, casework, equipment, an add-on's bodies. `keepOut` zones are kept clear too: occupied seats, a queue, a parked cart. Each route is checked exactly: every straight piece keeps half the width clear of every body. Per start: reached (length, plan points, doors passed through, least clearance, and the narrowest width outside doorways with what bounds it either side), no_route (the start is inside a body, named), not_found (none found at the grid step: not a proof that none exists) or not_checked. With `limit`, withinLimit compares only this route’s length. Check clear and startMoved too. `unread` lists elements that should have a body the read could not take; while any is listed no route is called clear. `obstructedDoors` names anything standing in a doorway, the opening and half the width past each face (a cabinet, a unit mounted in front of the door). Use `area` to bound the route centreline, including endpoints. The grid may coarsen to fit the cell budget. A layout check, not a code determination: needs licensed review. Reads the whole model: declare reads: { all: true }. Read-only.
+
+```ts
+pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOfTravelResult
+```
+
+Topics: path of travel, egress, exit access, travel distance, common path, accessible route, wheelchair, aisle, aisle accessway, clear width, circulation, pedestrian flow, occupied seating, restaurant, dining room, furniture layout, door clear width, pinch point, exit, route, life safety
+
+Search phrases: route from every seat to the exit, can everyone get out when the room is full, egress path past the furniture, travel distance to the exit door, is there a 36 inch route to each table, server path through the dining room, accessible route width between tables, narrowest point on the way out
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Path of travel from every seat of a full dining room to the nearest exit.
+ *
+ * A 12 m by 8 m dining room with eight four-seat tables, a host stand and two
+ * 36 in. exit doors. Each start is where a guest stands up from a seat. Each
+ * route is for a 36 in. clear body (a wheelchair's route), narrowing to a 32 in.
+ * clear width through a doorway (`doorWidth`). It goes round the tables, chairs,
+ * host stand and walls that stand between the floor and 2 m (`building.pathOfTravel`).
+ *
+ * The room is checked twice. Empty, every seat has a route: there are 970 mm
+ * between tucked chairs. Full, each occupied seat is kept clear as a zone running
+ * 19 in. out from the table's edge, a common way to measure past seated guests.
+ * The aisles between tables close to 854 mm and the strips along the side walls to
+ * 912 mm, both under 36 in. The side seats facing an aisle between tables then have
+ * no route, and nor do the back row's north seats: the only ways out of the strip
+ * behind them are those aisles and strips. A 75 ft limit is tested on each route found.
+ *
+ * Each route is checked exactly: every straight piece keeps 18 in. clear of
+ * everything, or 16 in. inside a doorway. A "not_found" seat is one the search
+ * could not route at its grid step, which is not a proof that no route exists.
+ * This is a layout check, not a code determination: it needs licensed review.
+ *
+ * The plan with the full room's routes goes on sheet A-901.
+ *
+ * Start with a blank model. Existing objects on Level 1 can block the test routes.
+ * Run it: `npm run example -- path-of-travel`, or paste it to an assistant
+ * connected to the MutinyBIM tool server.
+ */
+import { building, defineScript, documents, drafting, units, type PathOfTravelKeepOut } from "@permitzip/bim-script";
+
+const mm = units.mm;
+// Clear of anything else in the model.
+const X = 600_000;
+const Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+const TABLE = 900;
+/** Where the zone of a seated guest ends, out from the table's edge: 19 in. */
+const SEATED = 483;
+/** Tables evenly spaced: 970 mm between tucked chairs, and from the outer chairs to the walls. */
+const COLUMNS = [1920, 4640, 7360, 10080];
+const ROWS = [2000, 5600];
+
+export default defineScript({
+  kind: "layout",
+  // Everything standing on the level can narrow a route, so the check reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Path of travel from every seat of a full dining room");
+    ctx.note({ publicNote: "Lay out a 32-seat dining room and route every seat to the nearest exit, empty and full." });
+
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // Walls in order from the south-west corner: the south wall first, then the east.
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 12000, 8000), closed: true, thickness: mm(150), height: mm(3000) });
+    building.door(ctx, { wall: walls.element(1), along: mm(6400), width: units.in(36), height: units.in(84), mark: "X-1" });
+    building.door(ctx, { wall: walls.element(2), along: mm(3800), width: units.in(36), height: units.in(84), mark: "X-2" });
+    building.furniture(ctx, { level, at: at(700, 7500), width: mm(800), depth: mm(600), height: mm(1050), category: "casework", label: "Host stand" });
+
+    // Eight four-tops; each chair half tucked under its table.
+    const seats: { label: string; stand: { x: number; y: number }; zone: [number, number, number, number] }[] = [];
+    let t = 0;
+    for (const cy of ROWS) for (const cx of COLUMNS) {
+      t++;
+      building.furniture(ctx, { level, at: at(cx, cy), width: mm(TABLE), height: mm(740), label: `Table T${t}` });
+      for (const [side, dx, dy] of [["N", 0, 1], ["S", 0, -1], ["E", 1, 0], ["W", -1, 0]] as const) {
+        const c = TABLE / 2 + 200;
+        building.furniture(ctx, { level, at: at(cx + dx * c, cy + dy * c), width: mm(450), height: mm(450), label: `Chair T${t}-${side}` });
+        // The seated zone: 600 mm wide, from the table's edge out 19 in.; a guest stands up just past it.
+        const e = TABLE / 2, o = e + SEATED, w = 300;
+        const span = (c: number, d: number) => [Math.min(c + d * e, c + d * o), Math.max(c + d * e, c + d * o)] as const;
+        const zone: [number, number, number, number] = dx !== 0
+          ? [span(cx, dx)[0], cy - w, span(cx, dx)[1], cy + w]
+          : [cx - w, span(cy, dy)[0], cx + w, span(cy, dy)[1]];
+        seats.push({ label: `T${t}-${side}`, stand: { x: cx + dx * (o + 50), y: cy + dy * (o + 50) }, zone });
+      }
+    }
+
+    const check = (keepOut: readonly PathOfTravelKeepOut[]) => building.pathOfTravel(ctx, {
+      level,
+      from: seats.map((s) => ({ at: at(s.stand.x, s.stand.y), label: s.label })),
+      to: ["X-1", "X-2"],
+      width: units.in(36),
+      doorWidth: units.in(32),
+      keepOut,
+      limit: units.ft(75),
+    });
+    const empty = check([]);
+    const full = check(seats.map((s) => ({ label: `Seated ${s.label}`, outline: rect(...s.zone) })));
+    // Empty, every seat gets out. Full, the side seats facing an aisle between tables are shut in, and so are the
+    // back row's north seats: the aisles and the strips along the side walls are all narrower than 36 in. then.
+    const shutIn = (label: string) => {
+      const [, t, side] = /^T(\d)-([NSEW])$/.exec(label)!;
+      const col = (Number(t) - 1) % 4, row = Math.floor((Number(t) - 1) / 4);
+      return (side === "E" && col < 3) || (side === "W" && col > 0) || (side === "N" && row === 1);
+    };
+    if (empty.summary.reached !== seats.length || !full.routes.every((r) => (r.status === "reached") !== shutIn(r.from))) {
+      throw new Error(`The dining room routes differ from the example. Try a blank model and check the Level 1 obstacles. Empty ${JSON.stringify(empty.summary)}, full ${JSON.stringify(full.summary)}`);
+    }
+
+    // The full room's routes on a plan: each route a line, each seat without one ringed.
+    const plan = documents.planView(ctx, { level, name: "Dining room - path of travel, full", scale: 50,
+      crop: { from: at(-600, -1200), to: at(12600, 8600) } });
+    for (const r of full.routes) {
+      if (r.status === "reached" && r.points) drafting.chain(ctx, { view: plan, points: r.points, lineStyle: "medium" });
+      else {
+        const s = seats.find((x) => x.label === r.from)!;
+        drafting.circle(ctx, { view: plan, center: at(s.stand.x, s.stand.y), radius: mm(250), lineStyle: "wide" });
+      }
+    }
+    const sheet = documents.sheet(ctx, { number: "A-901", name: "Path of travel, full dining room" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(150) });
+
+    const text = (m: { value: number } | null | undefined) => (m ? `${m.value.toFixed(2)} m` : "-");
+    ctx.report("Empty and full", { empty: empty.summary, full: full.summary, unread: full.unread, grid: full.grid });
+    ctx.report("Seats with no route when full", full.routes.filter((r) => r.status !== "reached").map((r) => ({ seat: r.from, status: r.status, why: r.message })));
+    ctx.report("Routes when full", full.routes.filter((r) => r.status === "reached").map((r) => ({
+      seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
+      narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
+    })));
+  },
+});
+```
+
+</details>
+
 ## building.curtainWall
 
 A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
@@ -1487,6 +1633,63 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101", operation: "SINGLE_SWING_RIGHT", swing: "inward", glazedLeaf: true, glazingDividers: { horizontal: [0.4], vertical: [0.5] } });
     building.door(ctx, { wall: walls.element(3), along: units.ft(10), width: units.ft(6), height: units.ft(7), mark: "102", operation: "DOUBLE_DOOR_SINGLE_SWING", swing: "outward" });
+  },
+});
+```
+
+</details>
+
+## building.setOpeningHole
+
+Make the hole a door, window or opening cuts in its wall larger than the door itself: `reach` says how far past it on each side (`start` and `end` along the wall from its start, `below`, `above`), each 0 or more. The door keeps its own size and schedules the same; its frame fills the rest of the hole beside and above it in plan and 3D, and a reach below is left open (the floor's build-up). IFC export writes the opening element at the hole's size and the door at its own, and import reads them back the same. A side not given goes back to 0; null gives the hole the door's size again. Refused: a hole past the wall's end or below its base, or into another opening's hole. Stored as `opening.cut_start_mm`, `cut_end_mm`, `cut_below_mm`, `cut_above_mm`. Or give `hole` when creating with `building.door`, `building.window` or `building.wallOpening`.
+
+```ts
+setOpeningHole(ctx: ScriptContext, openingId: string, reach: OpeningHoleReach | null): void
+```
+
+Topics: door, window, opening, rough opening, hole, frame opening, leaf smaller than opening, fitting gap, door frame, wall cut, imported door size
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.mm(930), height: units.mm(2100) });
+    building.setOpeningHole(ctx, door, { start: units.mm(57.5), end: units.mm(57.5), above: units.mm(90) });
+    ctx.report("Hole", building.openingHole(ctx, door));
+  },
+});
+```
+
+</details>
+
+## building.openingHole
+
+Read the hole a door, window or opening cuts in its wall, mm: `from`..`to` along the wall from its start and `bottom`..`top` above the wall's base, the opening's own `width` and `height`, and `reach`, how far the hole goes past it on each side (all 0 when the hole is its own size). An imported door whose file draws a larger opening around its leaf reads its reach here. Include the opening in reads.
+
+```ts
+openingHole(ctx: ScriptContext, openingId: string): OpeningHole
+```
+
+Topics: door, window, opening, hole, rough opening, read hole, wall cut, imported door
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.mm(930), height: units.mm(2100), hole: { start: units.mm(20), end: units.mm(180) } });
+    ctx.report("Hole", building.openingHole(ctx, door));
   },
 });
 ```

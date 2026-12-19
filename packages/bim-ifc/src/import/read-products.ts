@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPoint, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity, PIECED_ENTITIES } from "../mapping";
@@ -601,8 +601,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const placeableFill = new Map<number, boolean>();
   // The conversion keeps its existing tolerant host choice. The receipt only attests an explicit, unambiguous chain.
   const fillingOpening = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
+  // The one opening each door or window fills, by its id; -1 when it fills more than one.
+  const filledBy = new Map<number, number>();
   for (const r of all("IFCRELFILLSELEMENT")) {
     const opening = refs(r.args[4])[0] ?? -1;
+    for (const el of refs(r.args[5])) filledBy.set(el, filledBy.has(el) && filledBy.get(el) !== opening ? -1 : opening);
     const hostId = voidHost.get(opening);
     if (placeableFill.has(opening)) ambiguousOpenings?.add(opening);
     else placeableFill.set(opening, false);
@@ -624,6 +627,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const features = featuresIn.get(host) ?? [];
     features.push({ kind, points, ...(volume !== null ? { volume } : {}) });
     featuresIn.set(host, features);
+  };
+  const samePoint = (a: ImportPoint, b: ImportPoint): boolean => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.z - b.z) < 1e-6;
+  /** The body of an opening element a door or window fills, in world coordinates; undefined when it can't be placed or read. */
+  const openingBody = (opening: number | undefined): { readonly points: readonly ImportPoint[] } | undefined => {
+    const e = opening !== undefined && opening >= 0 ? file.entities.get(opening) : undefined;
+    if (!e || geo.placementUnread(e.args[5]) !== null) return undefined;
+    const shape = geo.readShape(e.args[6], world(e.args[5]));
+    // A box: one prism of four corners. An arched or shaped hole isn't one the model can cut, so it isn't passed on.
+    const [solid] = shape.extrusions;
+    const corners = solid ? solid.base.length - (solid.base.length > 1 && samePoint(solid.base[0]!, solid.base[solid.base.length - 1]!) ? 1 : 0) : 0;
+    const box = shape.unread === null && shape.extrusions.length === 1 && corners === 4 && !solid!.outerBound;
+    return box ? { points: shape.points } : undefined;
   };
   for (const [opening, host] of voidHost) {
     const e = file.entities.get(opening);
@@ -1310,6 +1325,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ports = (portsOf.get(e.id) ?? []).flatMap(readPort);
     const host = filledHost.get(e.id);
     const hostId = host !== undefined ? gid(host) : null;
+    const filledOpening = host !== undefined ? openingBody(filledBy.get(e.id)) : undefined;
     const curtainWallId = curtainWallOf(e.id);
     const filling = fillingOpening?.get(e.id);
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
@@ -1387,6 +1403,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       typeName: type ? str(type.args[2]) : null,
       ...(typeFamily ? { typeFamily } : {}),
       hostId,
+      ...(filledOpening ? { filledOpening } : {}),
       ...(curtainWallId ? { curtainWallId } : {}),
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),

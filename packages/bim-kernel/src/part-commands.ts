@@ -7,6 +7,7 @@ import { TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
+import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
@@ -36,6 +37,7 @@ import {
   type Level,
   type ModelSettings,
   type ModelState,
+  type Opening,
   type ParamValue,
   type PartInstance,
   type PartTypeElement,
@@ -467,12 +469,36 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   return finish(reader, working, touched, authored, NO_INTENTS, adopted ? { summary: [adopted] } : {});
 }
 
+/**
+ * A moved door or window whose hole reaches past it (`OPENING_CUT_KEYS`), or that moves into such a hole, may not
+ * end up over another opening's hole in its wall: each is clamped to its wall on its own, so moving several together
+ * toward a wall's end, or one into its neighbour, could stack them. Pairs where neither hole reaches past its opening
+ * are left as before.
+ */
+function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
+  const name = (o: Opening) => `${o.openingType.replace(/_/g, " ")}${o.mark ? ` ${o.mark}` : ""}`;
+  for (const id of moved) {
+    const el = working[id];
+    if (el?.kind !== "opening") continue;
+    const hole = openingHoleSpan(el, working);
+    for (const otherId of hostedIds(working, el.hostId)) {
+      const other = working[otherId];
+      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
+      const o = openingHoleSpan(other, working);
+      if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
+        refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
+      }
+    }
+  }
+}
+
 function moveElements(model: ModelState, command: Extract<PartCommand, { type: "move_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "move");
   const d = roundVec(command.delta);
   const dz = round(command.dzMm ?? 0);
   const authored: AuthoredWrite[] = [];
+  const movedOpenings: ElementId[] = [];
   const p = new TranslateWorkingCopy(reader, authored);
   const runs = new RunPropagator(reader, p.working, p.touched, new Set(ids));
   // Selected run pieces move whole first, so the parts and runs pushed afterwards find them already moved.
@@ -553,8 +579,13 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const ny = ux;
         const along = d.x * ux + d.y * uy;
         const across = d.x * nx + d.y * ny;
-        const margin = Math.min(el.width / 2 + 50, len / 2);
-        const nextOffset = round(Math.max(margin, Math.min(len - margin, el.offset + along)));
+        // Its hole can reach past it (`OPENING_CUT_KEYS`): keep that inside the wall too.
+        const cut = openingCutOf(el, p.working);
+        const left = el.width / 2 + cut.start;
+        const right = el.width / 2 + cut.end;
+        // On a short wall centre the whole hole if both 50 mm margins cannot fit.
+        const margin = Math.min(50, (len - left - right) / 2);
+        const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
         const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
@@ -566,6 +597,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
           ...(flipSide ? { values: { ...(el.values ?? {}), "host.side": nextSide } } : {}),
         };
         p.set(nextOpening);
+        movedOpenings.push(id);
         // Mark the host wall touched so its opening void and plan poché re-derive cleanly.
         p.touched.add(asElementId(el.hostId));
         authored.push({ elementId: id, field: "offset", value: nextOffset });
@@ -589,6 +621,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         refuse("wrong_kind", `${label(el)} can't be moved on its own; it moves with what it is connected to or hosted on`, [id]);
     }
   }
+  refuseOverlappingHoles(p.working, movedOpenings);
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)));
   // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.

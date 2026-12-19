@@ -30,7 +30,10 @@ import { describeObjectStore } from "../../../packages/bim-object-store/__tests_
 import { parseStorage, type WebConfig } from "../src/config";
 import { openBucket } from "../src/s3-object-store";
 import { openDb, type WebStore } from "../src/db";
-import { openSupabaseStore } from "../src/db-supabase";
+import { createUploads } from "../src/uploads";
+import { ifcReferences } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { webRest, openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
@@ -49,9 +52,9 @@ const BUILDING = `projects/${HOSTED_PROJECT_ID}/building-model`;
 /** A model file store's disk folder, linked as the app links it. */
 const onDisk = (root: string) => ({ store: diskObjectStore(root), localFileUrl: (key: string) => valueOrThrow(diskFileUrl(root, key)) });
 
-async function start(bucket?: ObjectStore): Promise<App> {
+async function start(bucket?: ObjectStore, hosted?: Parameters<typeof createLocalWebStorage>[2]): Promise<App> {
   const config = (port: number): WebConfig => ({ port, host: "127.0.0.1", origin: `http://127.0.0.1:${port}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
-  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket);
+  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket, hosted);
   const probe = createApp(config(0), { editor: false, storage });
   await probe.listen();
   const port = (probe.server.address() as AddressInfo).port;
@@ -169,6 +172,82 @@ afterEach(async () => {
   await stop();
   await rm(dataDir, { recursive: true, force: true });
 });
+
+test("a reader gets the exact active IFC upload and a stale panel cannot select another version", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const versionId = "00000000-0000-4000-8000-000000000002";
+  const fileId = "00000000-0000-4000-8000-000000000003";
+  const newer = "00000000-0000-4000-8000-000000000004";
+  const otherFile = "00000000-0000-4000-8000-000000000005";
+  const bytes = "ISO-10303-21;\r\nEND-ISO-10303-21;\r\n";
+  const name = "L'entrée (A).ifc";
+  const version = { id: versionId, fileId, number: 1, bytes: bytes.length, fragBytes: 8, originalFileName: name,
+    createdAt: "2026-01-01", suppliedBy: { name: "Test", organization: null } };
+  const reference = { id, label: "Entry", disciplines: ["architecture"], contributor: null, currentVersionId: versionId,
+    adjustment: { x: 2, y: 0, z: 0, rotationDeg: 90 }, adjustedAt: null,
+    versions: [{ ...version, id: newer, fileId: otherFile, number: 2 }, version] };
+  let modelId = "";
+  let linked = true;
+  let onRead: (() => Promise<void>) | undefined;
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: bytes.length, reserved: 0, categories: { ifc: bytes.length } });
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) {
+      await onRead?.();
+      return new Response(bytes);
+    }
+    if (url.searchParams.get("model_id") !== "eq." + modelId) return Response.json([]);
+    if (url.pathname.endsWith("/web_ifc_references")) return Response.json(linked ? [{ revision: 2, data: reference }] : []);
+    if (url.pathname.endsWith("/storage_uploads") && url.searchParams.get("committed") === "is.true" && url.searchParams.get("id") === "eq." + fileId) {
+      return Response.json([{ id: fileId, model_id: modelId, size_bytes: bytes.length, name, category: "ifc", committed: true, storage_backend_id: "test" }]);
+    }
+    return Response.json([]);
+  };
+  const config = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(config), managed = managedFiles(config);
+  const uploads = createUploads(db, { id: "test", managed });
+  await start(undefined, { uploads, ifc: ifcReferences(db, uploads, managed) });
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(owner, "Demo");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+  const root = `/api/models/${modelId}/uploads`;
+  const panel = await (await get(root + "/ifc", viewer)).json();
+  expect(panel.canEdit).toBe(false);
+  const session = await (await get(root + "/ifc?session", viewer)).json();
+  expect(session[0].url).toBe(root + "/ifc/" + versionId);
+  expect(session[0].sourceIfcDownloadPath).toBeUndefined();
+  const url = panel.references[0].sourceIfcDownloadPath;
+  expect(url).toBe(`${root}/${fileId}?download&referenceId=${id}&versionId=${versionId}`);
+  expect((await get(url)).status).toBe(401);
+  expect((await get(url, stranger)).status).toBe(404);
+  const file = await get(url, viewer);
+  expect(file.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''L%27entr%C3%A9e%20%28A%29.ifc");
+  expect(file.headers.get("cache-control")).toContain("no-store");
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(bytes));
+  expect((await get(url + "&versionId=" + newer, viewer)).status).toBe(404);
+  // Switch while the storage provider is opening the file.
+  onRead = async () => { reference.currentVersionId = newer; };
+  expect((await get(url, viewer)).status).toBe(404);
+  onRead = undefined;
+  expect((await get(url, viewer)).status).toBe(404);
+  expect((await get(url.replace(versionId, newer), viewer)).status).toBe(404);
+  reference.currentVersionId = versionId;
+  linked = false;
+  expect((await get(url, viewer)).status).toBe(404);
+  expect(await (await get(root + "/" + fileId + "?download", viewer)).text()).toBe(bytes);
+
+  // Revoking either the viewer's share or the owner's session during storage I/O withholds the response.
+  linked = true;
+  onRead = async () => {
+    const removed = await post(`/models/${modelId}/share/${userId("reader@example.com")}/delete`, {}, owner);
+    expect(removed.status).toBe(200);
+  };
+  expect((await get(url, viewer)).status).toBe(404);
+  onRead = async () => { expect((await post("/logout", {}, owner)).status).toBe(303); };
+  expect((await get(url, owner)).status).toBe(404);
+}, 120_000);
 
 async function checkSetDownloads(bucket?: ObjectStore) {
   await start(bucket);

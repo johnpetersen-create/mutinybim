@@ -150,13 +150,13 @@ export default defineScript({
 
 ## mechanical.placeDamper
 
-Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: "passthrough"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
+Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. On vertical round ducts the generated ports and cylinder follow the riser or drop. See vertical-round-damper. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: "passthrough"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
 
 ```ts
 placeDamper(ctx: ScriptContext, spec: PlaceDamperSpec): PlaceMechanicalAccessoryResult
 ```
 
-Topics: mechanical, hvac, damper, fire damper, smoke damper, volume damper, backdraft damper, duct accessory, passthrough, airflow
+Topics: mechanical, hvac, damper, vertical damper, riser damper, round damper, duct drop, fire damper, smoke damper, volume damper, backdraft damper, duct accessory, passthrough, airflow
 
 <details><summary>Example script</summary>
 

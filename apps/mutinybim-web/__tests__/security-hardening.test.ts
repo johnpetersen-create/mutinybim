@@ -14,6 +14,7 @@ import { AgentSession, agentActor, builtinWebSocketFactory } from "@permitzip/bi
 import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
 import { openSupabaseStore } from "../src/db-supabase";
+import { previewOfStarter } from "../src/models";
 import type { Fetch } from "../src/oauth";
 
 let dataDir: string;
@@ -299,6 +300,12 @@ describe("Finding 2: Agent-key actor spoofing and canonicalization", () => {
 });
 
 describe("Finding 3: Active session tracker, live WS teardown, credential revocation, and identity unlink", () => {
+  // The signed-in /models page lists every starter. Build the real sample preview
+  // before timing the session and WebSocket checks, as in the sign-in suite.
+  beforeAll(() => {
+    expect(previewOfStarter("sample")?.sheets.length).toBeGreaterThan(0);
+  });
+
   it("lists active sessions, revokes individual/other sessions with immediate WS close, and revokes all credentials on password change/reset", async () => {
     await start();
     const browserA = await signUp("carol@example.test", "Carol", "initial-password-1", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/130.0");

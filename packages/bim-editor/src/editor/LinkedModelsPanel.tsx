@@ -15,7 +15,7 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import { Alert, AlertDescription } from '../ui/alert'
-import { Alert as UiAlert, AlertDescription as UiAlertDescription } from '@permitzip/bim-ui'
+import { Alert as UiAlert, AlertDescription as UiAlertDescription, Button as UiButton } from '@permitzip/bim-ui'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import {
@@ -823,6 +823,17 @@ function AdjustPositionDialog({
   )
 }
 
+// Pasted dimensions can have a mathematical minus. Keep the field text intact
+// during entry, including an unfinished sign, and send only numbers to the host.
+function signedText(value: string) {
+  return value.trim().replace(/^−/, '-')
+}
+
+function placementNumber(value: string) {
+  const text = signedText(value)
+  return text ? Number(text) : NaN
+}
+
 function AdjustPositionForm({ reference, converted, onSave }: { reference: LinkedReferenceView; converted: boolean; onSave(adjustment: PlacementAdjustment): void }) {
   const a = reference.adjustment
   const [values, setValues] = useState({
@@ -832,10 +843,10 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
     rotationDeg: String(a.rotationDeg),
   })
   const parsed = {
-    x: Number(values.x),
-    y: Number(values.y),
-    z: Number(values.z),
-    rotationDeg: Number(values.rotationDeg),
+    x: placementNumber(values.x),
+    y: placementNumber(values.y),
+    z: placementNumber(values.z),
+    rotationDeg: placementNumber(values.rotationDeg.trim().replace(/°$/, '')),
   }
   const invalid = Object.values(parsed).some((v) => !Number.isFinite(v)) || Math.abs(parsed.rotationDeg) >= 360
   const fields: { key: keyof typeof values; label: string; hint: string }[] = [
@@ -853,7 +864,7 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
     {
       key: 'rotationDeg',
       label: 'Turn (degrees)',
-      hint: "Counter-clockwise seen from above, about where the file's own origin sits; less than 360",
+      hint: "Turn less than 360° about the file's origin. Negative turns clockwise viewed from above.",
     },
   ]
   return (
@@ -881,12 +892,27 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
         {fields.map((f) => (
           <Field key={f.key}>
             <FieldLabel htmlFor={`adjust-${f.key}`}>{f.label}</FieldLabel>
-            <Input
-              id={`adjust-${f.key}`}
-              inputMode="decimal"
-              value={values[f.key]}
-              onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
-            />
+            <div className="flex items-center gap-1">
+              <Input
+                id={`adjust-${f.key}`}
+                inputMode="decimal"
+                value={values[f.key]}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+              <UiButton
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={`Change sign of ${f.label}`}
+                title="Change sign"
+                onClick={() => {
+                  const text = signedText(values[f.key])
+                  setValues({ ...values, [f.key]: text.startsWith('-') ? text.slice(1) : '-' + text.replace(/^\+/, '') })
+                }}
+              >
+                ±
+              </UiButton>
+            </div>
             <FieldDescription className="text-xs">{f.hint}</FieldDescription>
           </Field>
         ))}
@@ -895,7 +921,7 @@ function AdjustPositionForm({ reference, converted, onSave }: { reference: Linke
         <Button variant="outline" onClick={() => setValues({ x: '0', y: '0', z: '0', rotationDeg: '0' })}>
           Reset to 0
         </Button>
-        <Button onClick={() => onSave(parsed)} disabled={invalid} title={invalid ? 'Enter numbers only; the turn must be less than 360 degrees' : undefined}>
+        <Button onClick={() => onSave(parsed)} disabled={invalid} title={invalid ? 'Enter numbers and a turn strictly between −360° and 360°.' : undefined}>
           Save position
         </Button>
       </DialogFooter>
