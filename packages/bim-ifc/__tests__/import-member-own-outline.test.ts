@@ -87,6 +87,21 @@ describe("a member whose section is one closed outline", () => {
     expect(landsOn(drawnCorners(b!), [{ x: 0, y: 0, z: 3000 }, { x: 0, y: 100, z: 3000 }, { x: 6000, y: 10, z: 2850 }, { x: 6000, y: 0, z: 2850 }])).toBe(true);
   });
 
+  it.each([
+    ["centred on its axis", 75],
+    ["drawn wholly below its axis", -50],
+  ] as const)("a profile whose top isn't on its axis (%s) comes in where the file has it, its top on the line", (_, top) => {
+    const f = start();
+    beam(f, "L1", [0, 0, 3000], ANGLE.map(([x, y]) => [x, y + top] as const), 6000);
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [b] = beams(plan);
+    // The stored outline's top is at y = 0 and the line is the file's top, wherever the file's profile put it.
+    expect(Math.max(...b!.sectionOutline!.map((q) => q.y))).toBe(0);
+    expect(b!.placement).toMatchObject({ startOffsetMm: 3000 + top, endOffsetMm: 3000 + top, vertical: "top" });
+    expect(landsOn(drawnCorners(b!), [{ x: 0, y: 0, z: 3000 + top }, { x: 0, y: 100, z: 3000 + top }, { x: 6000, y: 10, z: 2850 + top }, { x: 6000, y: 0, z: 2850 + top }])).toBe(true);
+  });
+
   it("a mirrored angle comes in mirrored", () => {
     const f = start();
     beam(f, "L1", [0, 0, 3000], ANGLE.map(([x, y]) => [-x, y] as const), 6000);

@@ -94,7 +94,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { beamDimensions, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -1554,11 +1554,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // A stored outline or an explicit mesh is authoritative. Otherwise sweep the catalogue's actual
       // profile, never the display body's outer rectangle or its exaggerated web and flange thicknesses.
       const catalogue = meshBody ? null : profile;
-      const own = memberSectionOutline(el) ?? catalogue?.outline;
-      if (catalogue) {
-        depth = sectionOutlineBox(catalogue.outline).depth;
-        recordCatalogue(bag, catalogue);
-      }
+      const stored = memberSectionOutline(el) ?? catalogue?.outline;
+      // Top at the beam's line, as the beam is drawn (beamSectionMesh), and the justification taken from the outline's own depth.
+      const own = stored ? beamSectionFromTop(stored) : undefined;
+      if (stored) depth = sectionOutlineBox(stored).depth;
+      if (catalogue) recordCatalogue(bag, catalogue);
       const startOff = p?.startOffsetMm ?? 0;
       const endOff = p?.endOffsetMm ?? 0;
       const vAlign = p?.vertical ?? "top";

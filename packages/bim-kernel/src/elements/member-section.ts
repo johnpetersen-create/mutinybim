@@ -10,8 +10,10 @@ import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
  * already draws its sections with.
  *
  * - A beam's outline is across its line: `x` to the left of the line, looking
- *   from its start to its end, and `y` up, with the top of the section at
- *   `y = 0`. A section drawn off its line keeps that offset in `x`.
+ *   from its start to its end, and `y` up. The top of the section is the
+ *   beam's line, wherever the outline was drawn in `y` (`beamSectionFromTop`,
+ *   the same for the drawn body and the IFC file). A section drawn off its line
+ *   keeps that offset in `x`.
  * - A column's outline is its plan, in its own turned axes (`placement.rotationDeg`),
  *   around its `position`. A section drawn off its point keeps that offset.
  *
@@ -283,15 +285,22 @@ export function beamTopZ(el: Beam, floorMm: number, depthMm: number): { readonly
   return { start: floorMm + (p?.startOffsetMm ?? 0) + zShift, end: floorMm + (p?.endOffsetMm ?? 0) + zShift };
 }
 
+/**
+ * A beam's section moved so its top is at `y = 0`, the beam's line: the top of the section is the beam's top, whatever
+ * height the outline was drawn at. Every path that places a beam's outline (its drawn body, its IFC sweep) goes
+ * through this, so an outline drawn from −100 to +50 mm is placed the same way everywhere.
+ */
+export function beamSectionFromTop(outline: readonly SectionPoint[]): readonly SectionPoint[] {
+  const top = sectionOutlineBox(outline).maxY;
+  return top === 0 ? outline : outline.map((q) => ({ x: q.x, y: q.y - top }));
+}
+
 /** A beam with its own outline as a closed mesh along its line, world mm, or null when it has none. */
 export function beamSectionMesh(el: Beam, floorMm: number): SectionMesh | null {
   const outline = memberSectionOutline(el);
   if (!outline) return null;
-  const box = sectionOutlineBox(outline);
-  const z = beamTopZ(el, floorMm, box.depth);
-  // The top of the section is the beam's top, whatever the outline's own y = 0.
-  const fromTop = box.maxY === 0 ? outline : outline.map((q) => ({ x: q.x, y: q.y - box.maxY }));
-  return extrudeSection(fromTop, el.start, el.end, z.start, z.end);
+  const z = beamTopZ(el, floorMm, sectionOutlineBox(outline).depth);
+  return extrudeSection(beamSectionFromTop(outline), el.start, el.end, z.start, z.end);
 }
 
 /** A column's plan outline in world mm, turned and placed, counterclockwise, or null when it has no outline of its own. */

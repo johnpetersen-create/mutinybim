@@ -450,8 +450,8 @@ export interface Beam extends ModelElementBase, ElementCore {
   /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
   readonly depthMm?: number;
   /**
-   * Its own cross-section, one closed outline with no holes (an imported I, L or angle), across its line with its
-   * top at y = 0. `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
+   * Its own cross-section, one closed outline with no holes (an imported I, L or angle), across its line, y up. The
+   * outline's top is placed at the beam's line, whatever height it was drawn at (`beamSectionFromTop`). `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
    * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
