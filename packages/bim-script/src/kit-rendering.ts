@@ -116,6 +116,7 @@ import {
 } from "@permitzip/bim-kernel/formats";
 import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { mayBeScriptContext, onWorking, onWorkingIfAny, sliceOf } from "./working";
@@ -1622,21 +1623,13 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function setMaterial(elementIds: string | readonly string[], materialId: string): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterial");
     const resolved = requireMaterial(ctx, materialId, "rendering.setMaterial");
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: { [MATERIAL_ID_KEY]: resolved.id },
-    });
+    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: resolved.id });
   }
 
   function setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setLayerSet");
     if (layerSetId === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: { [MATERIAL_LAYER_SET_KEY]: null },
-      });
+      editElementValues(ctx, ids, { [MATERIAL_LAYER_SET_KEY]: null });
       return;
     }
     const trimmed = layerSetId.trim();
@@ -1653,11 +1646,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
         `rendering.setLayerSet: unknown layer set "${layerSetId}". Registered layer sets include: ${available || "(none)"}.`,
       );
     }
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: { [MATERIAL_LAYER_SET_KEY]: found.id },
-    });
+    editElementValues(ctx, ids, { [MATERIAL_LAYER_SET_KEY]: found.id });
   }
 
   function setFaceMaterials(elementIds: string | readonly string[], faces: FaceMaterialsSpec): void {
@@ -1695,11 +1684,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       );
     }
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
   }
 
   function attachVisualAsset(partTypeId: string, asset: VisualAssetSpec): void {
@@ -2373,17 +2358,13 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialUv");
     if (uv === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: {
+      editElementValues(ctx, ids, {
           [MATERIAL_UV_SCALE_U_KEY]: null,
           [MATERIAL_UV_SCALE_V_KEY]: null,
           [MATERIAL_UV_OFFSET_U_KEY]: null,
           [MATERIAL_UV_OFFSET_V_KEY]: null,
           [MATERIAL_UV_ROTATION_DEG_KEY]: null,
-        },
-      });
+        });
       return;
     }
     const patch: Record<string, number> = {};
@@ -2414,11 +2395,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       patch[MATERIAL_UV_ROTATION_DEG_KEY] = uv.rotationDeg;
     }
     if (Object.keys(patch).length === 0) return;
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values: patch,
-    });
+    editElementValues(ctx, ids, patch);
   }
 
   function resolveGeoOrigin(override?: SiteGeoOrigin, caller = "rendering"): SiteGeoOrigin {
@@ -2590,14 +2567,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   ): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterialPlanarReflection");
     if (spec === null) {
-      ctx.edit({
-        type: "set_element_values",
-        elementIds: ids,
-        values: {
+      editElementValues(ctx, ids, {
           [MATERIAL_PLANAR_REFLECTION_KEY]: null,
           [MATERIAL_PLANAR_REFLECTION_OPACITY_KEY]: null,
-        },
-      });
+        });
       return;
     }
     const values: Record<string, boolean | number> = {
@@ -2609,11 +2582,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       }
       values[MATERIAL_PLANAR_REFLECTION_OPACITY_KEY] = spec.opacity;
     }
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
   }
 
   return {

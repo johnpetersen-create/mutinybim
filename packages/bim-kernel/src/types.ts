@@ -150,6 +150,13 @@ export interface LockState {
 export const KNOWN_MATERIAL_LAYER_FUNCTIONS = ["structure", "substrate", "insulation", "membrane", "air_gap", "finish", "air_barrier", "vapor_retarder"] as const;
 export type MaterialLayerFunction = (typeof KNOWN_MATERIAL_LAYER_FUNCTIONS)[number] | (string & {});
 
+const NAMESPACED_LAYER_FUNCTION = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
+
+/** Whether a layer may name `f`: one of the kernel's words, or an add-on's `<pack>.<word>`. Every writer (project sets, add-on rows) checks this one rule. */
+export function isMaterialLayerFunction(f: string): boolean {
+  return (KNOWN_MATERIAL_LAYER_FUNCTIONS as readonly string[]).includes(f) || NAMESPACED_LAYER_FUNCTION.test(f);
+}
+
 export interface MaterialLayer {
   readonly materialId: string;
   readonly thicknessMm: number;
@@ -694,6 +701,30 @@ export interface ModelSettings {
    * Absent: feet and inches. Values stay in mm either way.
    */
   readonly unitSystem?: "imperial" | "metric";
+  /**
+   * Whether an agent's script results on this model's branches wait for a
+   * person's approval at each step (`branchApprovalsOf`). Read from Main
+   * only, set on Main by a model manager (its owner) with
+   * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
+   */
+  readonly branchApprovals?: BranchApprovals;
+}
+
+/**
+ * The branch approval rule (#1402): "none" lets an agent's ordinary model
+ * edits on a verified development branch land without a per-step approval, for anyone who may edit
+ * that branch; "each_step" asks a person for every result, as on Main.
+ * Sign-offs and locks, writes outside the model, file exports, proposing a
+ * merge to Main and closing a branch always ask.
+ */
+export type BranchApprovals = "each_step" | "none";
+
+/** Existing and new models require approval until the owner opts in on Main. */
+export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
+
+/** The branch approval rule in force on a model, read from its Main settings. */
+export function branchApprovalsOf(settings: Pick<ModelSettings, "branchApprovals"> | undefined): BranchApprovals {
+  return settings?.branchApprovals ?? DEFAULT_BRANCH_APPROVALS;
 }
 
 export const DEFAULT_PARTITION: Partition = { level: "L1", zone: "Z1", discipline: "mechanical" };
@@ -735,12 +766,15 @@ export function readModelSettings(raw: unknown): ModelSettings {
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
+  const rawBranchApprovals = (value as Record<string, unknown>).branchApprovals;
+  const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
   return {
     ...out,
     ...(packs ? { packs } : {}),
     ...(requirementsSources ? { requirementsSources } : {}),
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
+    ...(branchApprovals !== undefined ? { branchApprovals } : {}),
   };
 }
 

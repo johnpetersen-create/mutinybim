@@ -18,8 +18,8 @@ import type { RuleContext, RuleDef } from "../registry";
  *
  * Elements that meet by design (a link, or both joined to the same fitting
  * or segment) are never a clash, nor are elements whose phases never overlap
- * (one demolished before the other is built: `phasesCoexist`). Equipment on a slab or roof belongs to the
- * placement rules, not here.
+ * (one demolished before the other is built: `phasesCoexist`). Placement checks how a unit sits.
+ * A body can also intersect a linked roof or slab away from its base.
  *
  * - penetration: a straight run passes through a wall inside an opening that
  *   nothing fills (a wall opening, not a door or window), or ends inside one
@@ -67,6 +67,12 @@ function isSurfaceKind(b: BodyRecord, ctx: RuleContext): boolean {
   if (b.linkedKind === "slab" || b.linkedKind === "roof") return true;
   if (b.elementId) return ctx.model.elements[b.elementId]?.kind === "slab";
   return false;
+}
+
+/** Supports and finishes can meet a body by design. Review overlap beyond
+ * tolerance without inventing a separation at a bearing or mounting face. */
+function linkedContact(el: BimElement, other: BodyRecord): boolean {
+  return other.linkedKind === "covering" || (el.kind === "part" && (other.linkedKind === "roof" || other.linkedKind === "slab"));
 }
 
 function systemOf(el: BimElement | undefined): string | null {
@@ -268,14 +274,14 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     }
     const surface = isSurfaceKind(other, ctx);
     const obstacle = other.elementId ? ctx.model.elements[other.elementId] : undefined;
-    if (surface && isPart && (obstacle?.kind !== "slab" || !isHollowBody(body.pieces()))) continue;
+    if (isPart && obstacle?.kind === "slab" && !isHollowBody(body.pieces())) continue;
     const floor = surface && body.plumb && other.elementId ? ctx.model.elements[other.elementId] : undefined;
     if (surface && body.plumb && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
     const isStructure = other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);
-    if (gap > 0 && gap >= clearanceMm) continue;
+    if (gap > 0 && (gap >= clearanceMm || linkedContact(el, other))) continue;
     const known = ctx.measured(body.key, other.key, far);
     const measure = known ?? measureNeighbor(ctx, body, other, far);
     if (!known) ctx.remember(body.key, other.key, far, measure);
@@ -370,6 +376,13 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
     const a = ctx.name(el.id);
     const b = otherName(ctx, p.other);
     const rule = wantSelf ? "clash-self" : "clash-hard";
+    if (linkedContact(el, p.other)) {
+      // The link index has no cuts or detailed mesh. A curb or a recessed
+      // terminal can have an intentional penetration, so do not prescribe a move.
+      emitPair(ctx, rule, "error", el, p, `Check linked bounds where ${a} overlaps ${b} by ${depth}`,
+        "Verify the actual surface, openings and intended mounting in section before moving the element", "bim_run_script");
+      continue;
+    }
     const by = lengthText(p.measure.depthMm + tol, units, { round: "up" });
     // A straight run into a wall may be meant to pass: say how to mark that (#847), first, so the clip keeps it.
     const wall = !wantSelf && (el.kind === "run_segment" || el.kind === "part") && p.other.elementId !== null ? ctx.model.elements[p.other.elementId] : undefined;
@@ -606,7 +619,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
-        if (isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
+        if (linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);

@@ -19,10 +19,10 @@ import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import type { Db } from "./db";
 import { HostedMerges, type MergeRecords } from "./hosted-merges";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { lineageChain, lineageRole } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
@@ -34,26 +34,20 @@ export function blankModel(modelId: string): ModelState {
   return { ...made.model, revision: 0 as ModelState["revision"] };
 }
 
-// The installed sample is the same for every new model. Cache only a serialized
-// copy of the built-in seed. Neither a preview nor a customer's live model can
-// mutate the template or share nested records with a subsequent creation.
-let sampleContents: string | undefined;
-function sampleModel(modelId: string): ModelState {
-  if (sampleContents === undefined) {
-    const seed = createShowcaseDemoModel("starter-template-showcase");
-    const { modelId: templateId, ...contents } = seed;
-    const encoded = canonicalJson(contents);
-    // Rebuild with the actual id if a future seed embeds self-references.
-    sampleContents = encoded.includes(templateId) ? "" : encoded;
-  }
-  if (!sampleContents) return createShowcaseDemoModel(modelId);
-  return { ...JSON.parse(sampleContents) as Omit<ModelState, "modelId">, modelId };
-}
+// The installed sample is the same for every new model: a detached copy of
+// the Showcase, built once per process (copyOfShowcase), so a customer's live
+// model can neither change the template nor share records with the next one.
+const sampleModel = (modelId: string): ModelState => copyOfShowcase(modelId);
 
-/** The hosted app's two registered starters, used for both creation and discovery. */
+/**
+ * The hosted app's two registered starters, used for both creation and discovery.
+ * `outline` is what the "Start from" card shows. The sample's is the outline the
+ * Showcase seed declares (checked against its real build in bim-first-party), so
+ * drawing My models never builds the campus inside a request.
+ */
 const STARTERS = {
-  blank: { label: "A blank model", build: blankModel },
-  sample: { label: "The sample building showcase", build: sampleModel },
+  blank: { label: "A blank model", build: blankModel, outline: () => starterOutlineOf(blankModel("starter-preview-blank")) },
+  sample: { label: "The sample building showcase", build: sampleModel, outline: () => SHOWCASE_OUTLINE },
 } as const;
 
 export type StarterKind = keyof typeof STARTERS;
@@ -68,35 +62,40 @@ export function starterModel(modelId: string, kind: StarterKind): ModelState {
   return STARTERS[kind].build(modelId);
 }
 
-export interface StarterPreview {
+/**
+ * Build the sample template now, so the first model made from it is a copy
+ * of a cached template rather than a full Showcase build that holds up every
+ * other request. The server calls this before it listens. Returns the time
+ * it took; a failure is logged and left to the first creation to report.
+ */
+export function prepareStarterTemplates(): number {
+  const started = performance.now();
+  try {
+    prepareShowcaseCopies();
+  } catch (error) {
+    console.error("[mutinybim-web] the sample starter could not be prepared; the first model made from it will try again", { error });
+  }
+  return Math.round(performance.now() - started);
+}
+
+export interface StarterPreview extends StarterOutline {
   readonly kind: StarterKind;
   readonly label: string;
-  readonly levels: readonly { readonly name: string; readonly datum: boolean }[];
-  readonly sheets: readonly { readonly number: string; readonly title: string }[];
-  readonly pins: readonly { readonly id: string; readonly version: string }[];
 }
 
 const starterPreviews = new Map<StarterKind, StarterPreview | null>();
 
-/** Read each detached built-in fixture once per process. No account, reservation or model volume is touched. */
+/** Each starter's card, read once per process. No account, reservation or model volume is touched, and no starter is built. */
 export function previewOfStarter(kind: StarterKind): StarterPreview | null {
   const cached = starterPreviews.get(kind);
   if (cached !== undefined) return cached;
   try {
-    const fixture = starterModel(`starter-preview-${kind}`, kind);
-    const elements = Object.values(fixture.elements);
-    const preview: StarterPreview = {
-      kind, label: STARTERS[kind].label,
-      levels: elements.filter((el) => el.kind === "level").sort((a, b) => a.elevationMm - b.elevationMm || a.name.localeCompare(b.name))
-        .map((level) => ({ name: level.name, datum: !isBuildingStoryLevel(level) })),
-      sheets: elements.filter((el): el is Sheet => el.kind === "sheet" && !el.deleted).sort((a, b) => a.number.localeCompare(b.number) || a.title.localeCompare(b.title))
-        .map(({ number, title }) => ({ number, title })),
-      pins: modelSetupOf(fixture).pins.map(({ id, version }) => ({ id, version })),
-    };
+    const { levels, sheets, pins } = STARTERS[kind].outline();
+    const preview: StarterPreview = { kind, label: STARTERS[kind].label, levels, sheets, pins };
     starterPreviews.set(kind, preview);
     return preview;
   } catch (error) {
-    console.error("[mutinybim-web] starter preview could not read its fixture", { kind, error });
+    console.error("[mutinybim-web] starter preview could not read its outline", { kind, error });
     starterPreviews.set(kind, null);
     return null;
   }

@@ -106,6 +106,10 @@ AI model. A pull request that touches the kernel, sync, viewers, editor or
 model server also runs the **Perf gate** (`npm run perf:bim:ci` and
 `npm run perf:suites`; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and
 every pull request runs the **proof-pack** check on its commits.
+The merge queue runs the same required checks again on the squashed commit
+it would land. Because the squash folds a pull request into one commit, a
+change that touches both the kernel and a proof pack's code lands the kernel
+change in its own pull request first.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
@@ -241,7 +245,7 @@ engineering reports, never to code, models or pull requests (see
    - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
-   - feature pull requests wire the capability into the Showcase project (`npm run demo`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
+   - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
 
    A useful regression test proves the bug and guards against false positives. The missing-wall-base tests in `packages/bim-lint/__tests__/wall-junctions.test.ts` (in the `describe` block "explicit wall base attachments in default lint (#561)") are one example: they build a wall on Level 2 with an explicit slab support (`baseSurface: { to: "floor", elementId: "slab" }`), next to a wall whose base is selected automatically. The control assertion expects no findings at all, so automatic base selection and a valid cross-storey target stay clear:
 

@@ -9,10 +9,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter.
 - [`rendering.material`](#renderingmaterial): Looks up one registered PBR material by id or case-insensitive name/alias, returning null if unknown.
 - [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
-- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on one or more elements.
-- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+- [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
+- [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 - [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
-- [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function.
+- [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`).
 - [`rendering.libraryEntry`](#renderinglibraryentry): The material library save body for one of the model's own materials: the definition, credit and licence, never the project.
 - [`rendering.removeMaterial`](#renderingremovematerial): Deletes one of the model's own materials.
 - [`rendering.removeLayerSet`](#renderingremovelayerset): Deletes one of the model's own layer sets.
@@ -121,7 +121,7 @@ export default defineScript({
 
 ## rendering.setMaterial
 
-Validates a registered material id and assigns `values["material.id"]` on one or more elements.
+Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
 
 ```ts
 setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void
@@ -149,7 +149,7 @@ export default defineScript({
 
 ## rendering.setLayerSet
 
-Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
 
 ```ts
 setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
@@ -325,7 +325,7 @@ export default defineScript({
 
 ## rendering.defineLayerSet
 
-Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
+Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). A built-in set's layers (`rendering.layerSets`) copy straight in. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
 
 ```ts
 defineLayerSet(ctx: ScriptContext, spec: RenderingProjectLayerSetSpec): string

@@ -137,6 +137,7 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
 export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
 import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
@@ -2445,7 +2446,7 @@ export const building = {
   /** Assign a registered material id (`building.materials()`) to one or more elements. */
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
-    ctx.edit({ type: "set_element_values", elementIds: ids, values: { [MATERIAL_ID_KEY]: materialId } });
+    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: materialId });
   },
   /**
    * Give one or more elements a type (a custom type the model has, or a starter

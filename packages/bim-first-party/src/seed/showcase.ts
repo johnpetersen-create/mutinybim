@@ -478,6 +478,7 @@ const RCP_HIDE_NON_CEILING = {
 
 const MECH_HIDE_NON_HVAC = {
   ...STRUCT_HIDE_OTHER,
+  duct_fitting: { detailLevel: "fine" }, // Show the backing walls of the sa-rec tee on M-101.
   pipe: { visible: false },
   electrical_devices: { visible: false },
   lighting_fixtures: { visible: false },
@@ -1598,7 +1599,7 @@ function buildShowcase(modelId: string): ModelState {
       from: { kind: "part", partId: "rtu-1", connectorId: "supply" },
       points: [pt(47.12 * FT, 10.5 * FT), pt(22.0 * FT, 10.5 * FT)],
     },
-    // Reception / Break sub-trunk off SA main via SMACNA rectangular tee with double-thickness turning vanes
+    // Reception / Break sub-trunk off SA main via SMACNA rectangular tee with double-wall turning vanes
     {
       type: "route_run",
       idPrefix: "sa-rec",

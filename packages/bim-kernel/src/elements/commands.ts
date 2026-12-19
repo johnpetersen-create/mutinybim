@@ -54,7 +54,9 @@ const idSchema = z.string().min(1).max(200);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (zz.section, material.layer_set)");
 const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]);
-const MAX_IDS = 500;
+/** One element edit (`set_element_values`, `set_element_type`, locks) names at most this many elements; a caller with more sends several. */
+export const MAX_ELEMENT_IDS_PER_EDIT = 500;
+const MAX_IDS = MAX_ELEMENT_IDS_PER_EDIT;
 const MAX_POINTS = 2000;
 
 const lateral = z.enum(["left", "center", "right"]);

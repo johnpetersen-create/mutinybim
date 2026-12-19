@@ -456,12 +456,17 @@ describe("#1062 SMACNA duct tee, vaned tee, bullhead tee, and pants wye families
     expect(bullheadBody.plates.length).toBeGreaterThanOrEqual(2);
     expect(fittingMesh(bullheadBody).indices.length).toBeGreaterThan(0);
 
-    // 2D plan drawing at fine detail emits extra vane strokes vs medium detail.
-    let fineLines = 0;
-    let medLines = 0;
-    drawRunFitting(m, fitOf("b-vaned"), () => { fineLines += 1; }, true, 48, { detail: "fine" });
-    drawRunFitting(m, fitOf("b-vaned"), () => { medLines += 1; }, false, 48, { detail: "medium" });
-    expect(fineLines).toBeGreaterThan(medLines);
+    // Each double vane adds a back wall to the fine plan only.
+    const tee = fitOf("b-vaned");
+    const single = { ...tee, params: { ...tee.params, vanes: "single" } };
+    const lines = (fit: RunFitting, detail: "fine" | "medium") => {
+      let count = 0;
+      drawRunFitting(m, fit, () => { count += 1; }, detail === "fine", 48, { detail });
+      return count;
+    };
+    expect(lines(single, "fine")).toBeGreaterThan(lines(single, "medium"));
+    expect(lines(tee, "fine") - lines(single, "fine")).toBe(vanedBody.plates.length);
+    expect(lines(tee, "medium")).toBe(lines(single, "medium"));
 
     // Pressure-loss formulas: all new families use the existing Idelchik (1986) branchCoefficient baseline
     // (entryFactor = 1; tuned per-family defaults are deferred to a dedicated licensed-review change).

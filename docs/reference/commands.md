@@ -170,6 +170,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_3d_view_camera`](#set_3d_view_camera) | kernel |
 | [`set_active_group`](#set_active_group) | kernel |
 | [`set_active_phase`](#set_active_phase) | kernel |
+| [`set_branch_approvals`](#set_branch_approvals) | kernel |
 | [`set_classification`](#set_classification) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
 | [`set_element_class`](#set_element_class) | kernel |
@@ -1561,6 +1562,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_active_phase
 
 - phaseId: string
+
+## set_branch_approvals
+
+- approvals: "each_step"|"none" (each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches)
+- expected: "each_step"|"none" (The rule in force now (each_step on a model that never set it))
 
 ## set_classification
 

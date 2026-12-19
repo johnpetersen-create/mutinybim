@@ -338,6 +338,14 @@ function elbowBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fitt
   return { family: rf.family, tubes: [{ rings, faceted: false }], plates: [], faces, takeoffs, radiusMm: radius };
 }
 
+/** Both the fine plan and the mesh follow the sheet profile. For a double
+ * wall, close the arc with its chord as a schematic back. This assumes no
+ * fabrication thickness, second radius or additional vane stations. */
+function vaneSheet(points: RunPoint[], extrude: RunPoint, rf: ResolvedFitting): Plate {
+  if (rf.params.vanes === "double" && points[0]) points.push(points[0]);
+  return { kind: "sheet", points, extrude };
+}
+
 /** Turning vanes across the mitre diagonal, each an arc turning with the elbow, full duct depth. */
 function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
   const rv = num(rf.params, "vane_radius_mm", 50.8);
@@ -357,7 +365,7 @@ function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
     const points: RunPoint[] = [];
     const steps = 8;
     for (let s = 0; s <= steps; s++) points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, frame.depthDim / 2)));
-    plates.push({ kind: "sheet", points, extrude: scale3(k, frame.depthDim) });
+    plates.push(vaneSheet(points, scale3(k, frame.depthDim), rf));
   }
   return plates;
 }
@@ -556,7 +564,7 @@ function teeVanePlates(
     for (let s = 0; s <= steps; s++) {
       points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, depthDim / 2)));
     }
-    plates.push({ kind: "sheet", points, extrude: scale3(k, depthDim) });
+    plates.push(vaneSheet(points, scale3(k, depthDim), rf));
   }
   return plates;
 }

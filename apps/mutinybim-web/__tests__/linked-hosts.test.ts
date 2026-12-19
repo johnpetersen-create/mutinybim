@@ -24,7 +24,6 @@ import { toolFamily } from "@permitzip/bim-mcp";
 import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
-import { previewOfStarter } from "../src/models";
 import { readLinkKeys, type LinkKeys } from "../src/linked-hosts";
 
 const PROJECT = "11111111-2222-4333-8444-555555555555";
@@ -254,12 +253,6 @@ async function assistant(cookie: string, elicit: (() => "accept" | "decline") | 
 const textOf = (result: unknown): string => ((result as { content?: { text?: string }[] }).content ?? []).map((c) => c.text ?? "").join("\n");
 
 const APPLY = { base_revision: 0, script: { source: "export default () => []", reads: {} }, output_hash: `sha256:${"a".repeat(64)}`, label: "Add Level 2", steps: 1, changes: { creates: 1, edits: 0, deletes: 0 }, approval: "ask_every_time" };
-
-// My models renders the process-wide starter cards. Prepare the real sample once,
-// independently of the time spent on the host's sign-in and account requests.
-beforeAll(() => {
-  expect(previewOfStarter("sample")?.sheets.length).toBeGreaterThan(0);
-});
 
 beforeEach(async () => {
   dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-web-linked-"));
