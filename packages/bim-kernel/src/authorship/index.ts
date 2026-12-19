@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./canonical";
+export * from "./sha384";
 export * from "./author";
 export * from "./envelope";
 export * from "./unsigned";
