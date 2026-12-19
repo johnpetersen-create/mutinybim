@@ -20,22 +20,20 @@ export default defineScript({
   parameters: {},
   notes: { publicNote: "Read the material layers imported walls and slabs kept from their IFC file." },
   run(ctx) {
-    const imported = [...ctx.model.ofKind("wall"), ...ctx.model.ofKind("slab")].filter((el) => {
-      const from = "provenance" in el ? el.provenance?.ifcGlobalId : undefined;
-      return typeof from === "string" && "values" in el && el.values?.["material.layer_set"] !== undefined;
-    });
-    const rows = imported.map((el) => {
+    // Every wall and slab that names a layer set: on Showcase, G-913's came in from an IFC file (their ids start `imp.`).
+    const rows = [...ctx.model.ofKind("wall"), ...ctx.model.ofKind("slab")].flatMap((el) => {
       const layers = building.layers(ctx, el.id);
-      return {
+      if (!layers || !el.id.startsWith("imp.")) return [];
+      return [{
         id: el.id,
         kind: el.kind,
-        layerSet: layers?.name ?? layers?.layerSet ?? null,
-        firstLayerOn: layers?.exteriorSide ?? (el.kind === "wall" ? "not set" : "top"),
-        layers: (layers?.layers ?? []).map((l) => `${l.material ?? l.materialId} ${l.thicknessMm} mm${l.function ? ` (${l.function})` : ""}`),
-        totalMm: layers?.totalMm ?? null,
-        thicknessMm: layers?.thicknessMm ?? null,
-        fits: layers?.fits ?? null,
-      };
+        layerSet: layers.name ?? layers.layerSet,
+        firstLayerOn: layers.exteriorSide ?? (el.kind === "wall" ? "not set" : "top"),
+        layers: layers.layers.map((l) => `${l.material ?? l.materialId} ${l.thicknessMm} mm${l.function ? ` (${l.function})` : ""}`),
+        totalMm: layers.totalMm,
+        thicknessMm: layers.thicknessMm,
+        fits: layers.fits,
+      }];
     });
     ctx.report("Layers kept from IFC", rows);
     ctx.label(`${rows.length} imported wall${rows.length === 1 ? "" : "s"} and slabs with their file's layers`);
