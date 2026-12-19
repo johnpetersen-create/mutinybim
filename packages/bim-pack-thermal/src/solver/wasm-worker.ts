@@ -7,6 +7,7 @@ import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   ZERO_THERMAL_COMPONENTS,
   computeThermalInputFingerprint,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
   type ThermalSolveRequest,
@@ -326,7 +327,7 @@ export class WasmThermalSolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,

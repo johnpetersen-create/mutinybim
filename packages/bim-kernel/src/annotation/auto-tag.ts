@@ -12,6 +12,7 @@ import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinew
 import type { DrawingItem } from "../documents";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
+import { derivedId } from "../derived-id";
 
 /**
  * Tag everything of some categories in a view, deterministically: elements in
@@ -678,7 +679,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     // A tag with a leader may also move further off, past the words in its way; only `keepOffWords` uses these.
     const far = isArea || opts.leader === "never" ? [] : c.seg ? runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h, RUN_FAR_GAPS) : foot ? footprintCandidates(foot, w, h, FOOTPRINT_FAR_RADII) : pointCandidates(c.anchor, w, h, POINT_FAR_RADII);
     const spots = [...near, ...far];
-    const itemId = `${opts.idPrefix}-${c.el.id}`.slice(0, 200);
+    const itemId = derivedId(`${opts.idPrefix}-${c.el.id}`);
     const boxes = spots.map((p) => tagHeadBox(itemId, lines, p, textMm, rotation, shape));
     // The passes see the near spots only: a far spot is never "clear" to them.
     const slot: Slot = { order, c, itemId, lines, spec, given, isArea, spots, near: near.length, onMemberCount: onMember.length, boxes, clear: boxes.map((b, i) => i < near.length && !obstacles.hits(b, c.seg ?? undefined)), sizeKey, pieceKey, elementId: c.el.id };

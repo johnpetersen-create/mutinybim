@@ -11,8 +11,8 @@ import { Badge, Spinner } from '@permitzip/bim-ui'
  * tools attach to a proposal (a branch's `proposal` in `branches.list`), run here over the
  * branch head this dialog shows and what the merge preview says changed:
  * clashes around the changed elements, validation issues naming them, and
- * Print Proof on the sheets the branch changed. They inform the review and
- * never block the merge.
+ * Print Proof on the sheets the branch changed. Branch rules determine
+ * whether the merge requires passing checks.
  */
 
 const CHECK_LABEL: Readonly<Record<MergeCheckKind, string>> = {
@@ -124,7 +124,7 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
           ) : null}
         </>
       ) : null}
-      <p className="text-xs text-(--mutiny-muted)">Checks inform the review. They don’t block the merge.</p>
+      <p className="text-xs text-(--mutiny-muted)">Checks don’t prevent a proposal. If the target branch requires checks, fix errors and refresh the proposal before merging.</p>
     </section>
   )
 }

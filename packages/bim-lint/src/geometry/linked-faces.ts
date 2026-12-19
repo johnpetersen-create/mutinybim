@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+import { clippedFaceContact, isReferenceTriangle } from "@permitzip/bim-kernel";
+import { aabbOfPoints, p3, type Aabb, type Convex, type P3 } from "./convex";
+
+const dot = (p: P3, n: P3) => p.x * n.x + p.y * n.y + p.z * n.z;
+
+// Slices supply immutable occurrence arrays. Validate the whole occurrence
+// once, including triangles outside this particular candidate run.
+const usable = new WeakMap<readonly number[], boolean>();
+function validFaces(xyz: readonly number[]): boolean {
+  const known = usable.get(xyz);
+  if (known !== undefined) return known;
+  const point = (i: number) => p3(xyz[i]!, xyz[i + 1]!, xyz[i + 2]!);
+  for (let i = 0; i < xyz.length; i += 9) {
+    if (!isReferenceTriangle([point(i), point(i + 3), point(i + 6)])) {
+      usable.set(xyz, false);
+      return false;
+    }
+  }
+  usable.set(xyz, true);
+  return true;
+}
+
+/** A point on a crossing, null for a miss, undefined if the bounds review
+ * must stand. An entire run inside the bounds could lie inside material
+ * without crossing a face. Never call that clear on surface evidence alone. */
+export function linkedFaceCrossing(pieces: readonly Convex[], box: Aabb, xyz: readonly number[], tolerance: number): P3 | null | undefined {
+  if (!pieces.length || !xyz.length || xyz.length % 9 || !validFaces(xyz)) return undefined;
+  let enclosed = false;
+  for (const piece of pieces) {
+    const { min, max } = aabbOfPoints(piece.points);
+    if (min.x >= box.min.x && min.y >= box.min.y && min.z >= box.min.z &&
+        max.x <= box.max.x && max.y <= box.max.y && max.z <= box.max.z) enclosed = true;
+    const ranges = piece.normals.map(n => {
+      const values = piece.points.map(p => dot(p, n));
+      return { n, lo: Math.min(...values) + tolerance, hi: Math.max(...values) - tolerance };
+    });
+    if (ranges.length < 3 || ranges.some(({ lo, hi }) => lo >= hi)) return undefined;
+    const planes = ranges.flatMap(({ n, lo, hi }) => [
+      { normal: n, constant: -lo }, { normal: p3(-n.x, -n.y, -n.z), constant: hi },
+    ]);
+    for (let i = 0; i < xyz.length; i += 9) {
+      const x = xyz[i]!, y = xyz[i + 1]!, z = xyz[i + 2]!;
+      const bx = xyz[i + 3]!, by = xyz[i + 4]!, bz = xyz[i + 5]!;
+      const cx = xyz[i + 6]!, cy = xyz[i + 7]!, cz = xyz[i + 8]!;
+      if (Math.max(x, bx, cx) <= min.x || Math.min(x, bx, cx) >= max.x ||
+          Math.max(y, by, cy) <= min.y || Math.min(y, by, cy) >= max.y ||
+          Math.max(z, bz, cz) <= min.z || Math.min(z, bz, cz) >= max.z) continue;
+      const contact = clippedFaceContact([p3(x, y, z), p3(bx, by, bz), p3(cx, cy, cz)], planes);
+      if (contact?.kind === "interior") return contact.pointMm;
+    }
+  }
+  return enclosed ? undefined : null;
+}

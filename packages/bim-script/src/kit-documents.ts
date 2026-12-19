@@ -273,7 +273,7 @@ import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_M
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
-import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
+import { editElementValues, type ScriptExportRequest, type ScriptRenderRequest } from "./output";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
@@ -922,6 +922,8 @@ export interface ProfileViewInputSpec {
 
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
+  /** Per-link display keyed by link or model ID. Explicit category visibility includes that category overhead in printed 3D views. */
+  readonly references?: Extract<Command, { type: "create_3d_view" }>["references"];
   readonly name: string;
   /** Fit the 3D crop box to these element ids (a slab counts down its thickness), grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. With no `fitElements`, `fitRegion` or `cropBox`, the box is the whole model, from a foot under its deepest body (or under its lowest level) to a storey above its top level. */
   readonly fitElements?: readonly string[];
@@ -2473,7 +2475,7 @@ export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[num
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), or `"<pack>.<name>"`. */
   readonly format?: string;
-  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space CAD DWG/DXF). */
+  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space DWG/DXF or a review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };
   /** Human-readable label shown in the tool response. */
   readonly label?: string;
@@ -3027,6 +3029,7 @@ export const documents = {
       ...(spec.projection ? { projection: spec.projection } : {}),
       ...(resolved.cropBox ? { cropBox: resolved.cropBox } : {}),
       ...(resolved.fit ? { fit: resolved.fit } : {}),
+      ...(spec.references !== undefined ? { references: spec.references } : {}),
       ...(spec.cropView !== undefined ? { cropView: spec.cropView } : {}),
       ...(spec.showCropBox !== undefined ? { showCropBox: spec.showCropBox } : {}),
     });
@@ -4996,7 +4999,7 @@ export const documents = {
   },
   /** Gives elements a keynote (its key, "P1"): a keynote tag on a view prints it and the sheet's keynote list words it. */
   keynote(ctx: ScriptContext, elementIds: readonly string[], key: string): void {
-    ctx.edit({ type: "set_element_values", elementIds: [...elementIds], values: { [KEYNOTE_FIELD]: key } });
+    editElementValues(ctx, elementIds, { [KEYNOTE_FIELD]: key });
   },
   /** Places a keynote (Plan Reference Note) tag on an element in a view, optionally assigning `spec.key` first; returns the tag id. */
   keynoteTag(ctx: ScriptContext, spec: KeynoteTagSpec): string {
@@ -5728,6 +5731,9 @@ export const documents = {
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     const target = (spec.format ?? "glb").trim().toLowerCase();
     if (!target) throw new ScriptRunError('documents.exportModel requires a non-empty format such as "glb", "obj", "stl", "ifc", "dwg", or "dxf".');
+    if (target === "pdf" && (!spec.scope || spec.scope === "model" || !("sheet" in spec.scope))) {
+      throw new ScriptRunError('PDF requires scope: { sheet: "M-101" } with a sheet id or number.');
+    }
     const req = onWorking(ctx, "documents.exportModel", (model): ScriptExportRequest => {
       let scope: ScriptExportRequest["scope"];
       let defaultLabel: string;

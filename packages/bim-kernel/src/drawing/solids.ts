@@ -10,7 +10,9 @@ import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
 import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
+import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex";
+import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
@@ -18,10 +20,10 @@ import { partViewCategory } from "../view-categories";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partGeometryReady, partMesh } from "../part-model/engine";
+import { partGeometryReady, partMesh, singleLoftPrism } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
-import { prismMesh } from "./prism-mesh";
+import { convexPrismMesh, prismMesh } from "./prism-mesh";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -221,8 +223,9 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         const outline = [partToWorld(el, { x: b.min[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.max[1] }), partToWorld(el, { x: b.min[0], y: b.max[1] })];
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
-      // Without the geometry engine (still loading in a browser) a modeled part falls back to its features' bounding boxes below.
-      const modeled = type.definition.model !== undefined && partGeometryReady();
+      const ready = type.definition.model !== undefined && partGeometryReady();
+      const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
+      const modeled = ready || loftRings !== null;
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
       let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
@@ -276,7 +279,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       }
       if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       if (modeled) {
-        const local = partMesh(type.definition, el.values, "fine");
+        const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);
         const positions = new Float64Array(mounted.length);
         for (let i = 0; i < mounted.length; i += 3) {
@@ -391,7 +394,16 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  * floor and to hide what is behind it.
  */
 export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
+  if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
   const solid = elementSolid(model, el, floorMm);
+  if (solid && el.kind === "run_segment" && el.branches.length) {
+    const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
+    if (cut) {
+      const positions = Float64Array.from(cut.positions);
+      const indices = Uint32Array.from(cut.indices);
+      return { ...solid, pieces: [], mesh: { positions, indices, edges: meshEdges(positions, indices) } };
+    }
+  }
   if (solid) return solid;
   if (el.kind === "slab") {
     const body = slabBody(el, floorMm);

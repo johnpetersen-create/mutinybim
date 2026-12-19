@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 104 |
+| Built-in part types | 109 |
 | Calculations | 11 |
 | Catalog record types | 5 |
 | Commands | 1 |
@@ -176,15 +176,15 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
 | Bodies by class | 3 |
-| Element classes | 11 |
-| Element kinds | 4 |
+| Element classes | 12 |
+| Element kinds | 5 |
 | Field providers | 1 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 13 |
 | Material layer sets | 9 |
-| Materials | 41 |
+| Materials | 42 |
 | Parameter sets | 1 |
 | Plan graphics by class | 2 |
 | Starter element types | 7 |
@@ -234,6 +234,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 11 |
+| Built-in part types | 17 |
 | Calculations | 16 |
 | Commands | 6 |
 | Element classes | 48 |
@@ -242,7 +243,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 26 |
-| Materials | 17 |
+| Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
 | Pack reads | 12 |

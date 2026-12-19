@@ -17,6 +17,7 @@ export * from "./parts";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
+export * from "./derived-id";
 export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
@@ -77,6 +78,7 @@ export * from "./drawing/insulation";
 export { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
+export * from "./reference-contact";
 export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";
@@ -104,6 +106,7 @@ export * from "./routing/derive";
 export * from "./routing/fittings/library";
 export * from "./routing/fittings/coefficients";
 export * from "./routing/fittings/geometry";
+export { faceOpeningMesh } from "./routing/fittings/face-openings";
 export * from "./routing/orientation";
 export * from "./routing/pressure";
 export * from "./routing/run-insulation";
@@ -268,8 +271,8 @@ export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNea
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
 export { hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
-export { OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "./hosting/rows";
-export { type KindCreateFace, type KindCreateInput, KIND_CREATE_PLACEMENTS } from "./registry/kind-row-faces";
+export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
+export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
@@ -352,6 +355,8 @@ export * from "./coordination/native-subsystems";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
 export * from "./sightline";
+// Paths of travel across a level: the bodies in a height band, and routes past them checked exactly.
+export * from "./circulation";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
@@ -365,3 +370,4 @@ export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
 export * from "./discard-branch-changes";
+export * from "./words";

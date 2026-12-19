@@ -4,6 +4,7 @@ import { findLevelByName } from "./levels";
 import { parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
+import { openingSillMm } from "./hosting/rows";
 import type { BimElement, Column, Level, ModelState, Opening, Slab, Vec2, Wall } from "./types";
 
 /**
@@ -583,12 +584,8 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const host = elements[op.hostId];
     if (!host || host.kind !== "wall") continue;
     const baseZ = resolveElementBaseZ(host, levels, sortedLevels);
-    const sillVal =
-      op.values?.["opening.sill_mm"] ??
-      readSuffixedValue(op.values, "sill_height") ??
-      readSuffixedValue(elementTypeOf(elements, op)?.values, "sill_height");
-    const sillMm =
-      typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : op.openingType === "window" ? 900 : 0;
+    // The one sill every reader shares (instance, else type, else the default): the hole, 3D and energy read it too.
+    const sillMm = openingSillMm(op, elements);
     const halfW = op.width * 0.5;
     const cutout: SpatialWallOpeningCutout = {
       s0: op.offset - halfW,

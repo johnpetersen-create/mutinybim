@@ -8,6 +8,8 @@ export type { DecisionReview } from "@permitzip/bim-lint";
 import { prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
+  MAX_REFERENCE_TRIANGLES,
+  referenceSurfaceContacts,
   ROUTING_ZONE_KINDS,
   buildHistoryGraph,
   collapseHistoryRows,
@@ -53,6 +55,7 @@ import {
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
@@ -1036,7 +1039,32 @@ export interface ConfigureRulesResult {
 
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
+export interface SurfaceContactsSpec {
+  readonly min: Point3Spec;
+  readonly max: Point3Spec;
+  readonly triangles: readonly (readonly Point3Spec[])[];
+}
+export type SurfaceContactsResult = ReturnType<typeof referenceSurfaceContacts>;
+
+function contactPointMm(p: Point3Spec) {
+  if (p?.x?.kind !== "length" || p.y?.kind !== "length" || p.z?.kind !== "length") {
+    throw new ScriptBuildError("Give x, y and z as lengths in checks.surfaceContacts.");
+  }
+  return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
+}
+
 export const checks = {
+  /** Test supplied faces against a 3D region without inferring a material thickness. */
+  surfaceContacts({ min, max, triangles }: SurfaceContactsSpec): SurfaceContactsResult {
+    if (!Array.isArray(triangles) || triangles.length > MAX_REFERENCE_TRIANGLES) {
+      throw new ScriptBuildError(`Pass at most ${MAX_REFERENCE_TRIANGLES} triangles per check.`);
+    }
+    const faces = triangles.map((triangle, i) => {
+      if (!Array.isArray(triangle) || triangle.length !== 3) throw new ScriptBuildError(`Give three points for triangle ${i}.`);
+      return triangle.map(contactPointMm);
+    });
+    return referenceSurfaceContacts({ min: contactPointMm(min), max: contactPointMm(max) }, faces);
+  },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */

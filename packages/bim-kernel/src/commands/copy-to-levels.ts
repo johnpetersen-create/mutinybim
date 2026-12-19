@@ -15,6 +15,7 @@ import { linkProblem } from "../routing/validate";
 import { unlinkedCopyValues } from "../part-commands";
 import { draftElements, elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Copy to levels (#1275): copy placed parts, run segments, fittings (taps
@@ -45,7 +46,7 @@ import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Lev
  * and applies the same command, so a preview and an apply can't disagree.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 /** A level token as it appears in ids and marks (`1b`, `L1`, `01`). */
 const token = z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9]+$/, "a level token of letters and digits (1b, L2, 03)");
 
@@ -257,7 +258,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
         refuse("invalid_value", `Can't name ${src}'s copy on ${level.name}: ${why}. Give its new id in the target's idMap`, [asElementId(src)]);
       }
       const newId = derived.trim();
-      if (newId === "" || newId.length > 200) refuse("invalid_value", `${src}'s copy on ${level.name} needs an id of 1 to 200 characters`, [asElementId(src)]);
+      if (newId === "" || newId.length > ELEMENT_ID_MAX_LENGTH) refuse("invalid_value", `${src}'s copy on ${level.name} needs an id of 1 to ${ELEMENT_ID_MAX_LENGTH} characters`, [asElementId(src)]);
       if (reader.find(asElementId(newId)) || inSet.has(newId)) refuse("already_exists", `${newId} already exists; choose a new id for ${src}'s copy on ${level.name}`, [asElementId(newId)]);
       if (allNew.has(newId)) refuse("already_exists", `Two copies would both be ${newId}; give each copy its own id`, [asElementId(src)]);
       allNew.add(newId);

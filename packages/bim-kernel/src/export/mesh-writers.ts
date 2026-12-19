@@ -1,9 +1,10 @@
-import type { ExportMeshScene, ExportUnit } from "./mesh-scene";
+import type { ExportMaterialGroup, ExportMeshNode, ExportMeshScene, ExportUnit } from "./mesh-scene";
 import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES } from "./mesh-coordinates";
 
 /**
  * Pure, zero-dependency, deterministic 3D mesh writers:
- * - glTF 2.0 Binary (`.glb`): metres, right-handed Y-up, named nodes, smooth/flat normals, PBR metallic-roughness materials.
+ * - glTF 2.0 Binary (`.glb`): metres, right-handed Y-up, named nodes, smooth/flat normals, PBR metallic-roughness materials
+ *   with emission (`emissiveFactor`, plus `KHR_materials_emissive_strength` above an intensity of 1).
  * - Wavefront OBJ (`.obj`): named object groups (`o`), vertex normals (`vn`), configurable unit & up-axis.
  * - Binary STL (`.stl`): outward unit facet normals, configurable unit (default millimetres, Z-up).
  */
@@ -27,6 +28,8 @@ const GLB_MAGIC = 0x46546c67; // "glTF"
 const GLB_VERSION = 2;
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
 const CHUNK_BIN = 0x004e4942; // "BIN\0"
+/** glTF extension for emission brighter than `emissiveFactor`'s [0, 1] range (an `emissiveIntensity` above 1). */
+const KHR_EMISSIVE_STRENGTH = "KHR_materials_emissive_strength";
 
 function pad4(n: number): number {
   return (n + 3) & ~3;
@@ -103,10 +106,12 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
   const meshes: GltfMesh[] = [];
   const nodes: GltfNode[] = [];
 
-  for (const node of scene.nodes) {
-    const vCount = Math.floor(node.positions.length / 3);
-    const iCount = node.indices.length;
-    if (vCount < 3 || iCount < 3) continue;
+  // Rebase each material's vertices locally. Sharing the whole node's
+  // position accessor would duplicate vertices in readers that flatten primitives.
+  const primitive = (node: ExportMeshNode, group: ExportMaterialGroup): GltfMesh["primitives"][number] => {
+    const { vertexStart, vertexCount: vCount, indexStart, indexCount: iCount } = group;
+    const positions = node.positions.subarray(vertexStart * 3);
+    const normals = node.normals.subarray(vertexStart * 3);
 
     // 1. Positions in metres, Y-up
     const posBuf = new ArrayBuffer(vCount * 3 * 4);
@@ -119,9 +124,9 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     let maxZ = -Infinity;
 
     for (let i = 0; i < vCount; i++) {
-      const kx = node.positions[i * 3] ?? 0;
-      const ky = node.positions[i * 3 + 1] ?? 0;
-      const kz = node.positions[i * 3 + 2] ?? 0;
+      const kx = positions[i * 3] ?? 0;
+      const ky = positions[i * 3 + 1] ?? 0;
+      const kz = positions[i * 3 + 2] ?? 0;
       const gx = kx * MM_TO_M;
       const gy = kz * MM_TO_M;
       const gz = -ky * MM_TO_M;
@@ -152,9 +157,9 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     const nrmBuf = new ArrayBuffer(vCount * 3 * 4);
     const nrmView = new DataView(nrmBuf);
     for (let i = 0; i < vCount; i++) {
-      const knx = node.normals[i * 3] ?? 0;
-      const kny = node.normals[i * 3 + 1] ?? 0;
-      const knz = node.normals[i * 3 + 2] ?? 1;
+      const knx = normals[i * 3] ?? 0;
+      const kny = normals[i * 3 + 1] ?? 0;
+      const knz = normals[i * 3 + 2] ?? 1;
       const gnx = knx;
       const gny = knz;
       const gnz = -kny;
@@ -179,9 +184,9 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     const idxBuf = new ArrayBuffer(iCount * (useUint16 ? 2 : 4));
     const idxView = new DataView(idxBuf);
     if (useUint16) {
-      for (let i = 0; i < iCount; i++) idxView.setUint16(i * 2, node.indices[i] ?? 0, true);
+      for (let i = 0; i < iCount; i++) idxView.setUint16(i * 2, node.indices[indexStart + i]! - vertexStart, true);
     } else {
-      for (let i = 0; i < iCount; i++) idxView.setUint32(i * 4, node.indices[i] ?? 0, true);
+      for (let i = 0; i < iCount; i++) idxView.setUint32(i * 4, node.indices[indexStart + i]! - vertexStart, true);
     }
     const idxSpan = appendBin(new Uint8Array(idxBuf));
     const idxBvIdx = bufferViews.length;
@@ -194,19 +199,23 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
       type: "SCALAR",
     });
 
+    return {
+      attributes: { POSITION: posAccIdx, NORMAL: nrmAccIdx },
+      indices: idxAccIdx,
+      material: group.materialIndex,
+      mode: 4, // TRIANGLES
+    };
+  };
+
+  for (const node of scene.nodes) {
+    const vertexCount = Math.floor(node.positions.length / 3);
+    if (vertexCount < 3 || node.indices.length < 3) continue;
+    const groups = node.materialGroups ?? [{
+      materialIndex: node.materialIndex, vertexStart: 0, vertexCount, indexStart: 0, indexCount: node.indices.length,
+    }];
     const meshIdx = meshes.length;
     const name = cleanName(node.name);
-    meshes.push({
-      name,
-      primitives: [
-        {
-          attributes: { POSITION: posAccIdx, NORMAL: nrmAccIdx },
-          indices: idxAccIdx,
-          material: node.materialIndex,
-          mode: 4, // TRIANGLES
-        },
-      ],
-    });
+    meshes.push({ name, primitives: groups.map(group => primitive(node, group)) });
     nodes.push({
       name,
       mesh: meshIdx,
@@ -214,22 +223,30 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     });
   }
 
-  const materials = scene.materials.map((m) => ({
-    name: cleanName(m.name),
-    pbrMetallicRoughness: {
-      baseColorFactor: [...m.baseColorFactor],
-      metallicFactor: m.metallicFactor,
-      roughnessFactor: m.roughnessFactor,
-    },
-    doubleSided: m.doubleSided,
-    ...(m.alphaMode === "BLEND" ? { alphaMode: "BLEND" } : {}),
-  }));
+  let emissiveStrengthUsed = false;
+  const materials = scene.materials.map((m) => {
+    const strength = m.emissiveFactor && m.emissiveStrength !== undefined && Number.isFinite(m.emissiveStrength) && m.emissiveStrength > 1 ? m.emissiveStrength : undefined;
+    if (strength !== undefined) emissiveStrengthUsed = true;
+    return {
+      name: cleanName(m.name),
+      pbrMetallicRoughness: {
+        baseColorFactor: [...m.baseColorFactor],
+        metallicFactor: m.metallicFactor,
+        roughnessFactor: m.roughnessFactor,
+      },
+      ...(m.emissiveFactor ? { emissiveFactor: [...m.emissiveFactor] } : {}),
+      ...(strength !== undefined ? { extensions: { [KHR_EMISSIVE_STRENGTH]: { emissiveStrength: strength } } } : {}),
+      doubleSided: m.doubleSided,
+      ...(m.alphaMode === "BLEND" ? { alphaMode: "BLEND" } : {}),
+    };
+  });
 
   const gltf: Record<string, unknown> = {
     asset: {
       version: "2.0",
       generator: "MutinyBIM",
     },
+    ...(emissiveStrengthUsed ? { extensionsUsed: [KHR_EMISSIVE_STRENGTH] } : {}),
     scene: 0,
     scenes: [
       {

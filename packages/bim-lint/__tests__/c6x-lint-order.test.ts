@@ -147,11 +147,13 @@ describe("c6x-lint-order", () => {
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
       ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
     ];
-    // Terminal demand now follows routing. Pin that version change without
-    // modifying the historical fixture or relaxing checks on the other fields.
-    const expected = BATCH_5C.map((row): Row =>
-      row[0] === "zero-flow-terminal" ? [row[0], row[1], row[2], 2, row[4], row[5]] : row,
-    );
+    // Pin both the revised terminal demand and the full dedicated footprint
+    // without changing the historical fixture or relaxing the other fields.
+    const expected = BATCH_5C.map((row): Row => {
+      if (row[0] === "zero-flow-terminal") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
+      return row;
+    });
     expect(now).toEqual([...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)]);
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });

@@ -71,6 +71,7 @@ import {
 } from "./output";
 import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
+import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
 import { ScriptBuildError, bindWorking } from "./working";
 
@@ -782,6 +783,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (cleanScope.kind === "elements" && cleanScope.ids.length === 0) {
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
+      const parsed = request.render === undefined ? undefined : presentationRenderSchema.safeParse(request.render);
+      if (parsed && !parsed.success) throw new ScriptRunError(`ctx.export render: ${parsed.error.issues.map((i) => `${i.path.join(".") || "render"}: ${i.message}`).join("; ")}.`);
+      const render = parsed?.data;
+      const issue = renderExportIssue({ target, scope: cleanScope, ...(render ? { render } : {}) }, exportsList.filter((r) => r.render).length);
+      if (issue) throw new ScriptRunError(issue);
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -794,6 +800,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(render ? { render } : {}),
       });
     },
     analyze(request) {
@@ -1059,7 +1066,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (steps.length > 0 || types.length > 0) throw withReports(new ScriptBuildError(BRANCH_MIXED_ERROR), reports);
     const chosen: ScriptBranchAction = pendingBranch;
     const defaultBranchLabel =
-      chosen.action === "merge_into"
+      chosen.action === "pull_comment" ? "Post a model pull request comment"
+        : chosen.action === "merge_into"
         ? `Merge ${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
         : chosen.action === "rebase"
           ? `Rebase current branch onto ${chosen.onto === "main" ? "Main" : "its parent"}${chosen.summary ? `: ${chosen.summary}` : ""}`
@@ -1077,7 +1085,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
               : "Rebase current branch from Main"
             : chosen.summary
               ? `Propose merge: ${chosen.summary}`
-              : "Propose merge to Main";
+              : "Propose merge for review";
     return {
       kind: "branch_action",
       label: (label || defaultBranchLabel).slice(0, 160),

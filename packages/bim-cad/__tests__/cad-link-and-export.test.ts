@@ -497,6 +497,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       "a1097-wall-l1-0", "a1097-wall-l1-1", "a1097-wall-l1-2", "a1097-wall-l1-3", "a1097-partition-under-floor", "a1097-partition-under-hole",
       // A-1077's partitions under their own slab at (300 m, 300 m), away from the campus.
       "showcase-heads-as-drawn", "showcase-heads-to-level", "showcase-heads-to-slab",
+      // A-1101's window-trim facade sits outside the campus DWG at (560 m, 560 m).
+      "a1101-facade",
     ];
     // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
     // So does A-202's strip of partitions and the two walls its tee bears on.
@@ -511,16 +513,23 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
     }
     offCampus.push(...troughWalls);
-    // The two basin examples sit east of the entire DWG. Account for each wall only after checking its position.
-    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4]] as const) {
-      const basinWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
-      expect(basinWalls).toHaveLength(count);
-      for (const wall of basinWalls) {
+    // The basin, door, A-1110 Mediterranean pavilion and A-1102 landscape deck examples lie east of the DWG. Check each wall’s actual location before counting it.
+    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4]] as const) {
+      const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
+      expect(exampleWalls).toHaveLength(count);
+      for (const wall of exampleWalls) {
         if (wall.kind !== "wall") throw new Error(`Missing wall in ${groupId}`);
         expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
         offCampus.push(wall.id);
       }
     }
+    // G-912's imported IFC partition is west of the plan. Verify the full
+    // wall clears the search area before expecting this exact ID to miss.
+    const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];
+    if (partition?.kind !== "wall") throw new Error("Missing G-912 imported partition");
+    expect(Math.max(partition.start.x, partition.end.x) + partition.thickness / 2)
+      .toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(partition.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

@@ -25,7 +25,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 registerOptInAddOns()
 import { AiError, ask, providerName, readAiSettings } from './ai'
 import { ApprovalNotices } from './ApprovalNotices'
-import { hostedResponsibilities } from './merges'
+import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 
 interface PageData {
@@ -87,6 +87,12 @@ const editor = createLocalEditorHost({
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
 const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
+  ...(data.ifc ? { viewBackgrounds: {
+    cut: ({ request }) => (request && typeof request === 'object' && 'kind' in request && request.kind === 'plan') ? fetch(filesBase + 'ifc?plan', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request), cache: 'no-store',
+    }) : Promise.resolve(Response.json({ backgrounds: [], skipped: [] })),
+  } } : {}),
   saveRender: data.access === 'view' ? undefined : async (file, signal) => {
     await uploadFile(data.modelId, file, signal)
   },
@@ -126,7 +132,11 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
 const localHost = { ...editor, data: { ...editor.data, ...uploadPorts } }
 const host = {
   ...localHost,
-  data: { ...localHost.data, responsibilities: hostedResponsibilities(data.modelId, data.userId) },
+  data: {
+    ...localHost.data,
+    responsibilities: hostedResponsibilities(data.modelId, data.userId),
+    ...(data.access === 'view' ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
+  },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
 }

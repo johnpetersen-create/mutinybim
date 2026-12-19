@@ -97,6 +97,34 @@ export default defineScript({
 });
 ```
 
+## Check a sloping bar over a sleeper
+
+On G-909 a straight loft with matching offset profiles clears the sleeper inside its box. Reports hard clashes involving either part.
+
+Run it: `npm run example -- offset-loft-clash --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/offset-loft-clash.ts`](../../packages/bim-script/examples/offset-loft-clash.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check a sloping bar over a sleeper. Both occupy the same box near the crossing. */
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const ids = ["g909-bar", "g909-sleeper-1"];
+    const missing = ids.filter(id => !ctx.model.ofKind("part").some(p => p.id === id));
+    if (missing.length) {
+      ctx.report("Open Showcase to check these parts", missing);
+      return;
+    }
+    const report = checks.clashReport(ctx, { scope: "all", ids, involving: true, types: ["hard"] });
+    ctx.report("G-909 bar and sleeper", { ids, clashes: report.total, pairs: report.findings?.map(f => f.elementIds) });
+  },
+});
+```
+
 ## Check the Showcase hinge door
 
 Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.
@@ -445,6 +473,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Compare duct takeoffs and single- and double-wall turning vanes on a synthetic supply trunk." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const sa = { id: "sa-smacna", kind: "supply_air", name: "Supply Air" } as const;
 
@@ -526,6 +555,36 @@ export default defineScript({
       bullheadBranch: bullheadBranch.prefix,
       riserBranch: riserBranch.prefix,
     });
+  },
+});
+```
+
+## Volume damper in a round supply drop
+
+Inserts an inline damper on a vertical round duct, with ports and body along the drop.
+
+Run it: `npm run example -- vertical-round-damper`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/vertical-round-damper.ts`](../../packages/bim-script/examples/vertical-round-damper.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// A vertical damper beside the shaft takeoffs, as on Showcase sheet M-203.
+import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Demonstrate a volume damper on a vertical supply drop." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const at = { x: units.mm(315000), y: units.mm(250000) };
+    const run = routes.along(ctx, {
+      id: "demo-drop", level, domain: "duct", size: routes.round(units.in(6)),
+      system: { id: "demo-drop-supply", name: "Supply drop", kind: "supply_air" },
+      height: units.mm(3500), points: [at, { ...at, height: units.mm(1500) }],
+    });
+    const damper = mechanical.placeDamper(ctx, { segment: run.segment(1), mark: "VD-DROP", kind: "volume", fraction: 0.5 });
+    ctx.report("Vertical damper", { part: damper.id, type: damper.typeId, stationMm: damper.atMm });
   },
 });
 ```
@@ -1009,6 +1068,35 @@ export default defineScript({
       { levelId: "mezz", role: "mezzanine", slabIds: ["mezz-slab"], roomIds: [] },
       { levelId: "setback", role: "setback", slabIds: ["setback-slab"], roomIds: [] },
     ] }));
+  },
+});
+```
+
+## Read IFC revisions on Main
+
+Reports every hosted IFC revision for a read-only clash report, sheet proof or sheet PDF on an open direct proposal. Refresh on Main after any replacement or placement change.
+
+Run it: `npm run example -- branch-ifc-revisions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-ifc-revisions.ts`](../../packages/bim-script/examples/branch-ifc-revisions.ts).
+
+```ts
+import { defineScript } from "@permitzip/bim-script";
+
+// Run on Main. Use the complete reported array as reads.linkedRevisions
+// in a separate report on an open direct proposal. Never use model_reference IDs.
+// On that copy, use reads.all and the full pin array, then call
+// documents.renderSheet(ctx, "M-101") or
+// documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }).
+export default defineScript({
+  kind: "report",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    const linked = ctx.model.linkedModels().filter(m => m.source === "host");
+    if (!linked.length || linked.some(m => !m.revision || !/^[a-f0-9]{64}$/.test(m.revision))) {
+      ctx.report("IFC", "No complete hosted revision set. Branch linked checks are unverified.");
+      return;
+    }
+    ctx.report("linkedRevisions", linked.map(m => m.revision));
   },
 });
 ```
@@ -1633,6 +1721,97 @@ export default defineScript({
 });
 ```
 
+## Structural steel section deflection
+
+Runs struct.simple_beam with an explicit struct.steel_sections lookup-table payload and property-specific verification evidence, then reports the elastic deflection with its section-property source. The evidence and fabricated W shape are only a success-path fixture, not AISC data or for engineering use.
+
+Run it: `npm run example -- beam-steel-deflection`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/beam-steel-deflection.ts`](../../packages/bim-script/examples/beam-steel-deflection.ts).
+
+```ts
+// This fabricated W-shape row demonstrates the explicit lookup_table input
+// path only. It is not AISC data and must not be used for engineering design.
+import { defineScript } from "@permitzip/bim-script";
+
+const catalogue = {
+  id: "struct.steel_sections.example",
+  slot: "struct.steel_sections",
+  name: "Synthetic structural steel section example",
+  columns: [
+    { key: "record", label: "Record" },
+    { key: "family", label: "Shape family" },
+    { key: "manual", label: "Manual designation" },
+    { key: "edi", label: "EDI designation" },
+    { key: "metric_manual", label: "Metric manual designation" },
+    { key: "metric_edi", label: "Metric EDI designation" },
+    { key: "special_note", label: "Special note" },
+    { key: "source_publication", label: "Source publication" },
+    { key: "source_release", label: "Source release" },
+    { key: "source_consistent_with", label: "Consistent with" },
+    { key: "source_release_date", label: "Source release date" },
+    { key: "source_notice", label: "Source notice" },
+    { key: "verification_state", label: "Verification model" },
+    { key: "verification_note", label: "Legacy verification note" },
+    { key: "customary:Ix", label: "Ix (customary)", unit: "in4" },
+    { key: "metric:Ix", label: "Ix (metric)", unit: "mm4" },
+    { key: "verification:Ix", label: "Ix property verification evidence" },
+  ],
+  rows: [
+    ["catalogue", null, null, null, null, null, null, "Synthetic sample", "example-only", "fabricated row", null, "Invented values; not AISC data.", "property-level", null, null, null, null],
+    ["shape", "W", "W-DEMO", "W-DEMO", "W-DEMO-M", "W-DEMO-M", "F", null, null, null, null, null, null, null, "100", "41.6", JSON.stringify({
+      state: "verified",
+      designation: "W-DEMO",
+      family: "W",
+      propertyKey: "Ix",
+      unit: "in4",
+      kind: "second_moment_of_area",
+      metricUnit: "mm4",
+      metricScale: 1000000,
+      sourcePublication: "Synthetic sample",
+      sourceRelease: "example-only",
+      sourceValue: "100",
+      metricValue: "41.6",
+      evidence: {
+        method: "other",
+        reference: "Synthetic example fixture",
+        location: "W-DEMO Ix row",
+        checkedBy: "Example fixture only",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        note: "Fabricated success-path data; not AISC engineering evidence.",
+      },
+    })],
+  ],
+  citation: { source: "Synthetic sample", section: "fabricated row", edition: "example-only" },
+} as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const answer = ctx.calc({
+      calc: "struct.simple_beam",
+      inputs: {
+        span_ft: 20,
+        uniform_plf: 500,
+        elastic_modulus_ksi: 29000,
+        steel_section: { designation: "W-DEMO", catalogue },
+      },
+    });
+    if (!answer.ok) throw new Error(answer.reason);
+    const value = (key: string) => answer.run.values.find((item) => item.key === key)?.value ?? null;
+    ctx.report("Synthetic catalogue deflection example", {
+      warning: "Fabricated section data; not an engineering design or an AISC shape.",
+      section: "W-DEMO",
+      IxIn4: 100,
+      maxDeflectionIn: value("max_deflection"),
+      source: "Synthetic sample, example-only",
+      verification: "Synthetic property-evidence fixture only; not engineering data.",
+    });
+    ctx.label("Explicit steel lookup-table example; fabricated data only");
+  },
+});
+```
+
 ## Beam concrete volume
 
 Draws 18 x 30 in. and 14 x 24 in. cast-in-place beams, an IT42/24 inverted tee drawn as a plain beam that names its section, and a sketched beam with no size, then puts a beam concrete schedule (qto.volume on struct.beam, in cubic yards, with a total and a MEASURED FROM column) in the model and reads it back. The tee is measured by its catalogue section, not its box; the unsized beam's volume is blank, not zero.
@@ -1827,17 +2006,134 @@ export default defineScript({
     // Round the light well: the first corner repeated last closes it too.
     const guard = building.railing(ctx, { level, points: [...well, well[0]!], style: "glass", height: units.in(42), baseOffset: deckTop });
 
-    const path = (id: string) => String((ctx.model.get(id) as { values?: Record<string, unknown> }).values?.["architecture.railing_path"] ?? "")
-      .split(";").map((p) => p.split(",").map(Number) as [number, number]);
+    // A railing keeps its path as plan points in mm; a closed one repeats its first point last.
+    const path = (id: string) => (ctx.model.get(id) as { points?: readonly { x: number; y: number }[] }).points ?? [];
     const railing = (id: string) => {
       const pts = path(id);
-      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i]![0], p[1] - pts[i]![1]), 0);
-      return { id, corners: pts.length - 1, closed: pts[0]![0] === pts[pts.length - 1]![0] && pts[0]![1] === pts[pts.length - 1]![1], lengthFt: Math.round((mm / 304.8) * 100) / 100 };
+      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      return { id, corners: pts.length - 1, closed: pts[0]!.x === pts[pts.length - 1]!.x && pts[0]!.y === pts[pts.length - 1]!.y, lengthFt: Math.round((mm / 304.8) * 100) / 100 };
     };
     const area = building.planArea(ctx, deck);
     ctx.report("Deck railings", { fence: railing(fence), guard: railing(guard), deckNetSf: Math.round(units.in_(area.netArea, "ft2") * 100) / 100 });
     ctx.note({ publicNote: "A closed railing round a deck and round a light well in it." });
     ctx.label("Closed railings: round a deck and round its light well");
+  },
+});
+```
+
+## Curved railings: a half-round balcony guard and a basin rail
+
+Draws a half-round balcony 10 ft deep, 30 in. above Level 1, with a glass guard along its curved edge through all 49 points, and a picket rail round a 3 ft radius basin with building.railing({ points, closed: true }) round 40 corners: one continuous railing each, a post at every corner. A railing's path takes up to 512 points, so a curve is never split. Reports 31.41 ft of guard and 18.83 ft of rail.
+
+Run it: `npm run example -- curved-balcony-railing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/curved-balcony-railing.ts`](../../packages/bim-script/examples/curved-balcony-railing.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A guard round a curved balcony and a rail round a fountain: railings of
+ * many points, each one railing.
+ *
+ * A curve is drawn as a path of many short sides. `building.railing` takes
+ * a path of up to 512 points, so a guard along a half-round balcony or a
+ * rail round a round basin is one continuous railing with a post at every
+ * corner, never pieces with doubled posts at each joint.
+ *
+ * This script draws a half-round balcony 10 ft deep, 30 in. above Level 1,
+ * with a glass guard along its curved edge (49 points, open at the wall),
+ * and a picket rail round a round basin in front of it (40 corners,
+ * `closed: true`). It reports each railing's points and length: 31.41 ft
+ * of guard and 18.83 ft of rail.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- curved-balcony-railing`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1200;
+const Y0 = 1200;
+
+/** `n` points round a circle of `radius` ft about (`cx`, `cy`) ft, counter-clockwise from `fromDeg` through `spanDeg`. */
+const arc = (n: number, radius: number, cx: number, cy: number, fromDeg = 0, spanDeg = 360) => {
+  const step = spanDeg === 360 ? spanDeg / n : spanDeg / (n - 1);
+  return Array.from({ length: n }, (_, i) => {
+    const t = ((fromDeg + step * i) * Math.PI) / 180;
+    return { x: ft(X0 + cx + radius * Math.cos(t)), y: ft(Y0 + cy + radius * Math.sin(t)) };
+  });
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab", "architecture.railing"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const deckTop = units.in(30);
+
+    // The balcony's curved edge: a half circle of 10 ft radius in 48 sides, its straight back on the wall.
+    const edge = arc(49, 10, 0, 0, 0, 180);
+    building.floor(ctx, { level, points: edge, thickness: units.in(6), baseOffset: deckTop, mark: "BAL-1" });
+    // A glass guard along the whole curve: one railing through all 49 points.
+    const guard = building.railing(ctx, { level, points: edge, style: "glass", height: units.in(42), baseOffset: deckTop });
+    // A rail round a 3 ft radius basin in front of it: one closed railing round 40 corners.
+    const rail = building.railing(ctx, { level, points: arc(40, 3, 0, -8), closed: true, style: "picket", height: units.in(36) });
+
+    // A railing keeps its path as plan points in mm; a closed one repeats its first point last.
+    const railing = (id: string) => {
+      const pts = (ctx.model.get(id) as { points?: readonly { x: number; y: number }[] }).points ?? [];
+      const mm = pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      const closed = pts.length > 3 && pts[0]!.x === pts[pts.length - 1]!.x && pts[0]!.y === pts[pts.length - 1]!.y;
+      return { id, points: closed ? pts.length - 1 : pts.length, closed, lengthFt: Math.round((mm / 304.8) * 100) / 100 };
+    };
+    ctx.report("Curved railings", { guard: railing(guard), rail: railing(rail) });
+    ctx.note({ publicNote: "A glass guard along a half-round balcony and a picket rail round a round basin, each one railing." });
+    ctx.label("Curved railings: a half-round balcony guard and a basin rail");
+  },
+});
+```
+
+## Check a pipe through a footing
+
+Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.
+
+Run it: `npm run example -- footing-clash --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/footing-clash.ts`](../../packages/bim-script/examples/footing-clash.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check a pipe through a footing. Preview on Showcase S-101 only, then discard the trial pipes. */
+import { checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    // At S-101 grid 2/B, F2B is 6 ft square from 8 to 28 in below Level 1.
+    const pad = ctx.model.find("ftg-2b");
+    if (pad?.kind !== "component") {
+      ctx.report("Open Showcase", "Use S-101 footing F2B to try this check.");
+      return;
+    }
+    ctx.note({ publicNote: "Compare two trial pipes against footing F2B on S-101." });
+    // Stay one foot off the grid line to clear the existing kitchen drain.
+    const trials = new Set<string>();
+    const { ft } = units;
+    for (const [id, inches] of [["test-inside", -18], ["test-below", -36]] as const) {
+      const trial = routes.along(ctx, {
+        id, level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: units.in(inches),
+        system: { id: "test-water", kind: "domestic_cold_water", name: "Trial water" },
+        points: [{ x: ft(14), y: ft(14) }, { x: ft(22), y: ft(14) }],
+      });
+      trials.add(trial.segment(1));
+    }
+    const report = checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: [pad.id], involving: true, includeLinked: false });
+    const hits = report.findings?.map(f => f.elementIds) ?? [];
+    const isTrial = (ids: readonly string[]) => ids.some(id => trials.has(id));
+    ctx.report("S-101 F2B | trial pipe clashes", hits.filter(isTrial));
+    ctx.report("S-101 F2B | existing clashes", hits.filter(ids => !isTrial(ids)));
+    if (report.warning || report.turned_off?.length || report.not_checked?.length) {
+      ctx.report("Check limitations", { warning: report.warning, disabled: report.turned_off, skipped: report.not_checked });
+    }
+    ctx.label("Discard this preview after checking the trial pipes against F2B");
   },
 });
 ```
@@ -1998,6 +2294,263 @@ export default defineScript({
     });
     ctx.note({ publicNote: "Lay an L-shaped part on its side and check pipes against its real shape, not its box." });
     ctx.label("A part on its side: an L-shaped precast unit, a pipe in its open corner and one through its foot");
+  },
+});
+```
+
+## Mediterranean facade: cornice, sill course, barrel tile roof
+
+Draws a 24 x 16 ft stucco pavilion with a clay barrel tile gable roof, a cornice round its eaves as one closed sweep (building.sweep, side: "outside"), a sill course along the south wall (building.sweepAlongWall) and a half-round ridge cap, with sections from building.trimProfile. Reports 82.67 ft of cornice, 24.67 ft of sill course and 27 ft of ridge cap.
+
+Run it: `npm run example -- mediterranean-facade`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/mediterranean-facade.ts`](../../packages/bim-script/examples/mediterranean-facade.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A Mediterranean facade: stucco walls, a moulded cornice round the eaves, a
+ * sill course, and a clay barrel tile gable roof with a half-round ridge cap.
+ *
+ * The trim is one primitive, `building.sweep`: a closed section carried along
+ * a plan path, mitred at every corner. `building.trimProfile` makes the usual
+ * sections (cornice, band, sill, half round). `side: "outside"` turns a
+ * closed loop's section out of the footprint, and `building.sweepAlongWall`
+ * runs one along a wall's face. The roof's `material` is the clay barrel
+ * tile, drawn in 3D as half-round courses.
+ *
+ * This script draws a 24 x 16 ft pavilion, 8 in. walls standing to the roof,
+ * and reports the length of each sweep: 82.67 ft of cornice, 24.67 ft of sill
+ * course and 27 ft of ridge cap.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- mediterranean-facade`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1300;
+const Y0 = 900;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+const WALL_IN = 8; // wall thickness, in.
+const FACE = WALL_IN / 2 / 12; // centreline to exterior face, ft
+const EAVE = 1.5; // roof edge past the wall centreline, ft
+const RISE = 4 / 12; // 4 in 12
+const ROOF_IN = 6;
+const CORNICE_IN = 10; // cornice projection
+// The roof's soffit meets the cornice's outer top edge at 10 ft and clears it inward.
+const roofBaseIn = 120 - (EAVE - FACE - CORNICE_IN / 12) * 12 * RISE;
+const ridgeTopIn = roofBaseIn + ((16 + 2 * EAVE) / 2) * 12 * RISE + ROOF_IN;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "architecture.roof", "architecture.sweep"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A 4 in 12 gable of clay barrel tile, its ridge running east-west.
+    const roof = building.roof(ctx, {
+      level, form: "gable", slopeRise: RISE, slopeDirectionDeg: 90, baseOffset: inch(roofBaseIn), thickness: inch(ROOF_IN),
+      points: rect(-EAVE, -EAVE, 24 + EAVE, 16 + EAVE), material: "architecture.clay_barrel_tile",
+    });
+    // Stucco walls, counter-clockwise, their tops running up to the roof (the gable ends fill in).
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 24, 16), closed: true, thickness: inch(WALL_IN), top: "roof", material: "architecture.stucco_white" });
+    const south = walls.element(1);
+    building.window(ctx, { wall: south, along: ft(6), width: ft(3), height: ft(5), sill: ft(3) });
+    building.window(ctx, { wall: south, along: ft(18), width: ft(3), height: ft(5), sill: ft(3) });
+    building.door(ctx, { wall: walls.element(3), along: ft(12), width: ft(3), height: ft(7) });
+
+    // A cornice all the way round the outside faces, its top at 10 ft: one sweep, mitred at the four corners.
+    const cornice = building.sweep(ctx, {
+      level, points: rect(-FACE, -FACE, 24 + FACE, 16 + FACE), closed: true, side: "outside", base: ft(10),
+      section: building.trimProfile("cornice", { projection: inch(CORNICE_IN), height: inch(12) }), material: "architecture.plaster_warm", mark: "CR-1",
+    });
+    // A sill course under the south windows on the wall's outside face (right of its start → end), out to its
+    // corners, its top at the 3 ft sills.
+    const sill = building.sweepAlongWall(ctx, south, { side: "right", height: inch(33), extend: inch(WALL_IN / 2), section: building.trimProfile("sill"), material: "architecture.plaster_warm", mark: "SC-1" });
+    // A half-round clay ridge cap sitting on the ridge.
+    const ridge = building.sweep(ctx, {
+      level, points: [at(-EAVE, 8), at(24 + EAVE, 8)], base: inch(ridgeTopIn),
+      section: building.trimProfile("half_round", { projection: inch(5) }), material: "architecture.clay_barrel_tile", mark: "RC-1",
+    });
+
+    const lengthFt = (id: string) => {
+      const s = ctx.model.get(id) as unknown as { start: { x: number; y: number }; end: { x: number; y: number }; points?: { x: number; y: number }[] };
+      const pts = s.points ?? [s.start, s.end];
+      const mm = pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      return Math.round((mm / 304.8) * 100) / 100;
+    };
+    ctx.report("Mediterranean facade", { roof, corniceFt: lengthFt(cornice), sillCourseFt: lengthFt(sill), ridgeCapFt: lengthFt(ridge) });
+    ctx.note({ publicNote: "A stucco pavilion with a cornice, a sill course and a clay barrel tile roof with a ridge cap." });
+    ctx.label("Mediterranean facade: cornice, sill course and barrel tile roof");
+  },
+});
+```
+
+## Rotunda cornice: one sweep round 48 corners
+
+Draws a 48-sided rotunda of 8 in. stucco walls, 20 ft to their centreline, with a moulded cornice under the eaves and a band course at the sill line, each one closed sweep through all 48 corners (building.sweep, closed: true, side: "outside"), mitred at every corner with no joints. A sweep's path takes up to 512 points, so a ring is never split. Reports 127.67 ft of cornice and 127.67 ft of band course.
+
+Run it: `npm run example -- rotunda-cornice`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/rotunda-cornice.ts`](../../packages/bim-script/examples/rotunda-cornice.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A rotunda's cornice: one profile swept round a ring of many corners.
+ *
+ * A round building drawn as a 48-sided ring of 8 in. walls, 20 ft to their
+ * centreline. Its trim is `building.sweep` with `closed: true` and
+ * `side: "outside"`: a moulded cornice round the outside faces under the
+ * eaves, and a band course at the sill line. Each is one sweep through all
+ * 48 corners, mitred at every one, with no joints and no ends. A path takes
+ * up to 512 points, so never split a ring into pieces.
+ *
+ * This script reports the length of each sweep: 127.67 ft of cornice and
+ * 127.67 ft of band course, round the 48 outside faces.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- rotunda-cornice`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1500;
+const Y0 = 1500;
+const SIDES = 48;
+const RADIUS = 20; // wall centreline, ft
+const WALL_IN = 8;
+const FACE = WALL_IN / 2 / 12; // centreline to the outside face, ft
+
+/** The ring's corners, counter-clockwise, `out` ft outside the wall centreline (measured square to each face). */
+const ring = (out: number) => {
+  const r = RADIUS + out / Math.cos(Math.PI / SIDES);
+  return Array.from({ length: SIDES }, (_, i) => {
+    const t = (2 * Math.PI * i) / SIDES;
+    return { x: ft(X0 + r * Math.cos(t)), y: ft(Y0 + r * Math.sin(t)) };
+  });
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "architecture.sweep"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    building.walls(ctx, { level, points: ring(0), closed: true, thickness: inch(WALL_IN), height: ft(12), material: "architecture.stucco_white" });
+    // A cornice all the way round the outside faces, its top at 12 ft: one sweep through all 48 corners.
+    const cornice = building.sweep(ctx, {
+      level, points: ring(FACE), closed: true, side: "outside", base: ft(12),
+      section: building.trimProfile("cornice", { projection: inch(10), height: inch(12) }), material: "architecture.plaster_warm", mark: "CR-1",
+    });
+    // A band course at the 3 ft sill line, the same way.
+    const band = building.sweep(ctx, {
+      level, points: ring(FACE), closed: true, side: "outside", base: ft(3),
+      section: building.trimProfile("band", { projection: inch(3), height: inch(8) }), material: "architecture.plaster_warm", mark: "BC-1",
+    });
+
+    const lengthFt = (id: string) => {
+      const s = ctx.model.get(id) as unknown as { points: { x: number; y: number }[] };
+      const mm = s.points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - s.points[i]!.x, p.y - s.points[i]!.y), 0);
+      return Math.round((mm / 304.8) * 100) / 100;
+    };
+    ctx.report("Rotunda cornice", { corners: SIDES, corniceFt: lengthFt(cornice), bandCourseFt: lengthFt(band) });
+    ctx.note({ publicNote: "A 48-sided rotunda with a cornice and a band course, each one sweep round all its corners." });
+    ctx.label("Rotunda: cornice and band course round 48 corners");
+  },
+});
+```
+
+## Pier mouldings: a torus and an astragal of 96 and 128 corners
+
+Draws a 16 in. square stucco pier 10 ft tall with two round mouldings round it, each one closed sweep mitred at its four corners (building.sweep, closed: true, side: "outside"): a torus at its base, a round section 6 in. across of 96 corners, and an astragal 8 ft up, a round bead 3 in. across of 128 corners, the most a section takes. A section that round is longer than 400 characters as text, so it needs a model server with elements:create_long_values. Reports 96 corners 6 x 6 in. and 128 corners 3 x 3 in., each 5.33 ft round.
+
+Run it: `npm run example -- column-cap-torus`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/column-cap-torus.ts`](../../packages/bim-script/examples/column-cap-torus.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A pier's round mouldings: a torus at its base and an astragal under its cap.
+ *
+ * A 16 in. square stucco pier, 10 ft tall. Round it run two `building.sweep`
+ * loops (`closed: true`, `side: "outside"`), each mitred at the pier's four
+ * corners: a torus at the base, a round section 6 in. across drawn with 96
+ * corners, and an astragal 8 ft up, a round bead 3 in. across drawn with 128
+ * corners. A sweep's section takes up to 128 corners, so a round moulding
+ * stays smooth. As text a section that round is longer than 400 characters;
+ * a model server older than `elements:create_long_values` refuses it in
+ * words, so draw it with fewer corners there.
+ *
+ * This script reports each moulding's corners, its section's size and its
+ * length round the pier: 96 corners 6 x 6 in. and 128 corners 3 x 3 in., each
+ * 5.33 ft round.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- column-cap-torus`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1700;
+const Y0 = 1500;
+const PIER_IN = 16;
+
+/** The pier's outside faces, counter-clockwise from its south-west corner. */
+const faces = () => {
+  const h = PIER_IN / 2 / 12;
+  return [[-h, -h], [h, -h], [h, h], [-h, h]].map(([x, y]) => ({ x: ft(X0 + x!), y: ft(Y0 + y!) }));
+};
+
+/** A round section `diameterIn` across drawn with `corners` corners, standing on the path and out from it. */
+const roundSection = (corners: number, diameterIn: number) => {
+  const r = diameterIn / 2;
+  return Array.from({ length: corners }, (_, i) => {
+    const t = (2 * Math.PI * i) / corners;
+    return { x: inch(r + r * Math.cos(t)), y: inch(r + r * Math.sin(t)) };
+  });
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["column", "architecture.sweep"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    building.column(ctx, { level, at: { x: ft(X0), y: ft(Y0) }, width: inch(PIER_IN), depth: inch(PIER_IN), height: ft(10), columnMaterial: "concrete", material: "architecture.stucco_white", mark: "P-1" });
+    // A torus round the pier's foot: one closed sweep, its 96-corner round section 6 in. across.
+    const torus = building.sweep(ctx, {
+      level, points: faces(), closed: true, side: "outside", base: ft(0),
+      section: roundSection(96, 6), material: "architecture.plaster_warm", mark: "TO-1",
+    });
+    // An astragal 8 ft up, under the cap: a 128-corner round bead 3 in. across, the most corners a section takes.
+    const astragal = building.sweep(ctx, {
+      level, points: faces(), closed: true, side: "outside", base: ft(8),
+      section: roundSection(128, 3), material: "architecture.plaster_warm", mark: "AS-1",
+    });
+
+    const read = (id: string) => {
+      const s = ctx.model.get(id) as unknown as { points: { x: number; y: number }[]; sectionOutline: { x: number; y: number }[] };
+      const xs = s.sectionOutline.map((p) => p.x);
+      const ys = s.sectionOutline.map((p) => p.y);
+      const inches = (mm: number) => Math.round((mm / 25.4) * 100) / 100;
+      const mm = s.points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - s.points[i]!.x, p.y - s.points[i]!.y), 0);
+      return {
+        corners: s.sectionOutline.length,
+        sectionIn: [inches(Math.max(...xs) - Math.min(...xs)), inches(Math.max(...ys) - Math.min(...ys))],
+        lengthFt: Math.round((mm / 304.8) * 100) / 100,
+      };
+    };
+    ctx.report("Pier mouldings", { torus: read(torus), astragal: read(astragal) });
+    ctx.note({ publicNote: "A square pier with a round torus at its base and a round astragal under its cap, each one sweep round the pier." });
+    ctx.label("Pier: torus and astragal of 96 and 128 corners");
   },
 });
 ```
@@ -6226,6 +6779,137 @@ export default defineScript({
 });
 ```
 
+## Rebase a branch that stores an old record
+
+Reports the current branch (step "inspect"), then (step "rebase") pulls its parent's latest changes with branches.rebase. A record the branch already stores that the rebase carries unchanged, such as a part type whose body names a material by display name, is kept as stored: the saved result's warnings name it instead of refusing the rebase.
+
+Run it: `npm run example -- branch-rebase-warnings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-rebase-warnings.ts`](../../packages/bim-script/examples/branch-rebase-warnings.ts).
+
+```ts
+/**
+ * Rebase a branch that stores an old record.
+ *
+ * Step "inspect" (the default) reports the current branch and its base
+ * revision. It changes nothing, so it also runs on Main or on a model server
+ * without branches.
+ *
+ * Step "rebase" pulls the parent's latest changes into the current branch
+ * with branches.rebase, in its own script. A record the branch already stores
+ * that the rebase carries unchanged (the parent never touched it) is kept as
+ * stored even when it breaks a rule it was saved before, such as a part type
+ * whose body names a material by display name: the saved result lists it in
+ * `warnings` (`element_ids`, `words`) instead of refusing the rebase. Fix it
+ * on the branch. A record the rebase changes, a resolved conflict, or one
+ * the parent's change breaks is still checked and refused.
+ *
+ * On Showcase (`npm run demo`), sheet G-712 walks through rebasing the
+ * "Access panels (stored material name)" branch after an unrelated Main change.
+ *
+ * Read-only start: npm run example -- branch-rebase-warnings
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Rebase the current branch; an old stored record it carries unchanged comes back as a warning." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Report the current branch" },
+        { value: "rebase", label: "Rebase the current branch onto its parent" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    const current = branches.current(ctx);
+    if (step === "rebase") {
+      if (!current) throw new Error("This runs on Main. Run it on the branch to rebase (pass branch to bim_run_script).");
+      branches.rebase(ctx, { summary: "Pull the parent's latest changes" });
+      ctx.label(`Rebase branch "${current.name}" onto its parent`);
+      return;
+    }
+    if (step !== "inspect") throw new Error("Choose inspect or rebase.");
+    ctx.report("Branch", {
+      current,
+      note: current
+        ? "Run again with step \"rebase\". The saved result's warnings name any stored record kept as it was."
+        : "On Main. Run this on a branch to rebase it.",
+    });
+  },
+});
+```
+
+## Branch approval rule
+
+Reports whether agent work on this model's branches asks a person at each step (step "inspect"), or, for the model's owner on Main, sets it (step "set"): "none" lets ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval; "each_step" asks, as on Main. Main always asks.
+
+Run it: `npm run example -- branch-approval-rule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-approval-rule.ts`](../../packages/bim-script/examples/branch-approval-rule.ts).
+
+```ts
+/**
+ * The branch approval rule (#1402), like a protected-branch setting.
+ *
+ * By default a person approves every step. On Main a model manager may
+ * enable unattended agent work for all authorized editors on all verified
+ * development branches. This includes edits of any size, deletes, merges
+ * into the active development branch and rebases. The preview then says
+ * `lands_without_approval`. Main still requires a person’s approval.
+ * Sign-offs and locks, library writes, file exports, `branches.proposeMerge`
+ * and `branches.close` ask every time whatever the rule.
+ *
+ * Step "inspect" (the default) reports the rule. Step "set" is for the model's
+ * owner, on Main: it previews setting the rule to `approvals`, a person
+ * approves it, and it lands as one revision in Main's history. The model
+ * server refuses it from anyone who doesn't manage the model, and on a branch.
+ *
+ * On Showcase (`npm run demo`), sheet G-708 step 8 explains it.
+ *
+ * Read-only start: npm run example -- branch-approval-rule
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Set whether agent work on this model's branches asks a person at each step." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Report the branch approval rule" },
+        { value: "set", label: "Set the rule (the model's owner, on Main)" },
+      ],
+    },
+    approvals: {
+      type: "choice", label: "Branches", default: "each_step",
+      choices: [
+        { value: "each_step", label: "Ask a person at each step (default)" },
+        { value: "none", label: "Allow unattended edits, deletes, merges and rebases on all eligible development branches" },
+      ],
+    },
+  },
+  run(ctx, { step, approvals }) {
+    const rule = approvals === "none" ? "none" : "each_step";
+    if (step === "set") {
+      branches.setApprovals(ctx, { approvals: rule });
+      ctx.label(rule === "none" ? "Allow unattended work on all eligible development branches" : "Branches: ask at each step");
+      return;
+    }
+    const current = branches.approvals(ctx);
+    ctx.report("Branch approval rule", {
+      approvals: current,
+      on: branches.current(ctx)?.name ?? "Main",
+      scope: branches.current(ctx) ? "Branch snapshot only. Inspect Main for the current rule." : "Current model policy",
+      meaning: current === "none"
+        ? "Unattended agent work is enabled on eligible development branches, including deletes, merges and rebases. Main always asks."
+        : "Every agent result on a branch asks a person, as on Main.",
+    });
+  },
+});
+```
+
 ## Which branches have a pending merge
 
 Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.
@@ -6391,9 +7075,64 @@ export default defineScript({
 });
 ```
 
+## Review a hosted model pull request
+
+List visible requests, inspect checks and discussion, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.
+
+Run it: `npm run example -- model-pull-requests`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/model-pull-requests.ts`](../../packages/bim-script/examples/model-pull-requests.ts).
+
+```ts
+/**
+ * Inspect model pull requests on a hosted model. The first run lists visible
+ * requests. Replace true in reads with one returned id (in quotes) to open
+ * its discussion with the discussion step. Choose one optional publication step after reading it.
+ * A person confirms the exact post in MutinyBIM. No step approves a review,
+ * changes the reviewers, edits the model or merges a branch.
+ */
+import { pullRequests, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { pullRequests: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List requests" },
+        { value: "discussion", label: "Open one discussion" },
+        { value: "comment", label: "Comment" },
+        { value: "reply", label: "Reply to an open thread" },
+        { value: "finding", label: "Record a finding on the reviewed revision" },
+        { value: "request", label: "Ask for a human review" },
+      ],
+    },
+    text: { type: "text", label: "Message", default: "", maxLength: 400 },
+    thread: { type: "text", label: "Thread id for a reply", default: "", maxLength: 64 },
+  },
+  run(ctx, { step, text, thread }) {
+    if (step === "inspect") {
+      const rows = pullRequests.list(ctx);
+      ctx.report("Model pull requests", rows === null ? "This host has no model review service." :
+        rows.map(p => ({ id: p.id, number: p.number, title: p.title, status: p.status, version: p.version, blockers: p.blockers })));
+      return;
+    }
+    const pull = pullRequests.get(ctx);
+    if (step === "discussion") {
+      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, threads: pull.threads.slice(-5) } : "No model review service.");
+      return;
+    }
+    if (!pull?.canComment || !text.trim()) throw new Error("Open a writable review and supply a message.");
+    if (step === "comment") pullRequests.comment(ctx, { body: text });
+    if (step === "reply") pullRequests.reply(ctx, { threadId: thread, body: text });
+    if (step === "finding") pullRequests.finding(ctx, { body: text, anchor: { kind: "revision", id: String(pull.branchHead), revision: pull.branchHead } });
+    if (step === "request") pullRequests.requestReview(ctx, { body: text });
+  },
+});
+```
+
 ## Automated checks on a merge proposal
 
-Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. Checks inform the review and never block the merge.
+Reports branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. The target branch can require complete checks with no errors on the latest revision.
 
 Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/merge-proposal-checks.ts`](../../packages/bim-script/examples/merge-proposal-checks.ts).
 
@@ -6402,13 +7141,13 @@ Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant 
 /**
  * Automated checks on a merge proposal, like CI on a pull request.
  *
- * When a branch is proposed into Main (`branches.proposeMerge`), the host runs
+ * When a branch is proposed for review (`branches.proposeMerge`), the host runs
  * the cheap automated checks over what the branch changed and attaches them
  * to the proposal: clashes around the changed elements (the coordination
  * lint `checks.clashes` runs), validation issues naming them, and Print
- * Proof on the sheets the branch changed. The designer of record sees the
- * counts by severity and the top findings before reviewing. Checks inform
- * the review; they never block the merge.
+ * Proof on the sheets the branch changed. Reviewers see counts by severity and
+ * the top findings. The target branch can require complete checks with
+ * no errors on the latest revision.
  *
  * A proposed branch carries its proposal on `branches.list(ctx)` (and
  * `branches.current(ctx)`): `branch.proposal.checks`.
@@ -6417,9 +7156,12 @@ Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant 
  * with their checks. It changes nothing, so it also runs where the host
  * keeps no proposals (it reports none).
  *
- * Step "propose" proposes the current branch into Main (run it on a branch,
- * in its own script). A person approves the proposal; the result carries
- * the checks.
+ * Step "propose" requests a merge into the current branch’s parent. The
+ * preview shows the proposal (target, both heads, parts, conflicts) and
+ * submits nothing; the person approves every apply. On hosted MutinyBIM the
+ * approved apply saves the same proposal as Propose merge in the editor's
+ * branch header, for the person, naming the assistant. Its reviewers see it
+ * in Checklist › Merges waiting for you. Proposing again refreshes it.
  *
  * On Showcase (`npm run demo`), sheet G-711 walks through the seeded branch
  * "Merge checks demo (CRAH relocation)": a duplicate CRAH placed on top of
@@ -6432,23 +7174,23 @@ import { branches, defineScript } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
-  notes: { publicNote: "Read the automated checks attached to merge proposals, or propose this branch into Main." },
+  notes: { publicNote: "Read the automated checks attached to merge proposals, or request review of this branch." },
   parameters: {
     step: {
       type: "choice", label: "Step", default: "checks",
       choices: [
         { value: "checks", label: "Report the checks on open merge proposals" },
-        { value: "propose", label: "Propose this branch into Main" },
+        { value: "propose", label: "Propose merge into the parent" },
       ],
     },
     branch: { type: "text", label: "Only this branch (id or exact name; blank: all)", default: "", maxLength: 200 },
-    summary: { type: "text", label: "Proposal summary", default: "Ready for the designer of record's review", maxLength: 400 },
+    summary: { type: "text", label: "Proposal summary", default: "Ready for review", maxLength: 400 },
   },
   run(ctx, { step, branch, summary }) {
     if (step === "propose") {
       if (!branches.current(ctx)) throw new Error("Switch to a branch first: Main has nothing to propose into itself.");
       branches.proposeMerge(ctx, { summary });
-      ctx.label("Propose this branch into Main");
+      ctx.label("Propose merge into the parent");
       return;
     }
     if (step !== "checks") throw new Error("Choose checks or propose.");
@@ -6470,10 +7212,10 @@ export default defineScript({
           checks: p.checks.checks,
           top: p.checks.top.slice(0, 5).map((f) => ({ check: f.check, severity: f.severity, rule: f.rule, message: f.message, ...(f.sheet ? { sheet: f.sheet } : {}), elements: f.elementIds })),
           words: p.checks.words,
-          blocking: p.checks.blocking,
+          checksComplete: p.checks.complete,
         }];
       }),
-      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "Checks inform the review; a merge is never blocked by them.",
+      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "The target branch can require complete checks with no errors on the latest revision.",
     });
   },
 });
@@ -7064,7 +7806,7 @@ export default defineScript({
     building.beam(ctx, { level, from: at(-1, 7), to: at(15, 7), section: "W16X26", mark: "B2" });
 
     // The panel on the north wall: its working space is in front of it, inside the room.
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(4, 9.5), onWall: "nearest", height: units.in(48), mark: "LP-2" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(4, 9.5), onWall: "nearest", height: units.in(48), mark: "LP-2" });
 
     // Power plan: tag the panel. The tag keeps off the working space's name, on a leader.
     const power = documents.planView(ctx, { level, name: "Level 2 - Power", scale: 96, discipline: "electrical", crop });
@@ -7260,7 +8002,7 @@ export default defineScript({
 
     // The unit's panel, on the bedroom wall: its door faces the room and its working space is in front of it.
     // `height` is the bottom of the enclosure: 48 in. puts the top of this 30 in. load center at 6'-6".
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 13.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(2, 13.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles by code spacing: the add-on proposes them, with the clause for each; the script keeps them all.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: NEC } });
@@ -7385,7 +8127,7 @@ export default defineScript({
     building.walls(ctx, { level, points: [at(24, 0), at(24, 20)], thickness: units.in(4), height: ft(10) });
     const lab = building.room(ctx, { level, number: "101", name: "Lab", outline: box(0, 24) });
     const office = building.room(ctx, { level, number: "102", name: "Office", outline: box(24, 40) });
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles along the walls, each room on its own circuit.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });
@@ -7470,7 +8212,7 @@ export default defineScript({
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
     // A dwelling unit's 120/208 V single-phase, 3-wire panel (fed from a 208Y/120 V building service).
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 0), mark: "LP-1A" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(2, 0), mark: "LP-1A" });
 
     // The air handler's part type: one 2-pole power connector rated at both voltages.
     const ah = parts.part("Air handler", { type: "2 ton, 208/230 V", category: "mechanical_equipment" });
@@ -7527,7 +8269,7 @@ export default defineScript({
       mark: "P2",
       values: { panel_name: "P2" },
     });
-    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@2" });
+    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@3" });
     ctx.label("P2 is a panelboard");
   },
 });
@@ -8836,6 +9578,103 @@ export default defineScript({
 });
 ```
 
+## Landscape amenity deck at dusk
+
+A pool deck with royal, sabal, foxtail and Medjool date palms in a groundcover bed, a clipped hedge, ornamental grass and a tropical shrub, chaise lounges, a market umbrella open and one furled, a cabana, a fire pit in a curved bench, standing and seated scale figures, 2700K and 3000K uplights, string lights and a pool light glowing with emissive materials, a plan and a dusk view.
+
+Run it: `npm run example -- landscape-amenity-deck`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/landscape-amenity-deck.ts`](../../packages/bim-script/examples/landscape-amenity-deck.ts).
+
+```ts
+/**
+ * Landscape amenity deck at dusk: the Civil add-on's built-in planting,
+ * amenity, scale figure and dusk light parts round a pool.
+ *
+ * Every part is a built-in, parametric type (`builtin:civil-…@1`) pinned into
+ * the model when first placed. Each has real dimensions, its own materials,
+ * a true-size plan symbol, and stands on the level or the slab it names:
+ * - civil.plant: royal, sabal, foxtail and Medjool date palms (trunkHeight,
+ *   frondLength), a clipped hedge (length, width, plantHeight), a clumping
+ *   ornamental grass and a tropical broadleaf shrub (plantHeight);
+ * - civil.groundcover: a planted area fill (a site surface of
+ *   civil.groundcover) under the palms;
+ * - civil.amenity: chaise lounges, a market umbrella open and one furled, a
+ *   cabana and a fire pit in a curved bench;
+ * - civil.scaleFigure: people standing and seated, for scale;
+ * - civil.siteLight: in-grade uplights at 2700K and 3000K, a festoon of
+ *   string lights and a pool light, whose lenses glow with the emissive
+ *   materials `rendering.materials(ctx, { emissive: true })` lists. The
+ *   viewer draws a surface's `emissive` colour at `emissiveIntensity`.
+ *
+ * Run it: `npm run example -- landscape-amenity-deck`.
+ */
+import { building, civil, defineScript, documents, rendering, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A concrete deck round a 24 x 12 ft pool, 5 ft deep, with tiled basin walls and water at its line.
+    const pool = [at(10, 8), at(34, 8), at(34, 20), at(10, 20)];
+    building.floor(ctx, { level, classId: "civil.site_surface", points: [at(0, 0), at(56, 0), at(56, 30), at(0, 30)], holes: [pool], thickness: inch(6), material: "civil.concrete_sidewalk", mark: "AMENITY DECK" });
+    building.floor(ctx, { level, classId: "civil.basin_base", points: pool, baseOffset: ft(-5), thickness: inch(8), material: "architecture.ceramic_tile", mark: "POOL FLOOR" });
+    const basin = building.walls(ctx, {
+      level, closed: true, thickness: inch(8), material: "architecture.ceramic_tile",
+      points: [at(9 + 8 / 12, 7 + 8 / 12), at(34 + 4 / 12, 7 + 8 / 12), at(34 + 4 / 12, 20 + 4 / 12), at(9 + 8 / 12, 20 + 4 / 12)],
+      base: { offset: ft(-5) }, height: inch(54),
+    });
+    const water = building.floor(ctx, { level, classId: "civil.water_body", points: pool, baseOffset: inch(-6), thickness: inch(54), mark: "POOL WATER" });
+    rendering.setMaterial(ctx, water, "civil.water_pool");
+
+    // Planting: a groundcover bed along the back, the four palms staggered in it so no crown runs into
+    // the next, a hedge behind them and shrubs between.
+    const bed = civil.groundcover(ctx, { level, species: "Asiatic jasmine", points: [at(0, 30), at(56, 30), at(56, 44), at(0, 44)] });
+    const spots = [[4, 33], [19, 41], [34, 33], [52, 41]] as const;
+    const palms = [
+      civil.plant(ctx, { species: "royal_palm", level, at: at(...spots[0]), trunkHeight: ft(20), frondLength: ft(9), mark: "RP-1" }),
+      civil.plant(ctx, { species: "sabal_palm", level, at: at(...spots[1]), trunkHeight: ft(14), mark: "SP-1" }),
+      civil.plant(ctx, { species: "foxtail_palm", level, at: at(...spots[2]), mark: "FP-1" }),
+      civil.plant(ctx, { species: "date_palm", level, at: at(...spots[3]), trunkHeight: ft(16), frondLength: ft(11), mark: "DP-1" }),
+    ];
+    civil.plant(ctx, { species: "clipped_hedge", level, at: at(28, 45), length: ft(52), width: ft(2), plantHeight: ft(3.5), mark: "HG-1" });
+    civil.plant(ctx, { species: "ornamental_grass", level, at: at(11.5, 37), plantHeight: ft(3), mark: "MG-1" });
+    civil.plant(ctx, { species: "ornamental_grass", level, at: at(26.5, 37), plantHeight: ft(3), mark: "MG-2" });
+    civil.plant(ctx, { species: "tropical_shrub", level, at: at(43, 37), plantHeight: ft(5), mark: "BP-1" });
+
+    // Amenities: loungers along the pool, an umbrella open and one furled, a cabana and the fire pit.
+    for (const [i, x] of [14, 19, 24].entries()) civil.amenity(ctx, { item: "chaise_lounge", level, at: at(x, 3.5), rotationDeg: 90, mark: `CL-${i + 1}` });
+    civil.amenity(ctx, { item: "market_umbrella", level, at: at(16.5, 3.5), mark: "UM-1" });
+    civil.amenity(ctx, { item: "market_umbrella", level, at: at(26.5, 3.5), open: false, mark: "UM-2" });
+    civil.amenity(ctx, { item: "cabana", level, at: at(4.5, 14), mark: "CB-1" });
+    const firePit = civil.amenity(ctx, { item: "fire_pit", level, at: at(46, 14), mark: "FP-A" });
+
+    // People for scale: one standing at the pool's edge, one seated on the fire pit's bench.
+    civil.scaleFigure(ctx, { pose: "standing", level, at: at(36, 6) });
+    civil.scaleFigure(ctx, { pose: "seated", level, at: at(46, 14 + 7.5) });
+
+    // Dusk lights: uplights under the palms, string lights over the fire pit, a pool light on the north wall.
+    for (const [i, [x, y]] of spots.entries()) civil.siteLight(ctx, { item: i % 2 === 0 ? "uplight_2700k" : "uplight_3000k", level, at: at(x + 1.5, y) });
+    civil.siteLight(ctx, { item: "string_lights", level, at: at(46, 14), span: ft(18), hangHeight: ft(9), sag: inch(12) });
+    civil.siteLight(ctx, { item: "pool_light", level, onWall: { wall: basin.element(3), along: ft(12), toward: at(22, 14) }, height: inch(-24), mark: "PL-1" });
+
+    documents.planView(ctx, { level, name: "Amenity deck plan", scale: 96, viewBottom: ft(-6) });
+    rendering.realisticView(ctx, { name: "Amenity deck at dusk", eye: [ft(28), ft(-30), ft(16)], target: [ft(28), ft(18), ft(4)], fovDeg: 55, lightingPreset: "dusk" });
+
+    const glow = rendering.materials(ctx, { emissive: true });
+    ctx.report("Dusk materials", glow.map((m) => ({ id: m.id, emissive: m.emissive, emissiveIntensity: m.emissiveIntensity })));
+    ctx.report("Placed", { bed, palms: palms.map((p) => p.id), firePit: firePit.id });
+    ctx.note({ publicNote: "An amenity deck with palms, shrubs, groundcover, loungers, umbrellas, a cabana, a fire pit, scale figures and dusk lights." });
+    ctx.label("Landscape amenity deck at dusk");
+  },
+});
+```
+
 ## Pool, fountain and pond with water materials
 
 A pool (a recessed tiled floor under a slab of civil.water_pool at its water line), a raised fountain basin (civil.water_fountain) and a pond (civil.water_pond over a gravel bottom, banked by a lawn), a plan deep enough to show the pool floor and the water symbol, and a realistic view that sees through the pool to its tile.
@@ -9413,6 +10252,9 @@ export default defineScript({
     if (showcase) {
       // Schedule values use canonical SI. Changing the display units must not change the check.
       const rows = documents.scheduleRows(ctx, "Pad Footing Schedule");
+      // The three S-505 samples have dimensions but no column reactions.
+      // Never coerce an absent reaction to zero when checking a foundation.
+      const missing = rows.rows.filter((row) => row.cells.gravity_total == null);
       const f2b = rows.rows.find((row) => row.cells.mark === "F2B");
       if (!f2b) throw new Error("Open the Showcase model: its Pad Footing Schedule has F2B.");
       const n = (id: string) => {
@@ -9431,7 +10273,7 @@ export default defineScript({
         },
         ["bearing_pressure", "pu", "phi_vc_two_way", "as_min_x", "as_provided_x"],
       );
-      ctx.report("Showcase F2B spread footing (ACI 318-19)", result);
+      ctx.report("Showcase F2B spread footing (ACI 318-19)", { ...result, footingsWithoutReactions: missing.map((row) => row.cells.mark) });
       return;
     }
 
@@ -10537,8 +11379,11 @@ export default defineScript({
       system: { id: "study-cd", name: "Condensate", kind: "condensate" },
       height: inch(36), points: [at(36), { ...at(36), height: inch(6) }],
     });
-    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, {
-      segment: drain.segment(1), end: "end", opening, receptor: far,
+    const outlet = { segment: drain.segment(1), end: "end", opening, receptor: far } as const;
+    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, outlet));
+    // A synthetic field measurement, never inferred from the nominal size.
+    ctx.report("Condensate with measured OD", plumbing.reviewIndirectWaste(ctx, {
+      ...outlet, outsideDiameter: units.mm(33.4),
     }));
     ctx.label("Review indirect waste and condensate outlets over floor sinks");
   },
@@ -10862,7 +11707,7 @@ Run it: `npm run example -- thermal-design-day-receipt`, or paste it to an assis
  *
  * Run: npm run example -- thermal-design-day-receipt
  */
-import { building, defineScript, mechanical, units } from "@permitzip/bim-script";
+import { building, defineScript, mechanical, thermal, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -10870,7 +11715,7 @@ const temp = (value: number) => units.of("temperature", value, "degF");
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["site"] },
   parameters: {},
   run(ctx) {
     ctx.label("Prepare a synthetic EnergyPlus design-day basis");
@@ -10895,6 +11740,232 @@ export default defineScript({
       throw new Error("Synthetic solver basis did not retain the authored zone, source or unit.");
     }
     ctx.report("EnergyPlus design-day basis (no dispatch)", review);
+    // Preview a zero-infiltration sensitivity before passing the same option to thermal.runEnergyPlus.
+    const sealed = thermal.compileEpJson(ctx, { infiltrationAch: 0 });
+    if (!sealed.summary.valid || sealed.epJson?.["ZoneInfiltration:DesignFlowRate"]) {
+      throw new Error("The zero ACH trial did not compile as a sealed envelope.");
+    }
+    const site = building.siteLocation(ctx);
+    ctx.report("Solar orientation", {
+      clockwisePlanToTrueNorthDeg: site.trueNorthDeg,
+      energyPlusBuildingNorthAxisDeg: sealed.summary.buildingNorthAxisDeg,
+    });
+    ctx.report("Zero ACH trial", { digest: sealed.summary.digest, zones: sealed.summary.counts.zones });
+  },
+});
+```
+
+## A split room in the energy model
+
+Splits a 30 x 20 ft office into two sub-rooms with a window across the line, compiles epJSON and checks the sub-rooms are the zones and the office is not one beside them: summary.splitRooms names the zones that hold it and the window is written once. On Showcase it also lists room 219, held by 219A and 219B (M-305).
+
+Run it: `npm run example -- split-room-energy-zones`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/split-room-energy-zones.ts`](../../packages/bim-script/examples/split-room-energy-zones.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A room split into sub-rooms, in the energy model. Splitting a room keeps the
+ * room's own record (its number, name and whole area), so the room and its
+ * sub-rooms all exist. The epJSON export writes the sub-rooms as zones and
+ * never the room beside them, so its volume, people, lights, infiltration and
+ * windows count once.
+ *
+ * The script draws a 30 x 20 ft office with a window on its south wall that
+ * crosses the line, splits it into 201A and 201B with a separation line,
+ * compiles epJSON and checks: two zones, none for the room itself, and the
+ * window written once, part in each sub-room. `summary.splitRooms` names each
+ * split room and the zones that hold it; `summary.counts.zones` leaves it out.
+ *
+ * On Showcase the same summary lists room 219 (OPS OFFICE & BREAK), held by
+ * the zones of 219A and 219B (sheet M-305).
+ *
+ * Run it: `npm run example -- split-room-energy-zones`.
+ */
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2000 + x), y: ft(1400 + y) });
+// The split_space command takes model millimetres: convert at the command boundary.
+const mm = (x: number, y: number) => ({ x: units.in_(ft(2000 + x), "mm"), y: units.in_(ft(1400 + y), "mm") });
+const room = "example-split-office";
+const subRooms = ["example-split-office-a", "example-split-office-b"];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Split an office into two sub-rooms and check the energy model writes the sub-rooms as zones, never the office beside them." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const walls = building.walls(ctx, { level, points: [at(0, 0), at(30, 0), at(30, 20), at(0, 20)], closed: true, thickness: units.in(8), height: ft(10) });
+    // Wall 1 runs along the south side. The window is 6 ft wide, centred on the line at 15 ft: 3 ft in each sub-room.
+    building.window(ctx, { wall: walls.element(1), along: ft(15), width: ft(6), height: ft(5) });
+    building.spaceInWalls(ctx, { level, inside: at(10, 10), number: "201", name: "Open office", id: room });
+    ctx.edit({ type: "split_space", spaceId: room, childIds: subRooms, separatorId: "example-split-office-line", line: { start: mm(15, -1), end: mm(15, 21) } });
+
+    const compiled = thermal.compileEpJson(ctx, { includeEpJson: false });
+    const split = compiled.summary.splitRooms.find((r) => r.spaceId === room);
+    if (!split || split.zoneNames.length !== 2) throw new Error("Room 201 should be held by the zones of 201A and 201B.");
+    if (compiled.summary.zoneNames.some((z) => z.endsWith(`_${room}`))) throw new Error("Room 201 was written as a zone beside its sub-rooms.");
+    const windowParts = compiled.summary.openingFits.filter((f) => split.zoneNames.includes(f.zoneName));
+    const written = windowParts.reduce((a, f) => a + f.exportedAreaM2, 0);
+    ctx.report("Room 201 in the energy model", {
+      zones: compiled.summary.counts.zones,
+      heldBy: split.zoneNames,
+      windowWrittenM2: Math.round(written * 100) / 100,
+      windowAreaM2: windowParts[0]?.openingAreaM2,
+      splitRooms: compiled.summary.splitRooms,
+    });
+    ctx.label("Split an office and check its energy zones");
+  },
+});
+```
+
+## HVAC systems in epJSON
+
+One apartment with a ducted split heat pump air handler serving two rooms, a PTAC with electric heat and a heat-pump VPAK, each type carrying its ratings (PartBuilder.hvacRatings). Compiles epJSON with hvacMode auto and checks the split is one AirLoopHVAC with one UnitarySystem and a terminal per room, the PTAC is a PackagedTerminalAirConditioner and the VPAK a PackagedTerminalHeatPump, and reports each unit's control zone and what is hard-sized from product data or autosized.
+
+Run it: `npm run example -- hvac-zone-map`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/hvac-zone-map.ts`](../../packages/bim-script/examples/hvac-zone-map.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * HVAC in the energy model: one apartment, three kinds of unit, each compiled
+ * into the EnergyPlus object a mechanical engineer would pick for it.
+ *
+ * - AHU-1, a ducted split heat pump air handler, hangs in a closet on the
+ *   bedroom side. Its supply duct runs over the partitions to two diffusers in
+ *   Living (101) and one in Bedroom (102). It becomes ONE `AirLoopHVAC` with
+ *   one `AirLoopHVAC:UnitarySystem` (supply fan, DX cooling coil, DX heat pump
+ *   heating coil, electric supplemental heat) and a constant-volume terminal in
+ *   each room: one unit, sized once.
+ * - PTAC-1 in Studio (103) has electric resistance heat:
+ *   `ZoneHVAC:PackagedTerminalAirConditioner` with an electric heating coil.
+ * - VPAK-1 in Office (104) is a heat pump: `ZoneHVAC:PackagedTerminalHeatPump`.
+ *
+ * `part.hvacRatings({ heating, coolingBtuh, airflowCfm, seer2, ... })` puts
+ * each unit's product data on its type. The export hard-sizes what the ratings
+ * state and autosizes the rest; each row of `summary.hvacTopology.equipment`
+ * says which, with the unit's system object, zones and control zone. A unit
+ * with no stated heating is left out and reported (`unmapped: heating type
+ * unknown`), never guessed.
+ *
+ * AHU-1's control zone: no thermostat or design loads here, so the zone with
+ * the largest floor area (Living). The row says so.
+ *
+ * The roof takes a type of its own: `create_element_type` with
+ * `forKinds: ["architecture.roof"]`, then `building.roof(..., { typeId })`.
+ *
+ * The ratings are illustrative, not a selection: use the submitted
+ * equipment's AHRI certificate.
+ *
+ * Run it: `npm run example -- hvac-zone-map`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(1800 + x), y: ft(1400 + y) });
+const outline = [at(0, 0), at(48, 0), at(48, 20), at(0, 20)];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compile one apartment's ducted split, PTAC and VPAK to epJSON: one air loop for the split, the right packaged terminal object for each unit." },
+  reads: { levels: true, kinds: ["wall", "space", "zone", "part", "part_type", "mep_system", "run_segment", "run_fitting", "service_link", "element_type", "architecture.roof"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Apartment level", elevation: ft(0) });
+
+    // 1. The apartment: 48 ft x 20 ft, partitions at 18, 32 and 40 ft that stop at the 8 ft ceiling, a typed roof over every room.
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(6), height: ft(10) });
+    for (const x of [18, 32, 40]) building.wall(ctx, { level, from: at(x, 0), to: at(x, 20), thickness: inch(4.5), height: ft(8) });
+    const living = building.spaceInWalls(ctx, { level, inside: at(8, 10), number: "101", name: "Living" });
+    const bedroom = building.spaceInWalls(ctx, { level, inside: at(25, 10), number: "102", name: "Bedroom" });
+    const studio = building.spaceInWalls(ctx, { level, inside: at(36, 10), number: "103", name: "Studio" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(44, 10), number: "104", name: "Office" });
+    ctx.edit({
+      type: "create_element_type",
+      typeId: "example.roof.white-membrane",
+      name: "Roof, white membrane on polyiso (R-30)",
+      forKinds: ["architecture.roof"],
+      values: { "architecture.thermal_transmittance": 0.19, "architecture.r_value": 5.28 },
+      size: { thicknessMm: 254 },
+    });
+    building.roof(ctx, { level, points: outline, form: "flat", typeId: "example.roof.white-membrane", baseOffset: ft(10) });
+
+    // 2. The units and their AHRI ratings (net capacities).
+    const ahu = parts.part("Air handler, ducted split heat pump", { type: "2 ton", category: "mechanical_equipment" });
+    ahu.box({ length: inch(24), width: inch(22), height: inch(48) });
+    ahu.connector("top", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "round", diameter: inch(10), flowDirection: "out" });
+    ahu.hvacRatings({ heating: "heat_pump", coolingBtuh: 24_000, heatingBtuh: 23_600, supplementalHeatKw: 5, airflowCfm: 800, seer2: 15.2, eer2: 11.7, hspf2: 7.8 });
+    const ptac = parts.part("Packaged terminal air conditioner", { type: "12,000 Btu/h, 3.5 kW electric heat", category: "mechanical_equipment" });
+    ptac.box({ length: inch(42), width: inch(14), height: inch(16) });
+    ptac.hvacRatings({ heating: "electric_resistance", coolingBtuh: 11_800, heatingBtuh: 11_900, airflowCfm: 350, eer: 11.4 });
+    const vpak = parts.part("Vertical packaged heat pump", { type: "VPAK 1.5 ton", category: "mechanical_equipment" });
+    vpak.box({ length: inch(24), width: inch(24), height: inch(60) });
+    vpak.hvacRatings({ heating: "heat_pump", coolingBtuh: 18_000, heatingBtuh: 16_400, supplementalHeatKw: 5, airflowCfm: 600, eer: 11, cop47: 3.3 });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Ducted split, PTAC and VPAK",
+      types: [
+        { typeId: "example.ducted-split-hp-2t", definition: ahu.build() },
+        { typeId: "example.ptac-12k-elec", definition: ptac.build() },
+        { typeId: "example.vpak-hp-1-5t", definition: vpak.build() },
+      ],
+    });
+
+    // AHU-1 hangs in a closet on the bedroom side; PTAC-1 sits under the studio window; VPAK-1 stands in the office closet.
+    const ahu1 = equipment.place(ctx, { level, type: "example.ducted-split-hp-2t", at: at(24, 2), mark: "AHU-1" });
+    const ptac1 = equipment.place(ctx, { level, type: "example.ptac-12k-elec", at: at(36, 1), mark: "PTAC-1" });
+    const vpak1 = equipment.place(ctx, { level, type: "example.vpak-hp-1-5t", at: at(44, 3), mark: "VPAK-1" });
+
+    // 3. AHU-1's supply runs over the partitions at 9'-6" to two diffusers in the living room and one in the bedroom.
+    const outlets = [
+      { x: 5, cfm: 300, room: "Living" },
+      { x: 12, cfm: 300, room: "Living" },
+      { x: 20, cfm: 200, room: "Bedroom" },
+    ];
+    const diffusers = outlets.map((d, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(d.x, 10), height: ft(8), mark: `SD-${i + 1}`, values: { airflow: d.cfm, room: d.room } }));
+    const run = routes.along(ctx, { id: "ahu1-sa", level, domain: "duct", size: routes.round(inch(10)), system: { id: "ahu1-supply", kind: "supply_air", name: "AHU-1 supply" }, height: ft(9.5), from: ahu1.connector("sa"), points: [at(24, 12), at(1.5, 12)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: run.segment(3) });
+
+    // 4. Compile and check the object graph: this apartment's three units (a model can hold others).
+    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const mine = [ahu1.id, ptac1.id, vpak1.id];
+    const rows = (compiled.summary.hvacTopology?.equipment ?? []).filter((u) => mine.includes(u.equipmentId));
+    const zoneOf = (space: string) => compiled.summary.zoneNames.find((z) => z.endsWith(`_${space}`)) ?? space;
+    const byMark = new Map(rows.map((u) => [u.equipmentMark, u]));
+    const loop = byMark.get("AHU-1")?.airLoopName ?? "none";
+    const count = (cls: string) => Object.keys((compiled.epJson?.[cls] as object | undefined) ?? {}).filter((name) => name === loop || name.startsWith(`${loop}_`)).length;
+    const check = (ok: boolean, what: string) => {
+      if (!ok) throw new Error(`${what}: ${JSON.stringify(rows)}`);
+    };
+    const ahuRow = byMark.get("AHU-1");
+    check(ahuRow?.systemObject === "AirLoopHVAC:UnitarySystem" && [...ahuRow.zoneNames].sort().join() === [zoneOf(living), zoneOf(bedroom)].sort().join(), "AHU-1 is one unitary system serving 101 and 102");
+    check(ahuRow?.terminals?.length === 2 && count("AirLoopHVAC") === 1 && count("AirLoopHVAC:UnitarySystem") === 1, "one air loop, one unitary system, a terminal in each room");
+    check(count("Fan:OnOff") === 1 && count("AirTerminal:SingleDuct:ConstantVolume:NoReheat") === 2, "one supply fan and two terminals on the loop");
+    check(byMark.get("PTAC-1")?.systemObject === "ZoneHVAC:PackagedTerminalAirConditioner" && byMark.get("PTAC-1")?.zoneNames.join() === zoneOf(studio), "PTAC-1 is a PTAC in 103");
+    check(byMark.get("VPAK-1")?.systemObject === "ZoneHVAC:PackagedTerminalHeatPump" && byMark.get("VPAK-1")?.zoneNames.join() === zoneOf(office), "VPAK-1 is a PTHP in 104");
+    check(!rows.some((u) => u.unmapped), "every unit is in the simulation");
+
+    ctx.report(
+      "HVAC units in the energy model",
+      rows.map((u) => ({
+        unit: u.equipmentMark,
+        object: u.systemObject,
+        zones: u.zoneNames,
+        controlZone: u.controlZone,
+        controlZoneBasis: u.controlZoneBasis,
+        heating: u.heating?.type,
+        capacity: u.sizing?.coolingCapacity?.source,
+        airflow: u.sizing?.airflow.source,
+        efficiency: u.sizing?.coolingEfficiency?.source,
+        terminals: u.terminals?.map((t) => `${t.zoneName}: ${t.airflow.detail}`),
+      })),
+    );
+    ctx.label("AHU-1 one air loop for 101 and 102; PTAC-1 in 103; VPAK-1 a heat pump in 104; roof typed");
   },
 });
 ```
@@ -11405,6 +12476,120 @@ export default defineScript({
 });
 ```
 
+## Rendered still and flythrough files
+
+A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.
+
+Run it: `npm run example -- presentation-render`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/presentation-render.ts`](../../packages/bim-script/examples/presentation-render.ts).
+
+```ts
+/**
+ * A presentation still and a short flythrough, made from a script and handed
+ * back as files: the server path traces the saved model and saves each render
+ * as an export row, like a GLB.
+ *
+ * The script builds a small synthetic pavilion on a site pad with dusk
+ * lights at its entry (uplights, string lights and a fire pit), saves a
+ * realistic 3D view of the entry, and asks for two renders: a PNG still from
+ * that view at dusk, where the glowing lenses, bulbs and embers (emissive
+ * materials, `rendering.materials(ctx, { emissive: true })`) draw bright and
+ * light the scene, and a 2-second approach in late-afternoon sun along a
+ * camera path as a ZIP of PNG frames (with `flythrough.json` and an ffmpeg
+ * line to make a video). Nothing is rendered until the edits are saved: the
+ * renders come from the saved revision, and the approved apply answers with
+ * each file's row (`download_url` on a hosted server, a file path on your own
+ * computer). A render still running after about 40 s answers `pending`: send
+ * the same call again to read its files.
+ *
+ * The sizes here are small so the example runs in seconds. For a final
+ * picture raise width, height and samples, up to the limits the reference
+ * names. A render over a limit is refused in words before anything is traced.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- presentation-render`.
+ */
+import { building, civil, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["view"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const roofLevel = building.level(ctx, { name: "Pavilion Roof", elevation: ft(12) });
+    // A site pad around the pavilion, so the walls stand on something and cast shadows onto it.
+    building.floor(ctx, { level, points: [at(-30, -40), at(70, -40), at(70, 50), at(-30, 50)], thickness: inch(6) });
+    const walls = building.walls(ctx, { level, points: [at(0, 0), at(40, 0), at(40, 24), at(0, 24)], closed: true, thickness: inch(8), height: ft(12) });
+    building.door(ctx, { wall: walls.element(1), along: ft(20), width: inch(72), height: inch(84) });
+    for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3) });
+    building.roof(ctx, { level: roofLevel, points: [at(-3, -3), at(43, -3), at(43, 27), at(-3, 27)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.3, thickness: inch(10) });
+    // Dusk lights at the entry: in-grade uplights either side of the door, a string of bulbs along the
+    // front, and a fire pit on the pad. Their lenses, bulbs and embers glow (an emissive material) and light the scene.
+    for (const x of [16, 24]) civil.siteLight(ctx, { item: "uplight_2700k", level, at: at(x, -1.5) });
+    civil.siteLight(ctx, { item: "string_lights", level, at: at(20, -5), span: ft(36), hangHeight: ft(9), sag: inch(10) });
+    civil.amenity(ctx, { item: "fire_pit", level, at: at(8, -16) });
+
+    // A saved 3D view: the still renders from its camera, inside its 3D box, in its light.
+    const entry = rendering.realisticView(ctx, {
+      name: "Pavilion entry",
+      eye: [ft(-22), ft(-34), ft(6)],
+      target: [ft(20), ft(8), ft(7)],
+      fovDeg: 50,
+      localTimeHours: 16.5,
+    });
+    // At dusk the sun is low and dim: the glowing lenses show, and light what they face.
+    const still = rendering.renderStill(ctx, { view: entry, width: 640, height: 360, samples: 16, lighting: "dusk", fileName: "pavilion-entry.png" });
+
+    // A short approach, rendered as frames in the same light.
+    const path = rendering.cameraPath(ctx, {
+      name: "Pavilion approach",
+      keyframes: [
+        { timeSec: 0, eye: [ft(-60), ft(-70), ft(24)], target: [ft(20), ft(12), ft(6)] },
+        { timeSec: 2, eye: [ft(-22), ft(-34), ft(6)], target: [ft(20), ft(8), ft(7)] },
+      ],
+    });
+    const frames = rendering.renderFlythrough(ctx, { path, width: 320, height: 180, samples: 2, fps: 6, timeOfDay: 16.5 });
+
+    ctx.report("Renders", { still, frames });
+    ctx.note({ publicNote: "A synthetic pavilion with glowing entry uplights, a path-traced dusk still of its entry and a short approach flythrough, rendered from the saved model." });
+    ctx.label("Pavilion with a rendered dusk still and approach flythrough");
+  },
+});
+```
+
+## Print a sheet to PDF
+
+Save a native paper-size review PDF from Showcase M-101 or a saved sheet in your own model.
+
+Run it: `npm run example -- export-sheet-pdf`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-sheet-pdf.ts`](../../packages/bim-script/examples/export-sheet-pdf.ts).
+
+```ts
+/**
+ * Print a single vector PDF from the saved Showcase M-101 plan and schedules.
+ * On a different project use its first sheet. A project without sheets has
+ * nothing to export. No model changes or issue marks are made.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheets = ctx.model.ofKind("sheet");
+    const sheet = sheets.find(s => s.number === "M-101") ?? sheets[0];
+    if (!sheet) {
+      ctx.report("Sheet PDF", "Save a sheet before exporting a PDF.");
+      return;
+    }
+    documents.exportModel(ctx, { format: "pdf", scope: { sheet: sheet.id } });
+  },
+});
+```
+
 ## Export 3D object
 
 Air handler in a room with fine GLB/OBJ exports (isolated unit + room).
@@ -11613,6 +12798,7 @@ Run it: `npm run example -- duct-registers`, or paste it to an assistant connect
 ```ts
 import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
 
+// The 3D opening follows the 6-inch round neck of this 10 by 6 register.
 // Generic boot and collar for coordination only. For a selected saddle, define its geometry
 // with parts.part(...).terminalParams() and put its one connector at the skin joint.
 export default defineScript({
@@ -12226,7 +13412,7 @@ export default defineScript({
 
 ## Opening effective sill
 
-Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.
+In Showcase, reads the existing A-1076 windows and A-1098 doors without edits. In an empty model, places two windows without instance sills (900 mm default and 1100 mm inherited) and a third given its own 1500 mm sill with building.setOpeningSill (stored as opening.sill_mm), reads each with building.openingSill, and shows how to reproduce the refusal when the inherited sill puts the head above the wall. In a second wall, three 930 x 2100 doors cut holes of their own size, a 1045 x 2190 frame opening (building.door hole) and one off to a side (building.setOpeningHole), each read back with building.openingHole.
 
 Run it: `npm run example -- opening-effective-sill`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/opening-effective-sill.ts`](../../packages/bim-script/examples/opening-effective-sill.ts).
 
@@ -12239,6 +13425,14 @@ export default defineScript({
   reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
   parameters: {},
   run(ctx) {
+    // A-1076 and A-1098 already contain these walls in Showcase. Read them in place so a preview never doubles the quantities.
+    if (ctx.model.find("showcase-sill-wall") || ctx.model.find("showcase-door-hole-wall")) {
+      for (const id of ["showcase-sill-default", "showcase-sill-inherited", "showcase-sill-own", "showcase-door-hole-own", "showcase-door-hole-frame", "showcase-door-hole-side"]) {
+        const opening = ctx.model.find(id);
+        if (opening?.kind === "opening") ctx.report(opening.mark || id, building.openingHole(ctx, id));
+      }
+      return;
+    }
     const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const p = (x: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000) });
     const wall = building.wall(ctx, { level, from: p(0), to: p(6000), height: units.mm(2700), thickness: units.mm(200) });
@@ -12248,11 +13442,34 @@ export default defineScript({
       forKinds: ["opening"], values: { "opening.sill_mm": 1100 },
     });
     const spec = { wall, width: units.mm(900) };
-    building.window(ctx, { ...spec, id: "demo-sill-default", along: units.mm(1500), height: units.mm(1700) });
-    building.window(ctx, { ...spec, id: "demo-sill-inherited", typeId, along: units.mm(3000), height: units.mm(1500) });
+    const fallback = building.window(ctx, { ...spec, id: "demo-sill-default", along: units.mm(1500), height: units.mm(1700) });
+    const inherited = building.window(ctx, { ...spec, id: "demo-sill-inherited", typeId, along: units.mm(3000), height: units.mm(1500) });
+    // Its own sill over the type's: stored as opening.sill_mm, the one sill the hole, 3D, energy and daylight read.
+    // A sill under any other key (values: { "architecture.sill_height": ... }) is refused.
+    const ownSill = building.window(ctx, { ...spec, id: "demo-sill-own", typeId, along: units.mm(4500), height: units.mm(1000) });
+    building.setOpeningSill(ctx, ownSill, units.mm(1500));
+    for (const id of [fallback, inherited, ownSill]) ctx.report(`Sill of ${id} (mm)`, building.openingSill(ctx, id));
     // To see the refusal, change the inherited window height from 1500 to 1650 mm.
     // The script stops without offering any edits: 1100 + 1650 > 2700 mm.
-    ctx.note({ publicNote: "Show how a default or inherited window sill changes wall fit." });
+
+    // The hole an opening cuts can also be larger than the opening itself: three 930 x 2100 doors in a second wall.
+    const q = (x: number) => ({ x: units.mm(250_000 + x), y: units.mm(275_000) });
+    const doors = building.wall(ctx, { level, from: q(0), to: q(7500), height: units.mm(2700), thickness: units.mm(200) });
+    const leaf = { wall: doors, width: units.mm(930), height: units.mm(2100) };
+    // A: the hole is the door's own size.
+    const own = building.door(ctx, { ...leaf, id: "demo-hole-own", along: units.mm(1500), mark: "D-HOLE-A" });
+    // B: a 930 leaf in a 1045 x 2190 frame opening, as an imported file can draw it. The door keeps its size.
+    const framed = building.door(ctx, {
+      ...leaf, id: "demo-hole-frame", along: units.mm(3750), mark: "D-HOLE-B",
+      hole: { start: units.mm(57.5), end: units.mm(57.5), above: units.mm(90) },
+    });
+    // C: a hole off to one side, set after the door is drawn.
+    const side = building.door(ctx, { ...leaf, id: "demo-hole-side", along: units.mm(6000), mark: "D-HOLE-C" });
+    building.setOpeningHole(ctx, side, { start: units.mm(20), end: units.mm(180) });
+    for (const id of [own, framed, side]) ctx.report(`Hole of ${id}`, building.openingHole(ctx, id));
+    // A hole that runs past the wall's end, below its base or into a neighbour's hole is refused, like a sill that
+    // puts the head above the wall.
+    ctx.note({ publicNote: "Show how a default, inherited or own window sill changes wall fit, and doors cutting holes larger than themselves." });
     ctx.label("Fit windows using their default or inherited sill");
   },
 });
@@ -12611,7 +13828,7 @@ const liningId = "deck-roof-east";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, ids: ["roof-east-flat", "deck-roof-east", "type-slab-concrete"] },
+  reads: { levels: true, ids: ["roof-east-flat", "type-roof-flat-concrete", "deck-roof-east", "type-slab-concrete"] },
   parameters: {},
   run(ctx) {
     // Explicit proxy roles for this exercise only. The deck and roof stay unchanged.
@@ -12764,6 +13981,55 @@ export default defineScript({
     const after = checks.clashReport(ctx, { ids, involving: true, types: ["junctions"], detail: "full" });
     ctx.report("After: tops attached to the structure above", after);
     ctx.label("Find partition tops short of the slab or roof over them, and attach them");
+  },
+});
+```
+
+## Read what an imported element kept from its IFC file
+
+Reads the imported partition on Showcase G-912: every property and quantity set its IFC file gave it (a list, a range, a choice, a table, a group and its base quantities, its type's sets merged under its own), one value by set and name, and whether its kept quantities still describe it. Makes no edits.
+
+Run it: `npm run example -- ifc-kept --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-kept.ts`](../../packages/bim-script/examples/ifc-kept.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-kept --showcase
+ *
+ * Reads what an imported wall kept from its IFC file. Showcase sheet G-912 has
+ * a partition that came in from another tool's file and converted to a native
+ * wall. It keeps every property set and quantity set the file gave it, its
+ * type's merged under its own: single values, a list, a range, a choice, a
+ * table, a group of properties and its base quantities.
+ *
+ * `ifc.keptSets` lists them; `ifc.keptValue` reads one by set and name.
+ * `quantitiesCurrent` says whether the kept quantities still describe the
+ * wall: once it is edited or gets a new door, an IFC export leaves them out,
+ * and the sizes in its property sets too. On an empty model
+ * the wall isn't there, so the script reports that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const WALL = "imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"] },
+  parameters: {},
+  run(ctx) {
+    let kept;
+    try {
+      kept = ifc.keptSets(ctx, WALL);
+    } catch {
+      ctx.report("No imported wall", "This model has no imported partition W-IFC-1. Run with --showcase.");
+      return;
+    }
+    ctx.report("Kept sets", kept.sets.map((s) => ({ set: s.name, kind: s.kind, properties: s.properties.map((p) => p.name) })));
+    ctx.report("Fire rating", ifc.keptValue(ctx, WALL, "Pset_WallCommon", "FireRating"));
+    ctx.report("Finishes (a list)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "Finishes"));
+    ctx.report("Transmission loss (a table)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "TransmissionLoss"));
+    ctx.report("Net side area", ifc.keptValue(ctx, WALL, "Qto_WallBaseQuantities", "NetSideArea"));
+    ctx.report("Quantities still describe the wall", kept.quantitiesCurrent);
   },
 });
 ```
@@ -13000,6 +14266,181 @@ export default defineScript({
 });
 ```
 
+## Window trim on a facade's outside face
+
+A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.
+
+Run it: `npm run example -- window-trim-on-wall-face`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/window-trim-on-wall-face.ts`](../../packages/bim-script/examples/window-trim-on-wall-face.ts).
+
+```ts
+/**
+ * Facade trim at a window, drawn as two wall-face parts: a stone surround
+ * that stands out from the wall's outside face round the window, and an
+ * install kit (sill pan, sealant joint, frame anchors) seated back from the
+ * face inside the window's rough opening. Each is placed with
+ * `equipment.place({ onWall: { wall, along, toward } })` on the outside
+ * face of the facade, `toward` a point outdoors.
+ *
+ * The coordination check reads them as the building has them: a part
+ * mounted on a face of a wall that is there is held up by that wall, so
+ * neither is outside the building or floating, whichever face it is on,
+ * and touching the face it is mounted on is no clash. For a declared opening
+ * accessory mounted on the wall, a window or door cuts its rough opening through the wall as a
+ * plain `building.wallOpening` does, so the kit, inside the opening, meets
+ * no wall. A kit 100 mm wider than the opening still runs into the jambs: a
+ * `clash-hard` that says the window is too small for it. A duct or a loose
+ * part across a window or doorway still clashes: it hits the glass or the
+ * leaf. A bench standing in mid-air outside, on nothing, is still
+ * `outside-building`.
+ *
+ * Run locally with `npm run example -- window-trim-on-wall-face`.
+ */
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Plan in mm, clear of anything else in the model. The facade runs west to east along y = 0; outdoors is south.
+const at = (x: number, y: number) => ({ x: mm(800_000 + x), y: mm(y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+/** The window: 900 mm wide, 1200 mm tall, its sill 900 mm up, 2000 mm along the 200 mm facade. */
+const WINDOW = { along: 2000, width: 900, height: 1200, sill: 900 };
+const WALL = 200;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "slab", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare synthetic window trim and install kits against the placement and clash checks. Check support and fit separately." });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // A 4 m x 3 m room: its floor runs to the walls' outside faces.
+    const h = WALL / 2;
+    building.floor(ctx, { level, points: rect(-h, -h, 4000 + h, 3000 + h), thickness: mm(150), mark: "SLAB-1" });
+    const wall = (x0: number, y0: number, x1: number, y1: number) => building.wall(ctx, { level, from: at(x0, y0), to: at(x1, y1), thickness: mm(WALL), height: mm(3000) });
+    const facade = wall(0, 0, 4000, 0);
+    wall(4000, 0, 4000, 3000);
+    wall(4000, 3000, 0, 3000);
+    wall(0, 3000, 0, 0);
+    const window = building.window(ctx, { wall: facade, along: mm(WINDOW.along), width: mm(WINDOW.width), height: mm(WINDOW.height), sill: mm(WINDOW.sill), mark: "W-1" });
+
+    // Part y = 0 is the wall face, + away from the wall: the surround stands proud (y >= 0), the kit sits back in the opening (y <= 0).
+    // A box `size` [along, out, up] mm, centred at [along, out] on the face, its base `z` up from the part's base.
+    type Part = ReturnType<typeof parts.part>;
+    const box = (p: Part, [x, y, z]: readonly [number, number, number], [l, w, h]: readonly [number, number, number]) =>
+      p.box({ length: mm(l), width: mm(w), height: mm(h) }, { x: mm(x), y: mm(y), base: mm(z) });
+    const surround = parts.part("Stone window surround", { type: "100 mm band, 50 mm proud", category: "generic", hosting: "wall_face" });
+    const band = 100;
+    const proud = 50;
+    const outer = WINDOW.width + 2 * band;
+    const tall = WINDOW.height + 2 * band;
+    box(surround, [0, proud / 2, 0], [outer, proud, band]);
+    box(surround, [0, proud / 2, tall - band], [outer, proud, band]);
+    box(surround, [-(WINDOW.width + band) / 2, proud / 2, band], [band, proud, WINDOW.height]);
+    box(surround, [(WINDOW.width + band) / 2, proud / 2, band], [band, proud, WINDOW.height]);
+    const kit = (width: number) => {
+      const k = parts.part("Window install kit", { type: `Sill pan, sealant and anchors, ${width} mm`, category: "generic", hosting: "wall_face" });
+      k.param("opening_accessory", { label: "Opening accessory", value: true });
+      // Sill pan along the rough sill and a sealant joint, both 30 mm back from the face (clear of the surround); an anchor in each jamb.
+      box(k, [0, -105, 0], [width, 150, 10]);
+      box(k, [0, -40, WINDOW.height / 2], [width, 20, 20]);
+      box(k, [-(width / 2 - 20), -100, WINDOW.height / 2], [40, 60, 80]);
+      box(k, [width / 2 - 20, -100, WINDOW.height / 2], [40, 60, 80]);
+      return k;
+    };
+    const bench = parts.part("Bench", { type: "Free-standing, 1200 mm", category: "generic" });
+    box(bench, [0, 0, 0], [1200, 400, 450]);
+    ctx.edit({
+      type: "save_part_types",
+      label: "Window trim and install kits",
+      types: [
+        { typeId: "example.window-surround", definition: surround.build() },
+        { typeId: "example.window-kit", definition: kit(WINDOW.width - 10).build() },
+        { typeId: "example.window-kit-wide", definition: kit(WINDOW.width + 100).build() },
+        { typeId: "example.bench", definition: bench.build() },
+      ],
+    });
+
+    // On the facade's outside face, `toward` a point outdoors. Heights are each part's base above the level.
+    const outdoors = at(WINDOW.along, -5000);
+    const onFacade = (along: number) => ({ wall: facade, along: mm(along), toward: outdoors });
+    const sr = equipment.place(ctx, { level, type: "example.window-surround", onWall: onFacade(WINDOW.along), height: mm(WINDOW.sill - band), mark: "SR-1" });
+    const ik = equipment.place(ctx, { level, type: "example.window-kit", onWall: onFacade(WINDOW.along), height: mm(WINDOW.sill), mark: "IK-1" });
+    // The same kit 100 mm too wide for the opening, at a second window.
+    const window2 = building.window(ctx, { wall: facade, along: mm(3200), width: mm(WINDOW.width), height: mm(WINDOW.height), sill: mm(WINDOW.sill), mark: "W-2" });
+    const wide = equipment.place(ctx, { level, type: "example.window-kit-wide", onWall: onFacade(3200), height: mm(WINDOW.sill), mark: "IK-2" });
+    // A bench 3 m out from the facade, 1 m off the ground, on nothing.
+    const out = equipment.place(ctx, { level, type: "example.bench", at: at(1000, -3000), height: mm(1000), mark: "BN-1" });
+
+    const findings = checks.clashes(ctx, { ids: [sr.id, ik.id, wide.id, out.id], involving: true, types: ["placement", "hard", "soft"] });
+    ctx.report("Parts", { surround: sr.id, kit: ik.id, tooWide: wide.id, bench: out.id, windows: [window, window2] });
+    // Expect two: IK-2's hard clash with the wall (W-2 too small for it) and BN-1 outside the building.
+    ctx.report("Findings", findings.map((f) => ({ rule: f.rule, severity: f.severity, elements: f.elementIds, message: f.message })));
+    ctx.label(`Window trim on a facade's outside face: ${findings.length} finding(s)`);
+  },
+});
+```
+
+## Check an opening against folded sheet faces
+
+Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.
+
+Run it: `npm run example -- open-face-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/open-face-check.ts`](../../packages/bim-script/examples/open-face-check.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check two measured faces without closing their open corner or assigning thickness.
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number, z: number) => ({ x: units.mm(x), y: units.mm(y), z: units.mm(z) });
+    const a = p(0, 0, 0), b = p(400, 0, 0);
+    const c = p(400, 100, 0), d = p(0, 100, 0);
+    const e = p(400, 0, 100), f = p(0, 0, 100);
+    const triangles = [[a, b, c], [a, c, d], [a, b, e], [a, e, f]];
+    const at = (y: number) => checks.surfaceContacts({
+      min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
+    });
+    ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
+  },
+});
+```
+
+## Check straight runs through linked roofs and slabs
+
+Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.
+
+Run it: `npm run example -- linked-run-crossings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-run-crossings.ts`](../../packages/bim-script/examples/linked-run-crossings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Inspect the hard clashes first. A bounds warning calls for a section check.
+// A mesh crossing locates a face, without determining material depth or support.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const links = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    if (!links.length) {
+      ctx.report("Linked roof and slab crossings", "No linked geometry loaded. Attach an IFC and check its placement before running again.");
+      return;
+    }
+    const report = checks.clashReport(ctx, { scope: "all", types: ["hard"], includeLinked: true, detail: "compact", maxFindings: 100 });
+    ctx.report("Linked roof and slab crossings", {
+      links, totalHard: report.total, shownHard: report.shown,
+      warning: report.shown < report.total ? "Partial list. Narrow the check to the runs at the opening with ids and involving." : report.warning,
+      findings: report.findings?.filter(f => f.linked?.some(link => ["IFCROOF", "IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"].includes(link.ifcClass.toUpperCase()))),
+    });
+  },
+});
+```
+
 ## Check clashes near new pipes
 
 Draws a pipe across an existing one, a clear pipe 60 m away and an unrelated crossing between them. `checks.clashes({ ids })` at the default scope finds the crossing near the new pipes only.
@@ -13036,7 +14477,14 @@ export default defineScript({
 
     // The new work: one pipe that crosses an existing pipe, one that runs clear far away.
     const west = pipe("west", { x: 300000, y: 1000 }, { x: 302000, y: 1000 });
-    pipe("west-existing", { x: 301000, y: 0 }, { x: 301000, y: 2000 });
+    // The catalogue lacks this drain's outside diameter. The clash is still
+    // reported, with the nominal diameter assumption in the message.
+    const drop = { x: mm(301000), y: mm(1000) };
+    routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "pvc"), height: mm(3200),
+      system: { id: "clash-ids-west-existing", kind: "condensate", name: "Existing drain" },
+      points: [drop, { ...drop, height: mm(2000) }],
+    });
     // An unrelated crossing between the two new pipes.
     pipe("middle-a", { x: 330000, y: 1000 }, { x: 332000, y: 1000 });
     pipe("middle-b", { x: 331000, y: 0 }, { x: 331000, y: 2000 });
@@ -13045,7 +14493,7 @@ export default defineScript({
     const ids = [west.segment(1), east.segment(1)];
     ctx.report("New pipes", ids);
     const near = checks.clashes(ctx, { ids, types: ["hard", "clearance"] });
-    ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds })));
+    ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds, message: f.message })));
     ctx.report("Report near the new pipes", checks.clashReport(ctx, { scope: "all", ids, types: ["hard", "clearance"], detail: "summary" }));
     // Near is not naming: `involving: true` keeps only findings that name one of the ids.
     ctx.report("Clashes the new pipes are in", checks.clashes(ctx, { ids, involving: true, types: ["hard", "clearance"] }).map((f) => f.elementIds));
@@ -13088,7 +14536,7 @@ const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
+  reads: { levels: true, linked: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
   parameters: {},
   run(ctx) {
     const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -13119,7 +14567,12 @@ export default defineScript({
     });
 
     const pipes = [branch.segment(1), branch.segment(2), branch.segment(3)];
-    const iso = documents.view3d(ctx, { name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch" });
+    // Request overhead ceiling context on the architectural link only.
+    const arch = ctx.model.linkedModels().find(link => link.source === "host" && link.id === "showcase-architecture");
+    const iso = documents.view3d(ctx, {
+      name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch",
+      ...(arch ? { references: { [arch.id]: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } } } : {}),
+    });
     documents.renderView(ctx, iso, { label: "DCW branch iso", maxPx: 1400 });
 
     ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });
@@ -13770,6 +15223,139 @@ export default defineScript({
     const { span_ft: _span, ...options } = inputs;
     documents.placeCalcBlock(ctx, sheet, "struct.prestressed_member", { x: units.mm(40), y: units.mm(40) }, { subjectId: tee, title: "DT-1 PRESTRESSED DOUBLE TEE CHECK (ACI 318-19)", options });
     ctx.label(value("checks_failed") === 0 ? `DT-1 passes with ${strands} strands` : `DT-1 fails ${value("checks_failed")} checks with ${strands} strands`);
+  },
+});
+```
+
+## Path of travel from every seat of a full dining room
+
+A 12 m by 8 m dining room with eight four-seat tables, a host stand and two 36 in. exit doors, routed from every seat to the nearest exit for a 36 in. body narrowing to 32 in. in a doorway (building.pathOfTravel): empty, then full, with each seated guest kept clear as a zone 19 in. out from the table's edge. Empty, every seat has a route; full, the side seats between tables and the back row's north seats are shut in. Reports each route's length, the 75 ft limit, the narrowest width and what bounds it, and puts the full room's routes on sheet A-901. A layout check, not a code determination: needs licensed review.
+
+Run it: `npm run example -- path-of-travel`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/path-of-travel.ts`](../../packages/bim-script/examples/path-of-travel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Path of travel from every seat of a full dining room to the nearest exit.
+ *
+ * A 12 m by 8 m dining room with eight four-seat tables, a host stand and two
+ * 36 in. exit doors. Each start is where a guest stands up from a seat. Each
+ * route is for a 36 in. clear body (a wheelchair's route), narrowing to a 32 in.
+ * clear width through a doorway (`doorWidth`). It goes round the tables, chairs,
+ * host stand and walls that stand between the floor and 2 m (`building.pathOfTravel`).
+ *
+ * The room is checked twice. Empty, every seat has a route: there are 970 mm
+ * between tucked chairs. Full, each occupied seat is kept clear as a zone running
+ * 19 in. out from the table's edge, a common way to measure past seated guests.
+ * The aisles between tables close to 854 mm and the strips along the side walls to
+ * 912 mm, both under 36 in. The side seats facing an aisle between tables then have
+ * no route, and nor do the back row's north seats: the only ways out of the strip
+ * behind them are those aisles and strips. A 75 ft limit is tested on each route found.
+ *
+ * Each route is checked exactly: every straight piece keeps 18 in. clear of
+ * everything, or 16 in. inside a doorway. A "not_found" seat is one the search
+ * could not route at its grid step, which is not a proof that no route exists.
+ * This is a layout check, not a code determination: it needs licensed review.
+ *
+ * The plan with the full room's routes goes on sheet A-901.
+ *
+ * Start with a blank model. Existing objects on Level 1 can block the test routes.
+ * Run it: `npm run example -- path-of-travel`, or paste it to an assistant
+ * connected to the MutinyBIM tool server.
+ */
+import { building, defineScript, documents, drafting, units, type PathOfTravelKeepOut } from "@permitzip/bim-script";
+
+const mm = units.mm;
+// Clear of anything else in the model.
+const X = 600_000;
+const Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+const TABLE = 900;
+/** Where the zone of a seated guest ends, out from the table's edge: 19 in. */
+const SEATED = 483;
+/** Tables evenly spaced: 970 mm between tucked chairs, and from the outer chairs to the walls. */
+const COLUMNS = [1920, 4640, 7360, 10080];
+const ROWS = [2000, 5600];
+
+export default defineScript({
+  kind: "layout",
+  // Everything standing on the level can narrow a route, so the check reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Path of travel from every seat of a full dining room");
+    ctx.note({ publicNote: "Lay out a 32-seat dining room and route every seat to the nearest exit, empty and full." });
+
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // Walls in order from the south-west corner: the south wall first, then the east.
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 12000, 8000), closed: true, thickness: mm(150), height: mm(3000) });
+    building.door(ctx, { wall: walls.element(1), along: mm(6400), width: units.in(36), height: units.in(84), mark: "X-1" });
+    building.door(ctx, { wall: walls.element(2), along: mm(3800), width: units.in(36), height: units.in(84), mark: "X-2" });
+    building.furniture(ctx, { level, at: at(700, 7500), width: mm(800), depth: mm(600), height: mm(1050), category: "casework", label: "Host stand" });
+
+    // Eight four-tops; each chair half tucked under its table.
+    const seats: { label: string; stand: { x: number; y: number }; zone: [number, number, number, number] }[] = [];
+    let t = 0;
+    for (const cy of ROWS) for (const cx of COLUMNS) {
+      t++;
+      building.furniture(ctx, { level, at: at(cx, cy), width: mm(TABLE), height: mm(740), label: `Table T${t}` });
+      for (const [side, dx, dy] of [["N", 0, 1], ["S", 0, -1], ["E", 1, 0], ["W", -1, 0]] as const) {
+        const c = TABLE / 2 + 200;
+        building.furniture(ctx, { level, at: at(cx + dx * c, cy + dy * c), width: mm(450), height: mm(450), label: `Chair T${t}-${side}` });
+        // The seated zone: 600 mm wide, from the table's edge out 19 in.; a guest stands up just past it.
+        const e = TABLE / 2, o = e + SEATED, w = 300;
+        const span = (c: number, d: number) => [Math.min(c + d * e, c + d * o), Math.max(c + d * e, c + d * o)] as const;
+        const zone: [number, number, number, number] = dx !== 0
+          ? [span(cx, dx)[0], cy - w, span(cx, dx)[1], cy + w]
+          : [cx - w, span(cy, dy)[0], cx + w, span(cy, dy)[1]];
+        seats.push({ label: `T${t}-${side}`, stand: { x: cx + dx * (o + 50), y: cy + dy * (o + 50) }, zone });
+      }
+    }
+
+    const check = (keepOut: readonly PathOfTravelKeepOut[]) => building.pathOfTravel(ctx, {
+      level,
+      from: seats.map((s) => ({ at: at(s.stand.x, s.stand.y), label: s.label })),
+      to: ["X-1", "X-2"],
+      width: units.in(36),
+      doorWidth: units.in(32),
+      keepOut,
+      limit: units.ft(75),
+    });
+    const empty = check([]);
+    const full = check(seats.map((s) => ({ label: `Seated ${s.label}`, outline: rect(...s.zone) })));
+    // Empty, every seat gets out. Full, the side seats facing an aisle between tables are shut in, and so are the
+    // back row's north seats: the aisles and the strips along the side walls are all narrower than 36 in. then.
+    const shutIn = (label: string) => {
+      const [, t, side] = /^T(\d)-([NSEW])$/.exec(label)!;
+      const col = (Number(t) - 1) % 4, row = Math.floor((Number(t) - 1) / 4);
+      return (side === "E" && col < 3) || (side === "W" && col > 0) || (side === "N" && row === 1);
+    };
+    if (empty.summary.reached !== seats.length || !full.routes.every((r) => (r.status === "reached") !== shutIn(r.from))) {
+      throw new Error(`The dining room routes differ from the example. Try a blank model and check the Level 1 obstacles. Empty ${JSON.stringify(empty.summary)}, full ${JSON.stringify(full.summary)}`);
+    }
+
+    // The full room's routes on a plan: each route a line, each seat without one ringed.
+    const plan = documents.planView(ctx, { level, name: "Dining room - path of travel, full", scale: 50,
+      crop: { from: at(-600, -1200), to: at(12600, 8600) } });
+    for (const r of full.routes) {
+      if (r.status === "reached" && r.points) drafting.chain(ctx, { view: plan, points: r.points, lineStyle: "medium" });
+      else {
+        const s = seats.find((x) => x.label === r.from)!;
+        drafting.circle(ctx, { view: plan, center: at(s.stand.x, s.stand.y), radius: mm(250), lineStyle: "wide" });
+      }
+    }
+    const sheet = documents.sheet(ctx, { number: "A-901", name: "Path of travel, full dining room" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(150) });
+
+    const text = (m: { value: number } | null | undefined) => (m ? `${m.value.toFixed(2)} m` : "-");
+    ctx.report("Empty and full", { empty: empty.summary, full: full.summary, unread: full.unread, grid: full.grid });
+    ctx.report("Seats with no route when full", full.routes.filter((r) => r.status !== "reached").map((r) => ({ seat: r.from, status: r.status, why: r.message })));
+    ctx.report("Routes when full", full.routes.filter((r) => r.status === "reached").map((r) => ({
+      seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
+      narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
+    })));
   },
 });
 ```

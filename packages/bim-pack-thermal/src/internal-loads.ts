@@ -379,7 +379,7 @@ export const DEFAULT_OA_M3S_PER_PERSON = 0.00236; // 5 CFM / person
 export const DEFAULT_OA_M3S_PER_M2 = 0.000305; // 0.06 CFM / ft²
 export const DEFAULT_INFILTRATION_ACH = 0.35; // ASHRAE 183 / 90.1 commercial perimeter design-day baseline
 
-export type LoadAssumptionSource = "authored" | "space_use" | "load_point" | "ashrae_default";
+export type LoadAssumptionSource = "authored" | "space_use" | "load_point" | "ashrae_default" | "run_override";
 
 export interface ResolvedSpaceInternalLoads {
   readonly occupants: number;
@@ -440,7 +440,7 @@ export function resolveSpaceInternalLoads(
   model: ModelState,
   space: Space,
   floorAreaM2: number,
-  options?: { readonly hasExteriorExposure?: boolean },
+  options?: { readonly hasExteriorExposure?: boolean; readonly infiltrationAch?: number },
 ): ResolvedSpaceInternalLoads {
   const safeArea = Math.max(0.1, floorAreaM2);
   const pinned = pinnedUse(space);
@@ -600,6 +600,12 @@ export function resolveSpaceInternalLoads(
   if (anchoredOaCfm > 0 && convert(anchoredOaCfm, "cfm", "m3/s") > baseOaM3PerS) {
     oaSource = "load_point";
   }
+  // A run-wide envelope sensitivity replaces the space rates for this run only.
+  // Interior zones have no direct exposure. Outdoor air remains independent.
+  if (options?.infiltrationAch !== undefined) {
+    infiltrationAch = options.hasExteriorExposure === false ? 0 : options.infiltrationAch;
+    infiltrationSource = "run_override";
+  }
   const finalInfiltrationAch =
     infiltrationAch !== null
       ? infiltrationAch
@@ -616,7 +622,7 @@ export function resolveSpaceInternalLoads(
     oaPerPersonM3PerS: roundN(oaPerPersonM3PerS, 6),
     oaPerAreaM3PerSM2: roundN(oaPerAreaM3PerSM2, 6),
     totalOutdoorAirM3PerS: roundN(totalOutdoorAirM3PerS, 6),
-    infiltrationAch: roundN(finalInfiltrationAch, 3),
+    infiltrationAch: infiltrationSource === "run_override" ? finalInfiltrationAch : roundN(finalInfiltrationAch, 3),
     ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
     ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),
     sources: {

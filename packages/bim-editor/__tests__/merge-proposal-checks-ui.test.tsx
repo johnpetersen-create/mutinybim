@@ -66,8 +66,8 @@ test('shows the clash and the title block error the branch makes, by severity, w
   const findings = screen.getAllByTestId('propose-merge-check-finding').map((li) => li.textContent ?? '')
   expect(findings.some((t) => /Clashes/.test(t))).toBe(true)
   expect(findings.some((t) => /Print Proof M-711/.test(t))).toBe(true)
-  expect(panel).toHaveTextContent('They don’t block the merge.')
-  // The checks never decide: proposing stays open.
+  expect(panel).toHaveTextContent('Checks don’t prevent a proposal. If the target branch requires checks, fix errors and refresh the proposal before merging.')
+  // Required checks can block a merge while leaving the proposal available.
   expect(screen.getByTestId('propose-merge-propose')).toBeEnabled()
 })
 

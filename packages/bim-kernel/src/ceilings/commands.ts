@@ -2,7 +2,7 @@ import { z } from "zod";
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
-import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader } from "../model";
 import { activeClassRegistry } from "../registry";
 import { outlineAreaMm2, outlineProblem, MM2_PER_M2 } from "../spaces/space-geometry";
@@ -24,7 +24,7 @@ import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_THICKNESS_MAX_MM, CEI
  * changes.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(CEILING_OUTLINE_MAX_POINTS);
 /** Heights above the level, mm (up to about 330 ft). */

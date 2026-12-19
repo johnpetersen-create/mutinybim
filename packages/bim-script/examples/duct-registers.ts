@@ -1,5 +1,6 @@
 import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
 
+// The 3D opening follows the 6-inch round neck of this 10 by 6 register.
 // Generic boot and collar for coordination only. For a selected saddle, define its geometry
 // with parts.part(...).terminalParams() and put its one connector at the skin joint.
 export default defineScript({

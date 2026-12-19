@@ -75,6 +75,7 @@ export function thermalDesignDayBasis(
       continue;
     }
     const loads = resolveSpaceInternalLoads(model, space, boundary.floorAreaM2, {
+      infiltrationAch: compiled.infiltrationAch,
       hasExteriorExposure: boundary.surfaces.some((surface) => surface.adjacency.kind === "outside"),
     });
     for (const [field, source] of Object.entries(loads.sources)) {

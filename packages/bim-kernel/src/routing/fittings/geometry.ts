@@ -338,6 +338,14 @@ function elbowBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fitt
   return { family: rf.family, tubes: [{ rings, faceted: false }], plates: [], faces, takeoffs, radiusMm: radius };
 }
 
+/** Both the fine plan and the mesh follow the sheet profile. For a double
+ * wall, close the arc with its chord as a schematic back. This assumes no
+ * fabrication thickness, second radius or additional vane stations. */
+function vaneSheet(points: RunPoint[], extrude: RunPoint, rf: ResolvedFitting): Plate {
+  if (rf.params.vanes === "double" && points[0]) points.push(points[0]);
+  return { kind: "sheet", points, extrude };
+}
+
 /** Turning vanes across the mitre diagonal, each an arc turning with the elbow, full duct depth. */
 function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
   const rv = num(rf.params, "vane_radius_mm", 50.8);
@@ -357,7 +365,7 @@ function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
     const points: RunPoint[] = [];
     const steps = 8;
     for (let s = 0; s <= steps; s++) points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, frame.depthDim / 2)));
-    plates.push({ kind: "sheet", points, extrude: scale3(k, frame.depthDim) });
+    plates.push(vaneSheet(points, scale3(k, frame.depthDim), rf));
   }
   return plates;
 }
@@ -556,7 +564,45 @@ function teeVanePlates(
     for (let s = 0; s <= steps; s++) {
       points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, depthDim / 2)));
     }
-    plates.push({ kind: "sheet", points, extrude: scale3(k, depthDim) });
+    plates.push(vaneSheet(points, scale3(k, depthDim), rf));
+  }
+  return plates;
+}
+
+/** A symmetric throat turns toward both ends of the header. Keep each
+ * quarter bend inside its own half of the collar. Successive arcs step
+ * away from both axes so the double-wall chords stay apart too. As for
+ * other takeoffs, this is a fitted drawing profile, not a shop layout. */
+function bullheadVanes(
+  face: RunPoint,
+  n: RunPoint,
+  trunk: RunPoint,
+  half: number,
+  depth: number,
+  length: number,
+  rf: ResolvedFitting,
+): Plate[] {
+  const axis = cross3(trunk, n);
+  if (len3(axis) < 1e-6) return [];
+  const extrude = scale3(unit3(axis), depth);
+  const base = sub3(face, scale3(extrude, 0.5));
+  const radius = Math.min(num(rf.params, "vane_radius_mm", 50.8), Math.min(half, length) * 0.65);
+  const count = Math.max(1, Math.min(3, Math.floor(half / (radius * 1.4))));
+  const plates: Plate[] = [];
+  for (let i = 1; i <= count; i++) {
+    const t = i / (count + 1);
+    const left: RunPoint[] = [];
+    const right: RunPoint[] = [];
+    for (let j = 0; j <= 6; j++) {
+      const angle = j * Math.PI / 12;
+      const along = t * (half - radius) + radius * (1 - Math.sin(angle));
+      const out = t * (length - radius) + radius * (1 - Math.cos(angle));
+      const mid = add3(base, scale3(n, out));
+      const offset = scale3(trunk, along);
+      left.push(sub3(mid, offset));
+      right.push(add3(mid, offset));
+    }
+    plates.push(vaneSheet(left, extrude, rf), vaneSheet(right, extrude, rf));
   }
   return plates;
 }
@@ -620,8 +666,9 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       };
     }
     case "bullhead_tee": {
-      const e = Math.min(L * 0.8, (alongIsA ? d.w : d.h) * 0.45);
-      const plates = wantsVanes ? teeVanePlates(face, n, trunk, alongIsA, L, d, rf) : [];
+      const span = alongIsA ? d.w : d.h;
+      const e = Math.min(L * 0.8, span * 0.45);
+      const plates = wantsVanes ? bullheadVanes(face, n, trunk, span / 2, alongIsA ? d.h : d.w, L, rf) : [];
       return {
         ...base,
         plates,

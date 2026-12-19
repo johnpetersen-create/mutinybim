@@ -1,3 +1,4 @@
+import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
   builtinPartType,
   elementsOfKind,
@@ -14,6 +15,7 @@ import {
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
+  segmentAxis,
   siteBarometricPressurePa,
   siteOf,
   sub3,
@@ -34,6 +36,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
 import { airLinkMembers } from "./link-members";
@@ -239,7 +242,7 @@ export interface AirBalanceResult {
   readonly raw: unknown;
 }
 
-export type DamperKind = "volume" | "fire" | "smoke" | "fire_smoke" | "backdraft";
+export type { DamperKind } from "@permitzip/bim-library";
 
 export interface MountRegisterSpec {
   readonly segment: string;
@@ -445,49 +448,17 @@ export interface VentilationMultiZoneResult {
 
 // ------------------------------------------------------------------ damper part builder
 
-const DAMPER_LABELS: Readonly<Record<DamperKind, { readonly family: string; readonly code: string; readonly lengthMm: number }>> = {
-  volume: { family: "Volume damper", code: "VD", lengthMm: 150 },
-  fire: { family: "Fire damper", code: "FD", lengthMm: 200 },
-  smoke: { family: "Smoke damper", code: "SD", lengthMm: 250 },
-  fire_smoke: { family: "Combination fire/smoke damper", code: "FSD", lengthMm: 300 },
-  backdraft: { family: "Backdraft damper", code: "BDD", lengthMm: 150 },
-};
-
-function buildInlineDamperDefinition(kind: DamperKind, size: RunSize, systemKind: SystemKind): { readonly typeId: string; readonly definition: PartTypeDefinition } {
+function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, systemKind: SystemKind, flip: boolean): { readonly typeId: string; readonly definition: PartTypeDefinition } {
+  const { size } = segment;
   const meta = DAMPER_LABELS[kind];
   const L = meta.lengthMm;
   const halfL = L / 2;
 
   if (size.shape === "round") {
-    const dIn = Math.round((size.diameter / MM_PER_IN) * 10) / 10;
-    const typeId = `mutiny.damper.${kind}.r${Math.round(size.diameter)}`;
-    const definition: PartTypeDefinition = {
-      familyName: meta.family,
-      typeName: `${dIn}" round`,
-      category: "duct_accessory",
-      description: `Inline ${meta.family.toLowerCase()} sized to match ${dIn}" round duct.`,
-      typeParams: [
-        { name: "length", label: "Length", kind: "length", unit: "mm", min: 50 },
-        { name: "diameter", label: "Diameter", kind: "length", unit: "mm", min: 50 },
-        { name: "damper_kind", label: "Damper kind", kind: "text" },
-      ],
-      typeValues: { length: L, diameter: size.diameter, damper_kind: kind },
-      instanceParams: [],
-      connectors: [
-        { id: "in", label: "Inlet", domain: "duct", systemKind, position: [-halfL, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: { param: "diameter" }, endType: "mechanical.slip", flowDirection: "in" },
-        { id: "out", label: "Outlet", domain: "duct", systemKind, position: [halfL, 0, 0], direction: [1, 0, 0], shape: "round", diameter: { param: "diameter" }, endType: "mechanical.slip", flowDirection: "out" },
-      ],
-      geometry: [
-        { kind: "cylinder", center: [0, 0, 0], radius: { param: "diameter", scale: 0.5 }, height: { param: "length" }, axis: "x" },
-      ],
-      symbol: [
-        { kind: "rect", center: [0, 0], size: [{ param: "length" }, { param: "diameter" }] },
-        { kind: "line", from: [-halfL, { param: "diameter", scale: -0.5 }], to: [halfL, { param: "diameter", scale: 0.5 }] },
-      ],
-      tagFields: ["mark"],
-      source: { kind: "builtin", libraryVersion: "1" },
-    };
-    return { typeId, definition };
+    const z = segmentAxis(segment).z;
+    // Inline placement can spin a level part in plan but cannot turn it upside down.
+    const direction = Math.abs(z) > 0.99 ? ((z > 0) !== flip ? 1 : -1) : 0;
+    return roundDamperType(kind, size.diameter, systemKind, direction);
   }
 
   const w = size.shape === "rect" || size.shape === "oval" ? size.width : 300;
@@ -1217,7 +1188,7 @@ export const mechanical = {
                 ? undefined
                 : builtinPartType(spec.typeId)?.definition,
           }
-        : buildInlineDamperDefinition(kind, seg.size, systemKind);
+        : buildInlineDamperDefinition(kind, seg, systemKind, spec.flip === true);
 
       const pinned = m.elements[built.typeId]?.kind === "part_type";
       const idPrefix = spec.id ?? ctx.id("dmp");
@@ -1676,8 +1647,10 @@ export const mechanical = {
     const detailRec = asRecord(res.run.detail);
     const spaceRows = Array.isArray(detailRec?.spaces) ? (detailRec.spaces as Record<string, unknown>[]) : [];
 
+    // A completed calculator run can still reject the requested load scope.
+    const ok = spaceRows.length > 0 && !res.run.issues.some((i) => i.severity === "error");
     let appliedLoadPoints = 0;
-    if (spec.apply && spaceRows.length > 0) {
+    if (spec.apply && ok) {
       const existingBySpace = onWorking(ctx, "mechanical.designDayLoads:existing", (m) => {
         const out = new Map<string, string>();
         for (const el of Object.values(m.elements)) {
@@ -1742,7 +1715,7 @@ export const mechanical = {
 
     const ft2 = res.run.values.find((row) => row.key === "ft2_per_ton")?.value;
     return {
-      ok: true,
+      ok,
       coolingTotalBtuh: val("cooling_total_btuh"),
       coolingTons: val("cooling_tons"),
       coolingSensibleBtuh: val("cooling_sensible_btuh"),
@@ -1895,11 +1868,7 @@ export const mechanical = {
       );
     }
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
 
     return { spaceIds: ids, updated: values };
   },

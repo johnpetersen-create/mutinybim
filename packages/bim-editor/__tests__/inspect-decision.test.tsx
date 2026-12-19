@@ -30,7 +30,9 @@ describe('InspectDecisionPanel', () => {
   it('samples witness, plan, labels, and playback controls from the shared path', async () => {
     const onPreview = jest.fn()
     render(<InspectDecisionPanel review={review} stale={false} onPreview={onPreview} onBack={() => undefined} blocked={null} />)
-    expect(screen.getByRole('slider', { name: 'Decision frame' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Inspect decision' })).toContainElement(
+      screen.getByRole('slider', { name: 'Decision frame' }),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Witness' }))
     await waitFor(() => expect(onPreview.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ targetMm: { x: 500, y: 400, z: 1200 } })))
     fireEvent.click(screen.getByRole('button', { name: 'Plan view' }))

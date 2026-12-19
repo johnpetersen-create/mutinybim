@@ -1,6 +1,7 @@
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { stairArrivalDependencies } from "./stair-reads";
 import { z } from "zod";
+import { scriptPullRequestSchema, type ScriptPullRequest } from "./pull-requests";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
   isProjectAssetRecord,
@@ -12,6 +13,9 @@ import {
   extractLinkedWalls,
   HOST_VOID_POINT,
   hostedIds,
+  hasKeptSets,
+  hostedOpenings,
+  sharedKeptSetIds,
   isLiveElement,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
@@ -68,7 +72,7 @@ export interface SliceBranchInfo {
 }
 
 /**
- * The open merge proposal into Main on a branch, with the automated checks
+ * The open merge proposal into the parent of a branch, with the automated checks
  * the host ran over what the branch changed when it was proposed (like CI on
  * a pull request). Read on `branches.list` / `branches.current`.
  */
@@ -82,9 +86,9 @@ export interface SliceBranchProposal {
   readonly proposedAt?: string;
   /** The branch revision proposed (and checked). */
   readonly branchHead?: number;
-  /** Main's head when it was proposed; absent when the host couldn't preview the merge. */
+  /** The parent revision when the merge was proposed. Absent when the host couldn't preview the merge. */
   readonly mainHead?: number;
-  /** Clash, validation and Print Proof findings over what the branch changed. They inform the review and never block it. */
+  /** Clash, validation and Print Proof findings over what the branch changed. The target branch may require passing checks. */
   readonly checks?: MergeProposalChecks;
 }
 
@@ -149,6 +153,8 @@ export interface ModelSlice {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on this model slice (undefined when server does not support branches). */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authorized model review rows, only when explicitly requested and supported by the host. */
+  readonly pullRequests?: readonly ScriptPullRequest[];
   /**
    * Optional revision used to seed deterministic `ctx.id(...)` / `ctx.random()` values.
    * When rebasing a previewed script onto a newer disjoint HEAD, passing the preview's
@@ -157,6 +163,7 @@ export interface ModelSlice {
   readonly seedRevision?: number;
   /** Linked IFC/architectural reference sources attached by the host for read-only geometric queries and wall-face snapping. */
   readonly linkedSources?: readonly LinkedSurfaceSource[];
+  readonly linkedSamples?: readonly LinkedPointSample[];
   /** `reads.undo`: the history an undo step is decided on, read by the host on this slice's branch, or why it couldn't be read. */
   readonly undo?: ScriptUndoHistory;
 }
@@ -190,10 +197,13 @@ export interface SliceModelOptions {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on the model when read from a branch-capable model server. */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authorized model review rows, only when explicitly requested and supported by the host. */
+  readonly pullRequests?: readonly ScriptPullRequest[];
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
   readonly linkedSources?: readonly LinkedSurfaceSource[];
+  readonly linkedSamples?: readonly LinkedPointSample[];
   /**
    * `reads.undo`: the history the host read on this branch (or why it couldn't). Every element the
    * changesets touched joins the slice, so the undo restores and removes against what stands now.
@@ -259,6 +269,18 @@ const sliceBranchInfoSchema = z.object({
   }).nullable().optional(),
 });
 
+/** Only host-sampled intersections are carried. Box heights never populate this field. */
+const linkedPointSampleSchema = z.object({
+  xMm: z.number().finite(), yMm: z.number().finite(),
+  status: z.enum(["hit", "ambiguous", "no_hit", "partial", "unavailable"]),
+  hits: z.array(z.object({
+    modelId: z.string().min(1).max(200), revision: z.string().min(1).max(200),
+    globalId: z.string().min(1).max(200), ifcClass: z.string().min(1).max(120),
+    zMm: z.array(z.number().finite()).min(1).max(8),
+  })).max(16),
+});
+export type LinkedPointSample = z.infer<typeof linkedPointSampleSchema>;
+
 const linkedSurfaceElementSchema = z.object({
   globalId: z.string().min(1).max(200),
   name: z.string().max(400),
@@ -274,6 +296,7 @@ const linkedSurfaceElementSchema = z.object({
     z.number().finite(),
   ]),
   hull: z.array(z.number().finite()).max(512).optional(),
+  trianglesMm: z.array(z.number().finite()).min(9).max(2048 * 9).refine(v => v.length % 9 === 0).optional(),
   wallCuts: z.array(z.object({ zMm: z.number().finite(), segments: z.array(z.number().finite()).max(8192) })).max(64).optional(),
 });
 
@@ -314,8 +337,10 @@ export const modelSliceSchema = z.object({
   }).optional(),
   branch: sliceBranchInfoSchema.nullable().optional(),
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
+  pullRequests: z.array(scriptPullRequestSchema).optional(),
   seedRevision: z.number().int().min(0).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
+  linkedSamples: z.array(linkedPointSampleSchema).max(32).optional(),
   undo: z.union([
     z.object({
       actorId: z.string().min(1).max(300),
@@ -507,6 +532,20 @@ export function sliceModel(
   const subjects = Object.values(elements);
   let wallVoidKinds: ReadonlySet<string> | undefined;
   for (const el of subjects) {
+    // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:
+    // whether its kept quantities still describe it counts them (`ifc.keptSets`).
+    if (hasKeptSets(el)) {
+      for (const id of sharedKeptSetIds(el)) {
+        const shared = model.elements[id];
+        if (shared) elements[id] ??= shared;
+      }
+      for (const o of hostedOpenings(model.elements, el.id)) {
+        elements[o.id] ??= o;
+        // Its type can give its sill or shape.
+        const type = "typeId" in o && typeof o.typeId === "string" ? model.elements[o.typeId] : undefined;
+        if (type) elements[type.id] ??= type;
+      }
+    }
     // A window can take its sill from its type. Bring only the types used by the wall openings in this slice.
     if ("hostId" in el && "typeId" in el && typeof el.typeId === "string" && !elements[el.typeId]) {
       wallVoidKinds ??= withModelStatePacks(model, () => new Set(
@@ -738,9 +777,11 @@ export function sliceModel(
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
     ...(options.branch !== undefined ? { branch: options.branch } : {}),
+    ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
+    ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),
   };
 }
@@ -831,6 +872,8 @@ export interface SliceReader {
   libraryPart(typeId: string): PartTypeDefinition | undefined;
   /** Compact summary of linked IFC/architectural reference models attached to this run or referenced by the model. */
   linkedModels(): readonly LinkedModelSummary[];
+  /** Vertical intersections with linked fragment meshes in reads.linkedPoints order, in world mm. */
+  linkedPointSamples(): readonly LinkedPointSample[];
   /** Wall segments extracted from linked IFC/architectural models attached to this run. */
   linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[];
   /** Doors, windows, and openings extracted from linked IFC/architectural models attached to this run. */
@@ -934,6 +977,14 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
     },
     linkedModels() {
       return summarizeLinkedModels(sources(), current().elements);
+    },
+    linkedPointSamples() {
+      if (!reads.linkedPoints) throw new ScriptReadError("Declare up to 32 world XY points in reads.linkedPoints as { xMm, yMm }.");
+      return reads.linkedPoints.map(({ xMm, yMm }, i) => {
+        const sample = slice.linkedSamples?.[i];
+        return sample && sample.xMm === xMm && sample.yMm === yMm
+          ? sample : { xMm, yMm, status: "unavailable" as const, hits: [] };
+      });
     },
     linkedWalls(filter = {}) {
       const elevationMm = resolveLinkedElevation(current().elements, filter.levelId, filter.elevationMm);

@@ -52,6 +52,9 @@ export default defineScript({
     if (showcase) {
       // Schedule values use canonical SI. Changing the display units must not change the check.
       const rows = documents.scheduleRows(ctx, "Pad Footing Schedule");
+      // The three S-505 samples have dimensions but no column reactions.
+      // Never coerce an absent reaction to zero when checking a foundation.
+      const missing = rows.rows.filter((row) => row.cells.gravity_total == null);
       const f2b = rows.rows.find((row) => row.cells.mark === "F2B");
       if (!f2b) throw new Error("Open the Showcase model: its Pad Footing Schedule has F2B.");
       const n = (id: string) => {
@@ -70,7 +73,7 @@ export default defineScript({
         },
         ["bearing_pressure", "pu", "phi_vc_two_way", "as_min_x", "as_provided_x"],
       );
-      ctx.report("Showcase F2B spread footing (ACI 318-19)", result);
+      ctx.report("Showcase F2B spread footing (ACI 318-19)", { ...result, footingsWithoutReactions: missing.map((row) => row.cells.mark) });
       return;
     }
 

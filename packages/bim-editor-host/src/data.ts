@@ -480,6 +480,8 @@ export interface EditorDataHost {
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
+  /** Optional collaboration on the same merge records as responsibilities. */
+  readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort
   readonly changeOrders?: EditorChangeOrdersPort
   readonly codeChange?: EditorCodeChangePort
   readonly questions?: EditorQuestionsPort

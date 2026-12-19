@@ -45,7 +45,9 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    footings: new Map(result.footings.map((f) => [f.id, f] as const)),
+    // The walk has no reaction for a footing without a bearing column.
+    // Keep a real zero (e.g. no equipment) when a column does bear on it.
+    footings: new Map(result.footings.filter((f) => f.columnIds.length > 0).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;

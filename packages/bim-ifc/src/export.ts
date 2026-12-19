@@ -14,6 +14,7 @@ import {
   fieldProviderRegistry,
   hostLineOf,
   hostVoidsOf,
+  openingCutOf,
   ifcRelationRowsFor,
   kindNatureOf,
   kindRowOf,
@@ -91,6 +92,8 @@ import {
   type ServiceRow,
   type Space,
   type Zone,
+  keptSetsCurrent,
+  keptSetsOf,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
@@ -102,7 +105,7 @@ import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGui
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
-import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
+import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
@@ -178,6 +181,11 @@ export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
   readonly skipped: Readonly<Record<string, number>>;
   /** Plain words: proxies and why, adjusted predefined types, duplicate imported ids. */
   readonly warnings: readonly string[];
+  /**
+   * Plain words about what a bounded profile left out by design, which doesn't stop it (the IFC4 architecture
+   * profile stops at any warning): sets kept from imported files.
+   */
+  readonly notes?: readonly string[];
   /** The GlobalId each exported model record got, by its id. */
   readonly globalIds: Readonly<Record<string, string>>;
 }
@@ -895,6 +903,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
   };
 
+  /** Quantity sets imported elements kept from their files and that weren't written, the elements having been edited since. */
+  let staleQuantitySets = 0;
+  /** Sizes (lengths, areas, volumes) kept in property sets of elements edited since they were imported, left out: by element. */
+  const staleSizes: { readonly id: string; readonly names: readonly string[] }[] = [];
+  /** Sets kept from imported files that a profile with no room for them left out. */
+  let keptSetsOutOfProfile = 0;
   // Properties attach after the object exists; collected here and written per object.
   const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
@@ -913,14 +927,33 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const side = elementTypeValue(els, element, "host.side");
       if (side === 1 || side === -1) parameterValues(bag, { "architecture.door_swing": side === 1 ? "INWARD" : "OUTWARD" });
     }
+    // The sets the file gave an imported element, where the model writes no value of the same set and name. Its
+    // quantity sets, and the sizes in its property sets, only while it is as it landed with the same openings in it:
+    // after an edit they describe a shape it no longer has. The IFC4 architecture profile writes the model's own
+    // fields only, so it leaves them all out.
+    const kept = element ? keptSetsOf(element, els) : [];
+    if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
+    else if (element && kept.length > 0) {
+      const current = keptSetsCurrent(element, els);
+      const sizes: string[] = [];
+      for (const set of kept) {
+        if (current) bag.keep(set);
+        else if (set.kind === "quantities") staleQuantitySets += 1;
+        else {
+          const left = keptSetWithoutSizes(set, sizes);
+          if (left) bag.keep(left);
+        }
+      }
+      if (sizes.length > 0) staleSizes.push({ id: element.id, names: sizes });
+    }
     if (bag.empty) return [];
     const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`));
     for (const w of written) {
-      const setGuid = derivedIfcGuid(ns, `set:${key}:${w.name}`);
+      const setGuid = derivedIfcGuid(ns, `set:${key}:${w.key}`);
       g.add("IFCRELDEFINESBYPROPERTIES", [str(guids.rel("IfcRelDefinesByProperties", [objectGuid, setGuid])), $, $, $, list([objectRef]), w.ref]);
     }
-    counts.propertySets += bag.psets.size;
-    counts.quantitySets += bag.qtos.size;
+    counts.propertySets += bag.propertySetCount;
+    counts.quantitySets += bag.quantitySetCount;
     return written;
   };
   const organizationSets = (bag: PropertyBag, el: BimElement) => {
@@ -1320,7 +1353,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const hostEl = els[el.hostId];
       const line = hostEl ? hostLineOf(hostEl, els) : null;
       const v = hostVoidsOf(els, el.hostId).find((x) => x.elementId === el.id);
-      const sill = v ? Math.min(...v.profile.map((q) => q.y)) : 0;
+      // The door's or window's own bottom: the hole can reach below it (`OPENING_CUT_KEYS`), and the box below is the hole's.
+      const sill = v ? Math.min(...v.profile.map((q) => q.y)) + openingCutOf(el, els).below : 0;
       // The host's base is measured from the host's level; the opening is placed in its own level's frame, which
       // can be another storey (a door on Level 2 in a wall standing on Level 1). Move the base into that frame.
       const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);
@@ -2437,6 +2471,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
   const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
+  const unsettledKept = keptValuesLeftOut(g);
+  if (unsettledKept > 0) warn(`${unsettledKept === 1 ? "1 value" : `${unsettledKept} values`} kept from imported files left out: the file didn't say what unit ${unsettledKept === 1 ? "its number is" : "their numbers are"} in, so no measure would say ${unsettledKept === 1 ? "it" : "them"} truly. Scripts still read ${unsettledKept === 1 ? "it" : "them"} with ifc.keptSets.`);
+  if (staleQuantitySets > 0) warn(`${staleQuantitySets === 1 ? "1 quantity set" : `${staleQuantitySets} quantity sets`} kept from imported files left out: the elements were edited, or had doors or windows added or taken out, since they were imported, so the file's quantities no longer describe them.`);
+  for (const { id, names } of staleSizes) {
+    const shown = [...new Set(names)];
+    warn(`${id}: ${names.length === 1 ? "1 size" : `${names.length} sizes`} kept from its imported file left out (${shown.slice(0, 5).join(", ")}${shown.length > 5 ? ", …" : ""}): it was edited, or had doors or windows added or taken out, since it was imported, so the file's lengths, areas and volumes no longer describe it. Its other kept properties are written.`);
+  }
   if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
   const header = {
     description: [schema === IFC4_ARCHITECTURE_SCHEMA ? "MutinyBIM IFC4 architectural subset" : "ViewDefinition [ReferenceView]"],
@@ -2455,7 +2496,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   return {
     text,
     bytes: new TextEncoder().encode(text),
-    report: { schema, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
+    report: {
+      schema, counts, byEntity, skipped, warnings, globalIds: guids.byRecord,
+      ...(keptSetsOutOfProfile > 0 ? { notes: [`${keptSetsOutOfProfile === 1 ? "1 set" : `${keptSetsOutOfProfile} sets`} kept from imported IFC files left out: the IFC4 architecture profile writes the model's own fields only. Export IFC4X3_ADD2 to keep them.`] } : {}),
+    },
   };
 }
 

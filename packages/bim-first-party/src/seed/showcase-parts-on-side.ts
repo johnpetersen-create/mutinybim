@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState, PartTypeDefinition } from "@permitzip/bim-kernel";
+import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch } from "@permitzip/bim-kernel";
 
 /**
  * G-909: parts on their side keep their own shape.
@@ -64,9 +64,32 @@ export const PARTS_ON_SIDE_SLEEPER_TYPE: PartTypeDefinition = {
   source: { kind: "ifc", entity: "IfcBuildingElementProxy", typeName: "Timber sleeper", boundingBoxGeometry: true },
 };
 
+/** A 60 mm bar rises across SL-1. Its box intersects the sleeper, its solid clears it. */
+function slopingBar(): PartTypeDefinition {
+  const ring = (id: string, plane: string, u: number, v: number): Sketch => ({
+    id, name: id, plane,
+    points: [{ id: "center", u, v }],
+    entities: [{ id: "rim", kind: "circle", center: "center", radius: 30 }],
+    constraints: [{ kind: "fix", point: "center", u, v }],
+  });
+  return {
+    familyName: "Sloping bar", typeName: "60 mm", category: "generic",
+    typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "script", key: "showcase-g909" },
+    model: {
+      schema: 2, id: "sloping-bar", planDisplay: "model", symbols: [], types: [],
+      referencePlanes: [{ id: "end", name: "End", axis: "x", offset: 1900 }],
+      sketches: [ring("a", "center_lr", 0, 0), ring("b", "end", 1800, 700)],
+      profiles: ["a", "b"].map(id => ({ id, name: id, sketch: id, outer: { edges: ["rim"] } })),
+      features: [{ kind: "loft", id: "bar", name: "Bar", operation: "join", profiles: ["a", "b"] }],
+    },
+  };
+}
+
 /** The L unit, the two sleepers and the pipe in the L's open corner. */
 export function showcasePartsOnSide(): readonly Command[] {
   return [
+    { type: "place_part", partId: "g909-bar", typeId: "g909-bar-type", partType: slopingBar(), levelId: "L1", position: at(500, 600), offsetMm: 160, mark: "B-1" },
     { type: "place_part", partId: "g909-l-unit", typeId: "g909-l-type", partType: PARTS_ON_SIDE_L_TYPE, levelId: "L1", position: at(2000, 0), mount: "on_side", mark: "LU-1" },
     { type: "place_part", partId: "g909-sleeper-1", typeId: "g909-sleeper-type", partType: PARTS_ON_SIDE_SLEEPER_TYPE, levelId: "L1", position: at(2600, 1500), mount: "on_side", mark: "SL-1" },
     { type: "place_part", partId: "g909-sleeper-2", typeId: "g909-sleeper-type", levelId: "L1", position: at(2600, 3500), rotationDeg: 30, mount: "on_side", mark: "SL-2" },
@@ -85,6 +108,21 @@ export function showcasePartsOnSide(): readonly Command[] {
     { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "start", byMm: 0, cap: true, idPrefix: "g909-cap-start" },
     { type: "trim_extend_runs", mode: "axis", primaryId: `${PIPE}-s1`, end: "end", byMm: 0, cap: true, idPrefix: "g909-cap-end" },
   ];
+}
+
+/** Check just the two inside faces of LU-1, as if supplied without thickness. */
+function innerFaceCheck() {
+  const pt = (x: number, y: number, z: number) => ({ ...at(x, y), z });
+  const faces = [1, 2].flatMap(i => {
+    const [za, ya] = L_OUTLINE[i]!;
+    const [zb, yb] = L_OUTLINE[i + 1]!;
+    const a = pt(0, ya, za), b = pt(2000, ya, za), c = pt(2000, yb, zb), d = pt(0, yb, zb);
+    return [[a, b, c], [a, c, d]];
+  });
+  const hits = (y: number) => referenceSurfaceContacts({
+    min: pt(950, y - 50, 350), max: pt(1050, y + 50, 450),
+  }, faces).contacts.length;
+  return `5. LU-1 INNER FACES ONLY. A 100 MM CUBE ON THE PIPE AXIS TOUCHES ${hits(0)} TRIANGLES. SHIFTED 150 MM TOWARD THE UPSTAND IT TOUCHES ${hits(150)}.`;
 }
 
 /** The plan, the section and sheet G-909. Run after `showcasePartsOnSide`. */
@@ -146,7 +184,9 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "1. A PART'S EXTRUSION LAID ON ITS SIDE LIES ALONG THE PART, ITS OUTLINE THE CROSS-SECTION. 3D, SECTIONS, CLASH AND EXPORTS USE THAT SHAPE, NOT ITS BOX." }] },
         { runs: [{ text: "2. LU-1: THE PIPE IN THE L'S OPEN CORNER IS INSIDE THE UNIT'S BOX BUT CLEAR OF THE UNIT, SO NO CLASH IS REPORTED." }] },
         { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
-        { runs: [{ text: "4. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
+        { runs: [{ text: innerFaceCheck() }] },
+        { runs: [{ text: "6. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

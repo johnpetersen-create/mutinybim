@@ -5,6 +5,7 @@
  * changed, validation issues naming it, and Print Proof on the sheets it
  * changed. They inform the review and never block it.
  */
+import { MODEL_SETTINGS_MERGE_ID } from "@permitzip/bim-kernel";
 import { changedSheets, mergeProposalChecks } from "../src";
 import { FT, Model, RETURN, SUPPLY } from "./fixtures";
 
@@ -66,9 +67,10 @@ describe("mergeProposalChecks", () => {
 
   it("distinguishes unchecked removals from an empty change", () => {
     const m = new Model();
-    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2", "gone-1"]);
+    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2", "gone-1", MODEL_SETTINGS_MERGE_ID]);
     expect(checks).toMatchObject({ checked: 0, removed: 2, total: 0, sheets: [], complete: true, blocking: false });
     expect(checks.words).toBe("2 removed elements were not checked. Inspect the comparison before approving.");
+    expect(mergeProposalChecks(m.head, [MODEL_SETTINGS_MERGE_ID])).toEqual(mergeProposalChecks(m.head, []));
     expect(mergeProposalChecks(m.head, []).words).toBe("Checked 0 changed elements: no findings.");
   });
 

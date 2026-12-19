@@ -14,6 +14,7 @@ import { RunPropagator, carryConnectedRuns } from "../routing/propagate";
 import { partLabelOf } from "../routing/validate";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { setPartLevel, setPartLevelSchema } from "./part-level";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Spatial commands:
@@ -35,7 +36,7 @@ import { setPartLevel, setPartLevelSchema } from "./part-level";
  *   type, mark, values, plan position, links and joined runs (part-level.ts).
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const spatialCommandSchemas = [
   z

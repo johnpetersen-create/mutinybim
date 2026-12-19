@@ -12,6 +12,7 @@ const id = z.string().trim().min(1);
 const inputSchema = z.object({
   segment: id, end: z.enum(["start", "end"]), receptor: id.optional(),
   opening: z.object({ width: positive, depth: positive, rimOffset: length }).strict().optional(),
+  outsideDiameter: positive.refine(d => Number.isFinite(measureIn(d, "mm"))).optional(),
   minimumGap: limit.optional(), maximumGap: limit.optional(),
 }).strict();
 
@@ -35,8 +36,8 @@ const dischargeService = (kind: string) => kind === INDIRECT_WASTE_KIND || kind 
 /** Inspect one explicitly chosen outlet. An open end alone says nothing about where the waste lands. */
 export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: PackReadScope) {
   const parsed = inputSchema.safeParse(input);
-  if (!parsed.success) return { refused: "Select a segment and end. Use lengths for the opening and limits, positive dimensions and nonnegative limits." };
-  const { segment, end, receptor, opening, minimumGap, maximumGap } = parsed.data;
+  if (!parsed.success) return { refused: "Select a segment and end. Use lengths for the opening, outside diameter and limits, positive dimensions and nonnegative limits." };
+  const { segment, end, receptor, opening, outsideDiameter, minimumGap, maximumGap } = parsed.data;
   if (minimumGap && maximumGap && minimumGap.value > maximumGap.value) return { refused: "The minimum gap exceeds the maximum." };
   if (!scope?.holdsAll("load_point")) return { refused: "Include load_point in reads.kinds to check whether the outlet is open." };
   const { elements } = model;
@@ -74,13 +75,18 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
   // cannot establish clearance at the edge of the opening.
   const dims = pipeDims(pipe.size);
   const rim = floor.elevationMm + part.offsetMm + measureIn(opening.rimOffset, "mm");
-  if (!dims.listed) {
+  if (dims.listed && outsideDiameter)
+    return { refused: "This pipe has a listed outside diameter. Omit outsideDiameter to use the catalog size." };
+  if (!dims.listed && !outsideDiameter) {
     // Only a plumb, downward outlet has its whole end face at the known outlet elevation.
     const vertical = u === 0 && v === 0 && w < 0;
-    return { ...selection, status: "unverified", reason: "Verify the pipe outside diameter against a listed size.",
+    return { ...selection, status: "unverified", reason: "Select a listed size or supply the bare outside diameter as a length in outsideDiameter.",
       ...(vertical ? { gap: mm(outlet.at.z - rim) } : {}) };
   }
-  const radius = dims.odMm / 2;
+  // The measured bare end is evidence for this projection only. Never change
+  // the product, nominal drawing fallback or any other model measurement.
+  const diameter = outsideDiameter ?? mm(dims.odMm);
+  const radius = measureIn(diameter, "mm") / 2;
   const extent = (component: number) => radius * Math.sqrt(Math.max(0, 1 - (component / len) ** 2));
   const bottom = outlet.at.z - extent(w);
   const section = { outletBottom: mm(bottom), rim: mm(rim) };
@@ -96,5 +102,6 @@ export function reviewIndirectWaste(model: ModelState, input: unknown, scope?: P
   if (maximumGap && gap > measureIn(maximumGap, "mm") + epsilon) reasons.push("above_maximum");
   if (w >= 0 || Math.hypot(u, v) > epsilon) reasons.push("verify_direction");
   return { ...selection, status: reasons.length ? "review" : "measured", reasons,
+    outsideDiameter: diameter, diameterSource: outsideDiameter ? "supplied" : "catalog",
     offsetX: mm(dx), offsetY: mm(dy), edgeMargin: mm(margin), gap: mm(gap) };
 }

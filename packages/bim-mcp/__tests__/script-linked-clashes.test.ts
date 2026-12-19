@@ -200,6 +200,31 @@ describe("MCP script-first linked-IFC clash detection", () => {
     assertBudget("Reference index", indexBudget(JSON.parse(indexText), indexText.length));
   });
 
+  it("reports the same linked roof overlap in a script and its host preview", async () => {
+    hostSources = [{
+      modelId: "arch", label: "Synthetic roof", discipline: "architecture",
+      elements: [{ globalId: "deck", name: "Deck", ifcClass: "IfcRoof", kind: "roof", box: [0, 0, 2800, 8000, 8000, 3100] }],
+    }];
+    try {
+      const source = [
+        'import { checks, defineScript, equipment, units } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {',
+        '  equipment.place(ctx, { level: ctx.model.levels()[0].id, type: "builtin:rtu-5-ton@2", id: "unit",',
+        '    at: { x: units.mm(4000), y: units.mm(4000) }, height: units.mm(3000), mark: "Unit" });',
+        '  ctx.report("hits", checks.clashReport(ctx, { scope: "touched", types: ["hard"] }).total);',
+        '}});',
+      ].join("\n");
+      const { body } = await call("bim_run_script", {
+        model_id: "linked-clash-demo", script: { source, reads: { levels: true } }, clashes: { scope: "touched", types: ["hard"] },
+      });
+      expect(body.status).toBe("previewed");
+      expect(body.report).toContainEqual({ label: "hits", value: 1 });
+      expect(body.clashes).toMatchObject({ total: 1, by_rule: { "clash-hard": 1 } });
+    } finally {
+      hostSources = SYNTHETIC_HOST_LINKED;
+    }
+  }, 120_000);
+
   it("checks a linked door landing for a low duct without explicit reads.linked", async () => {
     hostSources = [{
       modelId: "arch", label: "Synthetic entry", discipline: "architecture",

@@ -46,7 +46,7 @@ assistant learns the kit instead of a hundred tools.
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
 | `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
-| `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
+| `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
@@ -153,7 +153,10 @@ not provide this snapshot receipt.
 Start `npm run demo` and wait for Showcase to connect. In another terminal
 at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
 Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
-studio IFC at 1219.2 mm and supplies it to the local Showcase script host.
+studio IFC at 1219.2 mm and supplies the cut wall to the local Showcase script host.
+The launcher also supplies a synthetic ceiling at 2400 mm for the P-108 printed
+3D view. Compare `documents.renderSheet` with and without `linkedModels: false`.
+The ceiling is a demo fixture added separately from the wall cut.
 It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
 to change the default ports of 3095 and 3397.
 

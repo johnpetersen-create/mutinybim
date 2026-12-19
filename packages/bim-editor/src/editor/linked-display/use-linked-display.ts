@@ -25,7 +25,7 @@ import {
   type ViewElement,
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
-import { referenceTone } from '@permitzip/bim-viewer-3d/light'
+import { referenceTone } from '@permitzip/bim-viewer-3d/startup'
 import { workingViewName } from '../views-sheets/use-crop-3d'
 import { newId, type SubmitCommand } from '../views-sheets/types'
 

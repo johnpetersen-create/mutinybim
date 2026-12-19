@@ -162,6 +162,17 @@ export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 
   return Math.max(0, Math.min(1, lum));
 }
 
+/** An explicit material on this instance overrides its part's individual finishes. */
+export function instanceMaterial(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): MaterialDef | null {
+  const values = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const id = values?.[MATERIAL_ID_KEY] ?? values?.material_id;
+  return typeof id === "string" ? materialIn(model.elements, id, packSet) : null;
+}
+
 /**
  * Resolve the active MaterialDef for an element:
  * 1. `el.values["material.id"]` or its element type's `values["material.id"]`
@@ -173,12 +184,8 @@ export function resolveElementMaterial(
   el: BimElement,
   packSet?: PackSet,
 ): MaterialDef | null {
-  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-  const directId = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-  if (typeof directId === "string") {
-    const found = materialIn(model.elements, directId, packSet ?? activePackSet());
-    if (found) return found;
-  }
+  const direct = instanceMaterial(model, el, packSet);
+  if (direct) return direct;
   if (el.kind === "part") {
     const pt = model.elements[el.typeId];
     const ptRef = pt?.kind === "part_type" ? (pt.definition.typeValues[MATERIAL_ID_KEY] ?? pt.definition.typeValues.material_id) : undefined;
