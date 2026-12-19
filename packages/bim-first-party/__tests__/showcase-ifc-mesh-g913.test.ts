@@ -5,7 +5,7 @@
  * mesh file. Two planters share one file; the sheet's table is read from the mesh file records; the objects keep
  * clear of the rest of the Showcase.
  */
-import { MESH_FILE_KIND, meshFileBodies, meshFileBodyOf, meshFileInfoOf, partMesh, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { MESH_FILE_KIND, buildViewScene, encodeMeshFile, meshFileBodies, meshFileBodyOf, meshFileInfoOf, partMesh, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, IFC_MESH_X0, IFC_MESH_Y0 } from "../src/seed/showcase-ifc-mesh";
 
@@ -32,6 +32,25 @@ it("draws each from its loaded file: the planter's volume is a tapered box's", (
   const info = meshFileInfoOf(model.elements[meshFileBodyOf(typeOf(IFC_MESH_PART_IDS[0]).definition)!.fileId]);
   // A frustum: h/3 (A1 + A2 + √(A1·A2)).
   expect(info?.volumeMm3).toBeCloseTo((700 / 3) * (900 * 900 + 600 * 600 + 900 * 600), 0);
+});
+
+it("draws the objects in plan and section from their files, and nothing of them while the files are missing", () => {
+  const lines = (viewId: string) => buildViewScene(model, viewId).scene.primitives.filter((p) => p.kind === "line").length;
+  const views = ["view-g913-ifc-mesh-plan", "view-g913-ifc-mesh-section"];
+  const drawn = views.map(lines);
+  const digests = [...new Set(IFC_MESH_PART_IDS.map((id) => meshFileBodyOf(typeOf(id).definition)!.contentHash))];
+  const kept = digests.map((d) => [d, meshFileBodies.exactMesh(d)!] as const);
+  meshFileBodies.clear();
+  try {
+    const bare = views.map(lines);
+    // A planter in plan is its foot, its top and the four edges between (12 lines); the boulder adds more.
+    expect(drawn[0]! - bare[0]!).toBeGreaterThanOrEqual(24);
+    expect(drawn[1]! - bare[1]!).toBeGreaterThan(0);
+  } finally {
+    for (const [d, m] of kept) expect(meshFileBodies.add(d, encodeMeshFile(m.positions, m.indices))).toBeNull();
+  }
+  // Loaded again, they are drawn again: nothing kept the drawing from when they were missing.
+  expect(views.map(lines)).toEqual(drawn);
 });
 
 it("puts G-913 in the sheet list with the table of the meshes on it", () => {

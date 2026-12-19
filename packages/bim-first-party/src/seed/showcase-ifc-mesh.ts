@@ -14,8 +14,9 @@ import {
 /**
  * G-913: objects whose shape is a free-form mesh in their IFC file come in as native parts, each shape kept exactly
  * as a mesh file beside the model. Two planters (a tapered box, given as triangles) share one file; a faceted
- * boulder has its own. They can be moved, copied, deleted and scheduled; their shape can't be edited. The sheet's
- * table is read from the mesh file records, the same data `ifc.mesh` gives a script.
+ * boulder has its own. They can be moved, copied, deleted and scheduled; their shape can't be edited. The sheet shows
+ * them in plan and in section, drawn from their files, and a table read from the mesh file records (the same data
+ * `ifc.mesh` gives a script).
  *
  * The files are kept in this process's `meshFileBodies`, which the dev server serves to the editor
  * (`/api/local/mesh-files/<digest>`). A host that builds the Showcase without them draws nothing for these parts and
@@ -23,6 +24,8 @@ import {
  */
 const SHEET = "sheet-g913-ifc-mesh";
 const TABLE = "view-g913-ifc-mesh";
+const PLAN = "view-g913-ifc-mesh-plan";
+const SECTION = "view-g913-ifc-mesh-section";
 export const IFC_MESH_SHOWCASE_SHEET = SHEET;
 const SOURCE_KEY = "showcase-mesh";
 /** North of the G-912 partition, clear of the buildings and the site lighting grid. */
@@ -145,6 +148,21 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         },
       },
     },
+    // The three objects in plan and in a section through them, drawn from their mesh files.
+    {
+      type: "create_view", viewId: PLAN, name: "Imported meshes plan", viewType: "floor_plan",
+      crop: { min: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 + 1500 } },
+      props: { level: "Level 1", scale: 48, discipline: "architecture" },
+    },
+    {
+      type: "create_view", viewId: SECTION, name: "Section through the imported meshes", viewType: "section",
+      crop: { min: { x: 0, y: -200 }, max: { x: 7000, y: 1500 } },
+      props: {
+        scale: 48, discipline: "architecture",
+        // West to east through the middle of all three, looking north.
+        section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
+      },
+    },
     { type: "create_sheet", sheetId: SHEET, number: "G-913", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 913, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g913-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
@@ -154,5 +172,7 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-g913-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 140, y: 120 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g913-plan", sheetId: SHEET, viewId: PLAN, center: { x: 330, y: 190 } },
+    { type: "place_viewport", viewportId: "vp-g913-section", sheetId: SHEET, viewId: SECTION, center: { x: 330, y: 80 } },
   ];
 }
