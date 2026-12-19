@@ -184,6 +184,20 @@ describe("a pipe or duct piece drawn as a tube of flat faces", () => {
     expect(linkedReasons(plan)).toHaveLength(1);
   });
 
+  it("uses the sweep resolver's 1 mm allowance for the unique edge of a faceted duct", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const box: P3[] = [[0, -300, -150], [0, 300, -150], [0, 300, 150], [0, -300, 150]];
+    const inside = ductOf(f, "At limit", brep(f, tube(box, [0, 0, 3000], [100, 0, 0], false)), "Brep");
+    const outside = ductOf(f, "Past limit", brep(f, tube(box, [0, 2000, 3000], [100, 0, 0], false)), "Brep");
+    stated(f, inside, 101);
+    stated(f, outside, 102);
+    f.assign(f.system("Supply Air 1", "AIRCONDITIONING"), [inside, outside]);
+    const plan = importIfc(f.text(), opts);
+    expect(segments(plan)).toEqual([{ start: { x: 0, y: 0, z: 3000 }, end: { x: 100, y: 0, z: 3000 }, size: expect.objectContaining({ shape: "rect" }) }]);
+    expect(linkedReasons(plan)).toEqual([expect.stringContaining("box of flat faces")]);
+  });
+
   it("a box of flat faces runs along the one edge its stated length names, and stays linked when no length names one edge alone", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);

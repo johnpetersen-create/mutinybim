@@ -97,8 +97,10 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright };
 }
 
-/** How near a stated length must be to a body's to be its length, mm. */
-const STATED_LENGTH_MM = 1;
+/** Source readers and the sweep resolver must agree on which edges match the declared run length. */
+export function matchesStatedRunLength(edgeMm: number, statedLengthMm: number | undefined): boolean {
+  return statedLengthMm !== undefined && Math.abs(edgeMm - statedLengthMm) <= 1;
+}
 
 /** Why a box-shaped run piece stays linked: its stated length is none of its edges. */
 export const BOX_LENGTH_UNREAD = "it is drawn as a box, and the length the file states is none of its edges";
@@ -114,7 +116,7 @@ export const BOX_LENGTH_UNREAD = "it is drawn as a box, and the length the file 
 export function runSweep(geometry: ImportGeometry, statedLengthMm: number | undefined): StraightSweep | string | null {
   const sweep = straightSweep(geometry);
   if (!sweep || sweep.section.shape !== "rect" || statedLengthMm === undefined) return sweep;
-  if (Math.abs(statedLengthMm - len(sub3(sweep.end, sweep.start))) <= STATED_LENGTH_MM) return sweep;
+  if (matchesStatedRunLength(len(sub3(sweep.end, sweep.start)), statedLengthMm)) return sweep;
   return boxEdgeSweep(geometry, statedLengthMm) ?? BOX_LENGTH_UNREAD;
 }
 
@@ -136,7 +138,7 @@ function boxEdgeSweep(geometry: ImportGeometry, lengthMm: number): StraightSweep
   const sides = [sub3(b, a), sub3(c, b)];
   const dot = (p: ImportPoint, q: ImportPoint): number => p.x * q.x + p.y * q.y + p.z * q.z;
   if (sides.some((side) => Math.abs(dot(side, push)) > 0.009 * len(side) * len(push))) return null;
-  const matches = sides.filter((side) => Math.abs(len(side) - lengthMm) <= STATED_LENGTH_MM);
+  const matches = sides.filter((side) => matchesStatedRunLength(len(side), lengthMm));
   const [line] = matches;
   if (!line || matches.length > 1) return null;
   const other = line === sides[0] ? (sides[1] as ImportPoint) : (sides[0] as ImportPoint);
