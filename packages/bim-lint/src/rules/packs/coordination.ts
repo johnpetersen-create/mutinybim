@@ -6,6 +6,7 @@ import type { BodyRecord } from "../../index-state";
 import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
+import { bearsOnThisWall } from "./footprint";
 
 /**
  * Clashes between solids: ours against ours, ours against linked models.
@@ -31,7 +32,10 @@ import type { RuleContext, RuleDef } from "../registry";
  *   rim says the opening is too small or off-centre.
  *
  * A part mounted on a face of its wall meets that wall by design: no soft
- * clash with it, only a hard one when its body passes into the wall. A
+ * clash with it, only a hard one when its body passes into the wall. So
+ * does a part placed free outside the footprint whose body bears on a
+ * wall's outside face (an eave bracket row, a pergola's ledger), as the
+ * placement rules read it (`bearsOnThisWall`). A
  * window or door cuts the same void through the wall as an opening nothing
  * fills, so an accessory seated in a window's or door's rough opening (a sill
  * pan, the frame's anchors: the opening's own install) meets no wall either.
@@ -352,6 +356,9 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     if (inOpening && "fit" in inOpening) continue;
     // Mounted on a face of this wall: it meets the wall by design, so touching it or standing into it within the tolerance is no clash.
     if (obstacle && wallMountStation(el, obstacle) !== undefined && !(measure.kind === "overlap" && measure.depthMm > ctx.config.tolerance_in * MM_PER_IN)) continue;
+    // Placed free outside the footprint and bearing on this wall's outside face (an eave bracket row, a pergola's ledger): the same,
+    // unless it stands in one of the wall's openings and misses it (that is the opening's clash).
+    if (isPart && !inOpening && bearsOnThisWall(ctx, el, other, measure)) continue;
     if (measure.kind === "gap") {
       if (shell && obstacle?.kind === "slab" && intersectsSlabVoid(body.pieces(), other.pieces(), obstacle, other.box)) continue;
       if (shell && threadsShell(ctx.model, obstacle, body.pieces())) continue;
@@ -680,7 +687,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 2,
+    version: 3,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

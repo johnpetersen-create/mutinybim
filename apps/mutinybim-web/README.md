@@ -981,8 +981,11 @@ fly ips list --app mutinybim-render                          # one private addre
 fly logs --app mutinybim-web --no-tail | grep "renders"      # "render machine at mutinybim-render.flycast"
 ```
 
-To change its secret, run the first block's `secret=…` and both
-`fly secrets set` lines without `--stage`, then `unset secret`. To stop
+To rotate its secret with zero downtime, park the outgoing secret in
+`MUTINYBIM_RENDER_SECRET_PREVIOUS` on `mutinybim-render` first, then set the
+new `MUTINYBIM_RENDER_SECRET` on `mutinybim-render` (which accepts both keys
+and signs each reply with whichever matched), and finally set
+`MUTINYBIM_WEB_RENDER_SECRET` on `mutinybim-web`. To stop
 using it, `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_RENDER_URL MUTINYBIM_WEB_RENDER_SECRET`:
 renders run on the app's machine again.
 

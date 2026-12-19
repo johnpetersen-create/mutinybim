@@ -15,6 +15,7 @@ import {
   type ModelState,
 } from '@permitzip/bim-kernel'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
+import { NativeSelect } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { ArrowLeftRight, Eye, FileText, Focus, GitCompare, X } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '../../ui/alert'
@@ -99,6 +100,8 @@ export function VisualBranchDiff(props: VisualBranchDiffProps) {
   const key = JSON.stringify([pinned.id, model?.modelId, pinned.branchHead, pinned.targetId, pinned.mainHead])
   return <Comparison key={key} {...props} />
 }
+
+const RECORDS_PER_PAGE = 100
 
 function Comparison({
   channel,
@@ -185,13 +188,13 @@ function Comparison({
   )
   useEffect(() => {
     if (!open || !pinned || !channel) return
-    let live = true
-    readPinnedComparison(channel, pinned).then(result => {
-      if (live) setSaved({ channel, nonce, result })
+    const controller = new AbortController()
+    readPinnedComparison(channel, pinned, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSaved({ channel, nonce, result })
     }, err => {
-      if (live) setSaved({ channel, nonce, result: { status: 'error', message: err instanceof Error ? err.message : 'Could not load the saved revisions.' } })
+      if (!controller.signal.aborted) setSaved({ channel, nonce, result: { status: 'error', message: err instanceof Error ? err.message : 'Could not load the saved revisions.' } })
     })
-    return () => { live = false }
+    return () => controller.abort()
   }, [open, channel, pinned, nonce])
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState<{ readonly elementId: string; readonly nonce: number } | null>(null)
@@ -313,6 +316,9 @@ function Comparison({
     }
   }, [open, connected, channel, model, activeBase, activeOption, currentBranch, nonce, options, pinned])
 
+  // For multi-batch reviews, list the union immediately. Projecting thousands of
+  // changes onto every viewport can otherwise block even opening the sheet list.
+  const onDemand = !!pinned && load.status === 'ready' && load.diff.counts.total > STATE_AT_MAX_IDS
   const { beforeModel, afterModel, impactedSheets } = useMemo<{
     readonly beforeModel: ModelState | null
     readonly afterModel: ModelState | null
@@ -327,17 +333,18 @@ function Comparison({
       modelId: pinned.targetId === null ? currentBranch.baseModelId : branchModelId(currentBranch.baseModelId, pinned.targetId),
     } : base
     const after = pinned ? model : applyElementOverrides(model, load.afterElements, load.diff.changedIds)
-    const impacted = findImpactedSheets(before, after, load.diff)
+    const impacted = onDemand ? [] : findImpactedSheets(before, after, load.diff)
     return {
       beforeModel: before, afterModel: after,
       impactedSheets: pinned ? comparisonSheets(before, after, impacted) : impacted,
     }
-  }, [open, model, load, pinned, currentBranch])
+  }, [open, model, load, pinned, currentBranch, onDemand])
 
-  const activeSheet = useMemo(
-    () => (activeSheetId ? impactedSheets.find((s) => s.sheetId === activeSheetId) ?? null : null),
-    [activeSheetId, impactedSheets],
-  )
+  const activeSheet = useMemo(() => {
+    const sheet = activeSheetId ? impactedSheets.find(s => s.sheetId === activeSheetId) : null
+    if (!sheet || !onDemand || !beforeModel || !afterModel || load.status !== 'ready') return sheet ?? null
+    return findImpactedSheets(beforeModel, afterModel, load.diff, { sheetId: sheet.sheetId })[0] ?? sheet
+  }, [activeSheetId, impactedSheets, onDemand, beforeModel, afterModel, load])
 
   const solids = useMemo(() => {
     if (!open || !model || onCompare || load.status !== 'ready' || load.diff.changedIds.length === 0) return null
@@ -395,11 +402,17 @@ function Comparison({
     void frameComparison()
   }, [load, pinned, onShowInModel, frameComparison])
 
+  const allRows = useMemo(() => load.status === 'ready' ? [...load.diff.added, ...load.diff.modified, ...load.diff.removed] : [], [load])
+  // Only page the list. Sheet impact, 3D and totals always use the entire pinned diff.
+  const [recordPage, setRecordPage] = useState(0)
+
   if (!open) return null
 
   const baseLabel = pinned?.targetName ?? activeBase?.target.label ?? 'Main'
   const targetLabel = pinned?.branchName ?? activeOption?.target.label ?? 'Branch'
-  const allRows = load.status === 'ready' ? [...load.diff.added, ...load.diff.modified, ...load.diff.removed] : []
+  const pages = pinned ? Math.ceil(allRows.length / RECORDS_PER_PAGE) : 1
+  const page = Math.min(recordPage, Math.max(0, pages - 1))
+  const visibleRows = pages > 1 ? allRows.slice(page * RECORDS_PER_PAGE, (page + 1) * RECORDS_PER_PAGE) : allRows
 
   const currentSheet = activeSheet && afterModel?.elements[activeSheet.sheetId]
   const sheetOverlay =
@@ -696,7 +709,7 @@ function Comparison({
                                 </Badge>
                               </div>
                               <span className="w-full truncate text-[11px] font-normal text-muted-foreground">
-                                {s.reasons[0] ?? (s.changedElementIds.length ? `${s.changedElementIds.length} changed element(s)` : 'No changes identified')}
+                                {onDemand ? 'Open to compare revisions' : s.reasons[0] ?? (s.changedElementIds.length ? `${s.changedElementIds.length} changed element(s)` : 'No changes identified')}
                               </span>
                             </Button>
                             {onComment && <Button size="sm" variant="ghost" onClick={() => onComment('sheet', s.sheetId, s.number)}>Comment</Button>}
@@ -715,7 +728,16 @@ function Comparison({
                   <div className="text-[11px] font-medium text-muted-foreground">
                     Changed records ({allRows.length})
                   </div>
-                  {allRows.map((row) => (
+                  {pages > 1 && (
+                    <NativeSelect aria-label="Changed record range" value={page} onChange={event => setRecordPage(Number(event.target.value))}>
+                      {Array.from({ length: pages }, (_, index) => (
+                        <option key={index} value={index}>
+                          Records {index * RECORDS_PER_PAGE + 1}–{Math.min((index + 1) * RECORDS_PER_PAGE, allRows.length)}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  )}
+                  {visibleRows.map((row) => (
                     <div key={row.id} className="rounded-md border border-border p-2" data-testid="visual-branch-diff-row">
                       <div className="flex items-center justify-between gap-2">
                         <Button
