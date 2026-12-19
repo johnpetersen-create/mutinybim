@@ -10,6 +10,7 @@
 import {
   MESH_FILE_KIND,
   commandSchema,
+  decodeMeshFile,
   executeCommand,
   planCommit,
   threeWayMerge,
@@ -178,6 +179,65 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
     expect(info?.bounds.max[2]).not.toBeCloseTo(1200, 0);
   });
 
+  it("a file in metres or in feet: the mesh file is in mm (mmPerUnit 1), its box and volume the same object's", () => {
+    const metres = PYRAMID.corners.map((c) => c.map((n) => n / 1000) as unknown as V);
+    const mt = start();
+    proxy(mt, [2, 3, 0], faceSet(mt, metres, PYRAMID.tris));
+    const inMetres = importIfc(text(mt).replace(".MILLI.,.METRE.", "$,.METRE."), opts);
+    const m = onlyMeshPart(inMetres);
+    const mInfo = meshFileInfoOf(meshRecords(inMetres.records)[0]);
+    expect(mInfo?.unit).toBe("mm");
+    expect(meshFileBodyOf(m.type.definition)?.mmPerUnit).toBe(1);
+    expect(mInfo?.bounds.max.map((n) => Math.round(n * 1e6) / 1e6)).toEqual([1000, 800, 1200]);
+    expect(mInfo?.volumeMm3).toBeCloseTo(PYRAMID_VOLUME, 0);
+    expect(m.part.position.x).toBeCloseTo(2000, 6);
+    expect(m.part.position.y).toBeCloseTo(3000, 6);
+
+    const ft = IfcText.start("ft") as IfcText & { schema: string };
+    ft.schema = "IFC4";
+    ft.storey("Level 1", 0);
+    const feet: V[] = [[0, 0, 0], [3, 0, 0], [3, 2, 0], [0, 2, 0], [1.5, 1, 4]];
+    proxy(ft, [10, 0, 0], faceSet(ft, feet, PYRAMID.tris));
+    const inFeet = importIfc(text(ft), opts);
+    const f = onlyMeshPart(inFeet);
+    const fInfo = meshFileInfoOf(meshRecords(inFeet.records)[0]);
+    expect(fInfo?.unit).toBe("mm");
+    expect(meshFileBodyOf(f.type.definition)?.mmPerUnit).toBe(1);
+    expect(fInfo?.bounds.max[0]).toBeCloseTo(914.4, 6);
+    expect(fInfo?.bounds.max[1]).toBeCloseTo(609.6, 6);
+    expect(fInfo?.bounds.max[2]).toBeCloseTo(1219.2, 6);
+    expect(fInfo?.volumeMm3).toBeCloseTo((914.4 * 609.6 * 1219.2) / 3, 0);
+    expect(f.part.position.x).toBeCloseTo(3048, 6);
+  });
+
+  it("a mirrored placement (a mapped item with a left-handed operator) comes in mirrored, wound outward, never inside out", () => {
+    const t = start();
+    // The pyramid as a type's representation map, placed by a mapped item whose operator mirrors x (x → −x).
+    const list = t.add("IFCCARTESIANPOINTLIST3D", `(${PYRAMID.corners.map((c) => `(${c.map((n) => `${n}.`).join(",")})`).join(",")}),$`);
+    const set = t.add("IFCTRIANGULATEDFACESET", `#${list},$,.T.,(${PYRAMID.tris.map((tri) => `(${tri.map((i) => i + 1).join(",")})`).join(",")}),$`);
+    const rep = `#${t.add("IFCSHAPEREPRESENTATION", `#${t.context},'Body','Tessellation',(#${set})`)}`;
+    const map = t.add("IFCREPRESENTATIONMAP", `#${t.axis3([0, 0, 0])},${rep}`);
+    const op = t.add("IFCCARTESIANTRANSFORMATIONOPERATOR3D", `#${t.dir(-1, 0, 0)},#${t.dir(0, 1, 0)},#${t.pt(0, 0, 0)},1.,#${t.dir(0, 0, 1)}`);
+    const mapped = t.add("IFCMAPPEDITEM", `#${map},#${op}`);
+    proxy(t, [0, 0, 0], t.body([mapped], "Body", "MappedRepresentation"));
+    const plan = importIfc(text(t), opts);
+    onlyMeshPart(plan);
+    const info = meshFileInfoOf(meshRecords(plan.records)[0]);
+    expect(info?.bounds).toEqual({ min: [-1000, 0, 0], max: [0, 800, 1200] });
+    // Measured from the triangles as stored: a positive volume means every face points out.
+    expect(info?.volumeMm3).toBeCloseTo(PYRAMID_VOLUME, 3);
+    const digest = info?.digest ?? "";
+    const mesh = decodeMeshFile(plan.meshFiles?.get(digest) ?? new Uint8Array());
+    if (typeof mesh === "string") throw new Error(mesh);
+    let six = 0;
+    const p = mesh.positions, ix = mesh.indices;
+    for (let i = 0; i < ix.length; i += 3) {
+      const [a, b, c] = [ix[i]! * 3, ix[i + 1]! * 3, ix[i + 2]! * 3];
+      six += p[a]! * (p[b + 1]! * p[c + 2]! - p[b + 2]! * p[c + 1]!) - p[a + 1]! * (p[b]! * p[c + 2]! - p[b + 2]! * p[c]!) + p[a + 2]! * (p[b]! * p[c + 1]! - p[b + 1]! * p[c]!);
+    }
+    expect(six / 6).toBeCloseTo(PYRAMID_VOLUME, 3);
+  });
+
   it("an exact simple solid still wins: an upright prism given as a triangulated face set comes in as an extrusion", () => {
     const t = start();
     const box: V[] = [[0, 0, 0], [600, 0, 0], [600, 400, 0], [0, 400, 0], [0, 0, 900], [600, 0, 900], [600, 400, 900], [0, 400, 900]];
@@ -188,6 +248,62 @@ describe("importIfc: a generic model shaped by a free-form mesh comes in with it
     expect(type.definition.model).toBeUndefined();
     expect(meshRecords(plan.records)).toEqual([]);
     expect(plan.meshFiles).toBeUndefined();
+  });
+
+  it("an exact simple solid still wins in IFC2X3 too: a faceted brep of six rectangles comes in as a box, with no mesh file", () => {
+    const t = start("IFC2X3");
+    const c: V[] = [[0, 0, 0], [600, 0, 0], [600, 400, 0], [0, 400, 0], [0, 0, 900], [600, 0, 900], [600, 400, 900], [0, 400, 900]];
+    const quad = (...i: number[]): V[] => i.map((k) => c[k]!);
+    proxy(t, [1000, 0, 0], brep(t, [quad(0, 3, 2, 1), quad(4, 5, 6, 7), quad(0, 1, 5, 4), quad(1, 2, 6, 5), quad(2, 3, 7, 6), quad(3, 0, 4, 7)]));
+    const plan = importIfc(text(t), opts);
+    const { type } = onlyMeshPart(plan);
+    expect(type.definition.model).toBeUndefined();
+    expect(meshFileBodyOf(type.definition)).toBeNull();
+    expect(meshRecords(plan.records)).toEqual([]);
+    expect(plan.meshFiles).toBeUndefined();
+  });
+
+  it("size: the model grows by one small record per shape, whatever its triangle count; the file is 16 + 24 bytes a corner + 12 a triangle", () => {
+    /** A closed sphere of radius 1000 mm: `n` around, `m` bands from pole to pole. */
+    const sphere = (n: number, m: number) => {
+      const corners: V[] = [[0, 0, 1000]];
+      for (let j = 1; j < m; j++) {
+        const phi = (Math.PI * j) / m;
+        for (let i = 0; i < n; i++) {
+          const th = (2 * Math.PI * i) / n;
+          corners.push([Math.round(1000 * Math.sin(phi) * Math.cos(th) * 1000) / 1000, Math.round(1000 * Math.sin(phi) * Math.sin(th) * 1000) / 1000, Math.round(1000 * Math.cos(phi) * 1000) / 1000]);
+        }
+      }
+      corners.push([0, 0, -1000]);
+      const at = (j: number, i: number) => 1 + (j - 1) * n + (i % n);
+      const tris: number[][] = [];
+      for (let i = 0; i < n; i++) tris.push([0, at(1, i), at(1, i + 1)]);
+      for (let j = 1; j < m - 1; j++) for (let i = 0; i < n; i++) tris.push([at(j, i), at(j + 1, i), at(j + 1, i + 1)], [at(j, i), at(j + 1, i + 1), at(j, i + 1)]);
+      const south = corners.length - 1;
+      for (let i = 0; i < n; i++) tris.push([south, at(m - 1, i + 1), at(m - 1, i)]);
+      return { corners, tris };
+    };
+    const grown = (shape: { corners: V[]; tris: number[][] }) => {
+      const t = start();
+      proxy(t, [0, 0, 0], faceSet(t, shape.corners, shape.tris));
+      const plan = importIfc(text(t), opts);
+      const record = meshRecords(plan.records)[0];
+      const info = meshFileInfoOf(record)!;
+      const bytes = plan.meshFiles?.get(info.digest)?.length ?? 0;
+      return { info, bytes, recordBytes: JSON.stringify(record).length, modelBytes: JSON.stringify(plan.records).length };
+    };
+    const small = grown(sphere(8, 5));
+    const big = grown(sphere(100, 51));
+    expect([small.info.vertices, small.info.triangles]).toEqual([34, 64]);
+    expect([big.info.vertices, big.info.triangles]).toEqual([5002, 10000]);
+    // The file: 16 + 24 × corners + 12 × triangles, so about 24 bytes a triangle for a closed mesh.
+    expect(small.bytes).toBe(16 + 24 * 34 + 12 * 64);
+    expect(big.bytes).toBe(16 + 24 * 5002 + 12 * 10000);
+    expect(big.bytes).toBe(240_064);
+    // The model: no triangles in it. 156 times the triangles adds a few digits of counts and numbers, nothing more.
+    expect(big.recordBytes).toBeLessThan(1024);
+    expect(Math.abs(big.recordBytes - small.recordBytes)).toBeLessThan(40);
+    expect(Math.abs(big.modelBytes - small.modelBytes)).toBeLessThan(80);
   });
 
   it("export → import → export writes the same triangles, with the file's own numbers", () => {

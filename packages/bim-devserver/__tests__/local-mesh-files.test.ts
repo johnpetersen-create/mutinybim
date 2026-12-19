@@ -6,17 +6,17 @@
  * to the editor by digest. A name that isn't a digest, or a digest it doesn't keep, is a 404, never another file.
  */
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkMesh, meshFileBodies, meshFileOf } from "@permitzip/bim-kernel";
+import { MeshFileBodies, checkMesh, loadMeshFiles, meshFileBodies, meshFileOf, meshFileRecord, type BimElement } from "@permitzip/bim-kernel";
 import { MESH_FILES_ROUTE, localMeshFiles } from "../src/mesh-files";
 
-function tetra(): { bytes: Uint8Array; digest: string } {
-  const m = checkMesh([0, 0, 0, 1000, 0, 0, 0, 1000, 0, 0, 0, 1000], [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]);
+function tetra(size = 1000): { bytes: Uint8Array; digest: string; record: BimElement } {
+  const m = checkMesh([0, 0, 0, size, 0, 0, 0, size, 0, 0, 0, size], [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]);
   if (typeof m === "string") throw new Error(m);
   const { bytes, info } = meshFileOf(m);
-  return { bytes, digest: info.digest };
+  return { bytes, digest: info.digest, record: meshFileRecord(info) };
 }
 
 let dir: string;
@@ -62,6 +62,36 @@ describe("localMeshFiles", () => {
     expect(meshFileBodies.add(digest, bytes)).toBeNull();
     const files = localMeshFiles(dir);
     expect(await files.get(digest)).toEqual(bytes);
+  });
+
+  it("a fresh client loads every file the model names over the route, checked against its digest; a file whose bytes don't match counts as missing", async () => {
+    const files = localMeshFiles(dir);
+    const good = tetra(1000);
+    const other = tetra(2000);
+    const absent = tetra(3000);
+    await files.put(good.digest, good.bytes);
+    // A damaged copy: the folder holds the good file's bytes under the other file's digest.
+    await mkdir(path.join(dir, "mesh-files"), { recursive: true });
+    await writeFile(path.join(dir, "mesh-files", `${other.digest.replace(":", "-")}.mbmesh`), good.bytes);
+    meshFileBodies.clear();
+    await serve(files);
+    // The client: its own bodies, nothing shared with the server process, reading only through the route.
+    const client = new MeshFileBodies();
+    const overHttp = {
+      get: async (digest: string) => {
+        const res = await fetch(`${base}${MESH_FILES_ROUTE}${encodeURIComponent(digest)}`);
+        return res.status === 404 ? null : new Uint8Array(await res.arrayBuffer());
+      },
+    };
+    const elements = Object.fromEntries([good, other, absent].map((t) => [t.record.id, t.record]));
+    const result = await loadMeshFiles(elements, overHttp, client);
+    expect(result.loaded).toBe(1);
+    expect(client.has(good.digest)).toBe(true);
+    expect(client.has(other.digest)).toBe(false);
+    expect(client.has(absent.digest)).toBe(false);
+    expect(result.missing.map((m) => m.digest).sort()).toEqual([other.digest, absent.digest].sort());
+    expect(result.missing.find((m) => m.digest === absent.digest)?.why).toBe("the store has no file with this digest");
+    expect(result.missing.find((m) => m.digest === other.digest)?.why).toMatch(/digest/);
   });
 
   it("answers 404 for a digest it doesn't keep or a name that isn't a digest, and 405 for a write", async () => {
