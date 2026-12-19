@@ -4327,13 +4327,16 @@ export interface IndirectWasteReviewSpec {
   readonly receptor?: string;
   /** Clear rectangle centred on the part insertion point, in its local axes. Rim above the part datum. */
   readonly opening?: { readonly width: Measure; readonly depth: Measure; readonly rimOffset: Measure };
+  /** Bare outlet OD for this review only. Omit for listed sizes. */
+  readonly outsideDiameter?: Measure;
   readonly minimumGap?: Measure;
   readonly maximumGap?: Measure;
 }
 export type IndirectWasteReview = {
   readonly segment: string; readonly end: "start" | "end"; readonly receptor: string | null;
-} & ({ readonly status: "unverified"; readonly reason: string } | {
+} & ({ readonly status: "unverified"; readonly reason: string; readonly gap?: Measure } | {
   readonly status: "measured" | "review"; readonly reasons: readonly string[];
+  readonly outsideDiameter: Measure; readonly diameterSource: "catalog" | "supplied";
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
 

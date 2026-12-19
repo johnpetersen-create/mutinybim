@@ -35,8 +35,11 @@ export default defineScript({
       system: { id: "study-cd", name: "Condensate", kind: "condensate" },
       height: inch(36), points: [at(36), { ...at(36), height: inch(6) }],
     });
-    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, {
-      segment: drain.segment(1), end: "end", opening, receptor: far,
+    const outlet = { segment: drain.segment(1), end: "end", opening, receptor: far } as const;
+    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, outlet));
+    // A synthetic field measurement, never inferred from the nominal size.
+    ctx.report("Condensate with measured OD", plumbing.reviewIndirectWaste(ctx, {
+      ...outlet, outsideDiameter: units.mm(33.4),
     }));
     ctx.label("Review indirect waste and condensate outlets over floor sinks");
   },

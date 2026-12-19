@@ -766,6 +766,88 @@ test("a collaborator's assistant finds both branches it made on a shared model, 
   } finally { await client.close(); }
 }, 180_000);
 
+test("after a collaborator branches twice from a session on their first branch, both people find both branches the same way", async () => {
+  const ownerEmail = "nested-owner@example.test";
+  const editorEmail = "nested-editor@example.test";
+  const owner = await signUp(ownerEmail, "Nested owner");
+  const editor = await signUp(editorEmail, "Nested editor");
+  const outsider = await signUp("nested-outsider@example.test", "Nested outsider");
+  const modelId = await makeModel(owner, "Nested branching example");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const editorAssistant = await connect(await signInAssistant(editor), () => "accept");
+  const ownerAssistant = await connect(await signInAssistant(owner), () => "accept");
+  const outsiderAssistant = await connect(await signInAssistant(outsider), () => "accept");
+  // No `from`: the branch starts from whichever copy the run targets.
+  const branchScript = (name: string) => `import { defineScript, branches } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: ${JSON.stringify(name)} }); } });`;
+  const listScript = `import { defineScript, branches } from "@permitzip/bim-script";
+    export default defineScript({ kind: "report", reads: {}, parameters: {}, run(ctx) { ctx.report("list", branches.list(ctx)); ctx.report("current", branches.current(ctx)); } });`;
+  const sessions: AgentSession[] = [];
+  try {
+    const first = await call(editorAssistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: branchScript("Editor first") } });
+    const firstSaved = await call(editorAssistant, "bim_apply_output", (first.apply_with as { args: Body }).args);
+    expect(firstSaved).toMatchObject({ status: "saved", branch_result: "started" });
+    const firstId = (firstSaved.branch as { id: string }).id;
+    // The reported sequence: the session was on the first branch when it made the second.
+    const second = await call(editorAssistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: firstId, script: { source: branchScript("Editor second") } });
+    const secondSaved = await call(editorAssistant, "bim_apply_output", (second.apply_with as { args: Body }).args);
+    expect(secondSaved).toMatchObject({ status: "saved", branch_result: "started" });
+    const secondId = (secondSaved.branch as { id: string }).id;
+    const expected = [
+      { id: secondId, name: "Editor second", parentId: firstId },
+      { id: firstId, name: "Editor first", parentId: null },
+    ];
+
+    for (const assistant of [editorAssistant, ownerAssistant]) {
+      // branches.list on Main.
+      const listed = await call(assistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: listScript } });
+      const list = (listed.report as { label: string; value: { id: string; name: string; parentId: string | null }[] }[]).find((r) => r.label === "list")?.value ?? [];
+      expect(list.map(({ id, name, parentId }) => ({ id, name, parentId }))).toEqual(expected);
+      // bim_model_summary on Main lists both; the branch argument finds the second by name and by id.
+      const onMain = await call(assistant, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId });
+      expect((onMain.branches as { id: string }[]).map((b) => b.id)).toEqual([secondId, firstId]);
+      for (const target of ["Editor second", secondId]) {
+        const summary = await call(assistant, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: target });
+        expect(summary).toMatchObject({ modelId: `${modelId}~${secondId}`, current_branch: { id: secondId, name: "Editor second" } });
+        const read = await call(assistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: target, script: { source: listScript } });
+        // A report from Main would also succeed. Check which copy the script actually ran on.
+        expect(read).toMatchObject({ status: "reported" });
+        expect(read.report).toContainEqual(expect.objectContaining({
+          label: "current", value: expect.objectContaining({ id: secondId, name: "Editor second", parentId: firstId }),
+        }));
+      }
+      // Making it again is refused by naming the branch the list shows, never a hidden one.
+      const again = await call(assistant, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main", script: { source: branchScript("Editor second") } });
+      expect(again).toMatchObject({ status: "has_issues" });
+      expect(String(again.message)).toContain(`"Editor second" (${secondId}) is already open`);
+    }
+
+    // Main as each person's editor connection lists it: both branches, the second under the first.
+    for (const [cookie, email] of [[owner, ownerEmail], [editor, editorEmail]] as const) {
+      const person = (await app!.db.userByEmail(email))!;
+      const session = await openMain(cookie, modelId, person);
+      sessions.push(session);
+      const answer = await session.request({ type: "branch_list" });
+      if (answer.type !== "branches") throw new Error(JSON.stringify(answer));
+      expect(answer.branches.map((b) => ({ id: b.branchId, name: b.name, parentId: b.parentBranchId ?? null }))).toEqual(expected);
+    }
+
+    // Someone the model isn't shared with sees neither branch.
+    for (const target of [undefined, "Editor second", secondId]) {
+      const summary = await call(outsiderAssistant, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, ...(target ? { branch: target } : {}) });
+      expect(summary.modelId).toBeUndefined();
+      expect(summary.branches).toBeUndefined();
+      for (const { id, name } of expected) {
+        expect(JSON.stringify(summary)).not.toContain(name);
+        expect(JSON.stringify(summary)).not.toContain(id);
+      }
+    }
+  } finally {
+    for (const session of sessions) await session.close();
+    await editorAssistant.close(); await ownerAssistant.close(); await outsiderAssistant.close();
+  }
+}, 180_000);
+
 test("exact private copy exports wait for approval and live only under their own revocable copy access", async () => {
   const ownerEmail = "main-owner@example.test";
   const authorEmail = "copy-author@example.test";

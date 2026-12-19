@@ -111,13 +111,13 @@ export default defineScript({
 
 ## plumbing.reviewIndirectWaste
 
-Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor. Width and depth follow local axes. Supply rimOffset above the part insertion point. Reports the bare outlet’s lowest edge above the rim and projected edge margin (negative outside), both as lengths. Optional minimumGap and maximumGap are project limits. Missing receptor or dimensions are unverified. An unlisted outside diameter leaves a vertical downward outlet unverified with only the elevation gap, no margin or limit check. Check angled discharge, capture, splashing and applicable rules separately. Include levels, run_segment, mep_system, part, part_type and all load_point rows. See indirect-waste-review.
+Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor. Width and depth follow local axes. Supply rimOffset above the part insertion point. Reports the bare outlet’s lowest edge above the rim and projected edge margin (negative outside), both as lengths. Optional minimumGap and maximumGap are project limits. Missing receptor or dimensions are unverified. For unlisted pipe, supply the bare outlet outsideDiameter as a positive length for this review only. Otherwise a downward vertical outlet gives only the elevation gap, without a margin or limit check. Omit outsideDiameter for listed sizes. A full projection reports outsideDiameter and diameterSource (catalog or supplied). Check angled discharge, capture, splashing and applicable rules separately. Include levels, run_segment, mep_system, part, part_type and all load_point rows. See indirect-waste-review.
 
 ```ts
 reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview
 ```
 
-Topics: indirect waste, condensate, condensate air gap, discharge, air gap, receptor, floor sink, missed drain, open outlet, air break, drain alignment
+Topics: indirect waste, condensate, condensate air gap, discharge, air gap, receptor, floor sink, missed drain, open outlet, air break, drain alignment, outlet diameter, outside diameter, edge margin
 
 <details><summary>Example script</summary>
 
@@ -159,8 +159,11 @@ export default defineScript({
       system: { id: "study-cd", name: "Condensate", kind: "condensate" },
       height: inch(36), points: [at(36), { ...at(36), height: inch(6) }],
     });
-    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, {
-      segment: drain.segment(1), end: "end", opening, receptor: far,
+    const outlet = { segment: drain.segment(1), end: "end", opening, receptor: far } as const;
+    ctx.report("Condensate", plumbing.reviewIndirectWaste(ctx, outlet));
+    // A synthetic field measurement, never inferred from the nominal size.
+    ctx.report("Condensate with measured OD", plumbing.reviewIndirectWaste(ctx, {
+      ...outlet, outsideDiameter: units.mm(33.4),
     }));
     ctx.label("Review indirect waste and condensate outlets over floor sinks");
   },

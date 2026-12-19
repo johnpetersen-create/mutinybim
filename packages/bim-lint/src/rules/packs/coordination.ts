@@ -1,4 +1,4 @@
-import { runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, pointsInBand, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
@@ -315,14 +315,24 @@ function otherSideSpeaks(ctx: RuleContext, el: BimElement, p: PairResult): boole
   return p.other.elementId !== null && INITIATORS.has(p.other.kind) && ctx.changed.has(p.other.elementId) && !ctx.changed.has(el.id);
 }
 
+/** runOuterSize falls back to nominal before adding any wrap when a
+ * product row is missing. Report that uncertainty on either side of a pair. */
+function usesNominalDiameter(el: BimElement | undefined): boolean {
+  if (el?.kind === "run_segment") return el.size.shape === "pipe" && !pipeRow(el.size);
+  return el?.kind === "run_fitting" && el.ports.some(({ size }) => size.shape === "pipe" && !pipeRow(size));
+}
+
 function emitPair(ctx: RuleContext, rule: string, severity: "error" | "warning" | "info", el: BimElement, p: PairResult, message: string, fixHint: string, fixTool: string): void {
   const body = ctx.body(el.id);
   if (!body) return;
   const c = sharedCentre(body.box, p.other.box);
   // A mesh host and a script without a mesh provider can use different
   // approximations for general solids. State which one produced the finding.
-  const basis = (el.kind === "part" && partApproximation(body.pieces())) ||
-    (p.other.elementId && ctx.model.elements[p.other.elementId]?.kind === "part" && partApproximation(p.other.pieces()));
+  const other = p.other.elementId ? ctx.model.elements[p.other.elementId] : undefined;
+  const partBasis = (el.kind === "part" && partApproximation(body.pieces())) ||
+    (other?.kind === "part" && partApproximation(p.other.pieces()));
+  const nominal = usesNominalDiameter(el) || usesNominalDiameter(other);
+  const basis = nominal ? (partBasis ? `${partBasis}, nominal pipe diameter` : "nominal pipe diameter") : partBasis;
   ctx.emit({
     rule,
     severity,

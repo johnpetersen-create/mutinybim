@@ -63,7 +63,11 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     expect(m.elements[CONNECTOR_FRAME_PLAN]?.kind).toBe("view");
     const scene = buildSheetSceneFor(m, CONNECTOR_FRAME_SHEET, { projectName: "Showcase" });
     const svg = sceneToSvg(scene);
+    expect(m.elements["m210-fs-a"]).toMatchObject({ kind: "part", mark: "FS-A" });
+    // (250 mm clear opening − 27 mm supplied OD) / 2
+    expect(svg.replace(/\s+/g, " ")).toContain("150 mm gap and 111.5 mm edge margin");
     expect(svg).toContain("PIPE SQUARE TO A TURNED UNIT");
+    expect(svg).toMatch(/nominal\s+pipe\s+diameter/);
     expect(svg.length).toBeGreaterThan(2000);
   });
 });
