@@ -4,20 +4,25 @@ import {
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
 } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
-import { ALL_RULES, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+export type { DecisionReview } from "@permitzip/bim-lint";
+import { prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   ROUTING_ZONE_KINDS,
   buildHistoryGraph,
   collapseHistoryRows,
+  editDistance,
   elementValues,
   elementsOfKind,
   evaluateRoutingZones,
+  hostIdOf,
   openEndsOf,
   recordsOfKinds,
   rebaseCommands as kernelRebaseCommands,
   resolveThreeWayMerge,
   routingZoneRuleProblems,
+  elementLevel,
+  surfaceBoundPlacement,
   threeWayMerge,
   threeWayMergeSettings,
   type BimElement,
@@ -49,7 +54,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
+import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
@@ -81,6 +86,94 @@ export type ClashDetailLevel = (typeof CLASH_DETAIL_LEVELS)[number];
 export const CLASH_SCOPES = ["touched", "level", "all"] as const;
 export type ClashScope = (typeof CLASH_SCOPES)[number];
 
+/** The severities a clash check keeps, worst first (`minSeverity` / `min_severity`). */
+export const CLASH_SEVERITIES = ["error", "warning", "info"] as const satisfies readonly Severity[];
+
+/** Words people send for a severity, and the severity each means. */
+const SEVERITY_WORDS: Readonly<Record<string, Severity>> = {
+  critical: "error", severe: "error", high: "error", major: "error", fatal: "error", blocking: "error", errors: "error",
+  medium: "warning", moderate: "warning", minor: "warning", warn: "warning", warnings: "warning",
+  low: "info", note: "info", notice: "info", information: "info", informational: "info", all: "info",
+};
+
+/** Words people send for a scope, and the scope each means. */
+const SCOPE_WORDS: Readonly<Record<string, ClashScope>> = {
+  changed: "touched", change: "touched", changes: "touched", edited: "touched", edits: "touched", modified: "touched",
+  new: "touched", created: "touched", preview: "touched", diff: "touched", touch: "touched", mine: "touched",
+  floor: "level", storey: "level", story: "level", levels: "level",
+  model: "all", whole: "all", everything: "all", entire: "all", full: "all", global: "all", any: "all",
+};
+
+const SCOPE_MEANS: Readonly<Record<ClashScope, string>> = {
+  touched: "what the script edited and what depends on it",
+  level: "every finding on the level",
+  all: "the whole model",
+};
+
+function nearestOf<T extends string>(given: string, options: readonly T[]): T | null {
+  let best: T | null = null;
+  let bestDistance = Infinity;
+  const threshold = Math.max(1, Math.floor(given.length / 3));
+  for (const o of options) {
+    if (Math.abs(given.length - o.length) > threshold) continue;
+    const d = editDistance(given, o, { adjacentSwaps: true });
+    if (d < bestDistance) [best, bestDistance] = [o, d];
+  }
+  // Only a near spelling: "warnign" is "warning"; "hard" is not "error".
+  return best !== null && bestDistance <= threshold ? best : null;
+}
+
+const alias = <T extends string>(words: Readonly<Record<string, T>>, key: string) => Object.hasOwn(words, key) ? words[key] : undefined;
+const listed = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");
+
+/**
+ * Why a clash check's `scope`, `minSeverity`, `types` or `detail` isn't one it
+ * takes, in words that name the values it does take and the nearest one meant
+ * ("hard" is a clash type, not a severity: did you mean min_severity: "error",
+ * or types: ["hard"]?), or null when every value given is valid. `keys`
+ * "tool" spells the fields as `bim_run_script`'s `clashes` option does
+ * (`min_severity`); "script" as `checks.clashes` does (`minSeverity`).
+ */
+export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly minSeverity?: unknown; readonly types?: unknown; readonly detail?: unknown }, keys: "tool" | "script" = "script"): string | null {
+  const sev = keys === "tool" ? "min_severity" : "minSeverity";
+  const problems: string[] = [];
+  const word = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  if (spec.minSeverity !== undefined && !(CLASH_SEVERITIES as readonly unknown[]).includes(spec.minSeverity)) {
+    const given = word(spec.minSeverity);
+    const head = `${sev} is the lowest severity to keep: ${listed(CLASH_SEVERITIES)}; ${JSON.stringify(spec.minSeverity)} isn't one.`;
+    const asType = (CLASH_TYPES as readonly string[]).includes(given) ? given : null;
+    const meant = alias(SEVERITY_WORDS, given) ?? nearestOf(given, CLASH_SEVERITIES);
+    if (asType) problems.push(`${head} "${asType}" is a clash type, not a severity. Did you mean ${sev}: "error", or types: ["${asType}"]?`);
+    else problems.push(`${head}${meant ? ` Did you mean ${sev}: "${meant}"?` : ""}`);
+  }
+  if (spec.scope !== undefined && !(CLASH_SCOPES as readonly unknown[]).includes(spec.scope)) {
+    const given = word(spec.scope);
+    const meant = alias(SCOPE_WORDS, given) ?? nearestOf(given, CLASH_SCOPES);
+    problems.push(`scope is ${CLASH_SCOPES.map((s) => `"${s}" (${SCOPE_MEANS[s]})`).join(", ")}; ${JSON.stringify(spec.scope)} isn't one.${meant ? ` Did you mean scope: "${meant}"?` : ""}`);
+  }
+  if (spec.types !== undefined) {
+    const list = Array.isArray(spec.types) ? spec.types : [spec.types];
+    for (const t of list) {
+      if ((CLASH_TYPES as readonly unknown[]).includes(t)) continue;
+      const given = word(t);
+      const asSeverity = (CLASH_SEVERITIES as readonly string[]).includes(given) ? given : (alias(SEVERITY_WORDS, given) ?? null);
+      const meant = nearestOf(given.replace(/s$/, ""), CLASH_TYPES) ?? nearestOf(given, CLASH_TYPES);
+      const hint = asSeverity ? ` "${given}" is a severity: did you mean ${sev}: "${asSeverity}"?` : meant ? ` Did you mean "${meant}"?` : "";
+      problems.push(`types takes ${listed(CLASH_TYPES)}; ${JSON.stringify(t)} isn't one.${hint}`);
+      break;
+    }
+    if (!Array.isArray(spec.types)) problems.push(`types is a list, e.g. types: [${JSON.stringify(spec.types)}].`);
+  }
+  if (spec.detail !== undefined && !(CLASH_DETAIL_LEVELS as readonly unknown[]).includes(spec.detail)) {
+    const meant = nearestOf(word(spec.detail), CLASH_DETAIL_LEVELS);
+    problems.push(`detail is ${listed(CLASH_DETAIL_LEVELS)}; ${JSON.stringify(spec.detail)} isn't one.${meant ? ` Did you mean detail: "${meant}"?` : ""}`);
+  }
+  return problems.length > 0 ? problems.join(" ") : null;
+}
+
+// These checks require a named top/base surface or end join. Geometric checks can run independently.
+const WALL_ATTACHMENT_RULES = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"];
+
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   hard: ["clash-hard"],
   self: ["clash-self"],
@@ -89,8 +182,10 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
-  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"],
-  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
+  junctions: [...WALL_ATTACHMENT_RULES, "wall-top-structure-gap"],
+  // "connector-open-end" is not a lint rule: one finding per open run end or free part connector, the
+  // same ends checks.openEnds lists, so a connectors check never reports 0 while ends are open.
+  connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "connector-open-end"],
   // Add-on rules join by their `coordinationGroup` (the Structural add-on's member clashes, bearing and beam ends on nothing).
   structure: [],
   // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
@@ -270,6 +365,8 @@ export interface ClashReport {
   readonly ids?: { readonly match: "near" | "involving"; readonly given: number; readonly notFound?: readonly string[] };
   /** Rules this check skipped because the firm's or the project's stored settings turned them off, with who and why. Absent: none. */
   readonly turned_off?: readonly RuleTurnedOff[];
+  /** Check types that could not run on part of the scope (e.g. walls with no named junction), so a 0 is not a pass. Absent: none. */
+  readonly not_checked?: readonly ClashNotChecked[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
 }
 
@@ -416,8 +513,34 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
 export function junctionInputRules() {
   return activeLintRules().flatMap(rule =>
     rule.coordinationGroup === "junctions" && rule.kinds && rule.dependencyIds
-      ? [{ kinds: rule.kinds, dependencyIds: rule.dependencyIds, requiresArrivalSlab: rule.id === STAIR_ARRIVAL_RULE }]
+      ? [{ kinds: rule.kinds, reads: rule.reads, dependencyIds: rule.dependencyIds, requiresArrivalSlab: rule.id === STAIR_ARRIVAL_RULE }]
       : []);
+}
+
+/** Use the same selection when loading a scoped preview and filtering its findings.
+ * Removed or rehosted cuts and former level-name matches can vanish from the new inputs.
+ * The old records are lookup keys only. Always measure the edited model. */
+export function junctionInputFilter(model: ModelState, ids: ReadonlySet<string>, before?: ModelState) {
+  const lostInput = before && [...ids].some(id => {
+    const old = before.elements[id], next = model.elements[id];
+    if (old?.kind === "level") return next?.kind !== "level" || old.name !== next.name;
+    const host = hostIdOf(old);
+    return host !== null && host !== hostIdOf(next);
+  });
+  const selected = (id: string) => ids.has(id);
+  return (el: BimElement, inputs: ReturnType<typeof junctionInputRules>[number]["dependencyIds"], current = inputs(model, el)) =>
+    ids.has(el.id) || current.some(selected) ||
+    !!(lostInput && inputs(before, before.elements[el.id] ?? el).some(selected));
+}
+
+function reportLevel(model: ModelState, ref: string) {
+  const q = ref.trim().toLowerCase();
+  return elementsOfKind(model.elements, "level").find(el => el.id.toLowerCase() === q || el.name.toLowerCase() === q);
+}
+
+/** Match the same level by id or name when loading a scoped report and filtering its findings. */
+export function clashLevelName(model: ModelState, ref: string): string {
+  return reportLevel(model, ref)?.name ?? ref.trim();
 }
 
 /** Runs `@permitzip/bim-lint` on `model` with configurable clash types, severity, scope, tolerances and cap. */
@@ -458,11 +581,12 @@ export function evaluateClashes(
   const idSet = ids?.length ? new Set(ids) : null;
   const touched = scope === "touched" ? idSet : null;
   const involving = options.involving && options.ids?.length ? idSet : null;
+  const before = touched && input ? ("format" in input ? sliceAsModel(input) : input) : undefined;
+  const selected = idSet && junctionInputFilter(model, idSet, before);
   const affected = new Map<string, Set<string>>();
   const partial = slice && !slice.complete && !slice.reads.all
     ? { holdsAll: (kind: string) => sliceHoldsAll(slice, kind) } : null;
-  // An exact match on a complete model needs no second scan for dependent readers.
-  if (partial || (touched && !involving)) {
+  if (partial || (selected && !involving)) {
     for (const rule of rulesFor(activeLintRules(), effectiveLintConfig(model, config))) {
       if ((rules && !rules.has(rule.id)) || (only && !only.includes(rule.id))) continue;
       if (partial && only) {
@@ -471,11 +595,11 @@ export function evaluateClashes(
       }
       if (!rule.coordinationGroup || !rule.kinds) continue;
       let subjects = recordsOfKinds(model.elements, rule.kinds);
-      if (touched && rule.dependencyIds) {
+      if (selected && rule.dependencyIds) {
         // The engine rechecks all readers of a changed kind. Keep only the ones
         // using this particular record, including when validating partial reads.
         const inputs = rule.dependencyIds;
-        subjects = subjects.filter(el => touched.has(el.id) || inputs(model, el).some(id => touched.has(id)));
+        subjects = subjects.filter(el => selected(el, inputs));
         affected.set(rule.id, new Set(subjects.map(el => el.id)));
       }
       if (!partial) continue;
@@ -508,29 +632,92 @@ export function evaluateClashes(
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
   const previous = !involving && touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
     ? previousArrivalReaders(model, input.elements, touched) : undefined;
-  let wantedLevel: string | null = null;
-  if (options.level) {
-    const q = options.level.trim().toLowerCase();
-    const matched = elementValues(model.elements).find(
-      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
-    );
-    wantedLevel = matched?.kind === "level" ? matched.name.toLowerCase() : q;
-  }
-  return raw.filter((f) => {
+  const wantedLevel = options.level ? clashLevelName(model, options.level).toLowerCase() : null;
+  const kept = raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
-    if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {
+    const readers = affected.get(f.rule);
+    if (idSet && (touched || readers) && !f.elementIds.some(id => idSet.has(id) || readers?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }
-    // A changed slab reruns readers beyond the local search box. An explicit
-    // filter on an unrelated slab should not return these distant arrivals.
-    if (!touched && idSet && f.rule === STAIR_ARRIVAL_RULE
-        && !f.elementIds.some(id => idSet.has(id)) && !f.dependencyIds?.some(id => idSet.has(id))) return false;
     return true;
   });
+  const wantsOpenEnds = rules?.has(OPEN_END_RULE) && !only && !(options.skipRules ?? []).includes(OPEN_END_RULE) && minRank >= SEVERITY_RANK.warning;
+  if (!wantsOpenEnds) return kept;
+  const ends = evaluateOpenEnds(model, {
+    scope,
+    ...(options.level ? { level: options.level } : {}),
+    ...(ids && ids.length > 0 ? { ids } : {}),
+  }, touchedIds);
+  return [...kept, ...[...ends.runEnds, ...ends.partConnectors].map((e) => openEndFinding(model, e))];
+}
+
+/** The finding id checks.clashReport gives an open run end or free part connector. */
+export const OPEN_END_RULE = "connector-open-end";
+
+const MM_PER_FT = 304.8;
+
+function openEndFinding(model: ModelState, e: OpenEnd): Finding {
+  const level = e.levelId ? model.elements[e.levelId] : undefined;
+  const what = e.kind === "run_end" ? "run end" : "part connector";
+  const fix = e.kind === "run_end"
+    ? "connect it, cap it with routes.capEnd, or trim/extend it with routes.trimExtend"
+    : "connect it, or mark it with parts.setConnectorDisposition (open_as_designed, capped, future)";
+  return {
+    id: findingId(OPEN_END_RULE, [e.elementId], [], e.port),
+    rule: OPEN_END_RULE,
+    severity: "warning",
+    elementIds: [e.elementId],
+    subject: e.port,
+    at: {
+      level: level?.kind === "level" ? level.name : "",
+      x_ft: Math.round((e.at.x / MM_PER_FT) * 100) / 100,
+      y_ft: Math.round((e.at.y / MM_PER_FT) * 100) / 100,
+      z_ft: Math.round((e.at.z / MM_PER_FT) * 100) / 100,
+    },
+    message: `${e.elementName}: ${e.domain} ${what} ${e.port} is open. ${fix[0]!.toUpperCase()}${fix.slice(1)}.`.slice(0, 160),
+    fix: { tool: "bim_run_script", hint: fix },
+  };
+}
+
+/** Part of a check that had nothing to evaluate. Other rules can still report findings. */
+export interface ClashNotChecked {
+  readonly type: ClashType;
+  readonly count: number;
+  readonly message: string;
+  /** Up to 20 of the elements it could not check. */
+  readonly elementIds: readonly string[];
+}
+
+/** Unavailable attachment checks do not rule out independent geometric findings on the same walls. */
+function junctionsNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[]): ClashNotChecked | null {
+  if (!WALL_ATTACHMENT_RULES.some((rule) => (!options.onlyRules || options.onlyRules.includes(rule)) && !options.skipRules?.includes(rule))) return null;
+  const ids = options.ids && options.ids.length > 0 ? new Set(options.ids) : options.scope === "touched" ? new Set(touchedIds) : null;
+  let levelId: string | null = null;
+  if (options.level) {
+    const q = options.level.trim().toLowerCase();
+    const lv = elementValues(model.elements).find((el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q));
+    levelId = lv?.id ?? options.level;
+  }
+  const unchecked: string[] = [];
+  for (const wall of elementsOfKind(model.elements, "wall")) {
+    if (ids && !ids.has(wall.id)) continue;
+    if (levelId !== null && elementLevel(model.elements, wall)?.id !== levelId) continue;
+    const bound = surfaceBoundPlacement(wall);
+    const named = Boolean(bound?.topSurface?.elementId || bound?.baseSurface?.elementId);
+    const ends = wall.endAttachments ? Object.values(wall.endAttachments).some(Boolean) : false;
+    if (!named && !ends) unchecked.push(wall.id);
+  }
+  if (unchecked.length === 0) return null;
+  return {
+    type: "junctions",
+    count: unchecked.length,
+    message: `not checked: ${unchecked.length} wall${unchecked.length === 1 ? " has" : "s have"} no named top/base attachment or end join. Only attachment checks require those references. Other junction findings still apply. Bind wall tops and bases with building.wall top/base { to, elementId }.`,
+    elementIds: unchecked.slice(0, 20),
+  };
 }
 
 /** The most findings `checks.clashes` and `checks.clashReport` list at once (`maxFindings` is held to it; `total` still counts every finding). */
@@ -595,8 +782,10 @@ export function evaluateClashReport(
   const turnedOff = clashRulesTurnedOff(model, options);
   const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
+  const notChecked = options.types?.includes("junctions") ? junctionsNotChecked(model, options, touchedIds) : null;
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
+    ...(notChecked ? { not_checked: [notChecked] } : {}),
     scope, detail, total: all.length,
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
@@ -610,6 +799,9 @@ export function evaluateClashReport(
 }
 
 function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLevel }): RawClashReportOptions {
+  // A severity, scope or type the check doesn't take used to pass unread ("hard" kept every severity); now it is refused by name.
+  const issue = clashOptionsIssue(spec, "script");
+  if (issue) throw new ScriptBuildError(issue);
   return {
     ...(spec.scope ? { scope: spec.scope } : {}),
     ...(spec.ruleset ? { ruleset: spec.ruleset } : {}),
@@ -756,14 +948,7 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
   if (scope === "touched" && (!ids || ids.length === 0)) {
     return { scope, total: 0, runEnds: [], partConnectors: [], intentionalCount: 0, byDomain: {}, summary: "No open run ends or unconnected part connectors" };
   }
-  let wantedLevelId: string | null = null;
-  if (spec.level) {
-    const q = spec.level.trim().toLowerCase();
-    const matched = elementValues(model.elements).find(
-      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
-    );
-    wantedLevelId = matched?.kind === "level" ? matched.id : spec.level;
-  }
+  const wantedLevelId = spec.level ? reportLevel(model, spec.level)?.id ?? spec.level : null;
   const all = openEndsOf(model.elements, {
     ...(ids && ids.length > 0 ? { ids: ids as readonly ElementId[] } : {}),
     ...(spec.domains && spec.domains.length > 0 ? { domains: spec.domains } : {}),
@@ -928,6 +1113,14 @@ export const checks = {
    */
   rules(ctx: ScriptContext, spec: CheckRulesSpec = {}): readonly CheckRuleInfo[] {
     return onWorking(ctx, "checks.rules", (model) => listCheckRules(model, spec));
+  },
+  /** Create a deterministic witness replay for two named elements in the complete working model. */
+  inspectDecision(ctx: ScriptContext, spec: { subjectId: string; obstacleId: string; commandId: string; sequence: number }): Promise<DecisionReview> {
+    const finish = onCompleteWorking(ctx, "checks.inspectDecision", model => prepareClashDecision(model, {
+      subjectId: spec.subjectId, obstacleId: spec.obstacleId, sequence: spec.sequence, commandId: spec.commandId,
+      actor: `script:${ctx.kind}`,
+    }));
+    return finish();
   },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {

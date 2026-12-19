@@ -20,6 +20,8 @@ export interface ExportArtifactToPersist {
 
 export interface PersistedExportLocation {
   readonly downloadUrl?: string;
+  /** How a client fetches `downloadUrl` without a browser, in words. */
+  readonly downloadAuth?: string;
   readonly filePath?: string;
 }
 
@@ -175,6 +177,7 @@ export async function exportScriptRequests(
         })
       : undefined;
     const downloadUrl = persisted && typeof persisted === "object" ? persisted.downloadUrl : undefined;
+    const downloadAuth = downloadUrl && persisted && typeof persisted === "object" ? persisted.downloadAuth : undefined;
     const filePath = persisted && typeof persisted === "object" ? persisted.filePath : undefined;
     out.push({
       label: req.label,
@@ -186,6 +189,7 @@ export async function exportScriptRequests(
       revision: model.revision,
       scope: req.scope,
       ...(downloadUrl ? { downloadUrl } : {}),
+      ...(downloadAuth ? { downloadAuth } : {}),
       ...(filePath ? { filePath } : {}),
       metadata: {
         summary: artifact.row.summary,

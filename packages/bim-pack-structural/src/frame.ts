@@ -142,11 +142,15 @@ const textValue = (el: { readonly values?: Readonly<Record<string, unknown>> }, 
   return typeof v === "string" && v.trim() ? v.trim() : null;
 };
 
-/** A text value on the element, else on its element type (`typeId`): a shared section. */
-const typedText = (elements: Elements, el: BimElement, key: string): string | null => {
-  const v = elementTypeValue(elements, el, key);
-  return typeof v === "string" && v.trim() ? v.trim() : null;
-};
+/** An explicit section wins even when unknown. Only an absent or blank value permits a legacy beam name. */
+export function sectionNameOf(elements: Elements, el: BimElement): string | null {
+  const value = elementTypeValue(elements, el, STRUCT_KEYS.section);
+  // Stored values can be any scalar, even though new section choices must be text.
+  if (value !== undefined && typeof value !== "string") return null;
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (el.kind === "beam") return el.sectionName?.trim() || null;
+  return null;
+}
 
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
 
@@ -230,7 +234,7 @@ function read(elements: Elements): Frame {
       unplaced.push(b.id);
       continue;
     }
-    const sectionName = typedText(elements, b, STRUCT_KEYS.section) ?? b.sectionName;
+    const sectionName = sectionNameOf(elements, b) ?? "";
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
     beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
@@ -242,7 +246,7 @@ function read(elements: Elements): Frame {
       unplaced.push(c.id);
       continue;
     }
-    const sectionName = typedText(elements, c, STRUCT_KEYS.section) ?? "";
+    const sectionName = sectionNameOf(elements, c) ?? "";
     columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
   }
 

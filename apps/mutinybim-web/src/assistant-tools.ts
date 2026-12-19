@@ -41,7 +41,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, createActiveBranchStore, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
@@ -56,8 +56,10 @@ import { permitsTool } from "./cli-grant";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
+import { isBearerExport, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
+import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { digest } from "./secrets";
 
 /** What a model connection can do to the side that opened it. */
@@ -92,6 +94,8 @@ export interface AssistantToolsOptions {
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
+  readonly ifcPlacement?: PlacementHost;
+  readonly ifcSurfaces?: ReturnType<typeof import("./ifc-surfaces").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
   readonly approvalWaitMs?: number;
   /** Models on linked hosts (absent: none). */
@@ -100,6 +104,8 @@ export interface AssistantToolsOptions {
   readonly setFiles?: (personId: string) => DrawingSetFilesFor;
   /** Stores 3D/BIM script exports in the model's Files list and returns their authenticated download links. */
   readonly saveExport?: (input: SaveModelExportInput) => Promise<SavedModelExport>;
+  /** Advertise the bearer header only when the file routes accept it. */
+  readonly bearerExportDownloads?: boolean;
   /** Optional host-side executor for `ctx.analyze` / `thermal.runEnergyPlus` script requests. */
   readonly runAnalyses?: ScriptAnalysisRunner;
   /** Client IP lookup (uses Fly-Client-IP behind a trusted proxy). */
@@ -142,6 +148,8 @@ function resultText(result: { content?: readonly { type: string; text?: string }
 }
 
 const BODY_LIMIT = 4 * 1024 * 1024;
+/** Shown beside an eligible export's `download_url`: the file route takes this server's own bearer token. */
+const DOWNLOAD_AUTH = "Send this tool server's Authorization: Bearer header only to its own origin.";
 /** Sessions kept open in memory per person; older ones close and come back from the database when used. */
 const SESSIONS_PER_PERSON = 10;
 const SESSION_IDLE_MS = 60 * 60_000;
@@ -644,6 +652,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const prior = await reviewReturned();
         if (prior) return prior;
+        // Enabling unattended work does not overturn an explicit return for changes.
+        if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
         const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {
@@ -662,7 +672,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const returned = await reviewReturned();
         if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
-        if (asked.answer === "declined") return { approved: false, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
+        if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
     };
@@ -670,6 +680,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const keptScripts = keptScriptsOf(person);
 
     const runner: ScriptRunnerHost = {
+      ...(options.scripts.discover ? { discover: options.scripts.discover.bind(options.scripts, person.id) } : {}),
       async run(request) {
         const result = await options.scripts.run(person.id, request);
         if (result.ok && cli) {
@@ -708,8 +719,22 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
+      ...(options.ifcSurfaces && !cli ? {
+        linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[]) => {
+          if (!modelId || parseBranchModelId(modelId)) {
+            return { sources: [], note: "Hosted IFC checks require Main. Linked clashes on this copy are unverified." };
+          }
+          return options.ifcSurfaces!(modelId, async () =>
+            !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId), points);
+        },
+      } : {}),
       ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
+      // Script approval does not submit a proposal to the editor's review queue.
+      branchProposalRefusal: cli ? undefined : (branch, parent) => {
+        const action = parent ? `“Propose merge to ${parent}”` : "the Propose merge action for its parent";
+        return `No proposal was submitted. An editor with access to both copies can open “${branch}” and choose ${action} in the branch header.`;
+      },
       renderImages: (_extra, _args, model, requests, context) => renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport
@@ -744,7 +769,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     revision: artifact.revision,
                     approvedWrite: context?.approvedWrite === true,
                   });
-                  return { downloadUrl: saved.downloadUrl };
+                  const acceptsBearer = options.bearerExportDownloads && (!cli || cli.target === modelId)
+                    && isBearerExport(modelExportKind(artifact.request.target), artifact.mime);
+                  return { downloadUrl: saved.downloadUrl, ...(acceptsBearer ? { downloadAuth: DOWNLOAD_AUTH } : {}) };
                 },
               });
             },
@@ -843,9 +870,19 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return made;
     });
     const { cli } = grant;
+    const placement = !cli && options.ifcPlacement && options.modelHead ? placementScript({
+      ...options.ifcPlacement, projectId: HOSTED_PROJECT_ID, person, grantId: grant.grantId, runId, approvals: host.approvals,
+      async access(model) {
+        if (isLinkedAlias(model)) return null;
+        const found = await accessToCopy(person.id, model);
+        return found && await db.assistantGrantExists(grant.grantId) ? found.access : null;
+      },
+      revision: async model => (await options.modelHead?.(model))?.revision,
+    }) : undefined;
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
+      (placement ? placementHelp + " " : "") +
       `Every change asks ${person.display_name} first: in your approval box if you have one, otherwise on ${origin}/approvals. Models shared view-only can be read, never changed.`;
     const linkedTool = aroundTool;
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
@@ -863,7 +900,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           for (const id of approved) await approvals.settle(person.id, id, why === null, words);
         };
         try {
-          const result: unknown = await approvedInCall.run(approved, () => (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          const result: unknown = await approvedInCall.run(approved, () => placement?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
           await settle(notApplied(result));
           return result;
         } catch (err) {
@@ -903,7 +940,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     }) } : {};
     made = createBimToolServer({
       host,
-      schemas: HOSTED_SCHEMAS,
+      schemas: placement ? { ...HOSTED_SCHEMAS, scripts: { project_id: LOCAL_SCHEMAS.scripts.project_id.describe(placementHelp) } } : HOSTED_SCHEMAS,
       runsWhere: options.scripts.where,
       instructions,
       families: [...new Set([family, ...turnedOn].filter((f) => f.length > 0))],

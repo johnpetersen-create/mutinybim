@@ -22,6 +22,7 @@ import {
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
   isOutlineConvex,
+  opposingFaceOverlap,
   parseThermalTextValue,
   resolveSpaceVerticalBounds,
 } from "../src/spaces/analytical-boundaries";
@@ -196,6 +197,32 @@ function makeOutlineSpace(
     ...(opts.slabToSlabMm !== undefined ? { slabToSlabMm: opts.slabToSlabMm } : {}),
   };
 }
+
+describe("opposing face projections", () => {
+  // Rotated wall a long way from the world origin. The second face is 200 mm
+  // across the wall, with an optional shift in height along the face.
+  const face = (offset: number, rise: number) =>
+    [[0, 0], [3000, 0], [3000, 3000], [0, 3000]].map(([s, z]) =>
+      [1e8 + 0.6 * s! - 0.8 * offset, 2e8 + 0.8 * s! + 0.6 * offset, 10000 + z! + rise] as const);
+
+  it("distinguishes thickness from an elevation shift in either order", () => {
+    const a = face(0, 0);
+    const b = face(200, 300).reverse();
+    expect(opposingFaceOverlap(a, face(200, 0).reverse())).toEqual({ areaM2: expect.closeTo(9), coversSmaller: true });
+    for (const result of [opposingFaceOverlap(a, b), opposingFaceOverlap(b, a)]) {
+      expect(result).toEqual({ areaM2: expect.closeTo(8.1), coversSmaller: false });
+    }
+    expect(opposingFaceOverlap(a, face(200, 0))).toBeNull();
+    expect(opposingFaceOverlap(a, [])).toBeNull();
+    expect(opposingFaceOverlap(a, [[0, 0, 0], [0, 1, 0], [1, 0, 0]])).toBeNull();
+  });
+
+  it("uses a concave footprint rather than its bounding rectangle", () => {
+    const a = [[0, 0, 0], [3000, 0, 0], [3000, 1000, 0], [1000, 1000, 0], [1000, 3000, 0], [0, 3000, 0]] as const;
+    const b = a.map(([x, y]) => [3000 - x, 3000 - y, 250] as const).reverse();
+    expect(opposingFaceOverlap(a, b)).toEqual({ areaM2: expect.closeTo(2), coversSmaller: false });
+  });
+});
 
 describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
   describe("drawn outline wall joins", () => {

@@ -5,6 +5,7 @@ import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
+import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -123,14 +124,6 @@ const OPENING_RULE: MeasureRuleDef = {
   },
 };
 
-function holesOfPlacement(el: BimElement): readonly (readonly { readonly x: number; readonly y: number }[])[] {
-  if (!("placement" in el)) return [];
-  const p: unknown = el.placement;
-  if (typeof p !== "object" || p === null || (p as { kind?: unknown }).kind !== "area") return [];
-  const holes: unknown = (p as { holes?: unknown }).holes;
-  return Array.isArray(holes) ? (holes as readonly (readonly { readonly x: number; readonly y: number }[])[]) : [];
-}
-
 const SLAB_RULE: MeasureRuleDef = {
   id: "kernel.slab",
   label: "Floors and slabs",
@@ -144,7 +137,9 @@ const SLAB_RULE: MeasureRuleDef = {
   ],
   measure(el, elements) {
     if (el.kind !== "slab") return {};
-    const area = Math.abs(polygonAreaAndCentroid(el.outline, holesOfPlacement(el)).areaMm2) / MM2_PER_M2;
+    const plan = measuredPlanRings(el);
+    if (!plan) return { "qto.count": 1 };
+    const area = plan.netAreaMm2 / MM2_PER_M2;
     // A sloped floor (a ramp) is one plane: its top is longer than its plan by the slope; its plumb thickness keeps the volume plan area × thickness.
     const g = slabSlopeGradient(el);
     const out: Record<string, number> = { "qto.area": area, "qto.area_surface": g ? area * Math.sqrt(1 + g.x * g.x + g.y * g.y) : area, "qto.count": 1 };
@@ -154,6 +149,33 @@ const SLAB_RULE: MeasureRuleDef = {
     return out;
   },
 };
+
+/**
+ * Reuse the slab's net plan, sloping surface and plumb volume for a class
+ * that uses the same prism geometry. Its class sets the quantity a preview
+ * leads with and whether this is a building floor, independent of finishes.
+ */
+export function slabClassMeasureRule(spec: {
+  readonly classId: string;
+  readonly label: string;
+  readonly primary: "area" | "volume";
+  readonly countsAsFloorArea: boolean;
+}): MeasureRuleDef {
+  return {
+    ...SLAB_RULE,
+    id: spec.classId,
+    label: spec.label,
+    classes: [spec.classId],
+    appliesTo: (el) => el.kind === "slab",
+    countsAsFloorArea: spec.countsAsFloorArea,
+    measures: SLAB_RULE.measures.map((def) => ({ ...def, primary: def.key === `qto.${spec.primary}` })),
+  };
+}
+
+/** Existing slab classes remain floors unless their measure rule explicitly opts out. */
+export function isFloorAreaSlab(elements: Elements, el: BimElement): boolean {
+  return el.kind === "slab" && measureRuleFor(elements, el)?.countsAsFloorArea !== false;
+}
 
 const CEILING_RULE: MeasureRuleDef = {
   id: "kernel.ceiling",
@@ -166,7 +188,9 @@ const CEILING_RULE: MeasureRuleDef = {
   ],
   measure(el): Readonly<Record<string, number>> {
     if (el.kind !== "ceiling") return {};
-    const plan = Math.abs(polygonAreaAndCentroid(el.outline, el.holes ?? []).areaMm2) / MM2_PER_M2;
+    const rings = measuredPlanRings(el);
+    if (!rings) return { "qto.count": 1 };
+    const plan = rings.netAreaMm2 / MM2_PER_M2;
     const pitch = num(el.slope?.pitch) ?? 0;
     return { "qto.area": plan, "qto.area_surface": plan * Math.sqrt(1 + pitch * pitch), "qto.count": 1 };
   },

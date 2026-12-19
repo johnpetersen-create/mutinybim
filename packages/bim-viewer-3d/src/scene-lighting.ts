@@ -411,12 +411,14 @@ function prepareActiveEmitters(
     }
     const modeScale = config.blackoutOnly
       ? config.blackout90Min
-        ? Math.max(0.05, em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
-        : Math.max(0.05, em.blackoutScale ?? 0.35)
+        ? (em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
+        : (em.blackoutScale ?? 0.35)
       : 1.0;
+    // Normal-view visibility floors would brighten a low or discharged emergency source.
+    if (config.blackoutOnly && role !== "sign" && !(modeScale > 0)) continue;
     const scale = modeScale * config.emitterFactor;
-    const effectiveLumens = role === "sign" ? 0 : Math.max(10, em.lumens * scale);
-    const effectiveCandela = role === "sign" ? 0 : Math.max(5, em.intensityCandela * scale);
+    const effectiveLumens = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 10, em.lumens * scale);
+    const effectiveCandela = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 5, em.intensityCandela * scale);
     active.push({ emitter: em, scale, effectiveLumens, effectiveCandela });
   }
 
@@ -455,7 +457,7 @@ function prepareActiveEmitters(
 
     const gain = isPole ? 0.042 : isBollard ? 0.028 : isWall ? 0.019 : 0.0105;
     const maxCap = isPole ? 42 : isBollard ? 14 : isWall ? 18 : 11.5;
-    const intensity = Math.max(0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
+    const intensity = Math.max(config.blackoutOnly ? 0 : 0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
     // Exterior 18 ft site poles need ~15–20 m reach to wash parking stalls beneath them; interior
     // ceiling fixtures stay bounded (~1.65x mounting height) so Three.js attenuation stops cleanly at the floor.
     const distanceM = isPole
@@ -514,7 +516,7 @@ function prepareActiveEmitters(
       const moodBounce = config.mood === "night" ? 1.0 : config.mood === "evening" ? 0.72 : 0.65;
       bouncePos = [sx, bounceY, sz];
       bounceTarget = [sx, bounceY + 3, sz];
-      bounceIntensity = Math.min(4.2, Math.max(0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
+      bounceIntensity = Math.min(4.2, Math.max(config.blackoutOnly ? 0 : 0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
       bounceDistanceM = Math.min(4.8, Math.max(3.1, mountH * 1.42));
     }
 

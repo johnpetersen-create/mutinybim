@@ -92,6 +92,18 @@ describe("parts imported into a single element", () => {
     expect(replacedGlobalIds(modelOf(stair), () => false).size).toBe(0);
   });
 
+  it("a railing in a stair that came in by itself hides by its own id, once, and one still linked stays drawn", async () => {
+    const stair = wall("stair", { source: "v1", ifcGlobalId: "STAIR", ifcPartGlobalIds: ["FLIGHT"] });
+    // A railing converts as a part of its own; the stair records only the flights it was built from.
+    const rail = wall("rail", { source: "v1", ifcGlobalId: "RAIL" });
+    const link = target("A", { STAIR: 10, FLIGHT: 11, RAIL: 12, OTHER_RAIL: 13 }, ["v1"]);
+    expect((await replacedItems(replacedGlobalIds(modelOf(stair, rail), () => true), [link])).get("A")).toEqual([10, 11, 12]);
+    // The stair stayed linked: only the railing hides, and the stair and its flight show.
+    expect((await replacedItems(replacedGlobalIds(modelOf(rail), () => true), [link])).get("A")).toEqual([12]);
+    // The railing stayed linked: it shows with the stair hidden round it.
+    expect((await replacedItems(replacedGlobalIds(modelOf(stair), () => true), [link])).get("A")).toEqual([10, 11]);
+  });
+
   it("never guesses which parts belong to an older or malformed aggregate", () => {
     for (const ifcPartGlobalIds of [undefined, null, ["PART", 42], "PART"]) {
       const el = wall("old", { source: "v1", ifcGlobalId: "WHOLE", ifcPartGlobalIds });

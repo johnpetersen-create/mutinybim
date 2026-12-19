@@ -1,6 +1,6 @@
 import { elementsOfKind, findLevelByName, type BimElement, type ElementKind, type ModelState, type Room, type Space } from "@permitzip/bim-kernel";
 import type { RuleContext, RuleDef } from "@permitzip/bim-lint";
-import { evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "../photometrics/calc";
+import { egressGridUse, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "../photometrics/calc";
 import { evaluateExteriorSitePhotometrics } from "../photometrics/exterior";
 import { isEgressSpace } from "../photometrics/standards";
 
@@ -16,6 +16,8 @@ import { isEgressSpace } from "../photometrics/standards";
  *   `evaluateNormalPhotometrics` / `evaluateEgressPhotometrics`, so evaluating N rooms
  *   on a level computes once per revision.
  */
+
+const RATING_HINT = "Verify source, output, runtime and maintained output at connected load with electrical.setLuminaireIes.";
 
 const LEVEL_HAS_LIGHTS = new WeakMap<ModelState["elements"], ReadonlySet<string>>();
 const COVERED_ROOM_IDS = new WeakMap<ModelState["elements"], ReadonlySet<string>>();
@@ -174,7 +176,9 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
             : `${path.name}: ${path.failReasons.join("; ")} (init ${path.avgFc}/${path.minFc} fc; 90m ${path.avgFc90Min}/${path.minFc90Min} fc).`.slice(0, 160),
           fix: {
             tool: "bim_run_script",
-            hint: "Add emergency stairwell luminaires or assign battery/generator emergency lumens with electrical.setLuminaireIes.",
+            hint: egressGridUse(path) === "preview"
+              ? RATING_HINT
+              : "Add emergency stairwell luminaires or assign battery/generator emergency lumens with electrical.setLuminaireIes.",
           },
         });
         return;
@@ -207,7 +211,9 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
             : `${path.name}: ${path.failReasons.join("; ")} (init ${path.avgFc}/${path.minFc} fc; 90m ${path.avgFc90Min}/${path.minFc90Min} fc).`.slice(0, 160),
         fix: {
           tool: "bim_run_script",
-          hint: "Assign emergency battery packs or generator circuits via electrical.setLuminaireIes, or add an exit/emergency combo unit.",
+          hint: egressGridUse(path) === "preview"
+            ? RATING_HINT
+            : "Assign emergency battery packs or generator circuits via electrical.setLuminaireIes, or add an exit/emergency combo unit.",
         },
       });
     },

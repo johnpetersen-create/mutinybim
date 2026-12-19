@@ -183,7 +183,7 @@ export function SelectionPanel({
       dzMm: number,
       packValues?: Record<string, ParamValue | null>,
     ): string | null => {
-      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {})
+      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {}, view?.elements)
       if (Object.keys(synced.partValues).length > 0 || mark !== undefined) {
         const refused = session.setPartValues(el.id, 'instance', synced.partValues, mark)
         if (refused) return refused

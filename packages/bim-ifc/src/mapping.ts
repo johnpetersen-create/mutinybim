@@ -171,7 +171,14 @@ const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcDiscreteAccessory", olderClasses("ANCHORPLATE BRACKET SHOE")],
   ["IfcTrackElement", null],
   ["IfcCourse", null],
+  ["IfcRailing", olderClasses("BALUSTRADE GUARDRAIL HANDRAIL")],
 ]);
+
+/**
+ * The classes whose body of several separate solids (a railing's posts, rails and balusters) is read piece by piece,
+ * so the product can come in as one part of all its exact pieces. Others keep reading a body as one solid.
+ */
+export const PIECED_ENTITIES: ReadonlySet<string> = new Set(["IfcRailing"]);
 
 /** Shared by the source reader and the exporter. Stored provenance alone never selects a STEP entity. */
 export function boxClass(entity: string, values: PartExportClass, schema = "IFC4X3_ADD2"): Pick<ResolvedIfcClass, "entity" | "typeEntity" | "predefinedType" | "typePredefinedType"> | null {

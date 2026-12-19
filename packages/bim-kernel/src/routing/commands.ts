@@ -53,6 +53,9 @@ import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { lastResortFittingWords } from "./last-resort";
 import { routeFittingOverrides } from "./route-fitting-slots";
+import { routeFittingsWords } from "./fitting-choice-words";
+import { isFaceConnection } from "./topology";
+import { attachRunFace, attachRunFaceCommandSchema } from "./run-face";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { OPPOSITE_BRANCH_PORT, oppositeBranchAt, partAtBranchEnd } from "./hosted-double";
 import { withOppositeBranch } from "./hosted-double-commands";
@@ -128,6 +131,7 @@ export const routingCommandSchemas = [
   z.object({ type: z.literal("connect_runs"), a: portRefSchema, b: portRefSchema }),
   z.object({ type: z.literal("disconnect_run"), elementId: idSchema, port: z.string().min(1).max(40) }),
   joinPartsCommandSchema,
+  attachRunFaceCommandSchema,
 ] as const;
 
 export const routingCommandSchema = z.discriminatedUnion("type", [...routingCommandSchemas]);
@@ -1341,17 +1345,6 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
   };
 }
 
-/** `{ r_over_w: 1 }`: a step's parameters as a script writes them. */
-function shorterParamsWords(params: ShorterParams): string {
-  return `{ ${Object.entries(params).map(([k, v]) => `${k}: ${typeof v === "string" ? JSON.stringify(v) : v}`).join(", ")} }`;
-}
-
-/** "fittings.<slot> = <family id> (<family name>)", or with a step's parameters `{ family: "…", params: { … } }`. */
-function shorterTurnWords(o: ShorterTurn): string {
-  const choice = o.params ? `{ family: ${JSON.stringify(o.family)}, params: ${shorterParamsWords(o.params)} }` : o.family;
-  return `fittings.${o.slot} = ${choice} (${familyWords(o.family) ?? o.family})`;
-}
-
 /**
  * "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4" (Smooth radius elbow and Rectangular-to-round transition). Move the point or pick
  * a shorter fitting." — naming the family whose take-out it used and, when one fits, the shorter family (with the
@@ -1376,8 +1369,9 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   const used = names.length > 0 ? ` (${names.join(" and ")})` : "";
   const swap = shorter?.(elements, seg);
   const lastResort = swap?.find((o) => o.lastResort)?.lastResort?.trim().replace(/[.\s]+$/, "");
+  // Written as a route takes it (a choice is `{ family }`, never the bare id), so it can be pasted into `fittings`.
   const hint = swap && swap.length > 0
-    ? `: ${swap.map(shorterTurnWords).join(" and ")} ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
+    ? `: ${routeFittingsWords(swap)} (${swap.map((o) => familyWords(o.family) ?? o.family).join(" and ")}) ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
     : "";
   return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}${used}. Move the point or pick a shorter fitting${hint}.`;
 }
@@ -1470,6 +1464,13 @@ function disconnectRun(model: ModelState, cmd: Extract<RoutingCommand, { type: "
   if (!na || !nb) refuse("wrong_kind", "Only runs and part connectors can be disconnected", [el.id]);
   working[na.id] = na;
   working[nb.id] = nb;
+  const tap = el.kind === "run_fitting" ? el : other.kind === "run_fitting" ? other : undefined;
+  if (tap?.host && isFaceConnection(model.elements, tap)) {
+    const host = requireKind(reader.get(tap.host.segmentId), "run_segment");
+    working[host.id] = { ...host, branches: host.branches.filter(id => id !== tap.id) };
+    delete working[tap.id];
+    return finish(reader, working, [host.id, na.id, nb.id], [], NO_INTENTS, { removedIds: [tap.id] });
+  }
   return finish(reader, working, [na.id, nb.id], [], NO_INTENTS);
 }
 
@@ -1555,13 +1556,15 @@ export function executeRoutingCommand(model: ModelState, command: RoutingCommand
       return connectRuns(model, command);
     case "disconnect_run":
       return disconnectRun(model, command);
+    case "attach_run_face":
+      return attachRunFace(model, command);
     case "join_parts":
       return joinParts(model, command);
   }
 }
 
 export function isRoutingCommand(command: { type: string }): command is RoutingCommand {
-  return command.type === "route_run" || command.type === "connect_runs" || command.type === "disconnect_run" || command.type === "join_parts";
+  return command.type === "route_run" || command.type === "connect_runs" || command.type === "disconnect_run" || command.type === "join_parts" || command.type === "attach_run_face";
 }
 
 /** The insulation a route gets: what it asks for (null: none), else its system's default. */

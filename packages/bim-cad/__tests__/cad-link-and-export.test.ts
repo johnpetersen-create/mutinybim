@@ -466,21 +466,75 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(secBatch).toBeDefined();
     expect(secBatch!.segmentCount).toBeGreaterThan(10);
 
-    // Check every wall, including the remote sill, A-1080 garage, P-109 doors and S-601 precast bay outside the campus DWG.
+    // M-403 is a separate apartment at (460 m, 220 m). Verify its seven
+    // walls really are beyond the plan before expecting them to miss it.
+    const apartment = [
+      "m403-wall-facade", "m403-wall-east", "m403-wall-north", "m403-wall-west",
+      "m403-wall-bedroom", "m403-wall-bath", "m403-wall-laundry",
+    ];
+    const plan = showcase.elements["cad-arch-plan-l1"];
+    if (plan?.kind !== "drawing_underlay") throw new Error("Missing Showcase plan link");
+    const world = underlayWorldGeometry(showcase.elements, plan);
+    if (!world?.bounds3d) throw new Error("Missing Showcase plan geometry");
+    expect(planBatch!.segmentCount).toBe(world.segments.length);
+    const searchRadiusMm = 500;
+    for (const id of apartment) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing M-403 wall ${id}`);
+      expect(Math.min(wall.start.x, wall.end.x)).toBeGreaterThan(world.bounds3d.max.x + searchRadiusMm);
+    }
+
+    // Check every wall, including those outside the campus DWG.
     // The 24 in north curb is the only upper deck wall whose probe is within 4 m of the plan.
     const offCampus = [
+      ...apartment,
       "showcase-sill-wall",
       "pc-existing-wall", // EW-1 in the separate S-601 bay, about 400 m north and east of the campus.
       "m211-ext-wall", // The M-211 opening study sits outside the campus DWG at (460 m, 250 m).
       "a1080-wall-p1-w", "a1080-wall-p1-e", "a1080-wall-p1-s", "a1080-wall-p1-n", "a1080-wall-p2-n", "p109-entry-wall", "p109-interior-wall",
+      "a501-wall-s", "a501-wall-e", "a501-wall-n", "a501-wall-w", // The A-501 material sample pavilion, south of the A-1080 garage.
+      // The A-1097 printed 3D pavilion sits outside the campus DWG at (470 m, 560 m): its Level 1 walls and partitions.
+      "a1097-wall-l1-0", "a1097-wall-l1-1", "a1097-wall-l1-2", "a1097-wall-l1-3", "a1097-partition-under-floor", "a1097-partition-under-hole",
+      // A-1077's partitions under their own slab at (300 m, 300 m), away from the campus.
+      "showcase-heads-as-drawn", "showcase-heads-to-level", "showcase-heads-to-slab",
     ];
+    // S-603 sits east of the entire DWG. Both bearing walls must be outside the alignment probe.
+    // So does A-202's strip of partitions and the two walls its tee bears on.
+    const troughWalls = ["s603-bw-1", "s603-bw-2", "a202-p1", "a202-p2", "a202-p3", "a202-p4", "a202-p5", "a202-p6", "a202-bw1", "a202-bw2"];
+    const campus = showcase.elements["cad-arch-plan-l1"];
+    if (campus?.kind !== "drawing_underlay") throw new Error("Missing campus plan link");
+    const extents = underlayWorldGeometry(showcase.elements, campus)?.bounds3d;
+    if (!extents) throw new Error("Missing campus plan extents");
+    for (const id of troughWalls) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing off-campus wall ${id}`);
+      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
+    }
+    offCampus.push(...troughWalls);
+    // The basin, door and A-1110 Mediterranean pavilion examples lie east of the DWG. Check each wall’s actual location before counting it.
+    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4]] as const) {
+      const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
+      expect(exampleWalls).toHaveLength(count);
+      for (const wall of exampleWalls) {
+        if (wall.kind !== "wall") throw new Error(`Missing wall in ${groupId}`);
+        expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+        offCampus.push(wall.id);
+      }
+    }
+    // G-912's imported IFC partition is west of the plan. Verify the full
+    // wall clears the search area before expecting this exact ID to miss.
+    const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];
+    if (partition?.kind !== "wall") throw new Error("Missing G-912 imported partition");
+    expect(Math.max(partition.start.x, partition.end.x) + partition.thickness / 2)
+      .toBeLessThan(extents.min.x - searchRadiusMm);
+    offCampus.push(partition.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));
     const align = checkUnderlayAlignment(showcase, asElementId("cad-arch-plan-l1"), {
       elementIds: wallIds,
       toleranceMm: 30,
-      searchRadiusMm: 500,
+      searchRadiusMm,
     });
     expect(align.alignedCount).toBeGreaterThan(5);
     expect(align.alignedCount).toBe(align.checkedCount - offCampus.length);

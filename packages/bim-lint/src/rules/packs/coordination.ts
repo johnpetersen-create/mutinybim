@@ -1,5 +1,5 @@
-import { runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
+import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { growAabb, measurePair, pointsInBand, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
 import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
@@ -18,8 +18,8 @@ import type { RuleContext, RuleDef } from "../registry";
  *
  * Elements that meet by design (a link, or both joined to the same fitting
  * or segment) are never a clash, nor are elements whose phases never overlap
- * (one demolished before the other is built: `phasesCoexist`). Equipment on a slab or roof belongs to the
- * placement rules, not here.
+ * (one demolished before the other is built: `phasesCoexist`). Placement checks how a unit sits.
+ * A body can also intersect a linked roof or slab away from its base.
  *
  * - penetration: a straight run passes through a wall inside an opening that
  *   nothing fills (a wall opening, not a door or window), or ends inside one
@@ -45,7 +45,7 @@ interface PairResult {
 }
 
 /** Numerical contact epsilon (mm) so flush tangent faces never false-positive as service hard clashes. */
-const SERVICE_OVERLAP_EPS_MM = 0.1;
+export const SERVICE_OVERLAP_EPS_MM = 0.1;
 
 function isHardOverlap(p: PairResult, tolMm: number): boolean {
   if (p.measure.kind !== "overlap") return false;
@@ -67,6 +67,12 @@ function isSurfaceKind(b: BodyRecord, ctx: RuleContext): boolean {
   if (b.linkedKind === "slab" || b.linkedKind === "roof") return true;
   if (b.elementId) return ctx.model.elements[b.elementId]?.kind === "slab";
   return false;
+}
+
+/** Supports and finishes can meet a body by design. Review overlap beyond
+ * tolerance without inventing a separation at a bearing or mounting face. */
+function linkedContact(el: BimElement, other: BodyRecord): boolean {
+  return other.linkedKind === "covering" || (el.kind === "part" && (other.linkedKind === "roof" || other.linkedKind === "slab"));
 }
 
 function systemOf(el: BimElement | undefined): string | null {
@@ -114,9 +120,9 @@ type OpeningMatch = { readonly fit: OpenVoid } | { readonly missed: MissedOpenin
 
 /** Test the same projected footprint for a part or a swept run. Only a cut
  * present throughout the shared lifetime can clear the clash. */
-function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint): OpeningMatch {
+function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id)): OpeningMatch {
   let missed: MissedOpening | null = null;
-  for (const v of hostVoidsOf(model.elements, wall.id)) {
+  for (const v of voids) {
     if (v.role !== "open" || v.profile.length < 3) continue;
     const cut = model.elements[v.elementId];
     if (!cut || !phaseCoversOverlap(organizationOf(model), cut, el, wall)) continue;
@@ -151,8 +157,9 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
 
 /**
  * A part's body inside a wall opening that nothing fills: a packaged unit's
- * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore.
- * Its complete solid, projected on the wall face, must fit one open profile
+ * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore,
+ * a wall cap's sleeve. Its solid clipped to both wall faces, projected
+ * on the wall face, must fit one open profile
  * (give or take `OPENING_FIT_MM`); the opening runs through the whole wall,
  * so such a part never meets the wall's material. Half-plane tests are
  * conservative for concave profiles and never treat a window or door as an
@@ -163,10 +170,18 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   if (!len) return null;
-  const projection = pieces.flatMap((piece) => piece.points.map((p) => {
-    const x = p.x - wall.start.x, y = p.y - wall.start.y;
-    return { x: (x * dx + y * dy) / len, y: p.z };
-  }));
+  const voids = hostVoidsOf(model.elements, wall.id);
+  if (!voids.some((v) => v.role === "open")) return null;
+  // Clip skewed pieces as well as ignoring flush flanges. A free end
+  // outside the wall can extend beyond the jamb without touching it.
+  const across = (p: P3) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / len;
+  const projection = [];
+  for (const piece of pieces) {
+    for (const p of pointsInBand(piece, across, wall.thickness / 2, OPENING_FIT_MM)) {
+      const x = p.x - wall.start.x, y = p.y - wall.start.y;
+      projection.push({ x: (x * dx + y * dy) / len, y: p.z });
+    }
+  }
   const hull = convexHull2(projection);
   if (hull.length < 3) return null;
   const bounds = voidBox({ profile: hull });
@@ -178,7 +193,7 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
       for (const p of hull) far = Math.max(far, x * (p.x - along) + y * (p.y - z));
       return far;
     },
-  });
+  }, voids);
 }
 
 /** Only after SAT proves a clear gap: a run threading the bore does not need
@@ -259,14 +274,14 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     }
     const surface = isSurfaceKind(other, ctx);
     const obstacle = other.elementId ? ctx.model.elements[other.elementId] : undefined;
-    if (surface && isPart && (obstacle?.kind !== "slab" || !isHollowBody(body.pieces()))) continue;
+    if (isPart && obstacle?.kind === "slab" && !isHollowBody(body.pieces())) continue;
     const floor = surface && body.plumb && other.elementId ? ctx.model.elements[other.elementId] : undefined;
     if (surface && body.plumb && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
     const isStructure = other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);
-    if (gap > 0 && gap >= clearanceMm) continue;
+    if (gap > 0 && (gap >= clearanceMm || linkedContact(el, other))) continue;
     const known = ctx.measured(body.key, other.key, far);
     const measure = known ?? measureNeighbor(ctx, body, other, far);
     if (!known) ctx.remember(body.key, other.key, far, measure);
@@ -306,14 +321,24 @@ function otherSideSpeaks(ctx: RuleContext, el: BimElement, p: PairResult): boole
   return p.other.elementId !== null && INITIATORS.has(p.other.kind) && ctx.changed.has(p.other.elementId) && !ctx.changed.has(el.id);
 }
 
+/** runOuterSize falls back to nominal before adding any wrap when a
+ * product row is missing. Report that uncertainty on either side of a pair. */
+function usesNominalDiameter(el: BimElement | undefined): boolean {
+  if (el?.kind === "run_segment") return el.size.shape === "pipe" && !pipeRow(el.size);
+  return el?.kind === "run_fitting" && el.ports.some(({ size }) => size.shape === "pipe" && !pipeRow(size));
+}
+
 function emitPair(ctx: RuleContext, rule: string, severity: "error" | "warning" | "info", el: BimElement, p: PairResult, message: string, fixHint: string, fixTool: string): void {
   const body = ctx.body(el.id);
   if (!body) return;
   const c = sharedCentre(body.box, p.other.box);
   // A mesh host and a script without a mesh provider can use different
   // approximations for general solids. State which one produced the finding.
-  const basis = (el.kind === "part" && partApproximation(body.pieces())) ||
-    (p.other.elementId && ctx.model.elements[p.other.elementId]?.kind === "part" && partApproximation(p.other.pieces()));
+  const other = p.other.elementId ? ctx.model.elements[p.other.elementId] : undefined;
+  const partBasis = (el.kind === "part" && partApproximation(body.pieces())) ||
+    (other?.kind === "part" && partApproximation(p.other.pieces()));
+  const nominal = usesNominalDiameter(el) || usesNominalDiameter(other);
+  const basis = nominal ? (partBasis ? `${partBasis}, nominal pipe diameter` : "nominal pipe diameter") : partBasis;
   ctx.emit({
     rule,
     severity,
@@ -331,6 +356,13 @@ function moveTool(el: BimElement): string {
   return "bim_move_elements";
 }
 
+/** A single piece's projected overlap cannot tell us how far to move past a whole section. */
+function compoundSectionHint(p: PairResult): string | null {
+  return p.other.kind === "structure" && p.other.pieces().length > 1
+    ? "check the full section, move or reroute clear of every piece, then run the clash check again"
+    : null;
+}
+
 function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
   const tol = ctx.config.tolerance_in * MM_PER_IN;
   const mySystem = systemOf(el);
@@ -344,6 +376,13 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
     const a = ctx.name(el.id);
     const b = otherName(ctx, p.other);
     const rule = wantSelf ? "clash-self" : "clash-hard";
+    if (linkedContact(el, p.other)) {
+      // The link index has no cuts or detailed mesh. A curb or a recessed
+      // terminal can have an intentional penetration, so do not prescribe a move.
+      emitPair(ctx, rule, "error", el, p, `Check linked bounds where ${a} overlaps ${b} by ${depth}`,
+        "Verify the actual surface, openings and intended mounting in section before moving the element", "bim_run_script");
+      continue;
+    }
     const by = lengthText(p.measure.depthMm + tol, units, { round: "up" });
     // A straight run into a wall may be meant to pass: say how to mark that (#847), first, so the clip keeps it.
     const wall = !wantSelf && (el.kind === "run_segment" || el.kind === "part") && p.other.elementId !== null ? ctx.model.elements[p.other.elementId] : undefined;
@@ -367,6 +406,11 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
         ? `enlarge ${opening} to at least ${len(missed.needs.width)} x ${len(missed.needs.height)}, centred on ${a}`
         : `re-centre ${opening} on ${a} (${offBy} off), or move ${a} into it`;
       emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
+      continue;
+    }
+    const sectionHint = compoundSectionHint(p);
+    if (sectionHint) {
+      emitPair(ctx, rule, "error", el, p, `${a} intersects the section of ${b}`, sectionHint, moveTool(el));
       continue;
     }
     const message = wantSelf ? `${a} crosses its own system's ${b}, ${depth} deep` : `${a} passes ${depth} into ${b}`;
@@ -575,10 +619,16 @@ export const coordinationRules: readonly RuleDef[] = [
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
-        if (isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
+        if (linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
+        const sectionHint = compoundSectionHint(p);
+        if (sectionHint) {
+          const relation = p.measure.kind === "gap" ? `is ${fineLengthText(p.measure.gapMm, units)} from` : p.measure.depthMm > SERVICE_OVERLAP_EPS_MM ? "overlaps" : "touches";
+          emitPair(ctx, "clash-soft", "warning", el, p, `${a} ${relation} the section of ${b} (clearance ${clearance})`, sectionHint, moveTool(el));
+          continue;
+        }
         if (p.measure.kind === "overlap") {
           if (p.measure.depthMm > SERVICE_OVERLAP_EPS_MM) {
             const depth = fineLengthText(p.measure.depthMm, units);

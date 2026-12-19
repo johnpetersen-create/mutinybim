@@ -2,10 +2,10 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
-import { RUNNER_CONTRACT, sliceAsModel, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
+import { RUNNER_CONTRACT, sliceAsModel, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
 import { buildScriptRunner } from "./build";
-import { superviseRun } from "./supervisor";
-import { RUNNER_RESULT_SCHEMA, toScriptRunResult } from "./result";
+import { prepareRun, superviseRun } from "./supervisor";
+import { discoveryLimits, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
 
 /**
  * The script runner on this computer, for one person running their own
@@ -64,6 +64,7 @@ export class LocalScriptRunner implements ScriptRunner {
   readonly id = "local-process";
   readonly limits: RunnerLimits;
   private built: Promise<{ readonly runner: string; readonly child: string }> | null = null;
+  private standby: ReturnType<typeof prepareRun> | undefined;
   private ownedTempDir: string | null = null;
 
   constructor(private readonly options: LocalScriptRunnerOptions) {
@@ -72,6 +73,8 @@ export class LocalScriptRunner implements ScriptRunner {
 
   /** Remove the runner's temporary bundle directory (no-op when `outDir` was supplied by the caller). */
   dispose(): void {
+    this.standby?.dispose();
+    this.standby = undefined;
     this.built = null;
     if (this.ownedTempDir) {
       const dir = this.ownedTempDir;
@@ -112,6 +115,20 @@ export class LocalScriptRunner implements ScriptRunner {
       });
     }
     return this.built;
+  }
+
+  private prepareDiscovery(childFile: string) {
+    return prepareRun({ nodePath: this.options.nodePath ?? process.execPath, childFile, limits: discoveryLimits(this.limits) }, true);
+  }
+
+  async discover(request: DiscoveryRequest): Promise<ScriptRunResult> {
+    const files = this.files();
+    const { child } = await files;
+    if (files !== this.built) return { ok: false, code: "runner_error", message: "The script runner was closed.", ms: 0 };
+    const ready = this.standby ?? this.prepareDiscovery(child);
+    this.standby = this.prepareDiscovery(child);
+    const { discover, offset, addOns } = request;
+    return toDiscoveryResult(RUNNER_RESULT_SCHEMA.parse(await ready.run({ discover, offset, addOns })));
   }
 
   async run(request: ScriptRunRequest): Promise<ScriptRunResult> {

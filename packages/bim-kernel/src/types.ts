@@ -90,6 +90,8 @@ export interface Partition {
 export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string & {});
 
 export interface ModelElementBase {
+  /** Attribution and usage notice supplied by the source of an imported element. */
+  readonly sourceNotice?: string;
   readonly id: ElementId;
   readonly version: number;
   readonly authoredRev: AuthoredRevisions;
@@ -145,8 +147,15 @@ export interface LockState {
 }
 
 /** What a layer does in its assembly. Open: a pack adds its own (`fp.rated_board`). */
-export const KNOWN_MATERIAL_LAYER_FUNCTIONS = ["structure", "substrate", "insulation", "membrane", "air_gap", "finish"] as const;
+export const KNOWN_MATERIAL_LAYER_FUNCTIONS = ["structure", "substrate", "insulation", "membrane", "air_gap", "finish", "air_barrier", "vapor_retarder"] as const;
 export type MaterialLayerFunction = (typeof KNOWN_MATERIAL_LAYER_FUNCTIONS)[number] | (string & {});
+
+const NAMESPACED_LAYER_FUNCTION = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
+
+/** Whether a layer may name `f`: one of the kernel's words, or an add-on's `<pack>.<word>`. Every writer (project sets, add-on rows) checks this one rule. */
+export function isMaterialLayerFunction(f: string): boolean {
+  return (KNOWN_MATERIAL_LAYER_FUNCTIONS as readonly string[]).includes(f) || NAMESPACED_LAYER_FUNCTION.test(f);
+}
 
 export interface MaterialLayer {
   readonly materialId: string;
@@ -185,6 +194,86 @@ export interface ImportProvenance {
   /** Source parts folded into this one record by the import rule. Older imports only identify the whole. */
   readonly ifcPartGlobalIds?: readonly string[];
   readonly source?: string;
+  /**
+   * Every property set and quantity set the file gave the object, its type's first, kept as the file has them when
+   * it converted to a native element (`import/kept-sets.ts`). A set several elements of the import carry alike is
+   * stored once, on an `ifc_set` record, and stands here as `{ shared: <its id> }`. Read through `keptSetsOf`. Fields
+   * the model maps are read from these too, but an edit changes the field, not this copy.
+   */
+  readonly ifcSets?: readonly IfcKeptSetEntry[];
+  /**
+   * A fingerprint of the element as it landed, taken without its provenance. The kept quantity sets describe that
+   * shape: once the element no longer matches it, they are no longer written to IFC (`keptSetsCurrent`).
+   */
+  readonly ifcSetsOf?: string;
+}
+
+/** A text, number or truth value as a file gives it in a property. */
+export type IfcKeptScalar = string | number | boolean;
+
+/**
+ * How a number is measured, as the file says. `measure`: the IFC measure type it is written as (`IFCLENGTHMEASURE`,
+ * `IFCLABEL`). `unit`: the bim-units code its number is in, when the file settles one; a number whose measure has a
+ * unit the file doesn't settle keeps the file's number and no `unit`.
+ */
+export interface IfcKeptMeasure {
+  readonly measure?: string;
+  readonly unit?: string;
+}
+
+/** What one property or quantity holds, kept as the file writes it: one value, a list, a range, a choice, a table or a group of properties. */
+export type IfcKeptValue =
+  | (IfcKeptMeasure & { readonly kind: "single"; readonly value: IfcKeptScalar | null })
+  | (IfcKeptMeasure & { readonly kind: "list"; readonly values: readonly IfcKeptScalar[] })
+  | (IfcKeptMeasure & { readonly kind: "bounded"; readonly lower?: IfcKeptScalar; readonly upper?: IfcKeptScalar; readonly setPoint?: IfcKeptScalar })
+  | (IfcKeptMeasure & {
+      readonly kind: "enumerated";
+      readonly values: readonly IfcKeptScalar[];
+      /** The enumeration the values are chosen from, when the file names one. */
+      readonly enumeration?: { readonly name: string; readonly choices: readonly IfcKeptScalar[] };
+    })
+  | {
+      readonly kind: "table";
+      readonly defining: readonly IfcKeptScalar[];
+      readonly defined: readonly IfcKeptScalar[];
+      readonly definingMeasure?: IfcKeptMeasure;
+      readonly definedMeasure?: IfcKeptMeasure;
+      readonly expression?: string;
+      /** IFC4's `CurveInterpolation` (`LINEAR`, `LOG_LINEAR`, …). */
+      readonly interpolation?: string;
+    }
+  | { readonly kind: "complex"; readonly usage?: string; readonly properties: readonly IfcKeptProperty[] }
+  | {
+      readonly kind: "quantity";
+      /** The quantity's kind: `length`, `area`, `volume`, `weight`, `time`, `count` or `number` (IFC4.3's IfcQuantityNumber). */
+      readonly quantity: IfcKeptQuantityKind;
+      readonly value: number;
+      readonly unit?: string;
+      readonly formula?: string;
+    };
+
+export type IfcKeptQuantityKind = "length" | "area" | "volume" | "weight" | "time" | "count" | "number";
+
+export interface IfcKeptProperty {
+  readonly name: string;
+  readonly description?: string;
+  readonly value: IfcKeptValue;
+}
+
+/** A property set (`properties`) or quantity set (`quantities`) as the file gives it. */
+/** What a kept-set list holds where a set shared by several imported elements stands: its `ifc_set` record's id. */
+export interface IfcKeptSetRef {
+  readonly shared: string;
+}
+
+/** A kept set, or a reference to a shared one, as an element's `provenance.ifcSets` stores it. */
+export type IfcKeptSetEntry = IfcKeptSet | IfcKeptSetRef;
+
+export interface IfcKeptSet {
+  readonly name: string;
+  readonly kind: "properties" | "quantities";
+  readonly description?: string;
+  readonly properties: readonly IfcKeptProperty[];
 }
 
 export interface ClassifiedCore {
@@ -612,6 +701,30 @@ export interface ModelSettings {
    * Absent: feet and inches. Values stay in mm either way.
    */
   readonly unitSystem?: "imperial" | "metric";
+  /**
+   * Whether an agent's script results on this model's branches wait for a
+   * person's approval at each step (`branchApprovalsOf`). Read from Main
+   * only, set on Main by a model manager (its owner) with
+   * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
+   */
+  readonly branchApprovals?: BranchApprovals;
+}
+
+/**
+ * The branch approval rule (#1402): "none" lets an agent's ordinary model
+ * edits on a verified development branch land without a per-step approval, for anyone who may edit
+ * that branch; "each_step" asks a person for every result, as on Main.
+ * Sign-offs and locks, writes outside the model, file exports, proposing a
+ * merge to Main and closing a branch always ask.
+ */
+export type BranchApprovals = "each_step" | "none";
+
+/** Existing and new models require approval until the owner opts in on Main. */
+export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
+
+/** The branch approval rule in force on a model, read from its Main settings. */
+export function branchApprovalsOf(settings: Pick<ModelSettings, "branchApprovals"> | undefined): BranchApprovals {
+  return settings?.branchApprovals ?? DEFAULT_BRANCH_APPROVALS;
 }
 
 export const DEFAULT_PARTITION: Partition = { level: "L1", zone: "Z1", discipline: "mechanical" };
@@ -653,12 +766,15 @@ export function readModelSettings(raw: unknown): ModelSettings {
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
+  const rawBranchApprovals = (value as Record<string, unknown>).branchApprovals;
+  const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
   return {
     ...out,
     ...(packs ? { packs } : {}),
     ...(requirementsSources ? { requirementsSources } : {}),
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
+    ...(branchApprovals !== undefined ? { branchApprovals } : {}),
   };
 }
 

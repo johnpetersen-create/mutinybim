@@ -1,5 +1,5 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ParamValue, RunSize, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
 import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -105,6 +105,21 @@ export interface ImportGeometry {
      */
     readonly precisionMm?: number;
   };
+  /**
+   * Set when the reader traced the uncut product to several separate solids (a railing's posts, rails and balusters),
+   * each read on its own as `boxEvidence` reads one: its extrusion (`extrusions[0]`) or its faces, in world
+   * coordinates. A piece the reader couldn't trace that way says why in `unread`. The kernel still has to match every
+   * piece to a solid it stores; one that doesn't match leaves the whole product linked.
+   */
+  readonly pieces?: readonly ImportPiece[];
+}
+
+/** One solid of several in a product's shape (`ImportGeometry.pieces`). */
+export interface ImportPiece {
+  readonly extrusions: readonly ImportExtrusion[];
+  readonly boxEvidence?: ImportGeometry["boxEvidence"];
+  /** Why this piece couldn't be traced to one exact extrusion or mesh of simple faces, when it couldn't. */
+  readonly unread: string | null;
 }
 
 /** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */
@@ -248,6 +263,14 @@ export interface ImportProduct {
   readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /**
+   * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
+   * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be
+   * smaller than the hole it sits in (a frame, a fitting gap): the hole is this. Absent: the file draws no such hole.
+   */
+  readonly filledOpening?: { readonly points: readonly ImportPoint[] };
+  /** The curtain wall the file makes it part of (`IfcRelAggregates`), by `sourceId`: a door or window in it. Absent: none. */
+  readonly curtainWallId?: string;
   /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
   readonly verifiedOpeningHostId?: string;
   /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
@@ -281,6 +304,12 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /**
+   * Every property set and quantity set the file gives it, its type's first, with lists, ranges, choices, tables
+   * and quantities as the file writes them. A converted element keeps them (`provenance.ifcSets`); a set several
+   * converted elements carry alike is stored once. Absent: the file gives none.
+   */
+  readonly keptSets?: readonly IfcKeptSet[];
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */

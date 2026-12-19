@@ -493,7 +493,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const warnings = result.report.warnings;
   out(
     { status: "written", file: target, bytes: result.bytes.length, report: result.report },
-    [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : [])].join("\n"),
+    [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : []), ...(result.report.notes ?? []).map((n) => `  ${n}`)].join("\n"),
   );
   return 0;
 }
@@ -537,6 +537,7 @@ async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
   let writing: Promise<void> = Promise.resolve();
   const server = startInMemoryModelServer({
     seededModelsOnly: true,
+    readSavedFile: () => readModel(io, file),
     onCommit: (head) => {
       const saved = (async () => {
         if (!backedUp) {

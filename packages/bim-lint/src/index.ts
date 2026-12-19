@@ -1,5 +1,7 @@
 export * from "./types";
 export * from "./engine";
+export * from "./decision-review";
+export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";
 export * from "./block";
 export { effectiveLintConfig, planRuleSettings, ruleSettingsEntryProblem, ruleSettingSources, rulesTurnedOff, severitySetBy, storedRuleOverrides, type RuleTurnedOff, type RuleSettingPatch, type RuleSettingsChange, type RuleSettingsPlan } from "./settings";
 export { ALL_RULES, LINT_RULE_POINT, activeLintRules, lintRuleRank, withLintRank } from "./rules";

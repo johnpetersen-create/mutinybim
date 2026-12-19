@@ -12,9 +12,9 @@ import { BATCH_5C, type Row } from "./c6x-batch-5c-rules";
 const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "drain-over-drainage-units", "sewer-walk"];
 
 /** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing check (Structural became first-party, so it runs in every model, last). */
-const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.footing_unsupported"];
+const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.footing_unsupported", "struct.column_head_contact"];
 /** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
-const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs"];
+const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang"];
 
 /** Structural's structure-against-structure checks (#1226): unranked, so they run after its footing check, in the order the add-on gives them. */
 const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"];
@@ -62,6 +62,7 @@ const ADDED_CIVIL = [
   "civil.esc_perimeter_control_missing",
   "civil.landscape_compliance",
   "civil.swept_path_conflict",
+  "civil.swept_path_terrain",
 ];
 
 /** WS-6 (#210) kernel-neutral governance lint rules: stale linked details and equipment requirements drift. */
@@ -84,8 +85,8 @@ const ADDED_ENVELOPE = [
   "envelope-missing-thermal-zone",
 ];
 
-/** Named wall surface bindings (#416, #561) and wall end attachments (#715) run immediately after the envelope rules. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction", "architecture.stair_arrival"];
+/** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, and wall end attachments (#715) run immediately after the envelope rules. */
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "architecture.stair_arrival"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
 const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exterior_door_landing"];
@@ -130,7 +131,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
 ];
 
 describe("c6x-lint-order", () => {
-  it("runs every rule in the batch 5c order, each unchanged", () => {
+  it("preserves batch 5c order and metadata with the declared terminal demand revision", () => {
     const now = activeLintRules()
       .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
       .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
@@ -146,7 +147,12 @@ describe("c6x-lint-order", () => {
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
       ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
     ];
-    expect(now).toEqual([...BATCH_5C.slice(0, firstLoad), ...conduit, ...BATCH_5C.slice(firstLoad)]);
+    // Terminal demand now follows routing. Pin that version change without
+    // modifying the historical fixture or relaxing checks on the other fields.
+    const expected = BATCH_5C.map((row): Row =>
+      row[0] === "zero-flow-terminal" ? [row[0], row[1], row[2], 2, row[4], row[5]] : row,
+    );
+    expect(now).toEqual([...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)]);
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });
 
@@ -190,7 +196,7 @@ describe("c6x-lint-order", () => {
     const ids = activeLintRules().map((r) => r.id);
     const tempering = ids.indexOf("makeup-air-tempering-unknown");
     expect(ids.slice(tempering + 1, tempering + 3)).toEqual(["duct-rated-crossing", "duct-ceiling-clearance"]);
-    expect(ids.slice(-(1 + ADDED_STRUCTURE_1226.length + ADDED_CIVIL.length))).toEqual(["struct.footing_unsupported", ...ADDED_STRUCTURE_1226, ...ADDED_CIVIL]);
+    expect(ids.slice(-(2 + ADDED_STRUCTURE_1226.length + ADDED_CIVIL.length))).toEqual(["struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", ...ADDED_CIVIL]);
   });
 
   it("runs the junction rules together after the envelope group", () => {

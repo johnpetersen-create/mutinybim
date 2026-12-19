@@ -33,8 +33,8 @@ export type KindPickShape =
 /** Plan symbol for one record, or null when it draws no symbol (its shape is drawn instead). */
 export type KindSymbolFace = (el: BimElement, elements: Elements) => KindSymbol | null;
 
-/** The text a tag prints for one record by default ("S-1 400"), or null when it has none. */
-export type KindTagTextFace = (el: BimElement, elements: Elements) => string | null;
+/** The default tag text for this record, or null. Older callers can omit the model's display units. */
+export type KindTagTextFace = (el: BimElement, elements: Elements, unitSystem?: UnitSystem) => string | null;
 
 /** Where a click picks one record, or null when it can't be picked in plan. */
 export type KindPickShapeFace = (el: BimElement, elements: Elements) => KindPickShape | null;
@@ -160,8 +160,21 @@ export type KindSolidShape =
   | { readonly form: "prism"; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
   | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
-  /** An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`). */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly uvs?: readonly number[]; readonly materialId?: string; readonly category: ViewCategory; readonly role: KindSolidRole };
+  /**
+   * An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`).
+   * `convex` (1.14.0, optional): the same body as convex pieces that fill it once, for clash and clearance checks. A mesh without them
+   * has no exact body for those checks: a concave mesh's hull would fill its hollows (a double tee's troughs), so a check leaves it to the record's own box.
+   */
+  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly uvs?: readonly number[]; readonly materialId?: string; readonly convex?: readonly ConvexLoft[]; readonly category: ViewCategory; readonly role: KindSolidRole };
+
+/**
+ * One convex piece of a body, world mm: the hull of two rings of the same convex section, one at each end of a
+ * straight sweep (`r0[i]` sweeps to `r1[i]`). A swept profile split into convex sections is its pieces exactly.
+ */
+export interface ConvexLoft {
+  readonly r0: readonly RunPoint[];
+  readonly r1: readonly RunPoint[];
+}
 
 /** Plan bounding box of a queryable surface, in model millimetres. */
 export interface SurfaceBoundsMm {

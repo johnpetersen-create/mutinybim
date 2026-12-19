@@ -28,6 +28,8 @@ import {
   resolveGeometry,
   sizeNameCollision,
   localBounds,
+  orientedExtrusionFrame,
+  simplePrismRing,
   type ImportedBodyRef,
   type LibraryEntry,
   type RefreshBuiltinPartTypesOptions,
@@ -48,11 +50,11 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import type { ScriptContext } from "./context";
+import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking } from "./working";
+import { onWorking, onWorkingIfAny } from "./working";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -164,6 +166,54 @@ function mm(v: Length, what: string): Dim {
   }
   if (isParamDim(v) || isFormulaDim(v)) return v;
   throw new PartBuildError(`${what} must be a length (e.g. units.in(12)), a number in mm, or a parameter dimension (got ${describeInvalidValue(v)}).`);
+}
+
+/** A point in a part's own frame, for `parts.pieceAlong`. */
+export interface PiecePoint {
+  readonly x: Length;
+  readonly y: Length;
+  readonly z: Length;
+}
+
+/** A solid of a part type's simple geometry (`PartTypeDefinition.geometry`), as `parts.pieceAlong` makes one. */
+export type PiecePrimitive = PartTypeDefinition["geometry"][number];
+
+/**
+ * One solid of a part type pushed from `from` to `to` (points in the part's own frame): a level or sloped rail, a
+ * raked baluster, a post. `section` is its outline across the push, from the line: its x level and square across the
+ * push (to the left, looking along it), its y the rest of the frame (up, for a level or sloped push). Pushed
+ * straight up, it is an upright `extrusion` and `section` is its plan outline from `from`; any other way, an
+ * `oriented_extrusion`. Every reader (3D, sections, clash, exports) draws it where it is, and an IFC railing of
+ * several solids comes in as these.
+ */
+function pieceAlong(from: PiecePoint, to: PiecePoint, section: readonly (readonly [Length, Length])[], opts: { readonly material?: string } = {}): PiecePrimitive {
+  const a = [fixed(from.x, "from.x"), fixed(from.y, "from.y"), fixed(from.z, "from.z")] as const;
+  const b = [fixed(to.x, "to.x"), fixed(to.y, "to.y"), fixed(to.z, "to.z")] as const;
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+  const length = Math.hypot(...d);
+  if (!(length > 0)) throw new PartBuildError("pieceAlong: `from` and `to` are the same point; a piece needs a length.");
+  if (section.length < 3 || section.length > 64) throw new PartBuildError(`pieceAlong: a section needs 3 to 64 corners (got ${section.length}).`);
+  const corners = section.map(([u, v], i) => [fixed(u, `section[${i}][0]`), fixed(v, `section[${i}][1]`)] as const);
+  const material = opts.material ? { material: opts.material } : {};
+  const round = (n: number) => Math.round(n * 1000) / 1000 + 0;
+  const height = round(length);
+  if (!Number.isFinite(height) || height <= 0) throw new PartBuildError("pieceAlong: the piece needs a finite positive length after rounding to 0.001 mm.");
+  // A direction to nine places: what the importer keeps, so a piece drawn here and one brought in read alike.
+  const axis: [number, number, number] = [d[0], d[1], d[2]].map((n) => Math.round((n / length) * 1e9) / 1e9 + 0) as [number, number, number];
+  const frame = orientedExtrusionFrame(axis);
+  // Each corner from the part's point, read along the frame the stored direction gives.
+  const along = (p: readonly [number, number, number], f: readonly [number, number, number]) => p[0] * f[0] + p[1] * f[1] + p[2] * f[2];
+  const sectionPoints = corners.map(([u, v]) => {
+    if (!frame) return { x: round(a[0] + u), y: round(a[1] + v) };
+    const p = [0, 1, 2].map((i) => a[i]! + frame.y[i]! * u + frame.z[i]! * v) as unknown as [number, number, number];
+    return { x: round(along(p, frame.y)), y: round(along(p, frame.z)) };
+  });
+  // Check the actual stored coordinates. A tiny edge can disappear when rounded to 0.001 mm.
+  const ring = simplePrismRing(sectionPoints);
+  if (!Array.isArray(ring)) throw new PartBuildError("pieceAlong: draw a section with positive area whose edges do not cross or touch.");
+  const profile = ring.map(({ x, y }): [number, number] => [x, y]);
+  if (!frame) return { kind: "extrusion", profile, z: round(a[2]), height, ...material };
+  return { kind: "oriented_extrusion", profile, z: round(along(a, frame.x)), height, axis, ...material };
 }
 
 /** A fixed length in millimetres; a parameter's dimension is refused in words (paths and polygon corners are fixed per size). */
@@ -492,6 +542,11 @@ const PARAMETER_OPTIONS = {
 } as const;
 const PART_PARAM_OPTIONS = knownOptionKeys<TypeParameter>({ ...PARAMETER_OPTIONS, value: true });
 const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<InstanceParameter>({ ...PARAMETER_OPTIONS, default: true, showDefaultAsBlank: true });
+const TERMINAL_PARAM_OPTIONS = knownOptionKeys<{ readonly airflow?: number }>({ airflow: true });
+/** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
+const TERMINAL_AIRFLOW = "airflow";
+const TERMINAL_ROOM = "room";
+const TERMINAL_MAX_CFM = 20000;
 
 function parameterOptions(name: string, kind: ParamDef["kind"], spec: ParameterOptions): ParamDef {
   if (spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) throw new PartBuildError(`${spec.label} has a minimum greater than its maximum.`);
@@ -755,6 +810,8 @@ export class PartBuilder {
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
+  /** `terminalParams()` was called: duct connectors without a flow carry `airflow`. */
+  private terminal = false;
 
   constructor(
     private readonly name: string,
@@ -811,6 +868,25 @@ export class PartBuilder {
       ...(spec.default !== undefined ? { default: parameterValue(spec.default, param) } : {}),
       ...(spec.showDefaultAsBlank !== undefined ? { showDefaultAsBlank: spec.showDefaultAsBlank } : {}),
     });
+    return this;
+  }
+
+  /**
+   * The air terminal parameters the built-in diffusers, registers, grilles and
+   * wall caps have: `airflow` (CFM, a value per placement) and `room` (text).
+   * Every duct connector that has no `flow` of its own carries `airflow`, so
+   * a run connected to it carries the terminal's CFM; tags show `mark` and
+   * `airflow` unless the part names its own `tagFields`. After it,
+   * `equipment.place(ctx, { type, values: { airflow: 120, room: "Bath" } })`
+   * works on the saved part as it does on `builtin:supply-diffuser-12@1`.
+   */
+  terminalParams(opts: { readonly airflow?: number } = {}): this {
+    assertKnownOptions(opts, TERMINAL_PARAM_OPTIONS, "PartBuilder.terminalParams");
+    const cfm = opts.airflow ?? 0;
+    if (!Number.isFinite(cfm) || cfm < 0 || cfm > TERMINAL_MAX_CFM) throw new PartBuildError(`terminalParams: airflow is a default in CFM from 0 to ${TERMINAL_MAX_CFM} (got ${describeInvalidValue(cfm)}).`);
+    this.instanceParam(TERMINAL_AIRFLOW, { kind: "number", label: "Airflow", unit: "cfm", min: 0, max: TERMINAL_MAX_CFM, default: cfm });
+    this.instanceParam(TERMINAL_ROOM, { kind: "text", label: "Room" });
+    this.terminal = true;
     return this;
   }
 
@@ -1518,10 +1594,10 @@ export class PartBuilder {
       typeParams: this.typeParams,
       typeValues: this.typeValues,
       instanceParams: [...this.instanceParams],
-      connectors: [...connectors],
+      connectors: this.terminal ? connectors.map((c) => (c.domain === "duct" && c.flow === undefined && !c.openAsDesigned ? { ...c, flow: { param: TERMINAL_AIRFLOW } } : c)) : [...connectors],
       geometry: [],
       symbol: [...this.planSymbols],
-      tagFields: [...(this.start.tagFields ?? ["mark", "type_name"])],
+      tagFields: [...(this.start.tagFields ?? (this.terminal ? ["mark", TERMINAL_AIRFLOW] : ["mark", "type_name"]))],
       source: { kind: "script" },
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
@@ -1761,6 +1837,22 @@ export const parts = {
     connectorId: string,
     disposition: ConnectorDisposition | null,
   ): void {
+    onWorkingIfAny(ctx, (model) => {
+      // A run end ("<segmentId>:end") or a run segment/fitting has no connector dispositions: say so
+      // instead of writing a value no check reads.
+      const colon = partId.lastIndexOf(":");
+      const baseId = colon > 0 ? partId.slice(0, colon) : partId;
+      const el = model.elements[partId] ?? model.elements[baseId];
+      const isRun = el?.kind === "run_segment" || el?.kind === "run_fitting" || (!model.elements[partId] && /:(start|end|in|out|branch|\d+)$/i.test(partId));
+      if (isRun) {
+        throw new ScriptRunError(
+          `parts.setConnectorDisposition: "${partId}" is a duct/pipe run${colon > 0 ? " end" : ""}, not a placed part. Run ends take no disposition: connect the end, cap it with routes.capEnd(ctx, { at: routes.atRunEnd(segmentId, end) }), or trim/extend it with routes.trimExtend. checks.openEnds lists them.`,
+        );
+      }
+      if (el && el.kind !== "part") {
+        throw new ScriptRunError(`parts.setConnectorDisposition: "${partId}" is a ${el.kind}, not a placed part. Only part connectors take a disposition.`);
+      }
+    });
     ctx.edit({
       type: "set_parameters",
       id: partId,
@@ -1784,6 +1876,12 @@ export const parts = {
   rect: rectProfile,
   /** A circle of a diameter, centred unless `center` moves it. */
   circle: circleProfile,
+  /**
+   * One solid of a simple part type pushed from one point to another, with its section across the push: a level or
+   * sloped rail, a raked baluster, a post (`parts.pieceAlong({ x, y, z }, { x, y, z }, [[u, v], …])`). Put several in
+   * one part type's `geometry` for a railing of posts, rails and balusters.
+   */
+  pieceAlong,
   /** Any closed polygon of fixed corners, wound either way; corners filleted or chamfered. */
   polygon: polygonProfile,
   faces: FACES,

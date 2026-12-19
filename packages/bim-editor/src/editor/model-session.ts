@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
@@ -280,6 +280,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return `${command.domain} route`
     case 'connect_runs':
       return 'connect'
+    case 'attach_run_face':
+      return 'mount on run'
     case 'join_parts':
       return 'join end to end'
     case 'disconnect_run':
@@ -385,7 +387,7 @@ export { angleLock } from './route-axis'
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
-    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component'
   })
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {
@@ -547,6 +549,8 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
 
 export class ModelSession {
   viewer: ModelViewer3D | null = null
+  private canvasCovered = false
+  private waitingForContent = false
   private client: SyncClient | null = null
   private socket: WebSocket | null = null
   private accepted: ModelState | null = null
@@ -835,13 +839,27 @@ export class ModelSession {
     this.viewer?.setColors(colors)
   }
 
+  /** A covered canvas stays paused even when the first snapshot arrives. */
+  setCanvasCovered(covered: boolean): void {
+    this.canvasCovered = covered
+    this.viewer?.setPaused(covered || this.waitingForContent)
+  }
+
+  private firstContentReady(): void {
+    if (!this.waitingForContent) return
+    this.waitingForContent = false
+    this.viewer?.setPaused(this.canvasCovered)
+  }
+
   private createViewer(viewerModule: ViewerModule): ModelViewer3D {
-    return new viewerModule.ModelViewer3D(this.container, {
+    const viewer = new viewerModule.ModelViewer3D(this.container, {
       workerUrl: '/api/building-model/fragments-worker',
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
     })
+    if (this.waitingForContent || this.canvasCovered) viewer.setPaused(true)
+    return viewer
   }
 
   async open(config: SessionConfig): Promise<void> {
@@ -865,6 +883,9 @@ export class ModelSession {
     this.ratedRoutes = ratedRoutes
     this.viewerModule = viewerModule
     this.syncModule = sync
+    // Avoid rendering an empty scene during the handshake. A linked or
+    // standalone canvas can show useful content without an authored model.
+    this.waitingForContent = !!(this.authority ?? config.authority) && config.references.length === 0
     try {
       this.viewer = this.createViewer(viewerModule)
       this.viewer.setDisplayContext(this.displayContext)
@@ -1061,6 +1082,7 @@ export class ModelSession {
         }
         this.referenceLabels.set(ref.id, ref.label)
         this.referenceInfo.set(ref.id, ref)
+        this.firstContentReady()
         this.events.onReferenceLoaded({ ...info, bytes: byteLength })
         void this.loadUnplaced(ref)
       } finally {
@@ -1380,6 +1402,28 @@ export class ModelSession {
     return this.copyCanManage === false ? MANAGER_ONLY : null
   }
 
+  /** Require an explicit host grant. A host that says nothing about roles cannot offer this choice. */
+  canSetBranchApprovals(): boolean {
+    const head = this.confirmedModel()
+    return this.actor.kind === 'human' && this.status === 'live' && !this.halted && !this.disposed && !this.deviceOffline &&
+      this.copyCanManage === true && this.copyCanWrite === true && !!head && this.authority?.modelId === head.modelId &&
+      !parseBranchModelId(head.modelId) && this.client?.branch() === null && !!this.syncModule &&
+      this.serverFeatures()?.includes(this.syncModule.PROTOCOL_FEATURES.scriptExactReview) === true
+  }
+
+  setBranchApprovals(reviewed: ModelState, approvals: BranchApprovals): string | null {
+    const head = this.confirmedModel()
+    if (!head || !this.canSetBranchApprovals()) return 'Only a connected model manager can change branch approvals on Main.'
+    if (head.modelId !== reviewed.modelId || head.revision !== reviewed.revision || this.client?.saveState().pending !== 0)
+      return 'Main changed or has edits waiting to save. Review the saved rule and choose again.'
+    const expected = branchApprovalsOf(reviewed.settings)
+    return this.submitCommand({
+      type: 'batch_edits', expectedHeadRevision: reviewed.revision,
+      label: approvals === 'none' ? 'Allow unattended agent work on development branches' : 'Require approval at each agent step',
+      commands: [{ type: 'set_branch_approvals', expected, approvals }],
+    })
+  }
+
   /** Why Move, Place, Route, Split, drags and nudges are off right now; null while the line is up (or before the model first arrives, which `canEdit` covers). */
   editPausedReason(): string | null {
     if (this.capabilities?.requireWriteGrant) {
@@ -1612,6 +1656,7 @@ export class ModelSession {
     if (!this.is2dDrawingActive) {
       this.viewer?.setAuthored(this.accepted, shown)
     }
+    this.firstContentReady()
     this.events.onModel(this.accepted, shown, this.changedSinceLastModel(shown))
     if (this.selectedId) {
       const element = (this.preview ?? this.view).elements[this.selectedId]
@@ -2852,6 +2897,8 @@ export class ModelSession {
     }
     if (!mine) return
     if (recovered) this.events.onActivity(`Saved to ${copyName} at revision ${outcome.revision}.`)
+    // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
+    if (request.command.type === 'batch_edits' && request.command.commands.some(step => step.type === 'set_branch_approvals')) return
     // Views/sheets edits are on the document undo stack already (taken when sent).
     if (this.kernel && isDocumentCommand(this.kernel, request.command)) return
     if (undo?.direction === 'undo') this.redoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq })

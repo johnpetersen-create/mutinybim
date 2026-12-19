@@ -78,6 +78,7 @@ From an add-on.
 | `civil.esc_perimeter_control_missing` | error | 1 | `default`, `issue` | none | Disturbed area (LOD) exceeds threshold with no perimeter sediment control |
 | `civil.landscape_compliance` | warning | 1 | `default`, `issue` | none | Site parking lot landscaping area or peripheral buffer tree count below ordinance minimum |
 | `civil.swept_path_conflict` | error | 1 | `default`, `issue` | none | Vehicle swept-path envelope clips curb, island, parking bay, or building footprint |
+| `civil.swept_path_terrain` | error | 1 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
 
 ## clearance
 
@@ -113,6 +114,7 @@ Built in.
 | `wall-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended roof height |
 | `wall-floor-junction-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall base differs from its intended slab height |
 | `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A wall top differs from its intended slab height |
+| `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
 
 ## documents
@@ -186,6 +188,7 @@ From an add-on.
 | `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
 | `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length) | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
 | `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
+| `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
 
 ## systems
 
@@ -196,7 +199,7 @@ Built in.
 | `open-run-end` | info | 1 | `default`, `issue` | none | An open duct or pipe end that has no modeled terminal |
 | `orphaned-fitting` | warning | 1 | `default`, `issue` | none | A fitting left with no live run or a dead branch takeoff on a trunk |
 | `system-without-terminals` | warning | 1 | `default`, `issue` | none | A duct system with equipment but no terminals (its CFM and pressure aren't meaningful) |
-| `zero-flow-terminal` | warning | 1 | `default`, `issue` | none | An air terminal with no airflow |
+| `zero-flow-terminal` | warning | 2 | `default`, `issue` | none | An air terminal with no airflow |
 | `open-validation-issue` | warning | 1 | `default`, `issue` | none | An open validation issue near the edit (it can block later saves that touch it) |
 | `unit-sanity` | warning | 1 | `default`, `issue` | none | A value outside any plausible range for its kind (often a unit mix-up) |
 | `part-draws-nothing` | error | 1 | `default`, `issue` | none | A part whose geometry doesn't resolve or draws nothing in 3D and print |
@@ -247,6 +250,7 @@ Built in.
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
 | `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
+| `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |
@@ -370,6 +374,15 @@ Open parking garage tier with openings under 20% of the perimeter wall area or 4
 | `min_open_sides` | number | `2` | sides | 1 to 4 | Fewest sides (N, E, S, W) the openings are spread over (IBC 2021 406.5.2). |
 | `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
 | `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
+
+### wall-top-structure-gap
+
+A wall top stops short of the slab or flat roof over it. Pack `coordination`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_gap_in` | number | `0.5` | in | 0 to 12 | A gap up to this size between a wall top and the slab or roof over it is a fit-up allowance and is not reported. |
+| `max_gap_in` | number | `24` | in | 1 to 240 | A wall that stops more than this far under the slab or roof over it is taken as a deliberate low wall and is not reported. |
 
 ### feeder-raceway
 

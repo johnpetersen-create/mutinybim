@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.setSystemDesign`](#mechanicalsetsystemdesign): Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: "keep"` sets only the default for new runs.
 - [`mechanical.sizeDucts`](#mechanicalsizeducts): Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
 - [`mechanical.airBalance`](#mechanicalairbalance): Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+- [`mechanical.mountRegister`](#mechanicalmountregister): Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment.
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
@@ -78,13 +79,13 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult
 ```
 
-Topics: mechanical, hvac, air balance, pressurization, makeup air, outdoor air, exhaust, fan esp, static pressure
+Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure
 
 <details><summary>Example script</summary>
 
@@ -104,15 +105,59 @@ export default defineScript({
 
 </details>
 
+## mechanical.mountRegister
+
+Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment. Use a level rigid segment. Left and right look from start toward end. Supply an air terminal type with one connector at the actual skin joint and values such as airflow in CFM. Use one of at, fromEnd or fraction (default midpoint). The 3D viewer and mesh exports cut the connector profile through that face. The terminal provides its own boot or saddle geometry. Verify curvature, opening, insulation and trim clearances against the selection.
+
+```ts
+mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister
+```
+
+Topics: mechanical, hvac, exposed ductwork, direct duct attached register, duct opening, register cutout, duct mounted diffuser, sidewall register, saddle, no branch, round duct, rectangular duct, flat oval duct, grille, air terminal
+
+<details><summary>Example script</summary>
+
+```ts
+import { building, defineScript, mechanical, routes, units } from "@permitzip/bim-script";
+
+// The 3D opening follows the 6-inch round neck of this 10 by 6 register.
+// Generic boot and collar for coordination only. For a selected saddle, define its geometry
+// with parts.part(...).terminalParams() and put its one connector at the skin joint.
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare register connections on three exposed duct shapes with the same 80 CFM design flow." });
+    const level = building.level(ctx, { id: "register-level", name: "Register demo", elevation: units.ft(0) });
+    const sizes = [routes.round(units.in(16)), routes.rect(units.in(20), units.in(12)), routes.oval(units.in(24), units.in(12))];
+    sizes.forEach((size, i) => {
+      const y = units.ft(6 * i);
+      const main = routes.along(ctx, {
+        level, domain: "duct", size, system: { id: "register-air-" + i, kind: "supply_air" },
+        height: units.ft(10), points: [{ x: units.ft(2000), y }, { x: units.ft(2012), y }],
+      });
+      const register = mechanical.mountRegister(ctx, {
+        segment: main.segment(1), face: "left", at: units.ft(6),
+        typeId: "builtin:sidewall-register-10x6@1", mark: "DR-" + (i + 1), values: { airflow: 80 },
+      });
+      ctx.report("Register " + (i + 1), register);
+    });
+  },
+});
+```
+
+</details>
+
 ## mechanical.placeDamper
 
-Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: "passthrough"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
+Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks. On vertical round ducts the generated ports and cylinder follow the riser or drop. See vertical-round-damper. Inline accessories (`duct_accessory`, `pipe_accessory`, or explicit `role: "passthrough"`) pass downstream airflow/flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit.
 
 ```ts
 placeDamper(ctx: ScriptContext, spec: PlaceDamperSpec): PlaceMechanicalAccessoryResult
 ```
 
-Topics: mechanical, hvac, damper, fire damper, smoke damper, volume damper, backdraft damper, duct accessory, passthrough, airflow
+Topics: mechanical, hvac, damper, vertical damper, riser damper, round damper, duct drop, fire damper, smoke damper, volume damper, backdraft damper, duct accessory, passthrough, airflow
 
 <details><summary>Example script</summary>
 
@@ -355,13 +400,13 @@ export default defineScript({
 
 ## mechanical.envelopeSchedule
 
-Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
+Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). Pass `codeBasis: "iecc_2021"` with `occupancy: "group_r"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).
 
 ```ts
 envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult
 ```
 
-Topics: mechanical, hvac, envelope, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, thermal mass, thermalMassMode, heatCapacityJPerM2K, plan north, true north, trueAzimuthDeg, surfaces, energyplus, load assumptions, infiltration, lpd, epd, plug load
+Topics: mechanical, hvac, envelope, iecc, iecc 2021, c402, code basis, climate zone, group r, multifamily, curtain wall, ashrae 90.1, ashrae 183, wwr, u-factor, r-value, shgc, thermal mass, thermalMassMode, heatCapacityJPerM2K, plan north, true north, trueAzimuthDeg, surfaces, energyplus, load assumptions, infiltration, lpd, epd, plug load
 
 <details><summary>Example script</summary>
 
@@ -410,13 +455,13 @@ export default defineScript({
 
 ## mechanical.linkSystems
 
-Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata.
+Queue a logical or control mechanical `create_service_link` (`adapter: "mechanical"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or link it from a controller with `design: { kind: "control" }`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked.
 
 ```ts
 linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult
 ```
 
-Topics: mechanical, hvac, link, service_link, doas, ahu, chiller, boiler, bms, controls, hydronic, schematic, topology, coupling
+Topics: mechanical, hvac, link, service_link, doas, ahu, chiller, boiler, bms, controls, hydronic, schematic, topology, coupling, erv, ventilation, served by, wall cap, intake hood, no mechanical connector to serve, link member, air source
 
 <details><summary>Example script</summary>
 

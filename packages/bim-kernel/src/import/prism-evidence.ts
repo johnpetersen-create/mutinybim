@@ -16,17 +16,24 @@ export const MAX_PRISM_CORNERS = 64;
 /**
  * An upright prism or cylinder a part can store, read from a product's shape: its insertion point (the middle of the
  * bottom of its plan box in the turn `rotationDeg`) and, from there along that turn, its outline or radius and height.
+ *
+ * `lying`: a right prism lying level, stored as the part's upright extrusion stood on its side (`mount: "on_side"`,
+ * which takes the type's (x, y, z) to the part's (-z, y, x)). The part's x runs along the prism, from `-height` to 0
+ * behind the insertion point; `profile` is its cross-section, x up from its lowest point, y across from its middle.
  */
 export interface EvidencePrism {
   readonly origin: ImportPoint;
   readonly rotationDeg: number;
   readonly height: number;
   readonly shape: { readonly kind: "extrusion"; readonly profile: readonly Vec2[] } | { readonly kind: "cylinder"; readonly radius: number };
+  readonly lying?: true;
 }
 
 /** Why an exact prism still can't be a generic model here. */
-export const TILTED_PRISM = "it is a prism or cylinder tilted out of plumb, and a generic model here only stands upright";
-export const LYING_PRISM = "it is a prism or cylinder lying on its side, and a generic model here only stands upright";
+export const TILTED_PRISM = "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level";
+export const OBLIQUE_PRISM = "it is a prism pushed level but at a slant to its own outline, and a generic model here lies level only square across";
+export const LYING_CYLINDER = "it is a cylinder lying on its side, and a generic model here only stands a cylinder upright";
+export const LYING_FRAMING = "it is a beam, column or member lying on its side, and a generic model here keeps those only upright";
 export const TOO_MANY_CORNERS = `its outline has more than ${MAX_PRISM_CORNERS} corners, more than a generic model keeps`;
 
 /**
@@ -45,7 +52,7 @@ export function prismFromEvidence(geometry: ImportGeometry, hintDeg = 0): Eviden
     const { base, along } = solid;
     if (base.length < 3 || base.some((p) => !finite(p)) || !finite(along)) return null;
     // A level outline pushed straight up or down. Pushed level, it lies on its side; anything else is tilted or skewed.
-    if (Math.abs(along.z) <= EPS_MM) return LYING_PRISM;
+    if (Math.abs(along.z) <= EPS_MM) return evidence === "circle" ? LYING_CYLINDER : lyingFromExtrusion(base, along, hintDeg);
     const z0 = base[0]!.z;
     if (base.some((p) => Math.abs(p.z - z0) > EPS_MM)) return TILTED_PRISM;
     if (Math.hypot(along.x, along.y) > EPS_MM) return TILTED_PRISM;
@@ -62,11 +69,123 @@ export function prismFromEvidence(geometry: ImportGeometry, hintDeg = 0): Eviden
     return seated(ring, bottom, height, hintDeg);
   }
   if (geometry.extrusions.length) return null;
-  return prismFromFaces(evidence.faces, hintDeg, evidence.precisionMm);
+  const upright = prismFromFaces(evidence.faces, hintDeg, evidence.precisionMm);
+  return upright ?? lyingFromFaces(evidence.faces, hintDeg, evidence.precisionMm);
+}
+
+/**
+ * An outline pushed level: a right prism lying on its side when the outline is square across the push (a plumb
+ * cross-section), each corner within `EPS_MM` of that plane. Pushed at a slant to its outline, it is oblique.
+ */
+function lyingFromExtrusion(base: readonly ImportPoint[], along: ImportPoint, hintDeg: number): EvidencePrism | string | null {
+  const length = Math.hypot(along.x, along.y);
+  if (!(length > EPS_MM)) return null;
+  const d = { x: along.x / length, y: along.y / length, z: 0 };
+  const o = base[0]!;
+  if (base.some((p) => Math.abs((p.x - o.x) * d.x + (p.y - o.y) * d.y) > EPS_MM)) return OBLIQUE_PRISM;
+  // The cross-section in the plane across the push, (across, up) from its first corner; `simpleRing` vets it as for a plan.
+  const e = { x: -d.y, y: d.x };
+  const ring = simpleRing(base.map((p) => ({ x: (p.x - o.x) * e.x + (p.y - o.y) * e.y, y: p.z - o.z })));
+  if (typeof ring === "string" || !ring) return ring;
+  return lyingSeated(ring, o, d, length, hintDeg);
+}
+
+/**
+ * Along a possible push every corner must sit at one of two ends. Most
+ * directions on a dense mesh fail within the first few corners. Three
+ * projections farther apart than even the largest allowed end tolerance
+ * cannot share two ends. Survivors still need the actual span and tolerance.
+ */
+export function cornersAtTwoEnds(
+  faces: readonly (readonly ImportPoint[])[],
+  at: (v: ImportPoint) => number,
+  precisionMm: number | undefined,
+): boolean {
+  const widest = levelTolerance(precisionMm, Infinity);
+  let first: number | undefined, second: number | undefined;
+  let min = Infinity, max = -Infinity;
+  for (const face of faces) for (const v of face) {
+    const t = at(v);
+    if (first === undefined) first = t;
+    else if (Math.abs(t - first) > widest) {
+      if (second === undefined) second = t;
+      else if (Math.abs(t - second) > widest) return false;
+    }
+    min = Math.min(min, t);
+    max = Math.max(max, t);
+  }
+  if (!(max - min > EPS_MM)) return false;
+  const tolerance = levelTolerance(precisionMm, max - min);
+  return faces.every((face) => face.every((v) => {
+    const t = at(v);
+    return Math.abs(t - min) <= tolerance || Math.abs(t - max) <= tolerance;
+  }));
+}
+
+/**
+ * A right prism lying level, from faces: a level direction along which every corner is at one of two ends. In the frame
+ * (across, up, along) it is an upright prism, so the upright reader finds its cross-section from the faces at one end
+ * and checks every face against it, as it does standing up: on an end or one side, facing out, each covered once.
+ */
+function lyingFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
+  if (faces.length < 5 || faces.some((face) => face.length < 3 || face.some((p) => !finite(p)))) return null;
+  const o = faces[0]![0]!;
+  const seen = new Set<string>();
+  for (const face of faces) {
+    for (const [i, p] of face.entries()) {
+      const q = face[(i + 1) % face.length]!;
+      const [dx, dy] = [q.x - p.x, q.y - p.y];
+      const length = Math.hypot(dx, dy);
+      // A level edge: the push runs along one (each side of a lying prism has two).
+      if (!(length > EPS_MM) || Math.abs(q.z - p.z) > EPS_MM) continue;
+      // One sign for both ways along a line; a key a little coarser than the noise, so one line is tried once.
+      const sign = dx < -EPS_MM || (Math.abs(dx) <= EPS_MM && dy < 0) ? -1 : 1;
+      const d = { x: (sign * dx) / length, y: (sign * dy) / length };
+      const key = `${Math.round(d.x * 1e6)},${Math.round(d.y * 1e6)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const at = (v: ImportPoint) => (v.x - o.x) * d.x + (v.y - o.y) * d.y;
+      if (!cornersAtTwoEnds(faces, at, precisionMm)) continue;
+      // (across, up, along) is right-handed: across × up = along. In it the prism stands upright, from t0 to t1.
+      const e = { x: -d.y, y: d.x };
+      const local = faces.map((f) => f.map((v): ImportPoint => ({ x: (v.x - o.x) * e.x + (v.y - o.y) * e.y, y: v.z - o.z, z: at(v) })));
+      const upright = prismFromFaces(local, 0, precisionMm);
+      if (typeof upright === "string") return upright;
+      if (!upright || upright.shape.kind !== "extrusion") continue;
+      const ring = upright.shape.profile.map((q) => ({ x: q.x + upright.origin.x, y: q.y + upright.origin.y }));
+      const start = { x: o.x + d.x * upright.origin.z, y: o.y + d.y * upright.origin.z, z: o.z };
+      return lyingSeated(ring, start, { ...d, z: 0 }, upright.height, hintDeg);
+    }
+  }
+  return null;
+}
+
+/**
+ * A lying prism as a part stood on its side: `ring` its cross-section in (across, up) from `o`, the push from `o` along
+ * the level unit `d` for `length`. The part's x runs along the push, whichever way is nearer the file's turn, so copies
+ * placed alike share a type; its insertion point is at the far end of the prism, its lowest level, the middle across.
+ */
+function lyingSeated(ring: readonly Vec2[], o: ImportPoint, d: ImportPoint, length: number, hintDeg: number): EvidencePrism {
+  const along = (Math.atan2(d.y, d.x) * 180) / Math.PI;
+  // How far apart two turns are, 0 to 180 degrees.
+  const apart = (p: number, q: number) => Math.abs(((((p - q) % 360) + 540) % 360) - 180);
+  const forward = apart(along, hintDeg) <= apart(along + 180, hintDeg);
+  const rotationDeg = turn(forward ? along : along + 180);
+  const a = (rotationDeg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  // Across the part (its y) is (-sin, cos); the ring's across is (-d.y, d.x): the same way when the part runs along d.
+  const flip = forward ? 1 : -1;
+  const ys = ring.map((q) => flip * q.x), zs = ring.map((q) => q.y);
+  const my = (Math.min(...ys) + Math.max(...ys)) / 2, bottom = Math.min(...zs);
+  // The far end along the part's x: the push's end running forward, its start running back.
+  const end = forward ? length : 0;
+  const origin = { x: o.x + d.x * end - s * my, y: o.y + d.y * end + c * my, z: o.z + bottom };
+  // The type's outline: x its height above the bottom, y across from the middle.
+  const profile = ring.map((_q, i) => ({ x: steady(zs[i]! - bottom), y: steady(ys[i]! - my) }));
+  return { origin, rotationDeg, height: steady(length), shape: { kind: "extrusion", profile: area(profile) < 0 ? profile.reverse() : profile }, lying: true };
 }
 
 /** A prism from faces: its outline is the bottom's edge, and then every face must lie on that prism, facing out. */
-function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
+export function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
   if (faces.length < 5) return null;
   // A mesh can have more corners than a function call accepts as arguments.
   let z0 = Infinity, z1 = -Infinity;
@@ -214,7 +333,7 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
  * out. Null when it doubles back on itself, crosses or touches itself, or has no area. A text when it has more corners
  * than a part keeps.
  */
-function simpleRing(points: readonly Vec2[]): Vec2[] | string | null {
+export function simpleRing(points: readonly Vec2[]): Vec2[] | string | null {
   let ring = points.filter((p, i) => i === 0 || dist(p, points[i - 1]!) > EPS_MM);
   while (ring.length > 1 && dist(ring[0]!, ring[ring.length - 1]!) <= EPS_MM) ring = ring.slice(0, -1);
   // A corner on the straight line between its neighbours, and between them, isn't one. Going back along the line is a spike.

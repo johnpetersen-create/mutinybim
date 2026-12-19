@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`ctx.model`](#ctxmodel): The model as far as the script's reads go.
 - [`ctx.model.linkedModels`](#ctxmodellinkedmodels): Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`).
+- [`ctx.model.linkedPointSamples`](#ctxmodellinkedpointsamples): Vertical intersections with linked roof, slab and covering meshes in reads.linkedPoints order (1–32 world XY points in mm).
 - [`ctx.model.linkedWalls`](#ctxmodellinkedwalls): Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists rooms/spaces (bounding box, plan polygon, elevation span, and area in m²) extracted from linked IFC/architectural models attached to the run.
@@ -90,6 +91,32 @@ export default defineScript({
   run(ctx) {
     const linked = ctx.model.linkedModels();
     ctx.report("Linked models", linked);
+  },
+});
+```
+
+</details>
+
+## ctx.model.linkedPointSamples
+
+Vertical intersections with linked roof, slab and covering meshes in reads.linkedPoints order (1–32 world XY points in mm). Each hit gives ascending world zMm, the occurrence GlobalId and the link revision including placement. Check all layers. Multiple occurrences or more than two elevations are ambiguous. A no_hit can indicate an opening. Treat partial or unavailable as unverified. Hosts without mesh sampling never substitute bounding boxes.
+
+```ts
+model.linkedPointSamples(): readonly LinkedPointSample[]
+```
+
+Topics: linked, linkedPoints, ifc, roof slope, ceiling, mesh, elevation, curb
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { linkedPoints: [{ xMm: 1200, yMm: 2400 }] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Roof and ceiling intersections", ctx.model.linkedPointSamples());
   },
 });
 ```
@@ -292,7 +319,7 @@ One kernel command, applied at once to the script's working copy (later steps se
 edit(command: EditCommand): void
 ```
 
-Topics: edit, command, change the model, any command
+Topics: edit, command, change the model, any command, verify saved edit, post-apply verification, readback
 
 <details><summary>Example script</summary>
 
@@ -447,7 +474,7 @@ export default defineScript({
 
 ## ctx.export
 
-Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`. `documents.exportModel` resolves level names and part marks.
+Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`. `documents.exportModel` resolves level names and part marks.
 
 ```ts
 export(request: ScriptExportRequest): void

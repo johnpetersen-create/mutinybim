@@ -65,8 +65,8 @@ export const EGRESS_LIGHTING_COMPLIANCE_TEMPLATE: FormTemplate = {
     ],
   },
   notes: [
-    { mark: "1", text: "NFPA 101 §7.9.2.1 / IBC §1008.3.5 (0\" AFF): Init ≥1.0/0.1 fc; 90m ≥0.6/0.06 fc; ≤40:1." },
-    { mark: "2", text: "Direct-only emergency calc; integral battery packs derated to 60% at 90 minutes." },
+    { mark: "1", text: "NFPA 101 §7.9.2.1 / IBC §1008.3.5 (0\" AFF): Init ≥1.0/0.1 fc; 90m ≥0.6/0.06 fc; ≤40:1 per modeled path." },
+    { mark: "2", text: "Verify continuous routes. Check each contributing fixture’s source, output, runtime and retained output." },
   ],
 };
 

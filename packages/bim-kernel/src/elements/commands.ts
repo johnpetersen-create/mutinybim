@@ -32,7 +32,7 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -54,7 +54,9 @@ const idSchema = z.string().min(1).max(200);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (zz.section, material.layer_set)");
 const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]);
-const MAX_IDS = 500;
+/** One element edit (`set_element_values`, `set_element_type`, locks) names at most this many elements; a caller with more sends several. */
+export const MAX_ELEMENT_IDS_PER_EDIT = 500;
+const MAX_IDS = MAX_ELEMENT_IDS_PER_EDIT;
 const MAX_POINTS = 2000;
 
 const lateral = z.enum(["left", "center", "right"]);
@@ -179,8 +181,11 @@ export const elementCommandSchemas = strictCommands([
     typeId: idSchema,
     name: z.string().trim().min(1).max(120),
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (zz.partition)").optional(),
-    /** Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly). Absent: any building or structure kind. */
-    forKinds: z.array(z.enum([...ELEMENT_CORE_KINDS, "ceiling"])).min(1).max(9).optional(),
+    /**
+     * Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly), and any
+     * add-on kind drawn with create_element (a pack's roof kind). Absent: any building or structure kind.
+     */
+    forKinds: z.array(z.string().min(1).max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "an element kind (wall, ceiling, a pack's zz.kind)")).min(1).max(9).optional(),
     values: z.record(paramKey, paramValue).refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" }).optional(),
     /** Drawn dimensions for elements of this type, mm (applied when creating or retyping an element). */
     size: z
@@ -515,15 +520,37 @@ function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: nu
     what, heightMm: nextHeight, hostName: `wall ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units,
   });
   if (host.kind === "wall" && problem) refuse("invalid_value", problem, [opening.id, host.id]);
-  const newHi = newLo + nextHeight;
+  checkOpeningHole(opening, working, model, { width: nextWidth, height: nextHeight, sillMm: newLo });
+}
+
+/**
+ * Check the hole an opening cuts at this size: inside its wall, and clear of every other opening's hole in it. The
+ * hole is the opening's own size unless its values give it a reach past the opening (`OPENING_CUT_KEYS`). With
+ * `onlyReach`, for an edit that didn't check its neighbours before, a pair where neither hole reaches past its
+ * opening is left alone, so such edits are as before for every opening without a reach.
+ */
+function checkOpeningHole(opening: Opening, working: Readonly<Record<string, BimElement>>, model: ModelState, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number } = {}, onlyReach = false): void {
+  const host = working[opening.hostId];
+  const line = host ? hostLineOf(host, working) : null;
+  if (!host || !line) return;
+  const units = unitSystemOf(model);
+  const what = opening.openingType.replace(/_/g, " ");
+  const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+  const hole = openingHoleSpan(opening, working, size);
+  const own = hasOpeningCut(opening, working);
+  if (own) {
+    const why = openingHoleProblem(what, hole, len, units);
+    if (why) refuse("invalid_value", why, [opening.id, host.id]);
+  }
   for (const siblingId of hostedIds(working, host.id)) {
     if (siblingId === opening.id) continue;
     const other = working[siblingId];
     if (other?.kind !== "opening") continue;
-    const otherLo = openingSillMm(other, working);
-    const otherHi = otherLo + other.height;
-    const horizOverlap = Math.abs(other.offset - opening.offset) < (other.width + nextWidth) / 2;
-    const vertOverlap = newLo < otherHi && otherLo < newHi;
+    // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
+    if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
+    const o = openingHoleSpan(other, working);
+    const horizOverlap = hole.a < o.b && o.a < hole.b;
+    const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
     if (horizOverlap && vertOverlap) {
       refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} next to it`} in this wall; move one of them or pick a narrower type`, [opening.id, other.id]);
     }
@@ -747,11 +774,15 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+const TYPEABLE_CORE_KINDS: ReadonlySet<string> = new Set([...ELEMENT_CORE_KINDS, "ceiling"]);
+
 /** A new shared type for building and structure elements, gated on `elements:types`. */
 function createElementType(reader: TrackedReader, working: Record<string, BimElement>, command: Extract<ElementCommand, { type: "create_element_type" }>): ExecuteResult {
   const id = asElementId(command.typeId);
   if (reader.find(id)) refuse("already_exists", `${command.typeId} already exists; choose a new id`, [id]);
   if (!peerReads(ELEMENT_TYPES_FEATURE)) refuse("invalid_value", `The type ${command.name} can't be saved yet: the model server this model is open on is an older version that doesn't store element types. Try again once the server is updated`);
+  const untypeable = (command.forKinds ?? []).filter((k) => !TYPEABLE_CORE_KINDS.has(k) && !kindRowOf(k)?.create);
+  if (untypeable.length > 0) refuse("invalid_value", `${command.name} can't be a type for ${untypeable.join(" or ")}: a type is for walls, slabs, openings, rooms, grids, columns, beams, components, ceilings, or an add-on kind drawn with create_element (a pack's zz.kind)`);
   const type: ElementTypeElement = {
     id,
     version: 0,
@@ -925,7 +956,9 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           return merged;
         };
         const openingSillEdits = new Map<ElementId, Opening>();
+        const openingCutEdits = new Map<ElementId, Opening>();
         const changedSillTypes = new Set<ElementId>();
+        const changedShapeTypes = new Set<ElementId>();
         for (const el of targets) {
           if (el.kind === "part") {
             const effValues = resolveChangesFor(el, el.values);
@@ -973,6 +1006,19 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const next = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
           write(el, next);
+          if (next.kind === "opening" && Object.values(OPENING_CUT_KEYS).some((k) => effValues[k] !== undefined)) {
+            const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
+            if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
+            openingCutEdits.set(next.id, next);
+          }
+          // Clearing a round shape can activate previously ignored rectangular extensions.
+          if (effValues[OPENING_SHAPE_KEY] !== undefined) {
+            if (next.kind === "element_type") changedShapeTypes.add(next.id);
+            if (next.kind === "opening" && next.openingType === "opening") {
+              if (next.typeId !== undefined) reader.find(next.typeId);
+              if (hasOpeningCut(next, working)) openingCutEdits.set(next.id, next);
+            }
+          }
           const sill = effValues[OPENING_SILL_KEY];
           if (next.kind === "opening" && sill !== undefined) {
             if (sill === null && next.typeId !== undefined) reader.find(next.typeId);
@@ -983,12 +1029,18 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         // A clear may inherit from a type also edited by this command. Check
         // wall fit against the complete draft before returning any writes.
-        if (changedSillTypes.size > 0) {
-          // Query the kind index once for the batch. An explicit sill masks the type.
+        if (changedSillTypes.size || changedShapeTypes.size) {
+          // Query the kind index once for the batch. An explicit instance value masks the type.
           for (const opening of elementsOfKind(working, "opening")) {
-            if (opening.typeId === undefined || !changedSillTypes.has(opening.typeId) || opening.values?.[OPENING_SILL_KEY] !== undefined) continue;
-            reader.find(opening.id);
-            openingSillEdits.set(opening.id, opening);
+            if (opening.typeId === undefined) continue;
+            if (changedSillTypes.has(opening.typeId) && opening.values?.[OPENING_SILL_KEY] === undefined) {
+              reader.find(opening.id);
+              openingSillEdits.set(opening.id, opening);
+            }
+            if (changedShapeTypes.has(opening.typeId) && opening.openingType === "opening" && opening.values?.[OPENING_SHAPE_KEY] === undefined && hasOpeningCut(opening, working)) {
+              reader.find(opening.id);
+              openingCutEdits.set(opening.id, opening);
+            }
           }
         }
         for (const opening of openingSillEdits.values()) {
@@ -1003,6 +1055,14 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             rejectNonLengthSill: true,
           });
           if (problem) refuse("invalid_value", problem, [opening.id]);
+          // Its hole moves with it: still inside its wall (not below its base), and clear of any hole reaching past its opening.
+          const now = working[opening.id];
+          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, true);
+        }
+        // A hole that now reaches further must still fit its wall and stay clear of the other openings in it.
+        for (const opening of openingCutEdits.values()) {
+          reader.find(asElementId(opening.hostId));
+          checkOpeningHole(opening, working, model);
         }
         summary = `Set ${plural(totalKeys, "value")} on ${plural(targets.length, "element")}`;
         break;

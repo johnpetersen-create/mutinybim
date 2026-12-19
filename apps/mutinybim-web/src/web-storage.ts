@@ -28,6 +28,8 @@ export interface WebModels extends Pick<ModelStore,
   "head" | "headFor" | "copyAdmission" | "copySharing" | "changeCopyShare" |
   "filesCanPublishFrom" | "keepExactCopyRevision" | "confirmSavedRevision" | "remove"
 >, NotePublicationModels {
+  /** A custom model authority may omit hosted branch review. */
+  mergesFor?: ModelStore["mergesFor"];
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
   /**
    * #1401: the changes on Main or one branch since `revision` (ids only are
@@ -72,7 +74,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
       .catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }))
       .finally(() => touches.delete(touch));
     touches.add(touch);
-  });
+  }, undefined, db);
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const files = createModelFileStore({

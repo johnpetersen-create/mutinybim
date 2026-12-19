@@ -291,7 +291,7 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
       </>}
       </div>
       </details>
-      {s.kind !== 'extrusion' && <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
+      {s.kind !== 'extrusion' && s.kind !== 'oriented_extrusion' && <details className="border-t pt-3"><summary className="cursor-pointer font-semibold">Exact position</summary>
         <div className="mt-3"><VectorFields name="Center" value={s.center} def={def} change={center => edit({ ...s, center })} /></div></details>}
     </>}
   </>
@@ -447,7 +447,7 @@ function inspect(def: Definition) {
     if (issue) return { error: issue.message }
     const body = resolveGeometry(def)
     for (const [i,solid] of body.entries()) {
-      const dims = solid.kind === 'box' ? solid.size : solid.kind === 'cylinder' ? [solid.radius,solid.height] : [solid.height]
+      const dims = solid.kind === 'box' ? solid.size : solid.kind === 'cylinder' ? [solid.radius,solid.height] : solid.kind === 'lying_extrusion' ? [solid.length] : [solid.height]
       if (dims.some(n => !Number.isFinite(n) || n <= 0)) return { error: 'Solid ' + (i+1) + ' needs positive dimensions.' }
     }
     for (const z of def.clearances ?? []) {

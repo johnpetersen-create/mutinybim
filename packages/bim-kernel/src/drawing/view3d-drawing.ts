@@ -1,7 +1,7 @@
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
 import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
-import { vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import type { ElementSolid } from "./solids";
 
 /**
@@ -91,7 +91,10 @@ function norm(a: RunPoint): RunPoint {
 }
 
 function faceFrom(owner: string, piece: number, worldPoly: readonly RunPoint[], proj: Projector, light: number): Face | null {
-  let poly: ProjPoint[] = worldPoly.map((q) => proj.project(q));
+  return projectedFace(owner, piece, worldPoly.map((q) => proj.project(q)), light);
+}
+
+function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: number): Face | null {
   if (poly.length < 3) return null;
   const area = signedArea(poly);
   if (Math.abs(area) < 1e-6) return null;
@@ -116,7 +119,7 @@ function faceFrom(owner: string, piece: number, worldPoly: readonly RunPoint[], 
 /**
  * A modeled part's triangle mesh in a 3D view: front triangles clipped to the
  * box as occluding faces, and its sharp and silhouette edges clipped as lines.
- * Where the box cuts through the mesh no cap is drawn; the cut stays open.
+ * Only bodies known to be closed get a cap at the cut.
  */
 function projectMeshInBox(
   owner: string,
@@ -124,7 +127,9 @@ function projectMeshInBox(
   proj: Projector,
   planes: readonly KeepPlane[],
   faces: Face[],
-  keep: (a: RunPoint, b: RunPoint, piece: number, facing: "front" | "back") => void,
+  cutFills: ProjPoint[][],
+  cutOutlines: ProjPoint[][],
+  keep: (a: RunPoint, b: RunPoint, piece: number, facing?: "front" | "back") => void,
 ): void {
   const count = mesh.positions.length / 3;
   const corners: RunPoint[] = [];
@@ -147,7 +152,34 @@ function projectMeshInBox(
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];
     if (!e.sharp && !silhouette) continue;
-    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, facing[e.t0] || (e.t1 >= 0 && facing[e.t1]) ? "front" : "back");
+    // A front edge of a concave mesh can be hidden by another face of
+    // the same mesh. Reserve the convex-piece shortcut for other bodies.
+    const front = facing[e.t0] || (e.t1 >= 0 && facing[e.t1]);
+    keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, mesh.closed ? undefined : front ? "front" : "back");
+  }
+  if (!mesh.closed) return;
+  for (const pl of active) {
+    const toward = -(pl.normal.x * tv.x + pl.normal.y * tv.y + pl.normal.z * tv.z);
+    if (toward <= 1e-6) continue;
+    // As for sections, stroke only the true contours. Fill and occlude
+    // convex strips between them so a hole in the cap stays open.
+    const rings = meshCutLoops(mesh.indices, corners, (p) => side(pl, p), (a, b, t) => {
+      const point = mix(a, b, t);
+      return { ...proj.project(point), point };
+    });
+    const others = active.filter((p) => p !== pl);
+    const loops = rings.map((r) => clipPolygon3(r.map((q) => q.point), others).map(proj.project))
+      .filter((loop) => Math.abs(signedArea(loop)) > 1);
+    if (!loops.length) continue;
+    const plane = planeOf(loops[0]!);
+    if (!plane) continue;
+    cutOutlines.push(...loops);
+    for (const strip of evenOddStrips(loops, (u, v) => ({ u, v, near: plane.a * u + plane.b * v + plane.c }))) {
+      const face = projectedFace(owner, MESH_PIECE, strip, toward);
+      if (!face) continue;
+      faces.push(face);
+      cutFills.push(strip);
+    }
   }
 }
 
@@ -167,7 +199,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
   let nearest = -Infinity;
   let farthest = Infinity;
   const tv = proj.toViewer;
-  const keep = (a: RunPoint, b: RunPoint, piece: number, facing: "front" | "back") => {
+  const keep = (a: RunPoint, b: RunPoint, piece: number, facing?: "front" | "back") => {
     const c = planes.length > 0 ? clipSegment3(a, b, planes) : ([a, b] as [RunPoint, RunPoint]);
     if (!c) return;
     const pa = proj.project(c[0]);
@@ -222,11 +254,13 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
       cuts.push([...face.poly]);
     }
   });
-  if (solid.mesh) projectMeshInBox(solid.owner, solid.mesh, proj, planes, faces, keep);
+  const cutFills: ProjPoint[][] = [];
+  const cutOutlines: ProjPoint[][] = [];
+  if (solid.mesh) projectMeshInBox(solid.owner, solid.mesh, proj, planes, faces, cutFills, cutOutlines, keep);
   const centerline: ProjEdge[] = [];
   for (const [a, b] of solid.centerline ?? []) {
     const c = planes.length > 0 ? clipSegment3(a, b, planes) : ([a, b] as [RunPoint, RunPoint]);
     if (c) centerline.push({ a: proj.project(c[0]), b: proj.project(c[1]), owner: solid.owner, piece: -1 });
   }
-  return { solid, faces, edges, cuts, cutFills: [], cutOutlines: [], centerline, centerCuts: [], nearest, farthest };
+  return { solid, faces, edges, cuts, cutFills, cutOutlines, centerline, centerCuts: [], nearest, farthest };
 }

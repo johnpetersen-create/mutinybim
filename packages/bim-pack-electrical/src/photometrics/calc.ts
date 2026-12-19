@@ -25,6 +25,8 @@ import { solveRoomPatchRadiosity, type RadiosityLuminaireSource, type RoomRadios
 import { extractStairs3D, type ResolvedStair3D } from "./stairs";
 import {
   DEFAULT_BATTERY_90MIN_DERATE,
+  emergencyEvidenceGaps,
+  type EmergencyEvidenceGap,
   findEmergencyCircuitParts,
   indexPhotometricCatalog,
   resolveLuminairePhotometrics,
@@ -293,7 +295,9 @@ export interface PhotometricsNormalResult {
 export type EgressCoverageStatus = "pass" | "fail" | "not_checked";
 type EgressPathEvidence =
   | { readonly status: "pass" | "fail"; readonly candidateFixtureIds: readonly string[] }
-  | { readonly status: "not_checked"; readonly candidateFixtureIds: readonly string[]; readonly reason: "no_eligible_fixture" | "no_samples" };
+  | { readonly status: "not_checked"; readonly candidateFixtureIds: readonly string[]; readonly reason: "no_eligible_fixture" | "no_samples" }
+  | { readonly status: "not_checked"; readonly candidateFixtureIds: readonly string[]; readonly reason: "unverified_emergency_output";
+      readonly unverifiedFixtures: readonly { readonly id: string; readonly missing: readonly EmergencyEvidenceGap[] }[] };
 export type UncheckedEgressRoute = {
   readonly pathId: string;
   readonly reason: "invalid_outline" | "unresolved_level" | "duplicate_path_id" | "no_samples";
@@ -332,6 +336,12 @@ export interface EgressPathSummary {
   readonly failingPoints: number;
   readonly failReasons: readonly string[];
   readonly gridPoints: readonly PhotometricGridPoint[];
+}
+
+/** A sampled but unrated path has useful projections, never a verified pass/fail map. */
+export function egressGridUse(path: EgressPathSummary): "checked" | "preview" | "none" {
+  if (path.evidence.status !== "not_checked") return "checked";
+  return path.evidence.reason === "unverified_emergency_output" ? "preview" : "none";
 }
 
 export interface PhotometricsEgressResult {
@@ -524,6 +534,11 @@ function matchesLevelFilter(level: Level | undefined, filter: string | undefined
 /** Collect all placed luminaires (`category === "lighting_fixture"`) with resolved IES webs & 3D coordinates. */
 export function collectPlacedLuminaires(model: ModelState, battery90MinDerate = DEFAULT_BATTERY_90MIN_DERATE): PlacedLuminaire[] {
   return collectLuminaires(model, battery90MinDerate);
+}
+
+/** Fixtures that contribute useful light in normal operation. */
+export function emitsNormalLight(lum: PlacedLuminaire): boolean {
+  return !lum.photo.isEmergencyOnly && !lum.photo.isExitSignOnly;
 }
 
 export function collectLuminaires(model: ModelState, battery90MinDerate: number): PlacedLuminaire[] {
@@ -1243,9 +1258,7 @@ export function evaluateNormalPhotometrics(
 
   // Normal-mode illumination excludes pure exit signage and emergency-only flood units (which stay OFF during normal operation)
   const allLuminaires = includeElectric
-    ? collectLuminaires(model, DEFAULT_BATTERY_90MIN_DERATE).filter(
-        (lum) => !lum.photo.isEmergencyOnly && !lum.photo.isExitSignOnly,
-      )
+    ? collectLuminaires(model, DEFAULT_BATTERY_90MIN_DERATE).filter(emitsNormalLight)
     : [];
   const occlusion = occlusionIndexOf(model);
   const spacingMm = gridSpacingFt * MM_PER_FT;
@@ -1747,11 +1760,46 @@ export function evaluateNormalPhotometrics(
   return result;
 }
 
-function egressPathEvidence(pass: boolean, points: number, candidates: readonly PlacedLuminaire[]): EgressPathEvidence {
+/** Both floor samples and stair treads use the same supply and photometric checks.
+ * A nearby fixture behind an opaque wall is not evidence for or against this path. */
+function egressPathDecision(
+  points: number, candidates: readonly PlacedLuminaire[], contributors: ReadonlySet<PlacedLuminaire>,
+  avgInit: number, minInit: number, maxMinRatio: number, avg90: number, min90: number, maxMinRatio90: number,
+): Pick<EgressPathSummary, "evidence" | "passInitial" | "pass90Min" | "pass" | "failReasons"> {
+  const T = NFPA101_IBC_EGRESS_THRESHOLDS;
   const candidateFixtureIds = [...new Set(candidates.map((fixture) => fixture.id))].sort();
-  if (!points) return { status: "not_checked", candidateFixtureIds, reason: "no_samples" };
-  if (!candidateFixtureIds.length) return { status: "not_checked", candidateFixtureIds, reason: "no_eligible_fixture" };
-  return { status: pass ? "pass" : "fail", candidateFixtureIds };
+  const unverifiedFixtures = [...contributors].flatMap(({ id, photo }) => {
+    const missing = emergencyEvidenceGaps(photo.emergencyRating, T.durationMin);
+    return missing.length ? [{ id, missing }] : [];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+  const initialMeetsLimits =
+    avgInit >= T.initialAvgFc - 1e-4 &&
+    minInit >= T.initialMinFc - 1e-4 &&
+    maxMinRatio <= T.maxToMinRatio + 1e-4;
+  const endMeetsLimits =
+    avg90 >= T.end90MinAvgFc - 1e-4 &&
+    min90 >= T.end90MinMinFc - 1e-4 &&
+    maxMinRatio90 <= T.maxToMinRatio + 1e-4;
+
+  const failReasons: string[] = [];
+  if (avgInit < T.initialAvgFc - 1e-4) failReasons.push(`Initial avg ${round2(avgInit)} fc < ${T.initialAvgFc} fc (NFPA 101 §7.9.2.1)`);
+  if (minInit < T.initialMinFc - 1e-4) failReasons.push(`Initial min ${round2(minInit)} fc < ${T.initialMinFc} fc (NFPA 101 §7.9.2.1)`);
+  if (maxMinRatio > T.maxToMinRatio + 1e-4) failReasons.push(`Initial max:min ${round2(maxMinRatio)}:1 > ${T.maxToMinRatio}:1`);
+  if (avg90 < T.end90MinAvgFc - 1e-4) failReasons.push(`90-min avg ${round2(avg90)} fc < ${T.end90MinAvgFc} fc (NFPA 101 §7.9.2.1)`);
+  if (min90 < T.end90MinMinFc - 1e-4) failReasons.push(`90-min min ${round2(min90)} fc < ${T.end90MinMinFc} fc (NFPA 101 §7.9.2.1)`);
+  if (maxMinRatio90 > T.maxToMinRatio + 1e-4) failReasons.push(`90-min max:min ${round2(maxMinRatio90)}:1 > ${T.maxToMinRatio}:1`);
+
+  const sampled = points > 0 && candidateFixtureIds.length > 0;
+  const passInitial = sampled && initialMeetsLimits && !unverifiedFixtures.some(({ missing }) =>
+    missing.includes("source") || missing.includes("output"));
+  const pass90Min = sampled && endMeetsLimits && !unverifiedFixtures.length;
+  const pass = passInitial && pass90Min;
+  const evidence: EgressPathEvidence = !sampled
+    ? { status: "not_checked", candidateFixtureIds, reason: points ? "no_eligible_fixture" : "no_samples" }
+    : unverifiedFixtures.length
+      ? { status: "not_checked", candidateFixtureIds, reason: "unverified_emergency_output", unverifiedFixtures }
+      : { status: pass ? "pass" : "fail", candidateFixtureIds };
+  return { evidence, passInitial, pass90Min, pass, failReasons };
 }
 
 /**
@@ -1926,6 +1974,7 @@ export function evaluateEgressPhotometrics(
       visibleCandidates = visible;
     }
 
+    const contributors = new Set<PlacedLuminaire>();
     const directInit = new Float64Array(evalPts.length);
     const direct90 = new Float64Array(evalPts.length);
     let sumDirectInit = 0;
@@ -1939,6 +1988,7 @@ export function evaluateEgressPhotometrics(
         const lum = visibleCandidates[li]!;
         const eInit = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, evalZMm, lum.photo.emergencyScale, occlusion, rayOpts);
         if (eInit > 0) {
+          contributors.add(lum);
           fcInit += eInit;
           fc90 += eInit * lum.photo.endOfDischargeFactor;
         }
@@ -1960,6 +2010,10 @@ export function evaluateEgressPhotometrics(
       interReflectance && poly.egressKind !== "exit_discharge"
         ? computeInterReflectanceFc(insideFixtures, poly.areaSqFt, poly.perimeterFt, cavityHeightFt, avgDirect90, reflectances, (l) => l.photo.emergencyScale * l.photo.endOfDischargeFactor)
         : 0;
+
+    if (reflInit > 0 || refl90 > 0) {
+      for (const lum of insideFixtures) contributors.add(lum);
+    }
 
     let sumInit = 0;
     let minInit = Infinity;
@@ -2009,26 +2063,9 @@ export function evaluateEgressPhotometrics(
     const maxMinRatio = minInit > 1e-4 ? maxInit / minInit : maxInit > 0 ? 999 : 0;
     const maxMinRatio90 = min90 > 1e-4 ? max90 / min90 : max90 > 0 ? 999 : 0;
 
-    const passInitial =
-      avgInit >= T.initialAvgFc - 1e-4 &&
-      minInit >= T.initialMinFc - 1e-4 &&
-      maxMinRatio <= T.maxToMinRatio + 1e-4;
-    const pass90Min =
-      avg90 >= T.end90MinAvgFc - 1e-4 &&
-      min90 >= T.end90MinMinFc - 1e-4 &&
-      maxMinRatio90 <= T.maxToMinRatio + 1e-4;
-    const pass = passInitial && pass90Min;
-
-    const failReasons: string[] = [];
-    if (avgInit < T.initialAvgFc - 1e-4) failReasons.push(`Initial avg ${round2(avgInit)} fc < ${T.initialAvgFc} fc (NFPA 101 §7.9.2.1)`);
-    if (minInit < T.initialMinFc - 1e-4) failReasons.push(`Initial min ${round2(minInit)} fc < ${T.initialMinFc} fc (NFPA 101 §7.9.2.1)`);
-    if (maxMinRatio > T.maxToMinRatio + 1e-4) failReasons.push(`Initial max:min ${round2(maxMinRatio)}:1 > ${T.maxToMinRatio}:1`);
-    if (avg90 < T.end90MinAvgFc - 1e-4) failReasons.push(`90-min avg ${round2(avg90)} fc < ${T.end90MinAvgFc} fc (NFPA 101 §7.9.2.1)`);
-    if (min90 < T.end90MinMinFc - 1e-4) failReasons.push(`90-min min ${round2(min90)} fc < ${T.end90MinMinFc} fc (NFPA 101 §7.9.2.1)`);
-    if (maxMinRatio90 > T.maxToMinRatio + 1e-4) failReasons.push(`90-min max:min ${round2(maxMinRatio90)}:1 > ${T.maxToMinRatio}:1`);
-
-    if (pass) passingPaths++;
-    else failingPaths++;
+    const decision = egressPathDecision(n, candidates, contributors, avgInit, minInit, maxMinRatio, avg90, min90, maxMinRatio90);
+    if (decision.evidence.status === "pass") passingPaths++;
+    if (decision.evidence.status === "fail") failingPaths++;
 
     totalAreaSqFt += poly.areaSqFt;
     sumWeightedInit += avgInit * poly.areaSqFt;
@@ -2053,7 +2090,7 @@ export function evaluateEgressPhotometrics(
       gridOriginXMm: grid.originXMm,
       gridOriginYMm: grid.originYMm,
       emergencyFixtureCount: insideFixtures.length,
-      evidence: egressPathEvidence(pass, n, candidates),
+      ...decision,
       avgFc: round2(avgInit),
       minFc: round2(minInit),
       maxFc: round2(maxInit),
@@ -2063,11 +2100,7 @@ export function evaluateEgressPhotometrics(
       minFc90Min: round2(min90),
       maxFc90Min: round2(max90),
       maxMinRatio90Min: round2(maxMinRatio90),
-      passInitial,
-      pass90Min,
-      pass,
       failingPoints,
-      failReasons,
       gridPoints: pathGridPoints,
     });
   }
@@ -2114,6 +2147,7 @@ export function evaluateEgressPhotometrics(
       let min90 = Infinity;
       let max90 = 0;
       let failingPoints = 0;
+      const contributors = new Set<PlacedLuminaire>();
       const stairPoints: PhotometricGridPoint[] = [];
 
       for (const pt of stairGrid.points) {
@@ -2123,6 +2157,7 @@ export function evaluateEgressPhotometrics(
           const lum = candidates[li]!;
           const eInit = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, pt.zMm, lum.photo.emergencyScale, occlusion, rayOpts);
           if (eInit > 0) {
+            contributors.add(lum);
             fcInit += eInit;
             fc90 += eInit * lum.photo.endOfDischargeFactor;
           }
@@ -2160,26 +2195,9 @@ export function evaluateEgressPhotometrics(
       const maxMinRatio = minInit > 1e-4 ? maxInit / minInit : maxInit > 0 ? 999 : 0;
       const maxMinRatio90 = min90 > 1e-4 ? max90 / min90 : max90 > 0 ? 999 : 0;
 
-      const passInitial =
-        avgInit >= T.initialAvgFc - 1e-4 &&
-        minInit >= T.initialMinFc - 1e-4 &&
-        maxMinRatio <= T.maxToMinRatio + 1e-4;
-      const pass90Min =
-        avg90 >= T.end90MinAvgFc - 1e-4 &&
-        min90 >= T.end90MinMinFc - 1e-4 &&
-        maxMinRatio90 <= T.maxToMinRatio + 1e-4;
-      const pass = passInitial && pass90Min;
-
-      const failReasons: string[] = [];
-      if (avgInit < T.initialAvgFc - 1e-4) failReasons.push(`Initial avg ${round2(avgInit)} fc < ${T.initialAvgFc} fc (NFPA 101 §7.9.2.1)`);
-      if (minInit < T.initialMinFc - 1e-4) failReasons.push(`Initial min ${round2(minInit)} fc < ${T.initialMinFc} fc (NFPA 101 §7.9.2.1)`);
-      if (maxMinRatio > T.maxToMinRatio + 1e-4) failReasons.push(`Initial max:min ${round2(maxMinRatio)}:1 > ${T.maxToMinRatio}:1`);
-      if (avg90 < T.end90MinAvgFc - 1e-4) failReasons.push(`90-min avg ${round2(avg90)} fc < ${T.end90MinAvgFc} fc (NFPA 101 §7.9.2.1)`);
-      if (min90 < T.end90MinMinFc - 1e-4) failReasons.push(`90-min min ${round2(min90)} fc < ${T.end90MinMinFc} fc (NFPA 101 §7.9.2.1)`);
-      if (maxMinRatio90 > T.maxToMinRatio + 1e-4) failReasons.push(`90-min max:min ${round2(maxMinRatio90)}:1 > ${T.maxToMinRatio}:1`);
-
-      if (pass) passingPaths++;
-      else failingPaths++;
+      const decision = egressPathDecision(n, candidates, contributors, avgInit, minInit, maxMinRatio, avg90, min90, maxMinRatio90);
+      if (decision.evidence.status === "pass") passingPaths++;
+      if (decision.evidence.status === "fail") failingPaths++;
 
       const nearbyCount = candidates.filter((lum) => lum.xMm >= minX - 1800 && lum.xMm <= maxX + 1800 && lum.yMm >= minY - 1800 && lum.yMm <= maxY + 1800).length;
 
@@ -2206,7 +2224,7 @@ export function evaluateEgressPhotometrics(
         gridOriginXMm: stairGrid.originXMm,
         gridOriginYMm: stairGrid.originYMm,
         emergencyFixtureCount: nearbyCount,
-        evidence: egressPathEvidence(pass, n, candidates),
+        ...decision,
         avgFc: round2(avgInit),
         minFc: round2(minInit),
         maxFc: round2(maxInit),
@@ -2216,11 +2234,7 @@ export function evaluateEgressPhotometrics(
         minFc90Min: round2(min90),
         maxFc90Min: round2(max90),
         maxMinRatio90Min: round2(maxMinRatio90),
-        passInitial,
-        pass90Min,
-        pass,
         failingPoints,
-        failReasons,
         gridPoints: stairPoints,
       });
     }
@@ -2230,8 +2244,8 @@ export function evaluateEgressPhotometrics(
   const overallMin90Final = Number.isFinite(overallMin90) ? overallMin90 : 0;
   const overallMaxMin = overallMinInitFinal > 1e-4 ? overallMaxInit / overallMinInitFinal : overallMaxInit > 0 ? 999 : 0;
   const overallMaxMin90 = overallMin90Final > 1e-4 ? overallMax90 / overallMin90Final : overallMax90 > 0 ? 999 : 0;
-  const passInitial = paths.length > 0 && paths.every((p) => p.passInitial);
-  const pass90Min = paths.length > 0 && paths.every((p) => p.pass90Min);
+  const passInitial = !uncheckedRoutes.length && paths.length > 0 && paths.every((p) => p.passInitial);
+  const pass90Min = !uncheckedRoutes.length && paths.length > 0 && paths.every((p) => p.pass90Min);
   const elapsedMs = round2(performance.now() - t0);
 
   const uncheckedPaths = paths.filter((p) => p.evidence.status === "not_checked").length + uncheckedRoutes.length;

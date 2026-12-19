@@ -42,6 +42,29 @@ describe('document tab bar', () => {
 })
 
 describe('views and sheets browser', () => {
+  test('Enter releases search for walk keys only when the opened view starts a walkthrough', () => {
+    const model = run(modelWithViewAndSheet(), {
+      type: 'create_3d_view', viewId: 'v-approach', name: 'Stair approach',
+      walkProfile: { eyeHeightMm: 1200, bandsMm: [50, 450], maxStepMm: 13 },
+    })
+    const onOpen = jest.fn()
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'model', mode: '3d' }} onOpen={onOpen} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    const search = screen.getByRole('searchbox', { name: 'Search views and sheets' })
+    search.focus()
+    fireEvent.change(search, { target: { value: 'level 1' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(search).toHaveFocus()
+    fireEvent.change(search, { target: { value: 'stair approach' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'view', id: 'v-approach' })
+    expect(search).not.toHaveFocus()
+    expect(search).toHaveValue('stair approach')
+  })
+
   test('finds sheets and placed views together, then restores collapsed folders on Escape', () => {
     const model = run(modelWithViewAndSheet(), { type: 'place_viewport', viewportId: 'vp-1', sheetId: 's-m101', viewId: 'v-l1', center: { x: 400, y: 300 } })
     const onOpen = jest.fn()
@@ -110,5 +133,36 @@ describe('views and sheets browser', () => {
 
     fireEvent.click(screen.getByTestId('open-row-plan'))
     expect(onOpen).toHaveBeenCalledWith({ kind: 'model', mode: 'plan' })
+  })
+
+  test('keeps Views open on a sheet for small models or empty sheets, and folds Views on a populated sheet in a large set', () => {
+    const small = modelWithViewAndSheet()
+    const { unmount } = render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={small} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('view-row-v-l1')).toBeVisible()
+    unmount()
+
+    let large = modelWithViewAndSheet()
+    for (let i = 1; i <= 21; i++) {
+      large = run(large, { type: 'create_view', viewId: `v-extra-${i}`, name: `Plan ${i}`, viewType: 'floor_plan', props: { level: 'Level 1', scale: 96 } })
+    }
+    const { rerender } = render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={large} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'true')
+
+    const populated = run(large, { type: 'place_viewport', viewportId: 'vp-1', sheetId: 's-m101', viewId: 'v-l1', center: { x: 400, y: 300 } })
+    rerender(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={populated} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'false')
   })
 })

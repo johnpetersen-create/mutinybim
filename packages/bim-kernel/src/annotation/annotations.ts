@@ -14,7 +14,7 @@ import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
-import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, lengthText, quantityText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
@@ -24,7 +24,7 @@ import { kindFieldValue } from "../kinds";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
-import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
+import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
@@ -450,7 +450,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...at, z: levelZ(model, el.levelId) + ceilingHeightAtPoint(el, at) };
     }
     default: {
-      const at = addOnMarkedPoint(el);
+      const at = addOnAnnotationPoint(el);
       return at ? { ...at, z: UNELEVATED_Z_MM } : null;
     }
   }
@@ -1115,7 +1115,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
-    const own = addOnTagText(el, model.elements);
+    const own = addOnTagText(el, model.elements, system);
     if (own !== null) return own;
   }
   // The element's own value by its parameter key (a keynote, a firm field).
@@ -1307,6 +1307,11 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
+  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
+    const text = addOnTagText(el, model.elements, unitSystemOf(model));
+    if (text) return appendDetailRefLine(model, spec, [text]);
+  }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
   const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);
@@ -1320,7 +1325,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
@@ -1334,8 +1339,10 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
         return [mark || "?"];
       case "air_terminal": {
-        const cfm = param("cfm") || param("airflow");
-        return [mark || typeName || "?", ...(cfm ? [`${cfm} CFM`] : [])];
+        const rawFlow = param("cfm") || param("airflow");
+        const flow = Number(rawFlow);
+        const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
+        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
         return [mark || typeName || "?"];

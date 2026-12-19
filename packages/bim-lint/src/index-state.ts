@@ -70,8 +70,8 @@ export function surfaceHoldsUp(s: Surface, z: number, tol: number): boolean {
   return s.top <= z + tol;
 }
 
-/** Linked kinds other work has to clear. Spaces, openings, ceilings, doors, windows and furniture are not clash obstacles. */
-const LINKED_OBSTACLES: ReadonlySet<LinkedKind> = new Set(["slab", "roof", "wall", "column", "beam", "stair", "mep"]);
+/** Linked kinds other work has to clear. Spaces, openings, doors, windows and furniture are not clash obstacles. */
+const LINKED_OBSTACLES: ReadonlySet<LinkedKind> = new Set(["slab", "roof", "wall", "column", "beam", "stair", "covering", "mep"]);
 const NATIVE_SURFACE_KINDS = new Set(["slab", "room"]);
 
 /** Kinds whose faces are read through their face row (an add-on's roof or deck); slabs and rooms are indexed as before, ceilings are not surfaces here. */
@@ -430,7 +430,7 @@ export class IndexState {
     return pieces;
   }
 
-  /** Clash candidates near a box: our bodies and linked obstacles, never linked spaces, openings, ceilings or furniture. Filtered before any record is built. */
+  /** Clash candidates near a box: our bodies and linked obstacles, never linked spaces, openings or furniture. Filtered before any record is built. */
   obstaclesNear(box: Aabb): BodyRecord[] {
     const out: BodyRecord[] = [];
     for (const slot of this.obstacleSlotsNear(box)) {

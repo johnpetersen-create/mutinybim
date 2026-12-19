@@ -213,8 +213,11 @@ function surfaceUValueSi(surface: AnalyticalSurface): number {
   if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
     return 1 / (surface.rValue.parsedNumericSi + 0.17);
   }
-  if (surface.assemblyThermal && surface.assemblyThermal.uValueWPerM2K > 0) {
-    return surface.assemblyThermal.uValueWPerM2K;
+  // A glass wall with no authored value conducts like the default window, not a default opaque wall.
+  if (surface.glazedWall) return DEFAULT_WINDOW_U_SI;
+  const layered = surface.assemblyThermal?.uValueWPerM2K;
+  if (layered !== null && layered !== undefined && layered > 0) {
+    return layered;
   }
   return DEFAULT_U_SI[surface.category] ?? 0.4;
 }

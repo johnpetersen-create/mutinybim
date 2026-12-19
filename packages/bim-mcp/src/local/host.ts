@@ -56,8 +56,8 @@ export interface LocalHostOptions {
   readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
 }
 
-export const LOCAL_RUNS_WHERE = "in a fresh local process (1 GB, 30 s, 2 MB; this computer only, not network-sealed)";
-export const CONTAINER_RUNS_WHERE = "in a fresh sealed container (no network, read-only file system, user nobody; 1 GB, 30 s, 2 MB)";
+export const LOCAL_RUNS_WHERE = "in a fresh process on this computer only (network access possible, 1 GB memory, 30 s, 2 MB output)";
+export const CONTAINER_RUNS_WHERE = "in a fresh sealed container (no network, read-only file system, user nobody, 1 GB memory, 30 s, 2 MB output)";
 
 export interface LocalHost extends BimToolHost {
   readonly person: string;
@@ -68,6 +68,8 @@ export interface LocalHost extends BimToolHost {
   /** Releases resources owned by this host (such as the local script runner's temp bundle directory). */
   dispose(): void;
 }
+
+const SCRIPTS_DISABLED = "disabled (--no-scripts)";
 
 export function createLocalHost(options: LocalHostOptions): LocalHost {
   const person = options.person ?? "local-user";
@@ -82,9 +84,10 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const scriptsOff = options.scripts === false;
   const allowPrivateNotes = options.includePrivateNotes === true;
   const runnerHost: ScriptRunnerHost = {
+    ...(runner.discover && !scriptsOff ? { discover: runner.discover.bind(runner) } : {}),
     run: (request) => runner.run(request),
     async availability() {
-      if (scriptsOff) return { ok: false, reason: "this tool server was started with scripts off (--no-scripts)" };
+      if (scriptsOff) return { ok: false, reason: SCRIPTS_DISABLED };
       return runner.availability ? runner.availability() : { ok: true };
     },
   };
@@ -101,7 +104,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     library: async () => library.forCaller(!options.readOnly),
     author: (_extra, callerId) => ({ provider: "mutinybim-local", subject: `agent:${runId}`, kind: "agent", onBehalfOf: { provider: "mutinybim-local", subject: callerId, kind: "person" } }),
     async authorize() {
-      return scriptsOff ? { ok: false, reason: "this tool server was started with scripts off (--no-scripts)." } : { ok: true };
+      return scriptsOff ? { ok: false, reason: SCRIPTS_DISABLED } : { ok: true };
     },
     approvals,
     previews: () => kept,

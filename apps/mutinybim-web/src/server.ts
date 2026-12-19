@@ -6,6 +6,7 @@
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { createLocalWebStorage } from "./web-storage";
 import { createApp } from "./app";
+import { prepareStarterTemplates } from "./models";
 import { configuredReviews } from "./review-provider";
 import { parseStorage, readConfig, senderDomain } from "./config";
 
@@ -75,6 +76,11 @@ async function stop(signal: string): Promise<void> {
 process.on("SIGINT", () => void stop("SIGINT"));
 process.on("SIGTERM", () => void stop("SIGTERM"));
 
+// Build the sample starter before listening: the first model made from it is
+// then a copy, not a full Showcase build that would hold up every other request.
+// Starter cards never need it (they read the outline the seed declares).
+const starterTemplatesMs = prepareStarterTemplates();
+
 app
   .listen()
   .then(() => {
@@ -89,6 +95,7 @@ app
       signup: config.signupOpen ? "open" : "closed",
       scripts: config.scripts?.mode ?? "sealed",
       mail: config.mail ? { kind: config.mail.kind, from: senderDomain(config.mail) } : "off",
+      starterTemplatesMs,
     });
   })
   .catch((err: unknown) => {

@@ -3,10 +3,11 @@ import { storedField } from "../index";
 import { QUESTION_ANSWERS_FEATURE, QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, QUESTION_THREADS_FEATURE, readQuestionAnswerBody, readQuestionReplyBody } from "../../questions/records";
 import { readDivergenceBody, readSubmittalBody } from "../../submittals/records";
 import { DIVERGENCE_KIND, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_KIND, SUBMITTAL_RECORDS_FEATURE } from "../../submittals/types";
+import { IFC_SET_KIND } from "../../import/kept-sets";
 
 /**
- * The four record kinds the kernel keeps outside the element union
- * (submittals, divergences, answers and replies), as kernel rows: never
+ * The record kinds the kernel keeps outside the element union (submittals,
+ * divergences, answers, replies and shared imported IFC sets), as kernel rows: never
  * drawn, no shape, no connector ends, sitting nowhere. Each row's `read` is
  * the body reader its domain already uses (tolerant: unknown fields, states
  * and outcomes are kept), so a stored record reads the same through the row
@@ -56,4 +57,23 @@ export const QUESTION_REPLY_KIND_ROW: ElementKindItem = {
   read: bodyAt("reply", readQuestionReplyBody),
 };
 
-export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW];
+/** One kept IFC property or quantity set shared by several imported elements (`import/kept-sets.ts`). */
+function readIfcSet(record: object): KindRecordRead {
+  const set = storedField(record, "set");
+  const properties = typeof set === "object" && set !== null ? Reflect.get(set, "properties") : undefined;
+  return Array.isArray(properties) ? { ok: true } : { ok: false, reason: "a shared imported IFC set has no properties" };
+}
+
+/**
+ * Written only by an import, which an older peer doesn't land (`import_elements` is server-side). Its gate is the
+ * default record step, `kinds:addon_owned`, which every peer of this release advertises; an older peer keeps an
+ * unknown record as stored.
+ */
+export const IFC_SET_KIND_ROW: ElementKindItem = {
+  kind: IFC_SET_KIND,
+  label: "Shared imported IFC set",
+  nature: "record",
+  read: readIfcSet,
+};
+
+export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW];

@@ -5,6 +5,7 @@ import {
   HttpThermalSolver,
   buildThermalLoadWritebackCommands,
   findBuiltInWeatherStation,
+  resolveSiteClimate,
   registerEpJsonExportTarget,
   synthesizeClimateZoneEpw,
   type AnnualRunPeriodOptions,
@@ -219,16 +220,18 @@ function resolveAnnualAndEpw(
   let synthesizedWeather: WeatherAssetData | undefined;
   if (annualRequested && explicitEpw === undefined) {
     const site = siteOf(model);
+    // The site's own zone, its pinned station, or the nearest reference station to its location;
+    // resolveSiteClimate says when the zone is only assumed.
+    const climate = resolveSiteClimate(model);
     const weatherRefCandidate =
       readNonEmptyString(annualObj, "weatherRef") ??
       weatherId ??
       site.climate?.weatherAssetRef ??
-      site.climate?.climateZone ??
-      "4A";
+      climate.stationRef ??
+      climate.climateZone;
     const station =
       findBuiltInWeatherStation(weatherRefCandidate) ??
-      (site.climate?.climateZone ? findBuiltInWeatherStation(site.climate.climateZone) : null) ??
-      findBuiltInWeatherStation("4A");
+      findBuiltInWeatherStation(climate.climateZone);
     if (station) {
       synthesizedWeather = synthesizeClimateZoneEpw(station);
     }

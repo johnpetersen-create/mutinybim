@@ -48,6 +48,7 @@ import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
+import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -565,6 +566,29 @@ export interface PlacePlumbingAccessoryResult {
   readonly family?: string;
   readonly partTypeId?: string;
 }
+
+export interface IndirectWasteReviewSpec {
+  readonly segment: string;
+  readonly end: "start" | "end";
+  readonly receptor?: string;
+  /** Clear rectangle centred on the part insertion point, in its local axes. Rim above the part datum. */
+  readonly opening?: { readonly width: Measure; readonly depth: Measure; readonly rimOffset: Measure };
+  /** Bare outlet OD for this review only. Omit for listed sizes. */
+  readonly outsideDiameter?: Measure;
+  readonly minimumGap?: Measure;
+  readonly maximumGap?: Measure;
+}
+export type IndirectWasteReview = {
+  readonly segment: string; readonly end: "start" | "end"; readonly receptor: string | null;
+} & ({
+  readonly status: "unverified"; readonly reason: string;
+  /** Elevation difference only for a vertical downward outlet without a listed OD. No edge or limit check. */
+  readonly gap?: Measure;
+} | {
+  readonly status: "measured" | "review"; readonly reasons: readonly string[];
+  readonly outsideDiameter: Measure; readonly diameterSource: "catalog" | "supplied";
+  readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
+});
 
 export interface ProposeCleanoutsSpec {
   /** Specific drainage segment ids to inspect (defaults to horizontal drain segments of `system` or the model). */
@@ -1299,6 +1323,11 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
+  /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
+  reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview {
+    return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);
+  },
+
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
@@ -2721,6 +2750,20 @@ export const plumbing = {
       exhaust,
       ...(intake ? { intake } : {}),
     };
+  },
+
+  /**
+   * Domestic water and sewer demand for a utility service-availability letter
+   * (`plumbing.service_demand`): a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the
+   * model's unit spaces) and amenities give total fixture units, peak gpm on a
+   * demand curve, average-day gpd, the meter and service size, and sewer average
+   * gpd by bedroom and use with the peak factor and peak flow. Every rate has a
+   * cited default and an override (the utility's rates govern). With `table`, a
+   * "Utility demand summary" static table is placed on a sheet. Preliminary, for
+   * coordination. The script reads `calc: ["plumbing.service_demand"]`.
+   */
+  serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport {
+    return serviceDemand(ctx, spec);
   },
 
   /**

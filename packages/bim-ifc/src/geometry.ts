@@ -1,4 +1,4 @@
-import { tiltedZ, type ClassSolidPart, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -93,6 +93,27 @@ export class GeometryWriter {
 
   point(p: Vec3): StepRef {
     return this.g.add("IFCCARTESIANPOINT", [list([real(p.x), real(p.y), real(p.z)])]);
+  }
+
+  /** A line-only product has a true 3D axis, with no fabricated section or material quantities. */
+  polyline3d(context: StepRef, path: readonly Vec3[]): StepRef | null {
+    const vertices: Vec3[] = [];
+    for (const p of path) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return null;
+      const last = vertices.at(-1);
+      if (!last || p.x !== last.x || p.y !== last.y || p.z !== last.z) vertices.push(p);
+    }
+    if (vertices.length < 2) return null;
+    const first = vertices[0]!;
+    const points = [this.point(first)];
+    for (let i = 1; i < vertices.length; i++) {
+      const p = vertices[i]!;
+      const closes = i === vertices.length - 1 && p.x === first.x && p.y === first.y && p.z === first.z;
+      points.push(closes ? points[0]! : this.point(p));
+    }
+    const curve = this.g.add("IFCPOLYLINE", [list(points)]);
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [context, str("Axis"), str("Curve3D"), list([curve])]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
 
   point2(p: Vec2): StepRef {
@@ -289,6 +310,65 @@ export class GeometryWriter {
     if (!ring || !first || !(depth > EPS)) return null;
     const solid = this.uprightPrism(ring, first, tiltedZ(z, tilt, first), depth, tilt?.rise ?? { x: 0, y: 0 }, holes);
     return solid ? this.shape(solid) : null;
+  }
+
+  /**
+   * A prism lying along the element's x: its cross-section (`y`, `z` in the element's frame) pushed from `x` by
+   * `length`. The profile's plane is the element's y-z plane (profile x ← y, profile y ← z), pushed along x.
+   */
+  lyingPrism(section: readonly Vec2[], x: number, length: number): StepRef | null {
+    const ring = this.ring(section);
+    if (!ring || !(length > EPS)) return null;
+    const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), $, this.closedPolyline(ring)]);
+    return this.shape(this.extrude(profile, this.axis({ x, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }), length));
+  }
+
+  /**
+   * A part's several solids as one body, each written as itself (a part brought in from a file as its separate pieces,
+   * written back as them): an upright prism, a prism along its own frame, a cylinder, a box. Null when any one can't
+   * be written so; the caller then writes the box around them.
+   */
+  solids(prims: readonly ResolvedPrimitive[]): StepRef | null {
+    const items: StepRef[] = [];
+    for (const p of prims) {
+      const item = this.solidItem(p);
+      if (!item) return null;
+      items.push(item);
+    }
+    return items.length > 0 ? this.shape(...items) : null;
+  }
+
+  private solidItem(p: ResolvedPrimitive): StepRef | null {
+    switch (p.kind) {
+      case "box":
+        return this.boxItem(
+          { x: p.center[0] - p.size[0] / 2, y: p.center[1] - p.size[1] / 2, z: p.center[2] - p.size[2] / 2 },
+          { x: p.center[0] + p.size[0] / 2, y: p.center[1] + p.size[1] / 2, z: p.center[2] + p.size[2] / 2 },
+        );
+      case "cylinder": {
+        if (!(p.radius > EPS && p.height > EPS)) return null;
+        const along = p.axis === "z" ? { x: 0, y: 0, z: 1 } : p.axis === "x" ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+        const h = p.height / 2;
+        const base = { x: p.center[0] - along.x * h, y: p.center[1] - along.y * h, z: p.center[2] - along.z * h };
+        const profile = this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: 0, y: 0 }), $]), real(p.radius)]);
+        const position = p.axis === "z" ? this.axis(base) : this.axis(base, along, p.axis === "x" ? { x: 0, y: 1, z: 0 } : { x: -1, y: 0, z: 0 });
+        return this.extrude(profile, position, p.height);
+      }
+      case "extrusion": {
+        const ring = this.ring(p.profile);
+        const first = ring?.[0];
+        return ring && first && p.height > EPS ? this.uprightPrism(ring, first, p.z, p.height, { x: 0, y: 0 }) : null;
+      }
+      case "lying_extrusion": {
+        // Its section in its own frame's (y, z), pushed along that frame's x from `x`: the extrusion's own placement.
+        const ring = this.ring(p.section.map((q) => ({ x: q.y, y: q.z })));
+        if (!ring || !(p.length > EPS)) return null;
+        const f = p.frame ?? { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+        const v = (t: readonly [number, number, number]): Vec3 => ({ x: t[0], y: t[1], z: t[2] });
+        const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), $, this.closedPolyline(ring)]);
+        return this.extrude(profile, this.axis({ x: f.x[0] * p.x, y: f.x[1] * p.x, z: f.x[2] * p.x }, v(f.x), v(f.y)), p.length);
+      }
+    }
   }
 
   private uprightPrism(ring: readonly Vec2[], first: Vec2, base: number, depth: number, rise: Vec2, holes: readonly (readonly Vec2[])[] = []): StepRef | null {

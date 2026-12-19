@@ -1,8 +1,11 @@
 /** `@permitzip/bim-first-party/seed`: multi-discipline seed buildings (load-test fullbim + flagship showcase demo). */
 export * from "./fullbim";
 export { createShowcaseDemoModel, showcaseInUnits } from "./showcase";
+export { copyOfShowcase, prepareShowcaseCopies } from "./showcase-copy";
+export { SHOWCASE_OUTLINE } from "./showcase-outline";
+export { starterOutlineOf, type StarterOutline } from "./starter-outline";
 export { RISER_TAKEOFF_SYSTEM } from "./showcase-duct-riser-takeoffs";
 export { SHOWCASE_CLOSABLE_BRANCH } from "./branch-close-showcase";
-export { SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "./branch-merge-into-showcase";
+export { SHOWCASE_CANOPY_WALL, SHOWCASE_FACADE_BRANCH, SHOWCASE_LEVELS_BRANCH, SHOWCASE_MEZZANINE_LEVEL, SHOWCASE_MEZZANINE_WALL, SHOWCASE_STOREFRONT_WALL, SHOWCASE_TRADE_BRANCH, SHOWCASE_UNIFIED_BRANCH } from "./branch-merge-into-showcase";
 export { SHOWCASE_CHECKS_BRANCH, SHOWCASE_CHECKS_PART, SHOWCASE_CHECKS_SHEET } from "./merge-checks-showcase";
 export { SHOWCASE_PROPOSED_BRANCH } from "./branch-proposals-showcase";
