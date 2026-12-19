@@ -511,8 +511,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + 500);
     }
     offCampus.push(...troughWalls);
-    // The basin and door examples lie east of the DWG. Check each wall’s actual location before counting it.
-    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1]] as const) {
+    // The basin, door and A-1110 Mediterranean pavilion examples lie east of the DWG. Check each wall’s actual location before counting it.
+    for (const [groupId, count] of [["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1110-mediterranean", 4]] as const) {
       const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(exampleWalls).toHaveLength(count);
       for (const wall of exampleWalls) {

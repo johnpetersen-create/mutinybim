@@ -394,7 +394,7 @@ export function partClashPrisms(
   const hit = recent(clashPieces, key);
   if (hit !== undefined) return hit;
   let result: readonly HollowPrism[] | null = null;
-  if (model.features.every((f) => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern")) {
+  if (model.features.every((f) => f.kind === "extrude" || f.kind === "loft" || f.kind === "mirror" || f.kind === "pattern")) {
     const bodies = isPartModel3(model)
       ? posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0)
       : [{ program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
@@ -411,10 +411,10 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
     // Keep the existing proof for a single tunnel or through-cut. A
     // Boolean operation on a union requires the general provider.
     if (bodies.length === 1 && (steps.length === 1 || steps[1]?.operation === "cut")) {
-      return extrusionPrisms(first, steps.slice(1), transform);
+      return featurePrisms(first, steps.slice(1), transform);
     }
     for (const step of steps) {
-      const pieces = extrusionPrisms(step, [], transform);
+      const pieces = featurePrisms(step, [], transform);
       if (!pieces) return null;
       for (const piece of pieces) material.push(piece);
     }
@@ -422,8 +422,40 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
   return material.length ? material : null;
 }
 
-function extrusionPrisms(first: SolidStep, cuts: readonly SolidStep[], pose: Mat4Tuple): HollowPrism[] | null {
-  if (first.operation !== "join" || first.op.kind !== "extrude") return null;
+/**
+ * A convex profile translated between two parallel planes stays a prism
+ * even if its axis is oblique. Corresponding corners on the two sections
+ * move by the same vector, so perimeter matching cannot twist a face.
+ * Do not fill the box beside it in hosts without the mesh provider.
+ */
+function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null {
+  if (step.op.kind !== "loft" || step.op.sections.length !== 2) return null;
+  const [a, b] = step.op.sections;
+  if (!a || !b || a.loop.length !== b.loop.length || !a.loop[0] || !b.loop[0]) return null;
+  // Sketch planes use a fixed UV frame per axis. Distinct planes give the solid depth.
+  if (a.frame.normal.some((v, i) => v !== b.frame.normal[i]) ||
+      a.frame.origin.every((v, i) => v === b.frame.origin[i])) return null;
+  const du = b.loop[0][0] - a.loop[0][0];
+  const dv = b.loop[0][1] - a.loop[0][1];
+  const epsMm = 1e-7;
+  for (const [i, [u, v]] of a.loop.entries()) {
+    const other = b.loop[i]!;
+    if (Math.abs(other[0] - u - du) > epsMm || Math.abs(other[1] - v - dv) > epsMm) return null;
+  }
+  const ring = a.loop.map(([x, y]) => ({ x, y }));
+  if (areaRingsProblem(ring, []) || !isConvexRing(ring) || Math.abs(signedPolygonArea(ring.slice(0, 3))) <= 1e-9) return null;
+  const cap = (section: NonNullable<typeof a>) => section.loop.map(([u, v]) => {
+    const point = inFrame(section.frame, u, v, 0);
+    const placed = step.transform ? apply(step.transform, point) : point;
+    return pose === IDENTITY_MOVE ? placed : apply(pose, placed);
+  });
+  return [[cap(a), cap(b)]];
+}
+
+function featurePrisms(first: SolidStep, cuts: readonly SolidStep[], pose: Mat4Tuple): HollowPrism[] | null {
+  if (first.operation !== "join") return null;
+  if (first.op.kind === "loft" && !cuts.length) return translatedPrism(first, pose);
+  if (first.op.kind !== "extrude") return null;
   const { frame, start, end, loops } = first.op;
   if (!(end > start) || !loops.length) return null;
   const rings = loops.map((loop) => loop.map(([x, y]) => ({ x, y })));

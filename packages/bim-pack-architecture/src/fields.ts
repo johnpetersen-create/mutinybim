@@ -3,6 +3,7 @@ import { treatmentRow } from "./acoustic-treatment";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
+import { asSweep, sweepLengthMm, sweepSectionSize } from "./sweep";
 import { FIRE_RESISTANCE_RATING } from "./ratings";
 import { valueOf } from "./values";
 
@@ -115,6 +116,9 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     { ...mmLength("height", "Height", ["arch.railing"], () => null, locked("Set guard height in Properties.")), deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? railingSpec(r, ctx.elements).heightMm : null; } },
     { path: "railing_style", label: "Railing style", classes: ["arch.railing"], valueType: "text", writer: locked("Pick a railing style in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? enumWords(railingSpec(r, ctx.elements).style) : null; } },
     { path: "railing_posts", label: "Posts", classes: ["arch.railing"], valueType: "text", writer: locked("Computed from railing length and post spacing."), group: "Dimensions", deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? String(railingSpec(r, ctx.elements).postCount) : null; } },
+    mmLength("length", "Length", ["arch.sweep"], (el) => { const s = asSweep(el); return s ? sweepLengthMm(s) : null; }, locked("Draw the sweep again along a new path.")),
+    mmLength("section_width", "Section width", ["arch.sweep"], (el) => { const s = asSweep(el); return s ? sweepSectionSize(s).widthMm : null; }, locked("Draw the sweep again with a new section.")),
+    mmLength("section_height", "Section height", ["arch.sweep"], (el) => { const s = asSweep(el); return s ? sweepSectionSize(s).heightMm : null; }, locked("Draw the sweep again with a new section.")),
     { path: "railing_compliant", label: "IBC guard compliant", classes: ["arch.railing"], valueType: "boolean", writer: locked("Computed against IBC 1015.3 (42\") and IBC 1015.4 (4\" sphere)."), group: "Ratings", deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? railingCompliance(r, ctx.elements).compliant : null; } },
   ],
 };

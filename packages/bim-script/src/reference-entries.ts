@@ -1262,7 +1262,7 @@ export default defineScript({
     summary: "A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs.",
     signature: "loft(sections: { profile: Profile; on?: View; at: Length }[], opts?: BodyOptions): PartBuilder",
     example: part(`    const b = parts.part("Square to round", { type: "24-16", category: "duct_accessory" });\n    b.loft([{ profile: parts.rect(v.width, v.width), at: units.in(0) }, { profile: parts.circle(units.in(16)), at: units.in(18) }]);\n    ctx.parts.define("acme.s2r.24", b.build());`),
-    topics: ["loft", "square to round", "transition", "taper", "wye", "cone"],
+    topics: ["loft", "square to round", "transition", "taper", "wye", "cone", "offset loft", "sloping bar"],
   },
   {
     name: "PartBuilder.pattern",
@@ -1433,10 +1433,10 @@ export default defineScript({
   },
   {
     name: "building.roof",
-    summary: "A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them.",
+    summary: "A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `\"half_round\"` section.",
     signature: "roof(ctx: ScriptContext, spec: Omit<ChainSpec, \"closed\" | \"topLevel\" | \"topOffset\" | \"top\" | \"base\"> & { readonly form?: \"flat\" | \"shed\" | \"gable\" | \"hip\"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string",
     example: layout(`    building.roof(ctx, { level: "L2", form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8), material: "architecture.asphalt_shingle" });`),
-    topics: ["roof", "gable", "hip", "shed", "slope", "metal roof", "architecture", "material"],
+    topics: ["roof", "gable", "hip", "shed", "slope", "metal roof", "tile roof", "barrel tile", "clay tile", "mission tile", "spanish tile", "architecture", "material"],
   },
   {
     name: "building.rafterInsulation",
@@ -1474,6 +1474,29 @@ export default defineScript({
     // A fence all the way round a 16 x 12 ft deck: one railing, a post at every corner.
     building.railing(ctx, { level: "L2", style: "picket", closed: true, points: [{ x: units.ft(40), y: units.ft(0) }, { x: units.ft(56), y: units.ft(0) }, { x: units.ft(56), y: units.ft(12) }, { x: units.ft(40), y: units.ft(12) }] });`),
     topics: ["railing", "guardrail", "handrail", "balcony", "stairwell", "architecture", "safety", "closed loop", "closed railing", "fence", "deck railing", "railing around deck", "perimeter railing", "loop"],
+  },
+  {
+    name: "building.sweep",
+    summary: "A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones). `side` says where `x` points: `\"left\"` of travel (default) or `\"right\"`, or for a closed loop `\"outside\"` / `\"inside\"` of it. `base` is the path's height above the level. Every corner is mitred plumb; `closed: true` (or the first point repeated last) runs round with no ends, so a cornice round a building is one sweep. 3D, sections, clash checks (each convex part of the section, leg by leg) and IFC export read the same body; `material` (a registered id) is what it is made of. Schedules read `length`, `section_width` and `section_height`. The path, section and base are read when it is made: draw it again to change them. Refused in words: a section that crosses itself, a turn sharper than 150°, a leg too short for the section to turn its corners.",
+    signature: "sweep(ctx: ScriptContext, spec: { readonly level: string; readonly points: readonly PlanPoint[]; readonly closed?: boolean; readonly section: readonly PlanPoint[]; readonly side?: 'left' | 'right' | 'outside' | 'inside'; readonly base?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string",
+    example: KIT_EXAMPLE_SOURCES["mediterranean-facade"]!,
+    topics: ["sweep", "profile sweep", "wall sweep", "extrude along path", "cornice", "band course", "string course", "belt course", "sill", "drip", "moulding", "molding", "trim", "facade trim", "ridge cap", "parapet coping", "mediterranean", "IfcCovering"],
+  },
+  {
+    name: "building.sweepAlongWall",
+    summary: "`building.sweep` along one face of a straight wall, from its start to its end: a band course, sill line or cornice on one facade; returns its id. `side` is the face: `\"left\"` / `\"right\"` of the wall's start → end, or `\"exterior\"` (the face its `material.exterior_side` value names; refused when it names none). `height` is the path's height above the wall's base; absent, the wall's top. `extend` runs it past both ends (to the outside corners of an 8 in. wall, `units.in(4)`). The sweep doesn't follow the wall when the wall moves later.",
+    signature: "sweepAlongWall(ctx: ScriptContext, wallId: string, spec: { readonly section: readonly PlanPoint[]; readonly side: 'left' | 'right' | 'exterior'; readonly height?: Measure; readonly extend?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string",
+    example: KIT_EXAMPLE_SOURCES["mediterranean-facade"]!,
+    topics: ["sweep", "wall sweep", "sweep along wall", "band course", "string course", "sill course", "cornice", "trim", "facade"],
+  },
+  {
+    name: "building.trimProfile",
+    summary: "A section for `building.sweep` / `building.sweepAlongWall`, as plan points (`x` out, `y` up): `\"cornice\"` (a cove and corona hanging below its line, 12 x 12 in.), `\"band\"` (a band course with a weathered top, 4 x 10 in.), `\"sill\"` (sloped, 3 x 3 in.) or `\"half_round\"` (a ridge cap or roll centred on its line, 5 in. radius). `projection` and `height` resize it. Any other closed outline works as a section too.",
+    signature: "trimProfile(shape: 'cornice' | 'band' | 'sill' | 'half_round', spec?: { readonly projection?: Measure; readonly height?: Measure }): PlanPoint[]",
+    example: layout(`    const section = building.trimProfile("cornice", { projection: units.in(10), height: units.in(12) });
+    building.sweep(ctx, { level: "L1", closed: true, side: "outside", base: units.ft(10), section, material: "architecture.plaster_warm",
+      points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(24), y: units.ft(0) }, { x: units.ft(24), y: units.ft(16) }, { x: units.ft(0), y: units.ft(16) }] });`),
+    topics: ["trim profile", "profile", "section", "cornice profile", "moulding profile", "band", "sill", "half round", "ridge cap"],
   },
   {
     name: "building.grid",

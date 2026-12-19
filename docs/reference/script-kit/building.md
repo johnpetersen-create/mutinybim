@@ -22,6 +22,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
 - [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
+- [`building.sweep`](#buildingsweep): A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones). `side` says where `x` points: `"left"` of travel (default) or `"right"`, or for a closed loop `"outside"` / `"inside"` of it. `base` is the path's height above the level.
+- [`building.sweepAlongWall`](#buildingsweepalongwall): `building.sweep` along one face of a straight wall, from its start to its end: a band course, sill line or cornice on one facade; returns its id. `side` is the face: `"left"` / `"right"` of the wall's start → end, or `"exterior"` (the face its `material.exterior_side` value names; refused when it names none). `height` is the path's height above the wall's base; absent, the wall's top. `extend` runs it past both ends (to the outside corners of an 8 in. wall, `units.in(4)`).
+- [`building.trimProfile`](#buildingtrimprofile): A section for `building.sweep` / `building.sweepAlongWall`, as plan points (`x` out, `y` up): `"cornice"` (a cove and corona hanging below its line, 12 x 12 in.), `"band"` (a band course with a weathered top, 4 x 10 in.), `"sill"` (sloped, 3 x 3 in.) or `"half_round"` (a ridge cap or roll centred on its line, 5 in. radius). `projection` and `height` resize it.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`; returns its id.
 - [`building.columnHeadContact`](#buildingcolumnheadcontact): Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab.
@@ -539,13 +542,13 @@ export default defineScript({
 
 ## building.roof
 
-A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them.
+A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `"half_round"` section.
 
 ```ts
 roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string
 ```
 
-Topics: roof, gable, hip, shed, slope, metal roof, architecture, material
+Topics: roof, gable, hip, shed, slope, metal roof, tile roof, barrel tile, clay tile, mission tile, spanish tile, architecture, material
 
 <details><summary>Example script</summary>
 
@@ -793,6 +796,234 @@ export default defineScript({
     building.railing(ctx, { level: "L2", style: "glass", height: units.in(42), points: [{ x: units.ft(26.7), y: units.ft(27.4) }, { x: units.ft(26.7), y: units.ft(15.2) }, { x: units.ft(33.5), y: units.ft(15.2) }] });
     // A fence all the way round a 16 x 12 ft deck: one railing, a post at every corner.
     building.railing(ctx, { level: "L2", style: "picket", closed: true, points: [{ x: units.ft(40), y: units.ft(0) }, { x: units.ft(56), y: units.ft(0) }, { x: units.ft(56), y: units.ft(12) }, { x: units.ft(40), y: units.ft(12) }] });
+  },
+});
+```
+
+</details>
+
+## building.sweep
+
+A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones). `side` says where `x` points: `"left"` of travel (default) or `"right"`, or for a closed loop `"outside"` / `"inside"` of it. `base` is the path's height above the level. Every corner is mitred plumb; `closed: true` (or the first point repeated last) runs round with no ends, so a cornice round a building is one sweep. 3D, sections, clash checks (each convex part of the section, leg by leg) and IFC export read the same body; `material` (a registered id) is what it is made of. Schedules read `length`, `section_width` and `section_height`. The path, section and base are read when it is made: draw it again to change them. Refused in words: a section that crosses itself, a turn sharper than 150°, a leg too short for the section to turn its corners.
+
+```ts
+sweep(ctx: ScriptContext, spec: { readonly level: string; readonly points: readonly PlanPoint[]; readonly closed?: boolean; readonly section: readonly PlanPoint[]; readonly side?: 'left' | 'right' | 'outside' | 'inside'; readonly base?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string
+```
+
+Topics: sweep, profile sweep, wall sweep, extrude along path, cornice, band course, string course, belt course, sill, drip, moulding, molding, trim, facade trim, ridge cap, parapet coping, mediterranean, IfcCovering
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A Mediterranean facade: stucco walls, a moulded cornice round the eaves, a
+ * sill course, and a clay barrel tile gable roof with a half-round ridge cap.
+ *
+ * The trim is one primitive, `building.sweep`: a closed section carried along
+ * a plan path, mitred at every corner. `building.trimProfile` makes the usual
+ * sections (cornice, band, sill, half round). `side: "outside"` turns a
+ * closed loop's section out of the footprint, and `building.sweepAlongWall`
+ * runs one along a wall's face. The roof's `material` is the clay barrel
+ * tile, drawn in 3D as half-round courses.
+ *
+ * This script draws a 24 x 16 ft pavilion, 8 in. walls standing to the roof,
+ * and reports the length of each sweep: 82.67 ft of cornice, 24.67 ft of sill
+ * course and 27 ft of ridge cap.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- mediterranean-facade`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1300;
+const Y0 = 900;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+const WALL_IN = 8; // wall thickness, in.
+const FACE = WALL_IN / 2 / 12; // centreline to exterior face, ft
+const EAVE = 1.5; // roof edge past the wall centreline, ft
+const RISE = 4 / 12; // 4 in 12
+const ROOF_IN = 6;
+const CORNICE_IN = 10; // cornice projection
+// The roof's soffit meets the cornice's outer top edge at 10 ft and clears it inward.
+const roofBaseIn = 120 - (EAVE - FACE - CORNICE_IN / 12) * 12 * RISE;
+const ridgeTopIn = roofBaseIn + ((16 + 2 * EAVE) / 2) * 12 * RISE + ROOF_IN;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "architecture.roof", "architecture.sweep"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A 4 in 12 gable of clay barrel tile, its ridge running east-west.
+    const roof = building.roof(ctx, {
+      level, form: "gable", slopeRise: RISE, slopeDirectionDeg: 90, baseOffset: inch(roofBaseIn), thickness: inch(ROOF_IN),
+      points: rect(-EAVE, -EAVE, 24 + EAVE, 16 + EAVE), material: "architecture.clay_barrel_tile",
+    });
+    // Stucco walls, counter-clockwise, their tops running up to the roof (the gable ends fill in).
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 24, 16), closed: true, thickness: inch(WALL_IN), top: "roof", material: "architecture.stucco_white" });
+    const south = walls.element(1);
+    building.window(ctx, { wall: south, along: ft(6), width: ft(3), height: ft(5), sill: ft(3) });
+    building.window(ctx, { wall: south, along: ft(18), width: ft(3), height: ft(5), sill: ft(3) });
+    building.door(ctx, { wall: walls.element(3), along: ft(12), width: ft(3), height: ft(7) });
+
+    // A cornice all the way round the outside faces, its top at 10 ft: one sweep, mitred at the four corners.
+    const cornice = building.sweep(ctx, {
+      level, points: rect(-FACE, -FACE, 24 + FACE, 16 + FACE), closed: true, side: "outside", base: ft(10),
+      section: building.trimProfile("cornice", { projection: inch(CORNICE_IN), height: inch(12) }), material: "architecture.plaster_warm", mark: "CR-1",
+    });
+    // A sill course under the south windows on the wall's outside face (right of its start → end), out to its
+    // corners, its top at the 3 ft sills.
+    const sill = building.sweepAlongWall(ctx, south, { side: "right", height: inch(33), extend: inch(WALL_IN / 2), section: building.trimProfile("sill"), material: "architecture.plaster_warm", mark: "SC-1" });
+    // A half-round clay ridge cap sitting on the ridge.
+    const ridge = building.sweep(ctx, {
+      level, points: [at(-EAVE, 8), at(24 + EAVE, 8)], base: inch(ridgeTopIn),
+      section: building.trimProfile("half_round", { projection: inch(5) }), material: "architecture.clay_barrel_tile", mark: "RC-1",
+    });
+
+    const lengthFt = (id: string) => {
+      const s = ctx.model.get(id) as unknown as { start: { x: number; y: number }; end: { x: number; y: number }; points?: { x: number; y: number }[] };
+      const pts = s.points ?? [s.start, s.end];
+      const mm = pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      return Math.round((mm / 304.8) * 100) / 100;
+    };
+    ctx.report("Mediterranean facade", { roof, corniceFt: lengthFt(cornice), sillCourseFt: lengthFt(sill), ridgeCapFt: lengthFt(ridge) });
+    ctx.note({ publicNote: "A stucco pavilion with a cornice, a sill course and a clay barrel tile roof with a ridge cap." });
+    ctx.label("Mediterranean facade: cornice, sill course and barrel tile roof");
+  },
+});
+```
+
+</details>
+
+## building.sweepAlongWall
+
+`building.sweep` along one face of a straight wall, from its start to its end: a band course, sill line or cornice on one facade; returns its id. `side` is the face: `"left"` / `"right"` of the wall's start → end, or `"exterior"` (the face its `material.exterior_side` value names; refused when it names none). `height` is the path's height above the wall's base; absent, the wall's top. `extend` runs it past both ends (to the outside corners of an 8 in. wall, `units.in(4)`). The sweep doesn't follow the wall when the wall moves later.
+
+```ts
+sweepAlongWall(ctx: ScriptContext, wallId: string, spec: { readonly section: readonly PlanPoint[]; readonly side: 'left' | 'right' | 'exterior'; readonly height?: Measure; readonly extend?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string
+```
+
+Topics: sweep, wall sweep, sweep along wall, band course, string course, sill course, cornice, trim, facade
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A Mediterranean facade: stucco walls, a moulded cornice round the eaves, a
+ * sill course, and a clay barrel tile gable roof with a half-round ridge cap.
+ *
+ * The trim is one primitive, `building.sweep`: a closed section carried along
+ * a plan path, mitred at every corner. `building.trimProfile` makes the usual
+ * sections (cornice, band, sill, half round). `side: "outside"` turns a
+ * closed loop's section out of the footprint, and `building.sweepAlongWall`
+ * runs one along a wall's face. The roof's `material` is the clay barrel
+ * tile, drawn in 3D as half-round courses.
+ *
+ * This script draws a 24 x 16 ft pavilion, 8 in. walls standing to the roof,
+ * and reports the length of each sweep: 82.67 ft of cornice, 24.67 ft of sill
+ * course and 27 ft of ridge cap.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- mediterranean-facade`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1300;
+const Y0 = 900;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+const WALL_IN = 8; // wall thickness, in.
+const FACE = WALL_IN / 2 / 12; // centreline to exterior face, ft
+const EAVE = 1.5; // roof edge past the wall centreline, ft
+const RISE = 4 / 12; // 4 in 12
+const ROOF_IN = 6;
+const CORNICE_IN = 10; // cornice projection
+// The roof's soffit meets the cornice's outer top edge at 10 ft and clears it inward.
+const roofBaseIn = 120 - (EAVE - FACE - CORNICE_IN / 12) * 12 * RISE;
+const ridgeTopIn = roofBaseIn + ((16 + 2 * EAVE) / 2) * 12 * RISE + ROOF_IN;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "architecture.roof", "architecture.sweep"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const level = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A 4 in 12 gable of clay barrel tile, its ridge running east-west.
+    const roof = building.roof(ctx, {
+      level, form: "gable", slopeRise: RISE, slopeDirectionDeg: 90, baseOffset: inch(roofBaseIn), thickness: inch(ROOF_IN),
+      points: rect(-EAVE, -EAVE, 24 + EAVE, 16 + EAVE), material: "architecture.clay_barrel_tile",
+    });
+    // Stucco walls, counter-clockwise, their tops running up to the roof (the gable ends fill in).
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 24, 16), closed: true, thickness: inch(WALL_IN), top: "roof", material: "architecture.stucco_white" });
+    const south = walls.element(1);
+    building.window(ctx, { wall: south, along: ft(6), width: ft(3), height: ft(5), sill: ft(3) });
+    building.window(ctx, { wall: south, along: ft(18), width: ft(3), height: ft(5), sill: ft(3) });
+    building.door(ctx, { wall: walls.element(3), along: ft(12), width: ft(3), height: ft(7) });
+
+    // A cornice all the way round the outside faces, its top at 10 ft: one sweep, mitred at the four corners.
+    const cornice = building.sweep(ctx, {
+      level, points: rect(-FACE, -FACE, 24 + FACE, 16 + FACE), closed: true, side: "outside", base: ft(10),
+      section: building.trimProfile("cornice", { projection: inch(CORNICE_IN), height: inch(12) }), material: "architecture.plaster_warm", mark: "CR-1",
+    });
+    // A sill course under the south windows on the wall's outside face (right of its start → end), out to its
+    // corners, its top at the 3 ft sills.
+    const sill = building.sweepAlongWall(ctx, south, { side: "right", height: inch(33), extend: inch(WALL_IN / 2), section: building.trimProfile("sill"), material: "architecture.plaster_warm", mark: "SC-1" });
+    // A half-round clay ridge cap sitting on the ridge.
+    const ridge = building.sweep(ctx, {
+      level, points: [at(-EAVE, 8), at(24 + EAVE, 8)], base: inch(ridgeTopIn),
+      section: building.trimProfile("half_round", { projection: inch(5) }), material: "architecture.clay_barrel_tile", mark: "RC-1",
+    });
+
+    const lengthFt = (id: string) => {
+      const s = ctx.model.get(id) as unknown as { start: { x: number; y: number }; end: { x: number; y: number }; points?: { x: number; y: number }[] };
+      const pts = s.points ?? [s.start, s.end];
+      const mm = pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y), 0);
+      return Math.round((mm / 304.8) * 100) / 100;
+    };
+    ctx.report("Mediterranean facade", { roof, corniceFt: lengthFt(cornice), sillCourseFt: lengthFt(sill), ridgeCapFt: lengthFt(ridge) });
+    ctx.note({ publicNote: "A stucco pavilion with a cornice, a sill course and a clay barrel tile roof with a ridge cap." });
+    ctx.label("Mediterranean facade: cornice, sill course and barrel tile roof");
+  },
+});
+```
+
+</details>
+
+## building.trimProfile
+
+A section for `building.sweep` / `building.sweepAlongWall`, as plan points (`x` out, `y` up): `"cornice"` (a cove and corona hanging below its line, 12 x 12 in.), `"band"` (a band course with a weathered top, 4 x 10 in.), `"sill"` (sloped, 3 x 3 in.) or `"half_round"` (a ridge cap or roll centred on its line, 5 in. radius). `projection` and `height` resize it. Any other closed outline works as a section too.
+
+```ts
+trimProfile(shape: 'cornice' | 'band' | 'sill' | 'half_round', spec?: { readonly projection?: Measure; readonly height?: Measure }): PlanPoint[]
+```
+
+Topics: trim profile, profile, section, cornice profile, moulding profile, band, sill, half round, ridge cap
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const section = building.trimProfile("cornice", { projection: units.in(10), height: units.in(12) });
+    building.sweep(ctx, { level: "L1", closed: true, side: "outside", base: units.ft(10), section, material: "architecture.plaster_warm",
+      points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(24), y: units.ft(0) }, { x: units.ft(24), y: units.ft(16) }, { x: units.ft(0), y: units.ft(16) }] });
   },
 });
 ```

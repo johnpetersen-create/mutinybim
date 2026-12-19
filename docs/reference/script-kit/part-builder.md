@@ -501,7 +501,7 @@ A solid through two or more sections, each a profile on its own plane: square-to
 loft(sections: { profile: Profile; on?: View; at: Length }[], opts?: BodyOptions): PartBuilder
 ```
 
-Topics: loft, square to round, transition, taper, wye, cone
+Topics: loft, square to round, transition, taper, wye, cone, offset loft, sloping bar
 
 <details><summary>Example script</summary>
 

@@ -1,5 +1,5 @@
-import { asRoof, encodeRailingPath, INSULATION_THICKNESS, RAFTER_INSULATION_KIND, railingPathForDrawing, railingPlacementEnd } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, railingPathForDrawing, railingPlacementEnd } from "@permitzip/bim-pack-architecture";
+import { componentBaseMm, signedPolygonArea, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -1114,6 +1114,8 @@ export interface SurfaceElevationSpec {
   readonly pick?: "highest" | "lowest" | "first";
 }
 
+const TRIM_PROFILE_OPTIONS = knownOptionKeys<{ readonly projection?: Measure; readonly height?: Measure }>({ projection: true, height: true });
+
 /** Compile-time checked option allow-lists so misspelled keys in variable/spread specs fail loudly. */
 const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
 const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, id: true });
@@ -1124,6 +1126,8 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   landingDepth: true, wellGap: true, material: true, id: true,
 });
+const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
+const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
@@ -1881,6 +1885,131 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * A section for `building.sweep` / `building.sweepAlongWall`, as plan points (`x` out from the face or path, `y`
+   * up): `"cornice"` (a cove and corona hanging below its line, default 12 in. out and 12 in. tall), `"band"` (a
+   * band course with a weathered top, 4 x 10 in.), `"sill"` (a sloped sill, 3 x 3 in.) or `"half_round"` (a ridge
+   * cap or barrel roll centred on its line, 5 in. radius). `projection` and `height` resize it.
+   */
+  trimProfile(shape: TrimProfileShape, spec: { readonly projection?: Measure; readonly height?: Measure } = {}): PlanPoint[] {
+    assertKnownOptions(spec, TRIM_PROFILE_OPTIONS, "trimProfile");
+    if (!(TRIM_PROFILE_SHAPES as readonly string[]).includes(shape)) throw new ScriptRunError(`building.trimProfile: "${String(shape)}" isn't a profile; use ${TRIM_PROFILE_SHAPES.map((k) => `"${k}"`).join(", ")}, or give building.sweep your own section.`);
+    const p = spec.projection !== undefined ? mm(spec.projection, "Profile projection") : undefined;
+    const h = spec.height !== undefined ? mm(spec.height, "Profile height") : undefined;
+    if ((p !== undefined && !(p > 0)) || (h !== undefined && !(h > 0))) throw new ScriptRunError("building.trimProfile: projection and height must be more than zero.");
+    return trimProfileSection(shape, p, h).map(({ x, y }) => ({ x: measure("length", x, "mm"), y: measure("length", y, "mm") }));
+  },
+  /**
+   * A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a
+   * building, a sill, a ridge cap; returns its id. `section` is one closed outline (`x` out from the path, `y` up from
+   * it; `building.trimProfile` makes the usual ones). `side` is where `x` points: `"left"` of travel (default) or
+   * `"right"`, or for a closed loop `"outside"` / `"inside"`. `base` is the path's height above the level. Corners are
+   * mitred; `closed: true` (or the first point repeated last) runs round with no ends.
+   */
+  sweep(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly points: readonly PlanPoint[];
+      readonly closed?: boolean;
+      readonly section: readonly PlanPoint[];
+      readonly side?: "left" | "right" | "outside" | "inside";
+      readonly base?: Measure;
+      readonly material?: string;
+      readonly mark?: string;
+      readonly id?: string;
+    },
+  ): string {
+    assertKnownOptions(spec, SWEEP_OPTIONS, "sweep");
+    if (!Array.isArray(spec.points) || spec.points.length < 2) throw new ScriptRunError("building.sweep: give points, at least two plan points along the path.");
+    if (!Array.isArray(spec.section) || spec.section.length < 3) throw new ScriptRunError("building.sweep: give section, at least three corners (x out from the path, y up), or use building.trimProfile.");
+    let path = spec.points.map((p, i) => planMm(p, `Sweep point ${i + 1}`));
+    const last = path[path.length - 1]!;
+    const repeated = path.length > 2 && Math.abs(path[0]!.x - last.x) < 0.05 && Math.abs(path[0]!.y - last.y) < 0.05;
+    if (spec.closed === false && repeated) throw new ScriptRunError("building.sweep: the last point is the first, which closes the loop. Remove the last point or pass closed: true.");
+    const closed = spec.closed === true || repeated;
+    if (closed && !repeated) path = [...path, path[0]!];
+    if (closed && path.length < 4) throw new ScriptRunError("building.sweep: a closed sweep needs at least three different corners.");
+    const side = spec.side ?? "left";
+    if (!["left", "right", "outside", "inside"].includes(side)) throw new ScriptRunError(`building.sweep: side is "left", "right", "outside" or "inside", not "${String(side)}".`);
+    if ((side === "outside" || side === "inside") && !closed) throw new ScriptRunError(`building.sweep: side "${side}" needs a closed loop; use "left" or "right" of travel for an open path.`);
+    // The stored section's x is to the left of travel. A loop drawn counter-clockwise has its outside on the right.
+    const ccw = closed && signedPolygonArea(path.slice(0, -1)) > 0;
+    const mirror = side === "right" || (side === "outside" && ccw) || (side === "inside" && closed && !ccw);
+    const section = spec.section.map((p, i) => planMm(p, `Section corner ${i + 1}`)).map((p) => (mirror ? { x: -p.x, y: p.y } : p));
+    const baseMm = spec.base !== undefined ? mm(spec.base, "Sweep base") : 0;
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id("sweep"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "architecture.sweep",
+      placement: { kind: "line", start: path[0]!, end: closed ? path[path.length - 2]! : path[path.length - 1]! },
+      values: {
+        "architecture.sweep_path": encodeRailingPath(path),
+        "architecture.sweep_section": encodeRailingPath(section),
+        ...(baseMm !== 0 ? { "architecture.base_offset_mm": baseMm } : {}),
+        ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+      },
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
+  /**
+   * `building.sweep` along one face of a straight wall, from its start to its end: a band course, a sill line or a
+   * cornice on one facade; returns its id. `side` is the wall's face (`"left"` / `"right"` of its start → end, or
+   * `"exterior"`, the face its `material.exterior_side` names). `height` is the path's height above the wall's base;
+   * absent, its top (a cornice under the eave). `extend` runs it past both ends (to meet a return).
+   */
+  sweepAlongWall(
+    ctx: ScriptContext,
+    wallId: string,
+    spec: {
+      readonly section: readonly PlanPoint[];
+      readonly side: "left" | "right" | "exterior";
+      readonly height?: Measure;
+      readonly extend?: Measure;
+      readonly material?: string;
+      readonly mark?: string;
+      readonly id?: string;
+    },
+  ): string {
+    assertKnownOptions(spec, SWEEP_ALONG_WALL_OPTIONS, "sweepAlongWall");
+    const wall = ctx.model.get(wallId);
+    if (!wall || wall.kind !== "wall") throw new ScriptRunError(`building.sweepAlongWall: ${wallId} is not a wall.`);
+    const view = onWorking(ctx, "building.sweepAlongWall", (model) => elementPlacementOf(model.elements, wall));
+    const placement = view?.placement;
+    if (!view?.levelKnown || placement?.kind !== "line") throw new ScriptRunError(`building.sweepAlongWall: ${wallId} isn't a straight wall on a level the script can read; bring levels into the script (reads.levels).`);
+    if (Math.abs(placement.startOffsetMm - placement.endOffsetMm) > 0.5) throw new ScriptRunError(`building.sweepAlongWall: ${wallId}'s base slopes; draw the sweep with building.sweep at the height you want.`);
+    const stated = (wall.values as Readonly<Record<string, unknown>> | undefined)?.["material.exterior_side"];
+    const side = spec.side === "exterior" ? stated : spec.side;
+    if (side !== "left" && side !== "right") {
+      throw new ScriptRunError(spec.side === "exterior"
+        ? `building.sweepAlongWall: ${wallId} doesn't say which face is exterior (material.exterior_side); pass side: "left" or "right" of its start → end.`
+        : `building.sweepAlongWall: side is "left", "right" or "exterior", not "${String(spec.side)}".`);
+    }
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) throw new ScriptRunError(`building.sweepAlongWall: ${wallId} has no length.`);
+    const ux = dx / len;
+    const uy = dy / len;
+    const sign = side === "left" ? 1 : -1;
+    const half = (wall.thickness / 2) * sign;
+    const ext = spec.extend !== undefined ? mm(spec.extend, "Sweep extension") : 0;
+    const at = (p: { x: number; y: number }, along: number) => ({ x: measure("length", p.x + ux * along - uy * half, "mm"), y: measure("length", p.y + uy * along + ux * half, "mm") });
+    const heightMm = spec.height !== undefined ? mm(spec.height, "Sweep height") : wall.height;
+    return building.sweep(ctx, {
+      level: placement.levelId,
+      points: [at(wall.start, -ext), at(wall.end, ext)],
+      section: spec.section,
+      side,
+      base: measure("length", placement.startOffsetMm + heightMm, "mm"),
+      ...(spec.material ? { material: spec.material } : {}),
+      ...(spec.mark ? { mark: spec.mark } : {}),
+      ...(spec.id ? { id: spec.id } : {}),
+    });
   },
   /** A structural column grid line (`grid`, e.g. `1`, `A`) shown as a vertical 3D datum across every plan, RCP, and building section; returns its id. */
   grid(
