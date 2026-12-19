@@ -953,6 +953,11 @@ processors, with no volume and nothing kept.
   TypeScript cache warm), plus Fly's start of a stopped machine; the app keeps
   sending the same job for up to a minute meanwhile, and a long call answers
   `pending` until the file is ready.
+- **Modeled parts.** The render job loads the solid geometry engine before
+  it takes the scene, and the render machine starts loading it as it starts
+  (its log says `solid geometry engine loaded in N ms`), so modeled parts are
+  traced from their solids, not their bounding boxes. If the engine can't
+  load, each render's warnings say so.
 - **When it can't be reached.** The render is refused in words, and nothing
   renders on the app's machine: rendering there would load the very machine
   the render machine exists to spare, and would hide an outage. Set
@@ -979,10 +984,14 @@ fly deploy . --config apps/mutinybim-web/fly.render.toml --dockerfile apps/mutin
 fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build"
 fly ips list --app mutinybim-render                          # one private address, no public one
 fly logs --app mutinybim-web --no-tail | grep "renders"      # "render machine at mutinybim-render.flycast"
+fly logs --app mutinybim-render --no-tail | grep "solid geometry"   # "solid geometry engine loaded in N ms" once the machine has started
 ```
 
-To change its secret, run the first block's `secret=…` and both
-`fly secrets set` lines without `--stage`, then `unset secret`. To stop
+To rotate its secret with zero downtime, park the outgoing secret in
+`MUTINYBIM_RENDER_SECRET_PREVIOUS` on `mutinybim-render` first, then set the
+new `MUTINYBIM_RENDER_SECRET` on `mutinybim-render` (which accepts both keys
+and signs each reply with whichever matched), and finally set
+`MUTINYBIM_WEB_RENDER_SECRET` on `mutinybim-web`. To stop
 using it, `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_RENDER_URL MUTINYBIM_WEB_RENDER_SECRET`:
 renders run on the app's machine again.
 

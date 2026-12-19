@@ -1,6 +1,6 @@
 import {
   compareModelSnapshots, documentIndex, fineLengthText, lengthText, parseBranchModelId,
-  type BranchRef, type ElementFieldDiff, type ImpactedSheet, type ModelState, type UnitSystem,
+  type BimElement, type BranchRef, type ElementFieldDiff, type ImpactedSheet, type ModelState, type UnitSystem,
 } from '@permitzip/bim-kernel'
 import { STATE_AT_MAX_IDS } from '@permitzip/bim-sync/branch-limits'
 import { ask, branchParent, type BranchChannel } from './useBranches'
@@ -45,7 +45,7 @@ export function onComparedSource(
  * The rest of the scene comes from the open source revision. Missing records
  * must not turn into apparent deletions, or a partial diff into a whole sheet.
  */
-export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBranchComparison) {
+export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBranchComparison, signal?: AbortSignal) {
   const from = pin.targetId === null ? { model: 'main' as const, revision: pin.mainHead }
     : { branchId: pin.targetId, revision: pin.mainHead }
   const subject = { branchId: pin.branchId }
@@ -53,21 +53,30 @@ export async function readPinnedComparison(channel: BranchChannel, pin: PinnedBr
     type: 'changed_between', from, to: { ...subject, revision: pin.branchHead },
   }, 'changed_between_result')
   const ids = changes.ids
-  if (changes.truncated || ids.length > STATE_AT_MAX_IDS) {
+  if (changes.truncated) {
     throw new Error('This comparison is too large to display in full. Review a smaller set of changes.')
   }
-  const read = async (model: 'main' | { branchId: string }, revision: number) => {
-    if (!ids.length) return {}
-    const result = await ask(channel, { type: 'state_at', model, revision, ids: [...ids] }, 'state_at_result')
-    if (result.revision !== revision || ids.some(id => !Object.hasOwn(result.elements, id))) {
+
+  const target = pin.targetId === null ? 'main' : { branchId: pin.targetId }
+  const beforeElements: Record<string, BimElement | null> = Object.create(null)
+  const afterElements: Record<string, BimElement | null> = Object.create(null)
+  // Read one pair at a time. Verify both sides before requesting the next batch,
+  // and only compute the diff once every changed ID is accounted for.
+  for (let start = 0; start < ids.length; start += STATE_AT_MAX_IDS) {
+    signal?.throwIfAborted()
+    const batch = ids.slice(start, start + STATE_AT_MAX_IDS)
+    const [before, after] = await Promise.all([
+      ask(channel, { type: 'state_at', model: target, revision: pin.mainHead, ids: batch }, 'state_at_result'),
+      ask(channel, { type: 'state_at', model: subject, revision: pin.branchHead, ids: batch }, 'state_at_result'),
+    ])
+    if (before.revision !== pin.mainHead || after.revision !== pin.branchHead ||
+        batch.some(id => !Object.hasOwn(before.elements, id) || !Object.hasOwn(after.elements, id))) {
       throw new Error('A saved revision could not be verified. Reopen the pull request.')
     }
-    return result.elements
+    Object.assign(beforeElements, before.elements)
+    Object.assign(afterElements, after.elements)
   }
-  const [beforeElements, afterElements] = await Promise.all([
-    read(pin.targetId === null ? 'main' : { branchId: pin.targetId }, pin.mainHead),
-    read(subject, pin.branchHead),
-  ])
+  signal?.throwIfAborted()
   return {
     status: 'ready' as const,
     targetRevision: pin.branchHead,

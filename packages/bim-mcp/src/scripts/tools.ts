@@ -3334,6 +3334,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (renderRequests.length > 0 && args.model_id) {
           if (helpers.renderImages) {
             try {
+              // Modeled parts in 3D views and on sheets draw from their solids, as the exports below do.
+              await drawingEngine(helpers);
               const rendered = previewModel();
               // A saved 3D view draws the linked models (the architect's IFC) as context: load them once for these renders.
               let linkedSources: readonly LinkedSurfaceSource[] | undefined;
