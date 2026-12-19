@@ -76,6 +76,11 @@ describe("3D clipping primitives", () => {
     expect(c?.[1].x).toBeCloseTo(1000, 6);
     expect(clipSegment3({ x: -500, y: 500, z: 2000 }, { x: 1500, y: 500, z: 2000 }, planes)).toBeNull();
   });
+  test("a near-parallel edge within crop tolerance cannot project past its endpoints", () => {
+    const kept = { x: -0.9e-6, y: 500, z: 500 };
+    const poly = clipPolygon3([kept, { x: -1.1e-6, y: 600, z: 500 }, { x: -1.1e-6, y: 500, z: 600 }], planes);
+    expect(poly).toEqual([kept]);
+  });
   test("a polygon is cut back to the box", () => {
     const poly = clipPolygon3([{ x: -500, y: -500, z: 500 }, { x: 1500, y: -500, z: 500 }, { x: 1500, y: 1500, z: 500 }, { x: -500, y: 1500, z: 500 }], planes);
     expect(poly.length).toBe(4);

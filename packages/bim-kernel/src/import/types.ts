@@ -1,5 +1,5 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ParamValue, RunSize, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
 import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -309,6 +309,12 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /**
+   * Every property set and quantity set the file gives it, its type's first, with lists, ranges, choices, tables
+   * and quantities as the file writes them. A converted element keeps them (`provenance.ifcSets`); a set several
+   * converted elements carry alike is stored once. Absent: the file gives none.
+   */
+  readonly keptSets?: readonly IfcKeptSet[];
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */

@@ -6,6 +6,7 @@
  * - GLB and OBJ outputs round-trip through `@permitzip/bim-geometry` (`readGltf` / `readObj`).
  * - Single-object and `part_type` exports auto-center at origin with base on ground (`z = 0`).
  * - Walls with openings, slabs with holes, runs, and PBR materials export cleanly.
+ * - Emissive materials keep their light in GLB (`emissiveFactor`, `KHR_materials_emissive_strength`).
  * - Every target is byte-deterministic for identical inputs.
  */
 import { MeshCache, readGltf, readObj } from "@permitzip/bim-geometry";
@@ -35,8 +36,10 @@ import {
   exportTargetDeterminismProblem,
   exportTo,
   extractExportScene,
+  writeGlb,
 } from "../src/formats";
-import { activePackSet } from "../src/packs";
+import { MATERIAL_POINT } from "../src/materials";
+import { PackSet, activePackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 
 const PROJECT = { id: "proj-3d", name: "Sample Building", number: "1001" };
@@ -165,6 +168,140 @@ function parseGlbJson(bytes: Uint8Array): { json: Record<string, unknown>; bin: 
 
 describe("3D mesh export targets (glb, obj, stl)", () => {
   afterEach(() => setPartMeshProvider(null));
+
+  it("keeps the lens distinct from the shell within one named part, unless the instance is painted", () => {
+    const finishes = definePack({ id: "finish", name: "Finishes", version: "1.0.0", kernel: "^1.11.0" }, [
+      contribute(MATERIAL_POINT, [
+        { id: "finish.lens", name: "Lens", color: "#eeeeee", emissive: "#ff0000", emissiveIntensity: 2 },
+        { id: "finish.shell", name: "Shell", color: "#aa9977" },
+      ]),
+    ]);
+    const base = buildModel();
+    const type = base.elements["type-rtu"], part = base.elements["rtu-1"];
+    if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("expected part and type");
+    const { model: _model, ...definition } = type.definition;
+    const replacement: PartTypeElement = { ...type, definition: {
+      ...definition, typeValues: { ...definition.typeValues, material_id: "finish.shell" },
+      geometry: [
+        { kind: "box", center: [0, 0, 100], size: [1000, 500, 100], material: "finish.shell" },
+        { kind: "box", center: [0, 0, 25], size: [900, 400, 50], material: "finish.lens" },
+        { kind: "box", center: [0, 0, 175], size: [500, 250, 50], material: "finish.shell" },
+      ],
+    } };
+    const model: ModelState = { ...base, elements: { ...base.elements, [type.id]: replacement } };
+    withPackSet(PackSet.create([finishes]), () => {
+      for (const id of [part.id, type.id]) {
+        const scope = { kind: "elements" as const, ids: [id] };
+        const { bytes, scene } = exportGlb(model, scope);
+        const { json } = parseGlbJson(bytes);
+        expect(json.nodes).toHaveLength(1);
+        expect(json.meshes).toMatchObject([{ primitives: [{ material: 0 }, { material: 1 }] }]);
+        expect(scene.materials.map(m => m.name)).toEqual(["Shell", "Lens"]);
+        expect(scene.materials[0]).not.toHaveProperty("emissiveFactor");
+        expect(scene.materials[1]).toMatchObject({ emissiveFactor: [1, 0, 0], emissiveStrength: 2 });
+        expect(scene.nodes[0]?.materialGroups?.map(g => g.indexCount)).toEqual([72, 36]);
+        const read = readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" });
+        expect(read.triangleCount).toBe(36);
+        expect(read.positions.length).toBe(scene.vertexCount * 3);
+        expect(read.bounds.max[2]).toBeCloseTo(200);
+        expect(exportObj(model, scope).scene.triangleCount).toBe(36);
+        expect(exportStl(model, scope).scene.triangleCount).toBe(36);
+      }
+      const painted = { ...part, values: { ...part.values, "material.id": "finish.shell" } };
+      const result = exportGlb({ ...model, elements: { ...model.elements, [part.id]: painted } }, { kind: "elements", ids: [part.id] });
+      expect(result.scene.materials).toHaveLength(1);
+      expect(result.scene.materials[0]).toHaveProperty("name", "Shell");
+      expect(parseGlbJson(result.bytes).json).not.toHaveProperty("extensionsUsed");
+      expect(result.scene.triangleCount).toBe(36);
+    });
+  });
+
+  it("keeps an unpainted solid on its type finish when another feature emits", async () => {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    const base = buildModel();
+    const type = base.elements["type-rtu"];
+    if (type?.kind !== "part_type") throw new Error("expected part type");
+    const design = structuredClone(type.definition.model);
+    if (!design || !("features" in design)) throw new Error("expected solid features");
+    // Model a luminous cabinet on an unpainted curb, including a cut in the cabinet.
+    const body = design.features.find(feature => feature.id === "body");
+    if (!body || !("material" in body)) throw new Error("expected cabinet finish");
+    body.material = "lamp.diffuser";
+    const painted = { ...type, definition: { ...type.definition, model: design,
+      typeValues: { ...type.definition.typeValues, material_id: "lamp.steel" } } };
+    const finishes = definePack({ id: "lamp", name: "Lamp", version: "1.0.0", kernel: "^1.11.0" }, [
+      contribute(MATERIAL_POINT, [
+        { id: "lamp.diffuser", name: "Diffuser", color: "#eeeeee", emissive: "#ff0000", emissiveIntensity: 2 },
+        { id: "lamp.steel", name: "Steel", color: "#aa9977" },
+      ]),
+    ]);
+    withPackSet(PackSet.create([finishes]), () => {
+      const model = { ...base, elements: { ...base.elements, [type.id]: painted } };
+      const { scene, bytes } = exportGlb(model, { kind: "elements", ids: [type.id] });
+      expect(scene.materials.map(m => m.name)).toEqual(["Steel", "Diffuser"]);
+      expect(scene.materials[0]).not.toHaveProperty("emissiveFactor");
+      expect(scene.materials[1]).toHaveProperty("emissiveStrength", 2);
+      expect(scene.nodes[0]?.materialGroups).toHaveLength(2);
+      expect(readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" }).triangleCount).toBe(scene.triangleCount);
+    });
+  });
+
+  it("carries an emissive material's light into GLB as emissiveFactor and KHR_materials_emissive_strength", () => {
+    const lamps = definePack({ id: "testlamp", name: "Test Lamps", version: "1.0.0", kernel: "^1.11.0" }, [
+      contribute(MATERIAL_POINT, [
+        // #ffcc66 in linear RGB: 1, ((0.8 + 0.055) / 1.055)^2.4, ((0.4 + 0.055) / 1.055)^2.4.
+        { id: "testlamp.bright", name: "Bright Lamp Lens", color: "#fff9ed", emissive: "#ffcc66", emissiveIntensity: 2.5 },
+        { id: "testlamp.dim", name: "Dim Lamp Lens", color: "#fff9ed", emissive: "#ffcc66", emissiveIntensity: 0.5 },
+        { id: "testlamp.off", name: "Unlit Lamp Lens", color: "#fff9ed", emissive: "#ffcc66", emissiveIntensity: 0 },
+        { id: "testlamp.housing", name: "Lamp Housing", color: "#ffcc66" },
+      ]),
+    ]);
+    const base = buildModel();
+    const rtu = base.elements["rtu-1"];
+    if (rtu?.kind !== "part") throw new Error("expected the placed part");
+    const glbOf = (materialId: string) => {
+      const part: PartInstance = { ...rtu, values: { ...rtu.values, "material.id": materialId } };
+      const model: ModelState = { ...base, elements: { ...base.elements, [part.id]: part } };
+      return withPackSet(PackSet.create([lamps]), () => {
+        const { bytes, scene } = exportGlb(model, { kind: "elements", ids: [part.id] }, { detail: "coarse" });
+        const { json } = parseGlbJson(bytes);
+        const materials = json.materials as Array<Record<string, unknown>>;
+        expect(materials).toHaveLength(1);
+        return { json, material: materials[0]!, scene };
+      });
+    };
+    const linear = [1, 0.603827, 0.132868] as const;
+
+    const bright = glbOf("testlamp.bright");
+    expect(bright.material.name).toBe("Bright Lamp Lens");
+    const factor = bright.material.emissiveFactor as number[];
+    expect(factor).toHaveLength(3);
+    factor.forEach((c, i) => expect(c).toBeCloseTo(linear[i]!, 5));
+    expect(bright.material.extensions).toEqual({ KHR_materials_emissive_strength: { emissiveStrength: 2.5 } });
+    expect(bright.json.extensionsUsed).toEqual(["KHR_materials_emissive_strength"]);
+    expect(bright.json.extensionsRequired).toBeUndefined();
+    expect(bright.scene.materials[0]).toMatchObject({ emissiveStrength: 2.5 });
+
+    // An intensity of 1 or less fits in emissiveFactor: no extension to declare.
+    const dim = glbOf("testlamp.dim");
+    (dim.material.emissiveFactor as number[]).forEach((c, i) => expect(c).toBeCloseTo(linear[i]! * 0.5, 5));
+    expect(dim.material.extensions).toBeUndefined();
+    expect(dim.json.extensionsUsed).toBeUndefined();
+
+    // No light (intensity 0, or no emissive colour) writes no emission at all.
+    for (const id of ["testlamp.off", "testlamp.housing"]) {
+      const unlit = glbOf(id);
+      expect(unlit.material).not.toHaveProperty("emissiveFactor");
+      expect(unlit.material).not.toHaveProperty("extensions");
+      expect(unlit.json).not.toHaveProperty("extensionsUsed");
+    }
+
+    // Deterministic bytes, and the importer still reads the mesh.
+    const again = glbOf("testlamp.bright");
+    expect(again.scene.materials).toEqual(bright.scene.materials);
+    expect(writeGlb(again.scene)).toEqual(writeGlb(bright.scene));
+    expect(readGltf(writeGlb(bright.scene), { mmPerUnit: 1000, upAxis: "y" }).triangleCount).toBe(bright.scene.triangleCount);
+  });
 
   it("keeps isolated closed ducts watertight and outward under a rigid move", () => {
     type Point = readonly [number, number, number];

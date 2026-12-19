@@ -61,7 +61,7 @@ function config(p: number): WebConfig {
   return { port: p, host: "127.0.0.1", origin: `http://127.0.0.1:${p}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false };
 }
 
-async function start(approvalWaitMs = 1_500): Promise<void> {
+async function start(approvalWaitMs = 1_500, applyAnswerMs?: number): Promise<void> {
   if (!port) {
     const probe = createApp(config(0), { editor: false, scripts });
     await new Promise<void>((resolve) => probe.server.listen(0, "127.0.0.1", resolve));
@@ -70,7 +70,7 @@ async function start(approvalWaitMs = 1_500): Promise<void> {
     port = address.port;
     await probe.close();
   }
-  app = createApp(config(port), { editor: false, approvalWaitMs, scripts });
+  app = createApp(config(port), { editor: false, approvalWaitMs, scripts, ...(applyAnswerMs !== undefined ? { applyAnswerMs } : {}) });
   await app.listen();
   base = `http://127.0.0.1:${port}`;
 }
@@ -799,6 +799,15 @@ test("#1402: the owner must opt into unattended development work and can revoke 
     expect(started).toMatchObject({ status: "saved", branch_result: "started" });
     const onBranch = `${modelId}~${(started.branch as { id: string }).id}`;
 
+    // The accepted branch creation has an approval record even when answered in the assistant's box.
+    const editorApprovals = async () => {
+      const page = await fetch(`${base}/approvals`, { headers: { cookie: editor } });
+      expect(page.status).toBe(200);
+      return (await page.text()).match(/\/approvals\/[0-9a-f-]{36}(?=")/g) ?? [];
+    };
+    const created = await editorApprovals();
+    expect(created).toHaveLength(1);
+
     // Creating a branch doesn't move the connection, so name the branch.
     const before = await call(editorClient, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: onBranch, script: { reads, source: wallScript("protected") } });
     expect(before).toMatchObject({ status: "previewed" });
@@ -812,7 +821,7 @@ test("#1402: the owner must opt into unattended development work and can revoke 
     expect(wall).toMatchObject({ status: "previewed", lands_without_approval: true });
     const landed = await call(editorClient, "bim_apply_output", (wall.apply_with as { args: Body }).args);
     expect(landed).toMatchObject({ status: "saved", approved_by: "branch_rule" });
-    expect(await (await fetch(`${base}/approvals`, { headers: { cookie: editor } })).text()).not.toMatch(/\/approvals\/[0-9a-f-]{36}"/);
+    expect(await editorApprovals()).toEqual(created);
     expect((await app!.models.headFor(modelId, onBranch))?.elements["rule-wall"]).toBeDefined();
 
     // An editor can't change the rule; the model's owner can.
@@ -829,7 +838,10 @@ test("#1402: the owner must opt into unattended development work and can revoke 
     expect(next).not.toHaveProperty("lands_without_approval");
     const waiting = await call(editorClient, "bim_apply_output", (next.apply_with as { args: Body }).args);
     expect(waiting).toMatchObject({ status: "not_approved" });
-    expect(String(waiting.message)).toMatch(/\/approvals\//);
+    const waitingLink = String(waiting.message).match(/\/approvals\/[0-9a-f-]{36}/)?.[0];
+    expect(waitingLink).toBeDefined();
+    expect(created).not.toContain(waitingLink);
+    expect(await editorApprovals()).toContain(waitingLink);
   } finally {
     await ownerClient.close();
     await editorClient.close();
@@ -1252,6 +1264,83 @@ test("a layout script: preview changes nothing, apply waits for the person on th
   expect(asked).toEqual([]);
   expect(await levels()).toBe(2);
   await viewer.close();
+}, 120_000);
+
+test("an apply waiting for approval answers pending with the approvals link in time, then lands once approved and reads back saved", async () => {
+  await app?.close();
+  // The approvals page would keep the call far longer than an assistant waits: the tool answers pending first.
+  await start(60_000, 400);
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(sam, "Sample Warehouse");
+  const before = (await app!.models.head(modelId))!;
+  // The assistant shows an approval box but the person never answers there: it must not hold back the link.
+  const client = await connect(await signInAssistant(sam), () => new Promise<"accept">(() => {}));
+  const script = { source: LEVEL_SCRIPT("level-later", "Level later", 4000), reads: { levels: true } };
+  const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script });
+  const args = (preview.apply_with as { args: Body }).args;
+
+  // Every answer comes in time: pending while the script is checked again, then pending on the person's approval.
+  const send = async () => {
+    const started = Date.now();
+    const answer = await call(client, "bim_apply_output", args);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    return answer;
+  };
+  let pending = await send();
+  const applyId = pending.apply_id;
+  for (let i = 0; i < 50 && pending.waiting_for === "checking"; i++) pending = await send();
+  expect(pending).toMatchObject({ status: "pending", waiting_for: "approval", apply_id: applyId });
+  const id = String(pending.approval_url).match(new RegExp(`^${base}/approvals/([0-9a-f-]{36})$`))?.[1];
+  expect(id).toBeDefined();
+  expect(await app!.models.head(modelId)).toEqual(before);
+  // Sent again before anyone approved: the same request, still pending, and still nothing saved.
+  expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "pending", apply_id: pending.apply_id, approval_url: pending.approval_url });
+  expect(await app!.models.head(modelId)).toEqual(before);
+
+  await post(`/approvals/${id}`, { decision: "approve" }, sam);
+  let read: Body = {};
+  for (let i = 0; i < 50; i++) {
+    read = await call(client, "bim_apply_output", args);
+    if (read.status !== "pending") break;
+  }
+  expect(read).toMatchObject({ status: "saved", revision: before.revision + 1, apply_id: pending.apply_id });
+  expect((await app!.models.head(modelId))?.elements["level-later"]).toMatchObject({ kind: "level", name: "Level later" });
+  // Read again: the one save, never a second.
+  expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "saved", revision: before.revision + 1 });
+  expect((await app!.models.head(modelId))?.revision).toBe(before.revision + 1);
+  const page = await (await fetch(`${base}/approvals/${id}`, { headers: { cookie: sam } })).text();
+  expect(page).toContain("Approved and applied by your assistant.");
+  expect(page).not.toContain("applying it now");
+  await client.close();
+}, 120_000);
+
+test("a pending apply cannot land after its assistant grant is revoked, even with later page approval", async () => {
+  await app?.close();
+  await start(60_000, 400);
+  const email = "sam@example.com";
+  const sam = await signUp(email, "Sam Example");
+  const modelId = await makeModel(sam, "Sample Warehouse");
+  const before = await app!.models.head(modelId);
+  const client = await connect(await signInAssistant(sam));
+  try {
+    const script = { source: LEVEL_SCRIPT("level-later", "Level later", 4000), reads: { levels: true } };
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script });
+    const args = (preview.apply_with as { args: Body }).args;
+    expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "pending" });
+    const id = await waitingApproval(sam);
+    const owner = (await app!.db.userByEmail(email))!;
+    const [grant] = await app!.db.assistantGrantsOf(owner.id);
+    expect((await post(`/connect/assistants/${grant!.id}/delete`, {}, sam)).status).toBe(200);
+    expect(await app!.db.assistantGrantExists(grant!.id)).toBe(false);
+    await post(`/approvals/${id}`, { decision: "approve" }, sam);
+    for (let i = 0; i < 100 && (await app!.db.assistantApproval(id))?.state === "approved"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect((await app!.db.assistantApproval(id))?.state).toBe("failed");
+    expect(await app!.models.head(modelId)).toEqual(before);
+  } finally {
+    await client.close();
+  }
 }, 120_000);
 
 test("a deferred approval belongs to one exact selection preview and is marked applied only on its successful retry", async () => {

@@ -159,6 +159,8 @@ export interface AppOptions<Models extends WebModels = ModelStore> {
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
   /** How long an assistant's change waits on the approvals page inside its tool call (tests shorten it). */
   readonly approvalWaitMs?: number;
+  /** How long an assistant's bim_apply_output works before it answers pending (tests shorten it; default from bim-mcp). */
+  readonly applyAnswerMs?: number;
   /** Where assistants' scripts run (tests pass a runner on this computer); default from the config. */
   readonly scripts?: HostedScripts;
   /** The key linked-host passes are kept under (tests); default MUTINYBIM_WEB_LINK_KEY. null: linked hosts off. */
@@ -2935,6 +2937,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     ...(ifc && uploads ? { ifcPlacement: { references: ifc, allow: (user: string) => fileUploads.allow(user) } } : {}),
     runAnalyses: thermalAnalysisRunner,
     ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}),
+    ...(options.applyAnswerMs !== undefined ? { applyAnswerMs: options.applyAnswerMs } : {}),
   });
 
   async function connectView(user: UserRow, newKey: string | null, flash?: Flash): Promise<string> {

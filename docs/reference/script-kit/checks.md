@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.buildingCode`](#checksbuildingcode): Building-code geometry checks on the whole model (IBC 2021 limits by default, each a typed rule parameter that checks.configureRules changes for the project or firm).
 - [`checks.rules`](#checksrules): List the check rules this model's add-ons provide: each rule's id (what onlyRules, skipRules and a finding's rule say), what it flags with its code clause, version, group (pack), source (kernel or add-on) and the rule sets that run it; its shipped severity (defaultSeverity) and the severity in force; whether it runs on this model (enabled); which stored layers changed it (setBy: firm, project); each declared parameter with its type, default, unit, range, description and the value in force; and limits, where the limits it checks against are set when they are not its own parameters (struct.beam_end_unsupported's seat settings are struct.bearing_length's).
 - [`checks.inspectDecision`](#checksinspectdecision): Inspect a hard clash between two local solids on the complete working model (reads.all).
+- [`checks.surfaceContacts`](#checkssurfacecontacts): Test 1–1024 supplied zero-thickness triangles against an axis-aligned box in the same coordinates.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the working model and attached linked IFC obstacles (enabled by default; pass includeLinked: false to skip linked models): filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions, structure, door_clearance), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.doorClearance`](#checksdoorclearance): Door clearance coordination for pipes, ducts, fittings, accessories, parts and floor-standing components.
 - [`checks.configureRules`](#checksconfigurerules): Stage a change to the check (lint) rule settings kept in the model: turn a rule off or on (enabled), set its severity (error, warning, info) and set its declared parameters, for the project (default) or the firm ({ layer: "firm" }).
@@ -473,6 +474,43 @@ export default defineScript({
     }
     ctx.report("Receiving Hall", { decisions: reviews.map(r => r.decision), paths: reviews.map(r => r.path), remaining: remaining.length });
     ctx.label("Clear the Receiving Hall load envelope in three edits");
+  },
+});
+```
+
+</details>
+
+## checks.surfaceContacts
+
+Test 1–1024 supplied zero-thickness triangles against an axis-aligned box in the same coordinates. Give min, max and vertices as typed lengths within ±2 km. Returns each touching triangle's zero-based index, interior or boundary-only contact and a witness point in mm. No model lookup, solid inference, clearance allowance or change to checks.clashes.
+
+```ts
+surfaceContacts(spec: SurfaceContactsSpec): SurfaceContactsResult
+```
+
+Topics: open face, reference surface, sheet thickness, surface contact, triangle box, zero thickness, opening check, open mesh, folded sheet, boundary contact, purlin
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check two measured faces without closing their open corner or assigning thickness.
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number, z: number) => ({ x: units.mm(x), y: units.mm(y), z: units.mm(z) });
+    const a = p(0, 0, 0), b = p(400, 0, 0);
+    const c = p(400, 100, 0), d = p(0, 100, 0);
+    const e = p(400, 0, 100), f = p(0, 0, 100);
+    const triangles = [[a, b, c], [a, c, d], [a, b, e], [a, e, f]];
+    const at = (y: number) => checks.surfaceContacts({
+      min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
+    });
+    ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
   },
 });
 ```

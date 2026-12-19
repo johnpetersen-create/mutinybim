@@ -8,8 +8,9 @@ import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
-import { partGeometryReady, partMesh } from "../part-model/engine";
+import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
+import type { MaterialDef } from "../materials/contract";
+import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { lyingMesh } from "../part-lying";
@@ -72,6 +73,26 @@ export interface ExportMaterial {
   readonly roughnessFactor: number;
   readonly doubleSided: boolean;
   readonly alphaMode: "OPAQUE" | "BLEND";
+  /**
+   * Linear RGB self-illumination per glTF 2.0 `emissiveFactor`, each in [0, 1],
+   * from the material's `emissive` hex. An `emissiveIntensity` below 1 is folded
+   * in here. Absent for a material that gives off no light.
+   */
+  readonly emissiveFactor?: readonly [number, number, number];
+  /**
+   * The material's `emissiveIntensity` when it is above 1: the multiplier on
+   * `emissiveFactor` that glTF's `KHR_materials_emissive_strength` carries.
+   * Absent at 1 or below.
+   */
+  readonly emissiveStrength?: number;
+}
+
+export interface ExportMaterialGroup {
+  readonly materialIndex: number;
+  readonly vertexStart: number;
+  readonly vertexCount: number;
+  readonly indexStart: number;
+  readonly indexCount: number;
 }
 
 export interface ExportMeshNode {
@@ -79,6 +100,8 @@ export interface ExportMeshNode {
   readonly name: string;
   readonly kind: string;
   readonly materialIndex: number;
+  /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
+  readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
   readonly positions: Float32Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
@@ -141,6 +164,26 @@ function clamp01(value: number, fallback: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+type ExportEmission = Pick<ExportMaterial, "emissiveFactor" | "emissiveStrength">;
+
+/**
+ * A material's light as glTF carries it, matching the 3D viewer
+ * (`emissive` colour times `emissiveIntensity`, default 1): the colour in
+ * linear RGB as `emissiveFactor`, an intensity below 1 folded into that
+ * factor, and one above 1 kept as `emissiveStrength`. Nothing when the
+ * material has no valid `emissive`, or no light (black, or intensity 0).
+ */
+function emissionOf(mat: Pick<MaterialDef, "emissive" | "emissiveIntensity">): ExportEmission {
+  if (mat.emissive === undefined || parseHexColor(mat.emissive) === null) return {};
+  const raw = mat.emissiveIntensity ?? 1;
+  const intensity = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  const scale = Math.min(intensity, 1);
+  const [r, g, b] = hexToLinearRgb(mat.emissive);
+  const factor: [number, number, number] = [r * scale, g * scale, b * scale];
+  if (Math.max(...factor) <= 0) return {};
+  return { emissiveFactor: factor, ...(intensity > 1 ? { emissiveStrength: intensity } : {}) };
+}
+
 function levelElevation(model: ModelState, levelId: string | undefined): number {
   if (!levelId) return 0;
   const level = model.elements[levelId];
@@ -179,6 +222,23 @@ class MeshBuilder {
   readonly pos: number[] = [];
   readonly nrm: number[] = [];
   readonly idx: number[] = [];
+
+  /** Keep triangles together by finish, even for non-adjacent features. */
+  private readonly surfaces?: Map<string, MeshBuilder>;
+
+  constructor(readonly splitMaterials = false) {
+    if (splitMaterials) this.surfaces = new Map();
+  }
+
+  surface(material?: string): MeshBuilder {
+    if (!material || !this.surfaces) return this;
+    let surface = this.surfaces.get(material);
+    if (!surface) {
+      surface = new MeshBuilder();
+      this.surfaces.set(material, surface);
+    }
+    return surface;
+  }
 
   addVertex(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
     const i = this.pos.length / 3;
@@ -239,13 +299,33 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
-    if (this.idx.length < 3 || this.pos.length < 9) return null;
-    return {
-      positions: Float32Array.from(this.pos),
-      normals: Float32Array.from(this.nrm),
-      indices: Uint32Array.from(this.idx),
-    };
+  build(material: (ref?: string) => number): Omit<ExportMeshNode, "id" | "name" | "kind"> | null {
+    if (!this.surfaces?.size) {
+      if (this.idx.length < 3 || this.pos.length < 9) return null;
+      return {
+        materialIndex: material(),
+        positions: Float32Array.from(this.pos),
+        normals: Float32Array.from(this.nrm),
+        indices: Uint32Array.from(this.idx),
+      };
+    }
+    const parts = [[undefined, this] as const, ...this.surfaces].filter(([, part]) => part.idx.length > 0);
+    if (!parts.length) return null;
+    const positions = new Float32Array(parts.reduce((n, [, part]) => n + part.pos.length, 0));
+    const normals = new Float32Array(positions.length);
+    const indices = new Uint32Array(parts.reduce((n, [, part]) => n + part.idx.length, 0));
+    let vertexStart = 0, indexStart = 0;
+    const materialGroups = parts.map(([ref, part]) => {
+      positions.set(part.pos, vertexStart * 3);
+      normals.set(part.nrm, vertexStart * 3);
+      for (let i = 0; i < part.idx.length; i++) indices[indexStart + i] = vertexStart + part.idx[i]!;
+      const group = { materialIndex: material(ref), vertexStart, vertexCount: part.pos.length / 3, indexStart, indexCount: part.idx.length };
+      vertexStart += group.vertexCount;
+      indexStart += group.indexCount;
+      return group;
+    });
+    return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
+      ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
 }
 
@@ -469,12 +549,13 @@ function appendTriMeshWithCreaseNormals(
 }
 
 function appendResolvedPrimitives(
-  builder: MeshBuilder,
+  target: MeshBuilder,
   prims: readonly ResolvedPrimitive[],
   radialSegments: number,
   toWorld: (lx: number, ly: number, lz: number) => RunPoint,
 ): void {
   for (const prim of prims) {
+    const builder = target.surface(prim.material);
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
       const [sx, sy, sz] = prim.size;
@@ -600,16 +681,20 @@ function appendPartInstance(
 
   const hasModeled = type.definition.model !== undefined;
   if (hasModeled && partGeometryReady()) {
-    const local = partMesh(type.definition, el.values, detail);
-    const mounted = mountedPositions(local.positions, el.mount);
-    const worldPos = new Float64Array(mounted.length);
-    for (let i = 0; i < mounted.length; i += 3) {
-      const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
-      worldPos[i] = w.x;
-      worldPos[i + 1] = w.y;
-      worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(type.definition, el.values, detail)
+      : [{ mesh: partMesh(type.definition, el.values, detail), material: undefined }];
+    for (const { mesh: local, material } of pieces) {
+      const mounted = mountedPositions(local.positions, el.mount);
+      const worldPos = new Float64Array(mounted.length);
+      for (let i = 0; i < mounted.length; i += 3) {
+        const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
+        worldPos[i] = w.x;
+        worldPos[i + 1] = w.y;
+        worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+      }
+      appendTriMeshWithCreaseNormals(builder.surface(material), worldPos, local.indices, creaseAngleDeg);
     }
-    appendTriMeshWithCreaseNormals(builder, worldPos, local.indices, creaseAngleDeg);
     appendResolvedPrimitives(builder, placedIntakePrimitives(type, el), radialSegments, toWorld);
     return;
   }
@@ -630,8 +715,12 @@ function appendPartTypeDefinition(
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
   if (el.definition.model !== undefined && partGeometryReady()) {
-    const local = partMesh(el.definition, el.definition.typeValues, detail);
-    appendTriMeshWithCreaseNormals(builder, local.positions, local.indices, creaseAngleDeg);
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
+      : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
+    for (const { mesh, material } of pieces) {
+      appendTriMeshWithCreaseNormals(builder.surface(material), mesh.positions, mesh.indices, creaseAngleDeg);
+    }
     return;
   }
   if (el.definition.model !== undefined && !partGeometryReady()) {
@@ -674,72 +763,19 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
   }
 }
 
-function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<ExportMaterial, "id"> & { key: string } {
-  const mat = resolveElementSurfaceMaterial(model, el);
-  if (mat) {
-    const alpha = clamp01(mat.opacity ?? 1, 1);
-    const [r, g, b] = hexToLinearRgb(mat.color);
-    return {
-      key: `mat:${mat.id}`,
-      name: mat.name,
-      hexColor: mat.color,
-      baseColorFactor: [r, g, b, alpha],
-      metallicFactor: clamp01(mat.metalness ?? 0, 0),
-      roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
-      doubleSided: false,
-      alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-    };
-  }
+function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  if (type?.kind !== "part_type") return null;
+  const values = type.definition.typeValues;
+  const ref = values["material.id"] ?? values.material_id;
+  return typeof ref === "string" ? materialIn(model.elements, ref) : null;
+}
 
-  // Check part_type feature material fallback when typeValues has no explicit material_id.
-  const partType = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
-  if (partType?.kind === "part_type") {
-    const typeMatId = partType.definition.typeValues["material_id"];
-    if (typeof typeMatId === "string") {
-      const resolved = materialIn(model.elements, typeMatId);
-      if (resolved) {
-        const alpha = clamp01(resolved.opacity ?? 1, 1);
-        const [r, g, b] = hexToLinearRgb(resolved.color);
-        return {
-          key: `mat:${resolved.id}`,
-          name: resolved.name,
-          hexColor: resolved.color,
-          baseColorFactor: [r, g, b, alpha],
-          metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-          roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-          doubleSided: false,
-          alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-        };
-      }
-    }
-    const defModel = partType.definition.model;
-    if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
-      for (const f of defModel.features) {
-        if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-          const resolved = materialIn(model.elements, f.material);
-          if (resolved) {
-            const alpha = clamp01(resolved.opacity ?? 1, 1);
-            const [r, g, b] = hexToLinearRgb(resolved.color);
-            return {
-              key: `mat:${resolved.id}`,
-              name: resolved.name,
-              hexColor: resolved.color,
-              baseColorFactor: [r, g, b, alpha],
-              metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-              roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-              doubleSided: false,
-              alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-            };
-          }
-        }
-      }
-    }
-  }
-
+function fallbackMaterial(model: ModelState, el: BimElement): ExportMaterial {
   const fallback = defaultMaterialHexForElement(model, el);
   const [r, g, b] = hexToLinearRgb(fallback.hex);
   return {
-    key: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
+    id: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
     name: fallback.name,
     hexColor: fallback.hex,
     baseColorFactor: [r, g, b, 1],
@@ -1037,7 +1073,7 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1060,22 +1096,28 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
-  const getMaterialIndex = (el: BimElement): number => {
-    const mat = resolveMaterialForExport(model, el);
-    const existing = materialMap.get(mat.key);
+  const getMaterialIndex = (el: BimElement, ref?: string): number => {
+    const mat = (ref ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+    const fallback = mat ? undefined : fallbackMaterial(model, el);
+    const id = mat ? `mat:${mat.id}` : fallback!.id;
+    const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
-    materialMap.set(mat.key, idx);
-    materials.push({
-      id: mat.key,
-      name: mat.name,
-      baseColorFactor: mat.baseColorFactor,
-      hexColor: mat.hexColor,
-      metallicFactor: mat.metallicFactor,
-      roughnessFactor: mat.roughnessFactor,
-      doubleSided: mat.doubleSided,
-      alphaMode: mat.alphaMode,
-    });
+    materialMap.set(id, idx);
+    if (mat) {
+      const alpha = clamp01(mat.opacity ?? 1, 1);
+      materials.push({
+        id, name: mat.name, hexColor: mat.color,
+        baseColorFactor: [...hexToLinearRgb(mat.color), alpha],
+        metallicFactor: clamp01(mat.metalness ?? 0, 0),
+        roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
+        doubleSided: false,
+        alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
+        ...emissionOf(mat),
+      });
+    } else {
+      materials.push(fallback!);
+    }
     return idx;
   };
 
@@ -1094,9 +1136,10 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   let maxZ = -Infinity;
 
   for (const el of selected) {
-    const builder = new MeshBuilder();
+    const split = options.separatePartMaterials === true && (el.kind === "part" || el.kind === "part_type") && !instanceMaterial(model, el);
+    const builder = new MeshBuilder(split);
     const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
-    const built = builder.build();
+    const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
         skippedPlanned += 1;
@@ -1117,7 +1160,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     }
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
-    const materialIndex = getMaterialIndex(el);
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
       const y = built.positions[i + 1] ?? 0;
@@ -1133,10 +1175,7 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       id: el.id,
       name: elementDisplayName(model, el),
       kind: el.kind,
-      materialIndex,
-      positions: built.positions,
-      normals: built.normals,
-      indices: built.indices,
+      ...built,
     });
   }
 

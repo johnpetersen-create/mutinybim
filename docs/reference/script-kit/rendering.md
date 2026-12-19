@@ -6,7 +6,7 @@ Photorealistic PBR material inspection and multi-face finish assignment, glTF/GL
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter.
+- [`rendering.materials`](#renderingmaterials): Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter.
 - [`rendering.material`](#renderingmaterial): Looks up one registered PBR material by id or case-insensitive name/alias, returning null if unknown.
 - [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
 - [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit).
@@ -41,13 +41,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## rendering.materials
 
-Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).
+Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).
 
 ```ts
 materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]
 ```
 
-Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen, water, water material
+Topics: rendering, pbr, materials, textures, realistic, clearcoat, sheen, water, water material, emissive, glow, dusk
 
 <details><summary>Example script</summary>
 

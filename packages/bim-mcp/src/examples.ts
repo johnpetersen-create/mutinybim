@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
@@ -44,11 +45,43 @@ type Body = Record<string, unknown>;
 
 const body = z.record(z.string(), z.unknown());
 
-export async function callCore(client: Client, name: string, args: Body): Promise<Body> {
-  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 180000 });
+const CORE_TIMEOUT_MS = 180_000;
+
+export async function callCore(client: Client, name: string, args: Body, timeout = CORE_TIMEOUT_MS): Promise<Body> {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout });
   const first = Array.isArray(result.content) ? result.content[0] : null;
   if (result.isError || first?.type !== "text") return { status: "refused", message: `${name} refused. Check your model, options and access.` };
   return first.text.trimStart().startsWith("{") ? body.parse(JSON.parse(first.text)) : { status: "refused", message: first.text };
+}
+
+/** A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget. */
+async function applyAndWait(client: Client, args: Body): Promise<Body> {
+  const deadline = performance.now() + CORE_TIMEOUT_MS;
+  let id: string | undefined;
+  const unconfirmed = (): Body => ({
+    status: "pending", ...(id ? { apply_id: id } : {}),
+    message: "The save could not be confirmed. Check the model and approvals before trying again.",
+  });
+  for (;;) {
+    // Limit the request rate even if a host immediately returns pending.
+    if (id) await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, deadline - performance.now()))));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return unconfirmed();
+    let result: Body;
+    try {
+      result = await callCore(client, "bim_apply_output", args, remaining);
+    } catch (error) {
+      if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) return unconfirmed();
+      throw error;
+    }
+    if (result.status !== "pending" && result.status !== "saved") return result;
+    if (id && result.apply_id !== id) return unconfirmed();
+    if (result.model_id !== undefined && result.model_id !== args.model_id) return unconfirmed();
+    if (result.landed_on !== undefined && body.safeParse(result.landed_on).data?.model_id !== args.model_id) return unconfirmed();
+    if (result.status === "saved") return result;
+    if (typeof result.apply_id !== "string" || !result.apply_id.trim()) return unconfirmed();
+    id = result.apply_id;
+  }
 }
 
 /** The reads a script declares in its defineScript call (the runner runs a script only with its own reads). */
@@ -154,7 +187,7 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
     return { ok: applied.status === "saved", stage: "bim_save_part_type", checked, preview, applied };
   }
   options.beforeApply?.();
-  const applied = await callCore(client, "bim_apply_output", args);
+  const applied = await applyAndWait(client, args);
   return { ok: applied.status === "saved", stage: "bim_apply_output", checked, preview, applied };
 }
 

@@ -77,6 +77,7 @@ export * from "./drawing/insulation";
 export { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
+export * from "./reference-contact";
 export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";

@@ -2998,6 +2998,19 @@ export interface VerticalViewSpec {
 }
 export interface EnlargedPlanSpec { parent: string; name: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; scale?: number; label?: string; head?: PlanPoint; discipline?: string; cutHeight?: Measure; id?: string; calloutId?: string }
 export interface CalloutRefSpec { view: string; target: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; head?: PlanPoint; label?: string; id?: string }
+export interface SurfaceContactsSpec {
+  readonly min: Point3Spec;
+  readonly max: Point3Spec;
+  readonly triangles: readonly (readonly Point3Spec[])[];
+}
+export interface SurfaceContactsResult {
+  readonly checked: number;
+  readonly contacts: readonly {
+    readonly triangleIndex: number;
+    readonly kind: "interior" | "boundary";
+    readonly pointMm: { readonly x: number; readonly y: number; readonly z: number };
+  }[];
+}
 export interface Point3Spec { readonly x: Measure; readonly y: Measure; readonly z: Measure }
 export type LookFrom3d = "south_west" | "south_east" | "north_west" | "north_east" | "south" | "north" | "east" | "west" | "top";
 export interface Camera3dSpec {
@@ -5104,6 +5117,24 @@ export interface CivilSiteStatisticsSpec {
 }
 export interface CivilEscTakeoffSpec { readonly stageId?: string; readonly inletProtectionRadiusFt?: number; readonly perimeterThresholdSqFt?: number; }
 export interface CivilLandscapeSpec { readonly minInteriorPct?: number; readonly peripheralTreeSpacingFt?: number; }
+export type CivilPlantSpecies = "royal_palm" | "sabal_palm" | "foxtail_palm" | "date_palm" | "clipped_hedge" | "ornamental_grass" | "tropical_shrub";
+export type CivilAmenityItem = "chaise_lounge" | "market_umbrella" | "cabana" | "fire_pit";
+export type CivilSiteLightItem = "uplight_2700k" | "uplight_3000k" | "string_lights" | "pool_light";
+export interface CivilSitePlacement { readonly level?: string; readonly at: PlanPoint; readonly rotationDeg?: number; readonly onSlab?: string; readonly mark?: string; readonly id?: string }
+export interface CivilPlantSpec extends CivilSitePlacement {
+  readonly species: CivilPlantSpecies; readonly trunkHeight?: Measure; readonly frondLength?: Measure;
+  readonly plantHeight?: Measure; readonly length?: Measure; readonly width?: Measure;
+}
+export interface CivilAmenitySpec extends CivilSitePlacement { readonly item: CivilAmenityItem; readonly open?: boolean }
+export interface CivilScaleFigureSpec extends CivilSitePlacement { readonly pose: "standing" | "seated" }
+export interface CivilSiteLightSpec extends Omit<CivilSitePlacement, "at"> {
+  readonly item: CivilSiteLightItem; readonly at?: PlanPoint; readonly onWall?: WallMountSpec | "nearest"; readonly height?: Measure;
+  readonly span?: Measure; readonly hangHeight?: Measure; readonly sag?: Measure;
+}
+export interface CivilGroundcoverSpec {
+  readonly level?: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[];
+  readonly depth?: Measure; readonly top?: Measure; readonly species?: string; readonly mark?: string; readonly id?: string;
+}
 /** Only the supplied vehicle or project limits are checked on the selected surface. */
 export interface CivilSweptPathTerrain {
   readonly surfaceId: string;
@@ -5944,8 +5975,29 @@ export interface SightlineStudyRow { readonly viewpoint: string; readonly target
 export interface SightlineStudyResult { readonly viewpoints: readonly SightlineVisibilityResult[]; readonly rows: readonly SightlineStudyRow[]; readonly summary: Readonly<Record<SightlineVerdict, number>> }
 export interface SightlineViewpointViewsSpec { readonly study: SightlineStudyResult; readonly target?: string; readonly fovDeg?: number; readonly nameSuffix?: string }
 export interface SightlineSectionKitSpec { readonly result: SightlineVisibilityResult; readonly target?: string; readonly name?: string; readonly scale?: number; readonly level?: string; readonly discipline?: string; readonly id?: string }
+/** A text, number or truth value as an IFC file gives it. */
+export type IfcKeptScalar = string | number | boolean;
+/** The IFC measure type a value was written as (IFCLABEL, IFCLENGTHMEASURE) and the unit code its number is in, when the file settles one. */
+export interface IfcKeptMeasure { readonly measure?: string; readonly unit?: string }
+/** One property or quantity as the file wrote it. */
+export type IfcKeptValue =
+  | (IfcKeptMeasure & { readonly kind: "single"; readonly value: IfcKeptScalar | null })
+  | (IfcKeptMeasure & { readonly kind: "list"; readonly values: readonly IfcKeptScalar[] })
+  | (IfcKeptMeasure & { readonly kind: "bounded"; readonly lower?: IfcKeptScalar; readonly upper?: IfcKeptScalar; readonly setPoint?: IfcKeptScalar })
+  | { readonly kind: "enumerated"; readonly values: readonly IfcKeptScalar[]; readonly measure?: string; readonly enumeration?: { readonly name: string; readonly choices: readonly IfcKeptScalar[] } }
+  | { readonly kind: "table"; readonly defining: readonly IfcKeptScalar[]; readonly defined: readonly IfcKeptScalar[]; readonly definingMeasure?: IfcKeptMeasure; readonly definedMeasure?: IfcKeptMeasure; readonly expression?: string; readonly interpolation?: string }
+  | { readonly kind: "complex"; readonly usage?: string; readonly properties: readonly IfcKeptProperty[] }
+  | { readonly kind: "quantity"; readonly quantity: "length" | "area" | "volume" | "weight" | "time" | "count" | "number"; readonly value: number; readonly unit?: string; readonly formula?: string };
+export interface IfcKeptProperty { readonly name: string; readonly description?: string; readonly value: IfcKeptValue }
+/** A property set ("properties") or quantity set ("quantities") as the file gave it. */
+export interface IfcKeptSet { readonly name: string; readonly kind: "properties" | "quantities"; readonly description?: string; readonly properties: readonly IfcKeptProperty[] }
+export interface IfcKeptSetsRead {
+  readonly elementId: string; readonly ifcGlobalId: string | null;
+  /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
+  readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
+}
 export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
-export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; }
+export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; readonly emissive?: boolean; }
 export interface RenderingLayerSetFilter { readonly query?: string; }
 export interface RenderingMaterialLayer {
   readonly materialId: string; readonly thicknessMm: number;

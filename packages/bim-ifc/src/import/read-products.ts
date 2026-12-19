@@ -1,5 +1,5 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPoint, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint } from "@permitzip/bim-kernel";
+import { UNITS, parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity, PIECED_ENTITIES } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
@@ -219,6 +219,11 @@ const SI_NAME_DIMENSIONS: Readonly<Record<string, Dimensions>> = {
 /** A thermal transmittance, W/(m²·K): kg·s⁻³·K⁻¹. */
 const THERMAL_TRANSMITTANCE_DIMENSIONS: Dimensions = [0, 1, -3, 0, -1, 0, 0];
 
+const TEMPERATURE_UNIT_TYPE = "THERMODYNAMICTEMPERATUREUNIT";
+
+/** The bim-units base dimensions in IfcDimensionalExponents order. */
+const IFC_DIMENSION_ORDER = ["L", "M", "T", "I", "Th", "N", "J"] as const;
+
 /**
  * The dimensions of a file unit, from the SI units it is built of: a derived unit adds its elements' dimensions times
  * their exponents, and a converted unit has its base unit's. Null: a unit this can't take apart.
@@ -253,6 +258,17 @@ const QUANTITY_UNIT_TYPE: Readonly<Record<string, string | null>> = {
   IFCQUANTITYTIME: "TIMEUNIT",
   IFCQUANTITYCOUNT: "COUNTUNIT",
   IFCQUANTITYNUMBER: null,
+};
+
+/** The kind of each quantity a quantity set can hold. */
+const KEPT_QUANTITY_KIND: Readonly<Record<string, IfcKeptQuantityKind>> = {
+  IFCQUANTITYLENGTH: "length",
+  IFCQUANTITYAREA: "area",
+  IFCQUANTITYVOLUME: "volume",
+  IFCQUANTITYWEIGHT: "weight",
+  IFCQUANTITYTIME: "time",
+  IFCQUANTITYCOUNT: "count",
+  IFCQUANTITYNUMBER: "number",
 };
 
 /** The exporter's own sets start so. What in one is a parameter's value has a key or a known home; the rest is read by whatever else understands that set. */
@@ -996,6 +1012,179 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     return out;
   };
+  /**
+   * Whether a file unit (the one a value names, else the project's of that type) is the size of thing `code` is. A
+   * derived unit is checked from the units it is built of: one called a thermal transmittance whose elements make
+   * W·K/m² is not W/(m²·K), whatever its label says. A unit that isn't derived is taken at its label.
+   */
+  const keptUnitFits = (type: string | null, named: number | undefined, code: string): boolean => {
+    let unit = named !== undefined ? file.entities.get(named) : undefined;
+    if (named === undefined && type) {
+      const assignment = file.entities.get(refs(all("IFCPROJECT")[0]?.args[8])[0] ?? -1);
+      unit = refs(assignment?.args[0]).map((id) => file.entities.get(id)).find((u) => enumOf(u?.args[1]) === type);
+    }
+    if (unit?.type !== "IFCDERIVEDUNIT") return true;
+    const dims = dimensionsOf(file, unit);
+    const want = isUnitCode(code) ? UNITS[code].dimension : null;
+    return dims !== null && want !== null && IFC_DIMENSION_ORDER.every((d, i) => (want[d] ?? 0) === dims[i]) && Object.entries(want).every(([d, power]) => power === 0 || IFC_DIMENSION_ORDER.includes(d as never));
+  };
+  /**
+   * The temperature unit a value is in: the one it names, else the project's, else kelvin (IFC's own). Its units differ
+   * by more than a factor, so only those IFC spells out are read: kelvin and degrees Celsius (SI) and degrees Fahrenheit.
+   */
+  const temperatureUnit = (named: number | undefined): string | null => {
+    let unit = named !== undefined ? file.entities.get(named) : undefined;
+    if (named === undefined) {
+      const assignment = file.entities.get(refs(all("IFCPROJECT")[0]?.args[8])[0] ?? -1);
+      unit = refs(assignment?.args[0]).map((id) => file.entities.get(id)).find((u) => enumOf(u?.args[1]) === TEMPERATURE_UNIT_TYPE);
+      if (!unit) return "K";
+    }
+    if (enumOf(unit?.args[1]) !== TEMPERATURE_UNIT_TYPE) return null;
+    if (unit?.type === "IFCSIUNIT" && !enumOf(unit.args[2])) return enumOf(unit.args[3]) === "KELVIN" ? "K" : enumOf(unit.args[3]) === "DEGREE_CELSIUS" ? "degC" : null;
+    const name = unit?.type === "IFCCONVERSIONBASEDUNITWITHOFFSET" ? (str(unit.args[2]) ?? "").toUpperCase() : "";
+    return name === "DEGREE FAHRENHEIT" || name === "FAHRENHEIT" ? "degF" : null;
+  };
+  /** A number as kept: in the bim-units unit the file settles for it, else as the file writes it with no unit. */
+  const keptNumber = (v: number, measure: string | null, named: number | undefined): { readonly value: number; readonly unit?: string } => {
+    if (named === undefined && (!measure || isRatioMeasure(measure) || !unitTypeOfMeasure(measure))) return { value: v };
+    const type = measure ? unitTypeOfMeasure(measure) : null;
+    if (type === TEMPERATURE_UNIT_TYPE || (named !== undefined && enumOf(file.entities.get(named)?.args[1]) === TEMPERATURE_UNIT_TYPE)) {
+      const unit = temperatureUnit(named);
+      return unit ? { value: v, unit } : { value: v };
+    }
+    const unit = unitOf(type, named);
+    return unit && keptUnitFits(type, named, unit.unit) ? { value: unit.scale === 1 ? v : Number((v * unit.scale).toPrecision(15)), unit: unit.unit } : { value: v };
+  };
+  /** One value of a property as kept, with the measure it is written as and the unit it is in. */
+  const keptScalar = (token: StepToken | undefined, named: number | undefined): { readonly value: IfcKeptScalar | null; readonly measure?: string; readonly unit?: string } => {
+    const v = value(token);
+    const measure = token?.kind === "typed" ? token.type : null;
+    if (typeof v === "number") {
+      const n = keptNumber(v, measure, named);
+      return { value: n.value, ...(measure ? { measure } : {}), ...(n.unit ? { unit: n.unit } : {}) };
+    }
+    return { value: v, ...(measure ? { measure } : {}) };
+  };
+  /** Several values written one way (a list, an enumeration, a table's column): their measure and unit from the first. */
+  const keptScalars = (t: StepToken | undefined, named: number | undefined): { readonly values: IfcKeptScalar[]; readonly measure?: string; readonly unit?: string } => {
+    const items = t?.kind === "list" ? t.items : [];
+    const read = items.map((item) => keptScalar(item, named));
+    const first = read.find((r) => r.value !== null);
+    return {
+      values: read.flatMap((r) => (r.value === null ? [] : [r.value])),
+      ...(first?.measure ? { measure: first.measure } : {}),
+      ...(first?.unit ? { unit: first.unit } : {}),
+    };
+  };
+  const measureOnly = (m: { readonly measure?: string; readonly unit?: string }): IfcKeptMeasure | undefined =>
+    m.measure || m.unit ? { ...(m.measure ? { measure: m.measure } : {}), ...(m.unit ? { unit: m.unit } : {}) } : undefined;
+  /** A property or quantity as kept, or null when it is one this doesn't keep (a reference to another object). */
+  const keptProperty = (id: number, depth: number): IfcKeptProperty | null => {
+    const e = file.entities.get(id);
+    const name = e ? str(e.args[0]) : null;
+    if (!e || !name || depth > 4) return null;
+    const description = str(e.args[1]) ?? undefined;
+    const kept = (v: IfcKeptValue): IfcKeptProperty => ({ name, ...(description ? { description } : {}), value: v });
+    const quantity = KEPT_QUANTITY_KIND[e.type];
+    if (quantity) {
+      const v = value(e.args[3]);
+      if (typeof v !== "number") return null;
+      const type = QUANTITY_UNIT_TYPE[e.type] ?? null;
+      const named = refs(e.args[2])[0];
+      const read = type || named !== undefined ? unitOf(type, named) : null;
+      const unit = read && keptUnitFits(type, named, read.unit) ? read : null;
+      const formula = str(e.args[4]);
+      return kept({ kind: "quantity", quantity, value: unit && unit.scale !== 1 ? Number((v * unit.scale).toPrecision(15)) : v, ...(unit ? { unit: unit.unit } : {}), ...(formula ? { formula } : {}) });
+    }
+    switch (e.type) {
+      case "IFCPROPERTYSINGLEVALUE": {
+        const one = keptScalar(e.args[2], refs(e.args[3])[0]);
+        return kept({ kind: "single", ...one });
+      }
+      case "IFCPROPERTYLISTVALUE":
+        return kept({ kind: "list", ...keptScalars(e.args[2], refs(e.args[3])[0]) });
+      case "IFCPROPERTYBOUNDEDVALUE": {
+        const named = refs(e.args[4])[0];
+        const upper = keptScalar(e.args[2], named);
+        const lower = keptScalar(e.args[3], named);
+        const setPoint = keptScalar(e.args[5], named);
+        const first = [upper, lower, setPoint].find((r) => r.value !== null);
+        return kept({
+          kind: "bounded",
+          ...(lower.value !== null ? { lower: lower.value } : {}),
+          ...(upper.value !== null ? { upper: upper.value } : {}),
+          ...(setPoint.value !== null ? { setPoint: setPoint.value } : {}),
+          ...(first?.measure ? { measure: first.measure } : {}),
+          ...(first?.unit ? { unit: first.unit } : {}),
+        });
+      }
+      case "IFCPROPERTYENUMERATEDVALUE": {
+        const ref = file.entities.get(refs(e.args[3])[0] ?? -1);
+        const named = ref?.type === "IFCPROPERTYENUMERATION" ? refs(ref.args[2])[0] : undefined;
+        const chosen = keptScalars(e.args[2], named);
+        const choices = ref?.type === "IFCPROPERTYENUMERATION" ? keptScalars(ref.args[1], named) : null;
+        const enumName = ref ? str(ref.args[0]) : null;
+        return kept({
+          kind: "enumerated",
+          values: chosen.values,
+          ...(chosen.measure ?? choices?.measure ? { measure: chosen.measure ?? choices?.measure } : {}),
+          // The unit the enumeration names (else the project's) settles both its choices and the chosen values.
+          ...(chosen.unit ?? choices?.unit ? { unit: chosen.unit ?? choices?.unit } : {}),
+          ...(choices && enumName ? { enumeration: { name: enumName, choices: choices.values } } : {}),
+        });
+      }
+      case "IFCPROPERTYTABLEVALUE": {
+        const defining = keptScalars(e.args[2], refs(e.args[5])[0]);
+        const defined = keptScalars(e.args[3], refs(e.args[6])[0]);
+        const expression = str(e.args[4]);
+        const interpolation = enumOf(e.args[7]);
+        const definingMeasure = measureOnly(defining);
+        const definedMeasure = measureOnly(defined);
+        return kept({
+          kind: "table",
+          defining: defining.values,
+          defined: defined.values,
+          ...(definingMeasure ? { definingMeasure } : {}),
+          ...(definedMeasure ? { definedMeasure } : {}),
+          ...(expression ? { expression } : {}),
+          ...(interpolation ? { interpolation } : {}),
+        });
+      }
+      case "IFCCOMPLEXPROPERTY": {
+        const usage = str(e.args[2]);
+        const properties = refs(e.args[3]).flatMap((p) => keptProperty(p, depth + 1) ?? []);
+        return kept({ kind: "complex", ...(usage ? { usage } : {}), properties });
+      }
+      case "IFCPHYSICALCOMPLEXQUANTITY": {
+        const usage = str(e.args[5]);
+        const properties = refs(e.args[2]).flatMap((p) => keptProperty(p, depth + 1) ?? []);
+        return kept({ kind: "complex", ...(usage ? { usage } : {}), properties });
+      }
+      default:
+        return null;
+    }
+  };
+  const keptSet = (id: number): IfcKeptSet | null => {
+    const set = file.entities.get(id);
+    const name = set ? str(set.args[2]) : null;
+    if (!set || !name || name.startsWith(OWN_SETS) || isParameterKeysSet(name)) return null;
+    const description = str(set.args[3]) ?? undefined;
+    const kind = set.type === "IFCPROPERTYSET" ? "properties" : set.type === "IFCELEMENTQUANTITY" ? "quantities" : null;
+    if (!kind) return null;
+    const items = refs(kind === "properties" ? set.args[4] : set.args[5]);
+    const properties = items.flatMap((p) => keptProperty(p, 0) ?? []);
+    return { name, kind, ...(description ? { description } : {}), properties };
+  };
+  // Each set is read once, however many products it is related to or have the type it is on: the same object then
+  // stands for it in each product's list, and the import stores it once.
+  const keptSetRead = new Map<number, IfcKeptSet | null>();
+  const keptSetOnce = (id: number): IfcKeptSet | null => {
+    if (!keptSetRead.has(id)) keptSetRead.set(id, keptSet(id));
+    return keptSetRead.get(id) ?? null;
+  };
+  /** Every property and quantity set of an object, its type's first, as the file writes them (`mergeKeptSets` reads them). */
+  const keptSetsOf = (type: ReadEntity | undefined, own: readonly number[]): IfcKeptSet[] =>
+    [...(type ? refs(type.args[5]) : []), ...own].flatMap((id) => keptSetOnce(id) ?? []);
   /** Every length property in some sets whose unit the file settles, in SI metres. Later sets override earlier ones. */
   const readLengths = (setIds: readonly number[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
     if (setIds.length === 0) return undefined;
@@ -1336,6 +1525,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
+    const keptSets = keptSetsOf(type, psetsOf.get(e.id) ?? []);
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const sets = properties(e.id, type, opening);
@@ -1418,6 +1608,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
+      ...(keptSets.length > 0 ? { keptSets } : {}),
       ...(enumAttributes ? { enumAttributes } : {}),
       ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale), ...(revitFeet(e) ? { measuredAttributeAlternatives: [flightAttributes(e, REVIT_FOOT_MM)] } : {}) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),

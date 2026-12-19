@@ -237,6 +237,7 @@ describe("examples: every showcase script runs through the core tools", () => {
       report: [{ value: {
         mark: "F2B",
         largestDemandOverCapacity: 0.842,
+        footingsWithoutReactions: expect.arrayContaining(["FB-P1", "FB-S1", "FB-T1"]),
         values: { bearing_pressure: "661 psf", pu: "22.8 kip" },
         notices: expect.arrayContaining([expect.stringContaining("licensed engineer"), expect.stringContaining("Not checked")]),
       } }],
@@ -405,6 +406,25 @@ describe("examples: every showcase script runs through the core tools", () => {
       { status: "fail", uncoveredArea: { kind: "area", value: 0.3 }, regions: [{ area: { value: 0.3 } }] },
       { status: "pass", coveredArea: { value: expect.closeTo(2.7, 10) }, regions: [] },
     ]);
+  }, 120_000);
+
+  it("ifc-kept reads what the imported partition on Showcase G-912 kept from its IFC file, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-kept"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Kept sets"]).toEqual([
+      { set: "Pset_ManufacturerTypeInformation", kind: "properties", properties: ["Manufacturer", "ModelLabel"] },
+      { set: "Pset_WallCommon", kind: "properties", properties: ["FireRating", "AcousticRating", "IsExternal"] },
+      { set: "Pset_FieldData", kind: "properties", properties: ["Finishes", "InstallTolerance", "Finish", "TransmissionLoss", "Inspection"] },
+      { set: "Qto_WallBaseQuantities", kind: "quantities", properties: ["Length", "Width", "Height", "NetSideArea", "NetVolume"] },
+    ]);
+    expect(report["Fire rating"]).toEqual({ kind: "single", value: "2 HR", measure: "IFCLABEL" });
+    expect(report["Finishes (a list)"]).toEqual({ kind: "list", values: ["Primer", "Two coats latex"], measure: "IFCLABEL" });
+    expect(report["Transmission loss (a table)"]).toMatchObject({ kind: "table", defining: [125, 500, 2000], defined: [36, 48, 56] });
+    expect(report["Net side area"]).toEqual({ kind: "quantity", quantity: "area", value: 11.148, unit: "m2" });
+    expect(report["Quantities still describe the wall"]).toBe(true);
   }, 120_000);
 
   it("beam-concrete-volume schedules plain beams' concrete: rectangles, a named section, and a blank for the unsized beam", async () => {
@@ -746,6 +766,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(field<Record<string, unknown>>(plan, "props")?.siteImagery).toEqual({ show: true, opacityPct: 70, halftone: true });
     expect(ofKind(model, "sheet").map((s) => field<string>(s, "number"))).toContain("C-001");
     expect(report?.find((r) => r.label === "Plan settings")?.value).toEqual({ opacityPct: 70, halftone: true });
+  }, 120_000);
+
+  it("landscape-amenity-deck places the landscape library at real size, lit at dusk, with nothing passing through anything", async () => {
+    const { model, report } = await run("landscape-amenity-deck");
+    const parts = ofKind(model, "part");
+    const types = new Set(parts.map((p) => field<string>(p, "typeId")));
+    expect(parts).toHaveLength(23);
+    expect([...types].every((t) => t?.startsWith("builtin:civil-"))).toBe(true);
+    expect(types.size).toBe(17);
+    expect(ofKind(model, "slab").some((s) => field<Record<string, unknown>>(s, "values")?.["material.id"] === "civil.groundcover")).toBe(true);
+    const glow = report?.find((r) => r.label === "Dusk materials")?.value as { id: string }[];
+    expect(glow.map((m) => m.id)).toEqual(expect.arrayContaining(["civil.uplight_2700k", "civil.uplight_3000k", "civil.string_light_bulb", "civil.pool_light", "civil.fire_glow"]));
+    // Crowns clear each other, the seated figure sits on the bench, the pool light stands on the wall face.
+    const clashes = evaluateClashReport(model, { types: ["hard", "self"], detail: "full" });
+    expect((clashes.findings ?? []).map((f) => f.message)).toEqual([]);
+    expect(clashes.total).toBe(0);
   }, 120_000);
 
   it("water-features puts each water material on a slab whose top is the water line, over its basin floor", async () => {

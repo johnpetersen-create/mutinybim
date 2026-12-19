@@ -234,6 +234,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 11 |
+| Built-in part types | 17 |
 | Calculations | 16 |
 | Commands | 6 |
 | Element classes | 48 |
@@ -242,7 +243,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 26 |
-| Materials | 17 |
+| Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
 | Pack reads | 12 |

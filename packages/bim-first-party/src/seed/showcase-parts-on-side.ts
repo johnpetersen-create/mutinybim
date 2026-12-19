@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState, PartTypeDefinition, Sketch } from "@permitzip/bim-kernel";
+import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch } from "@permitzip/bim-kernel";
 
 /**
  * G-909: parts on their side keep their own shape.
@@ -110,6 +110,21 @@ export function showcasePartsOnSide(): readonly Command[] {
   ];
 }
 
+/** Check just the two inside faces of LU-1, as if supplied without thickness. */
+function innerFaceCheck() {
+  const pt = (x: number, y: number, z: number) => ({ ...at(x, y), z });
+  const faces = [1, 2].flatMap(i => {
+    const [za, ya] = L_OUTLINE[i]!;
+    const [zb, yb] = L_OUTLINE[i + 1]!;
+    const a = pt(0, ya, za), b = pt(2000, ya, za), c = pt(2000, yb, zb), d = pt(0, yb, zb);
+    return [[a, b, c], [a, c, d]];
+  });
+  const hits = (y: number) => referenceSurfaceContacts({
+    min: pt(950, y - 50, 350), max: pt(1050, y + 50, 450),
+  }, faces).contacts.length;
+  return `5. LU-1 INNER FACES ONLY. A 100 MM CUBE ON THE PIPE AXIS TOUCHES ${hits(0)} TRIANGLES. SHIFTED 150 MM TOWARD THE UPSTAND IT TOUCHES ${hits(150)}.`;
+}
+
 /** The plan, the section and sheet G-909. Run after `showcasePartsOnSide`. */
 export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] {
   const ids = Object.keys(model.elements).filter((id) => id.startsWith("g909-") && model.elements[id]?.kind !== "part_type" && model.elements[id]?.kind !== "mep_system");
@@ -170,7 +185,8 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "2. LU-1: THE PIPE IN THE L'S OPEN CORNER IS INSIDE THE UNIT'S BOX BUT CLEAR OF THE UNIT, SO NO CLASH IS REPORTED." }] },
         { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
         { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
-        { runs: [{ text: "5. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: innerFaceCheck() }] },
+        { runs: [{ text: "6. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

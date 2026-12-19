@@ -94,7 +94,7 @@ export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true });
     const bytes = writeGlb(scene);
     return {
       bytes,
@@ -156,7 +156,7 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
 
 /** Direct helper: export `scope` from `model` as a glTF 2.0 Binary (`.glb`) buffer. */
 export function exportGlb(model: ModelState, scope: ExportScope = { kind: "model" }, options: ExportMeshOptions = {}): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, separatePartMaterials: true });
   return { bytes: writeGlb(scene), scene };
 }
 

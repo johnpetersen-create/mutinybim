@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
+import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
@@ -796,6 +797,22 @@ function zonesNaming(model: ModelState, removed: ReadonlySet<ElementId>): Zone[]
   );
 }
 
+/**
+ * A shared imported IFC set (`ifc_set`) goes only once no element that stays names it: deleting it would take the
+ * set off every element that does, and out of their IFC export, without a word. Whatever the policy: cascading to
+ * the elements would delete walls for a property set. A set no element names any more may go.
+ */
+function refuseNamedKeptSets(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const sets = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_SET_KIND);
+  if (sets.length === 0) return;
+  const going = new Set(sets);
+  const naming = elementValues(model.elements).filter((el) => !removed.has(el.id) && sharedKeptSetIds(el).some((id) => going.has(id)));
+  if (naming.length === 0) return;
+  const names = naming.slice(0, 5).map((el) => label(el));
+  const these = sets.length === 1 ? "this set" : "these sets";
+  refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "imported element")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "keeps" : "keep"} ${these} from ${naming.length === 1 ? "its" : "their"} IFC file, and would lose ${sets.length === 1 ? "it" : "them"} from ${naming.length === 1 ? "its" : "their"} data and IFC export. Delete those elements first; once none keeps it, a set may go.`, [...naming.map((el) => el.id), ...sets]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -808,6 +825,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       refuse("invalid_value", `${el.name} is the model's only level, and everything is drawn on a level. Add another level first, then delete this one (or rename it)`, [el.id]);
     }
   }
+  refuseNamedKeptSets(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [

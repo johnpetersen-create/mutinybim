@@ -71,8 +71,7 @@ import {
   activeClassRegistry,
   classSolidsOf,
   hasClassSolids,
-  MATERIAL_ID_KEY,
-  materialIn,
+  instanceMaterial,
   materialOf,
   resolveElementFaceMaterials,
   resolveElementSurfaceMaterial,
@@ -544,13 +543,7 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
     // roof, stair, railing, or other element's material on the instance, that
     // override must take precedence over default feature/run/class materials
     // (preserving glazing, insulation, and wall/slab per-face splits).
-    const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-    const directRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-    const hasInstanceOverride =
-      el.kind !== "wall" &&
-      el.kind !== "slab" &&
-      typeof directRef === "string" &&
-      materialIn(model.elements, directRef) !== null;
+    const hasInstanceOverride = el.kind !== "wall" && el.kind !== "slab" && instanceMaterial(model, el) !== null;
     return raw.map((s) => {
       if (s.group === "glazing" || s.group === "insulation") return s;
       if (hasInstanceOverride) {

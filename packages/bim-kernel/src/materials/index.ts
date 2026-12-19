@@ -41,6 +41,7 @@ export {
   layerSetIn,
   parseHexColor,
   materialCutGrey,
+  instanceMaterial,
   resolveElementMaterial,
   resolveElementFaceMaterials,
   resolveElementSurfaceMaterial,

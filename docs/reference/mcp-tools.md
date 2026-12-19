@@ -30,7 +30,7 @@ Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `valu
 
 ### bim_apply_output
 
-After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves edits as one undo step and exports from the saved revision. Success returns the revision and a verification comparing a fresh readback of the saved model with the preview. On revision_requested, revise and preview again. Outside clients must pass output and provenance and set approval to ask_every_time.
+After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves edits as one undo step and exports from the saved revision. Success returns the revision and a verification comparing a fresh readback of the saved model with the preview. On revision_requested, revise and preview again. On pending (slow model server or approval not given yet), send the same args again to read the result; it never lands twice. Outside clients must pass output and provenance and set approval to ask_every_time.
 
 Input: `project_id`?, `model_id`, `branch`?, `level`?, `zone`?, `base_revision`, `script`?, `output`?, `provenance`?, `values`?, `selection`?, `selection_context`?, `output_hash`, `action_receipt_id`?, `label`, `steps`, `changes`, `approval`
 

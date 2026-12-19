@@ -9,7 +9,9 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
-import type { BimElement, ElementId, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { GLOBAL_PARTITION } from "../partition";
+import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
@@ -748,6 +750,46 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       },
     } : {}),
   };
+  // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
+  // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
+  // `ifc_set` record, and named from each.
+  const keptBy = new Map<string, readonly IfcKeptSet[]>();
+  for (const p of source.products) if (p.keptSets?.length && !sharedIds.has(p.sourceId)) keptBy.set(p.sourceId, p.keptSets);
+  const keeping: { readonly at: number; readonly sets: readonly IfcKeptSet[] }[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i] as BimElement;
+    const from = "provenance" in r ? r.provenance?.ifcGlobalId : undefined;
+    const sets = from ? keptBy.get(from) : undefined;
+    if (from && sets && converted.get(from) === r.id) keeping.push({ at: i, sets });
+  }
+  if (keeping.length > 0) {
+    // The reader hands the same object for a set it read once; equal sets read twice still share one key.
+    const keyOf = new Map<IfcKeptSet, string>();
+    const key = (set: IfcKeptSet): string => {
+      let k = keyOf.get(set);
+      if (k === undefined) keyOf.set(set, (k = keptSetKey(set)));
+      return k;
+    };
+    const uses = new Map<string, number>();
+    for (const { sets } of keeping) for (const k of new Set(sets.map(key))) uses.set(k, (uses.get(k) ?? 0) + 1);
+    const shared = new Map<string, BimElement>();
+    for (const { at, sets } of keeping) {
+      const entries = sets.map((set): IfcKeptSetEntry => {
+        const k = key(set);
+        if ((uses.get(k) ?? 0) < 2) return set;
+        const id = importElementId(opts.sourceKey, k.replace(/\./g, "-"), IFC_SET_KIND);
+        // Already in the model (this file version landed before): its id follows its content, so name that one.
+        if (!shared.has(k) && !opts.model.elements[id]) shared.set(k, ifcSetRecord(id, set, { ifcReferenceId: opts.referenceId, source: source.id }, GLOBAL_PARTITION));
+        return { shared: id };
+      });
+      records[at] = withKeptSets(records[at] as BimElement, entries, records);
+    }
+    // Before the elements that name them, after the levels.
+    if (shared.size > 0) {
+      const firstElement = records.findIndex((r) => r.kind !== "level");
+      records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
+    }
+  }
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;

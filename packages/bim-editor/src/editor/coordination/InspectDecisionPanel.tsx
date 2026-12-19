@@ -70,7 +70,7 @@ export function InspectDecisionPanel({ review, stale, onWitness, onPreview, onBa
   const at = d.focus.pointMm
   const witness = path.keyframes.find(k => k.label === 'Reconstructed focus')
   return (
-    <Card role="region" aria-label="Inspect decision" data-testid="inspect-decision-panel"
+    <Card role="region" aria-label="Inspect decision"
       className="pointer-events-auto absolute top-3 left-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[23rem] max-w-[calc(100%-1.5rem)] flex-col gap-3 overflow-y-auto p-4 shadow-lg">
       <div className="flex items-center justify-between gap-2">
         <strong>Inspect decision</strong>

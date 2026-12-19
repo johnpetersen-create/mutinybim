@@ -108,10 +108,8 @@ import {
   type VisualAssetFilter,
 } from "@permitzip/bim-kernel";
 import {
-  extractExportScene,
-  writeGlb,
+  exportGlb,
   type ExportDetail,
-  type ExportMeshScene,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -291,6 +289,8 @@ export interface MaterialFilter {
   readonly pattern?: MaterialPattern;
   /** Case-insensitive substring filter over material id, name, category, or pattern. */
   readonly query?: string;
+  /** `true`: only self-lit materials (an `emissive` colour; `emissiveIntensity` is how bright they draw). */
+  readonly emissive?: boolean;
 }
 
 /** Per-face material assignments written by `rendering(ctx).setFaceMaterials(...)`. */
@@ -863,6 +863,7 @@ export interface SavedFlythroughInfo {
 const MATERIAL_FILTER_OPTIONS = knownOptionKeys<MaterialFilter>({
   pattern: true,
   query: true,
+  emissive: true,
 });
 
 const LAYER_SET_FILTER_OPTIONS = knownOptionKeys<LayerSetFilter>({
@@ -1488,6 +1489,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return all
       .filter((m) => {
         if (filter?.pattern !== undefined && m.pattern !== filter.pattern) return false;
+        if (filter?.emissive !== undefined && (m.emissive !== undefined) !== filter.emissive) return false;
         if (query) {
           const hay = `${m.id} ${m.name} ${m.category ?? ""} ${m.pattern ?? ""}`.toLowerCase();
           if (!hay.includes(query)) return false;
@@ -1928,11 +1930,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     }
 
     return onWorking(ctx, "rendering.exportGlbSummary", (model) => {
-      const scene: ExportMeshScene = extractExportScene(model, scope, {
+      const { bytes: glbBytes, scene } = exportGlb(model, scope, {
         detail,
         ...(opts?.centerAtOrigin !== undefined ? { centerAtOrigin: opts.centerAtOrigin } : {}),
       });
-      const glbBytes = writeGlb(scene);
       const baseSummary = {
         bytes: glbBytes.byteLength,
         nodeCount: scene.nodes.length,
