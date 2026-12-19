@@ -792,6 +792,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
     topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units"],
   },
+  {
+    name: "hvac-zone-map",
+    title: "HVAC zones in epJSON",
+    builds: "One apartment, two HVAC options side by side: a ducted split air handler ducted to its living-room diffusers from a closet on the bedroom side, and a VPAK in the bedroom, under a roof drawn with its own roof type. Compiles epJSON with hvacMode auto and checks each unit is in the zone it serves and none is unmapped.",
+    topics: ["EnergyPlus", "epJSON", "hvacMode", "zone mapping", "thermal zone", "ducted split", "air handler", "VPAK", "packaged terminal unit", "unmapped equipment", "roof type", "create_element_type"],
+  },
 
   {
     name: "typical-bath-group-stack",

@@ -1433,6 +1433,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.find((x) => x.label === "clashes")?.value).toEqual([]);
   }, 120_000);
 
+  it("hvac-zone-map: the ducted split goes to the zone of its diffusers, the VPAK to its own room, and the roof takes a roof type", async () => {
+    const r = await run("hvac-zone-map");
+    const rows = r.report?.find((x) => x.label === "HVAC units by zone")?.value as { unit: string; zones: string[]; by: string; unmapped?: string }[];
+    const spaceOf = (number: string) => ofKind(r.model, "space").find((sp) => field<string>(sp, "number") === number)?.id ?? "";
+    expect(rows).toEqual([
+      expect.objectContaining({ unit: "AHU-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("101")}$`))], by: "served" }),
+      expect.objectContaining({ unit: "VPAK-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("102")}$`))], by: "location" }),
+    ]);
+    expect(rows.some((row) => row.unmapped)).toBe(false);
+    // AHU-1 hangs on the bedroom side: its zone comes from what it serves, not where it is.
+    const ahu = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "AHU-1");
+    expect(field<{ x: number }>(ahu, "position")!.x).toBeGreaterThan((1800 + 16) * 304.8);
+    const roofType = r.model.elements["example.roof.white-membrane"];
+    expect(field<string[]>(roofType, "forKinds")).toEqual(["architecture.roof"]);
+    expect(field<string>(ofKind(r.model, "architecture.roof")[0], "typeId")).toBe("example.roof.white-membrane");
+  }, 120_000);
+
   it("electrical-room: receptacles by code spacing, a circuit per room, and the panel schedule on a sheet", async () => {
     const { model: m, label } = await run("electrical-room");
     const panel = ofKind(m, "part").find((p) => field<string>(p, "mark") === "LP-1");

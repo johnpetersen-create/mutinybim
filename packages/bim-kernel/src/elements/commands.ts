@@ -181,8 +181,11 @@ export const elementCommandSchemas = strictCommands([
     typeId: idSchema,
     name: z.string().trim().min(1).max(120),
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (zz.partition)").optional(),
-    /** Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly). Absent: any building or structure kind. */
-    forKinds: z.array(z.enum([...ELEMENT_CORE_KINDS, "ceiling"])).min(1).max(9).optional(),
+    /**
+     * Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly), and any
+     * add-on kind drawn with create_element (a pack's roof kind). Absent: any building or structure kind.
+     */
+    forKinds: z.array(z.string().min(1).max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "an element kind (wall, ceiling, a pack's zz.kind)")).min(1).max(9).optional(),
     values: z.record(paramKey, paramValue).refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" }).optional(),
     /** Drawn dimensions for elements of this type, mm (applied when creating or retyping an element). */
     size: z
@@ -771,11 +774,15 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+const TYPEABLE_CORE_KINDS: ReadonlySet<string> = new Set([...ELEMENT_CORE_KINDS, "ceiling"]);
+
 /** A new shared type for building and structure elements, gated on `elements:types`. */
 function createElementType(reader: TrackedReader, working: Record<string, BimElement>, command: Extract<ElementCommand, { type: "create_element_type" }>): ExecuteResult {
   const id = asElementId(command.typeId);
   if (reader.find(id)) refuse("already_exists", `${command.typeId} already exists; choose a new id`, [id]);
   if (!peerReads(ELEMENT_TYPES_FEATURE)) refuse("invalid_value", `The type ${command.name} can't be saved yet: the model server this model is open on is an older version that doesn't store element types. Try again once the server is updated`);
+  const untypeable = (command.forKinds ?? []).filter((k) => !TYPEABLE_CORE_KINDS.has(k) && !kindRowOf(k)?.create);
+  if (untypeable.length > 0) refuse("invalid_value", `${command.name} can't be a type for ${untypeable.join(" or ")}: a type is for walls, slabs, openings, rooms, grids, columns, beams, components, ceilings, or an add-on kind drawn with create_element (a pack's zz.kind)`);
   const type: ElementTypeElement = {
     id,
     version: 0,
