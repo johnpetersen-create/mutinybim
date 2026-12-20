@@ -1,6 +1,6 @@
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement } from "@permitzip/bim-kernel/types";
-import { deepestOverlap, distance, effectiveRuleParams, engagedEdge, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { deepestOverlap, distance, effectiveRuleParams, engagedEdge, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { beamEndColumn } from "./load-path";
 import { sectionById } from "./sections";
 
@@ -35,7 +35,13 @@ import { sectionById } from "./sections";
  * beam or carrying one over its top; a wall ending in a column; a continuous
  * beam over a column or wall. A beam embedded in a slab from below (a slab
  * cast over or resting on its beams) and a column or wall passing through a
- * slab are not clashes. The measuring (`memberFrame`, `engagedInterval`) is
+ * slab are not clashes. Nor is a beam or column whose solid, inside the
+ * wall's thickness, lies wholly in an opening nothing fills in that wall (a
+ * girder through a beam pocket, a column standing in one): the services'
+ * clash rules read the same `solidInWallOpening`. One that clips the
+ * pocket's rim still clashes, and the finding says the opening is too small
+ * or off-centre. The seat a beam end finds on the wall below a pocket's sill
+ * is unchanged: the bearing rules read the wall's solid. The measuring (`memberFrame`, `engagedInterval`) is
  * trade-neutral lint geometry; which engagement is a joint and what seat is
  * enough is this add-on's policy, in typed rule parameters.
  */
@@ -147,7 +153,8 @@ function aboveSlab(slab: Member, liftMm: number): Convex[] {
 }
 
 type PairVerdict =
-  | { readonly kind: "through"; readonly depthMm: number }
+  /** `missed`: the wall opening the member crosses the wall at but does not fit. */
+  | { readonly kind: "through"; readonly depthMm: number; readonly missed?: MissedWallOpening }
   | { readonly kind: "above_slab"; readonly beamId: string; readonly slabId: string; readonly riseMm: number }
   | null;
 
@@ -156,12 +163,12 @@ function pairVerdict(ctx: RuleContext, a: Member, b: Member, tolMm: number, endZ
   const cache = ctx.once("struct.member_pairs", () => new Map<string, PairVerdict>());
   const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
   if (cache.has(key)) return cache.get(key) ?? null;
-  const verdict = measurePair(a, b, tolMm, endZoneMm, checkSlabs);
+  const verdict = measurePair(ctx, a, b, tolMm, endZoneMm, checkSlabs);
   cache.set(key, verdict);
   return verdict;
 }
 
-function measurePair(a: Member, b: Member, tolMm: number, endZoneMm: number, checkSlabs: boolean): PairVerdict {
+function measurePair(ctx: RuleContext, a: Member, b: Member, tolMm: number, endZoneMm: number, checkSlabs: boolean): PairVerdict {
   if (a.kind === "wall" && b.kind === "wall") return null; // wall junction rules own these
   if (a.kind === "slab" || b.kind === "slab") {
     const [beam, slab] = a.kind === "slab" ? [b, a] : [a, b];
@@ -175,7 +182,14 @@ function measurePair(a: Member, b: Member, tolMm: number, endZoneMm: number, che
   const depthMm = deepest(a.pieces, b.pieces);
   if (depthMm <= tolMm) return null;
   if (jointAtEnd(a, b, endZoneMm) || jointAtEnd(b, a, endZoneMm)) return null;
-  return { kind: "through", depthMm };
+  if (a.kind !== "wall" && b.kind !== "wall") return { kind: "through", depthMm };
+  // A beam or column through an opening nothing fills (a beam pocket) never meets the wall's material.
+  const [wall, member] = a.kind === "wall" ? [a, b] : [b, a];
+  const wallEl = ctx.model.elements[wall.id];
+  const memberEl = ctx.model.elements[member.id];
+  const opening = wallEl?.kind === "wall" && memberEl ? solidInWallOpening(ctx.model, member.pieces, wallEl, wall.body.box, memberEl) : null;
+  if (opening && "fit" in opening) return null;
+  return opening ? { kind: "through", depthMm, missed: opening.missed } : { kind: "through", depthMm };
 }
 
 /** A short length as a detailer says it (3", 3.875", 76 mm), to a sixteenth of an inch or a millimetre (`up` for a requirement); feet and inches past a foot. */
@@ -231,12 +245,44 @@ function runMemberClash(ctx: RuleContext, el: BimElement): void {
     // Worded the same from either side, so the finding is one finding.
     const [first, second] = el.id < otherId ? [el.id, otherId] : [otherId, el.id];
     const depth = depthText(verdict.depthMm, units);
+    if (verdict.missed) {
+      const missed = openingMiss(ctx, verdict.missed, el.id, units);
+      ctx.emit({
+        rule: MEMBER_CLASH_RULE_ID, severity: "error", elementIds: [first, second], at,
+        message: clip(`${nameOf(ctx, first)} and ${nameOf(ctx, second)} overlap ${depth}: ${missed.why}`),
+        fix: { tool: "bim_run_script", hint: clip(missed.hint, 120) },
+      });
+      continue;
+    }
     ctx.emit({
       rule: MEMBER_CLASH_RULE_ID, severity: "error", elementIds: [first, second], at,
       message: clip(`${nameOf(ctx, first)} and ${nameOf(ctx, second)} overlap ${depth}, away from either one's end: not a joint`),
       fix: { tool: "bim_run_script", hint: clip(`move one by at least ${lengthText(verdict.depthMm + tolMm, units, { round: "up" })}, or end it at the other (a seat or a framed end)`, 120) },
     });
   }
+}
+
+/** Why a member through a wall misses the opening there, and how to fix it: the services' clash wording for the same miss. */
+function openingMiss(ctx: RuleContext, missed: MissedWallOpening, memberId: string, units: UnitSystem): { readonly why: string; readonly hint: string } {
+  const opening = nameOf(ctx, missed.void.elementId);
+  const member = nameOf(ctx, memberId);
+  const len = (mm: number) => lengthText(mm, units, { round: "up" });
+  if (missed.profileMismatch) {
+    return { why: `${opening} does not clear ${member}'s section even when centred`, hint: `reshape ${opening} to clear the whole section of ${member}` };
+  }
+  if (missed.tooSmall) {
+    const size = `${len(missed.needs.width)} x ${len(missed.needs.height)}`;
+    return { why: `${opening} is too small for ${member} (needs ${size} clear)`, hint: `enlarge ${opening} to at least ${size}, centred on ${member}` };
+  }
+  // Name only the direction it misses in: a pocket cut full height is never off in height.
+  const xs = missed.void.profile.map((p) => p.x), ys = missed.void.profile.map((p) => p.y);
+  const spare = { along: (Math.max(...xs) - Math.min(...xs) - missed.needs.width) / 2, up: (Math.max(...ys) - Math.min(...ys) - missed.needs.height) / 2 };
+  const off = [
+    ...(Math.abs(missed.off.along) > spare.along ? [`${depthText(Math.abs(missed.off.along), units)} along the wall`] : []),
+    ...(Math.abs(missed.off.up) > spare.up ? [`${depthText(Math.abs(missed.off.up), units)} in height`] : []),
+  ];
+  const offBy = off.length ? off.join(" and ") : depthText(Math.hypot(missed.off.along, missed.off.up), units);
+  return { why: `${opening} is off ${member}'s centre by ${offBy}`, hint: `re-centre ${opening} on ${member}, or move ${member} into it` };
 }
 
 /** A rolled steel beam frames into its supports with a connection; its end is not a bearing seat. */
@@ -475,7 +521,7 @@ export function memberClashRule(pack: string): RuleDef {
       end_zone_in: { type: "number", default: 1, unit: "in", min: 0, max: 12, description: "An overlap that reaches within this distance of a member's end is a joint at that end (a seat or a framed end), not a clash." },
       check_slabs: { type: "boolean", default: true, description: "Report a beam that rises above the top of a slab it crosses. A beam embedded in a slab from below is never reported." },
     },
-    limits: "The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.).",
+    limits: "The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening.",
     run: runMemberClash,
   };
 }

@@ -1025,6 +1025,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
   },
   {
+    name: "beam-pocket-check",
+    title: "Girder through a beam pocket in a CMU wall",
+    builds: "Builds an IT42/24 girder on two columns crossing an 8 in. CMU wall at mid-length and checks structure against structure: with no pocket the girder through the wall is a struct.member_clash; a 30 in. pocket (building.wallOpening) still clashes and says it is too small for the 36 in. ledge; a 36 in. full-height pocket with a PC24X36 column standing in it under the girder clears both, so the check reports nothing.",
+    topics: ["structural", "precast", "beam pocket", "pocket", "girder pocket", "CMU wall", "masonry wall", "wall opening", "wallOpening", "girder through wall", "beam through wall", "column in wall", "inverted tee", "member clash", "structure against structure", "opening too small", "struct.member_clash"],
+  },
+  {
     name: "fan-over-shaft-opening",
     title: "Roof exhaust fans over shaft openings",
     builds: "Two concrete cap slabs with 1.2 m shaft openings and a curb-mounted exhaust fan standing on each (`equipment.place` with `onSlab`). The placement check passes the fan whose 1.5 m curb bears on the slab round its opening, and warns that the 1.0 m fan is over an opening in its host slab (not that the host is gone).",
