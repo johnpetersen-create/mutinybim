@@ -105,6 +105,7 @@ export * from "./routing/validate";
 export * from "./routing/takeoff-faces";
 export * from "./routing/route-review";
 export * from "./routing/derive";
+export * from "./routing/terminal-flow";
 export * from "./routing/fittings/library";
 export * from "./routing/fittings/coefficients";
 export * from "./routing/fittings/geometry";

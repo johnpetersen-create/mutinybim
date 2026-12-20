@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`electrical.comparePowerVariants`](#electricalcomparepowervariants): Compare two declared port graphs on one saved revision.
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
+- [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
@@ -101,6 +102,32 @@ export default defineScript({
     const source = { underlayId: "scenario-page", digest: "sha256:" + "1".repeat(64), locator: "Draft single line" };
     const report = electrical.powerScenario(ctx, { devices: [{ id: "PV", role: "pv_string", ports: [{ id: "dc", side: "dc", direction: "output" }], source }], connections: [] });
     ctx.report("On-site power assumptions", report);
+  },
+});
+```
+
+</details>
+
+## electrical.schoolLightingMinimum2020
+
+Check the NEC 2020 Table 220.12 general lighting minimum for a school or university. Give positive area served by the supply under this row. Uses the US customary rate of 3 VA/ft² including continuous loading, converting the input to ft². Verify the adopted table before permit use. Compare against lighting used for sizing without summing the two or adding 25% again. Leaves panel schedules, demand and connected loads unchanged.
+
+```ts
+schoolLightingMinimum2020(area: Measure): SchoolLightingMinimum
+```
+
+Topics: school lighting, university lighting, school load, minimum lighting, general lighting, NEC 220.12, Table 220.12, VA/ft2, classroom lighting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("School lighting", electrical.schoolLightingMinimum2020(units.of("area", 1000, "ft2")));
   },
 });
 ```
@@ -334,13 +361,13 @@ export default defineScript({
 
 ## electrical.runEgressLightingCheck
 
-Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. Distinguishes unchecked paths and missing fixture evidence from a threshold failure, without certifying compliance.
+Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors to sample every exterior ground-floor door. This check does not certify compliance.
 
 ```ts
 runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
 ```
 
-Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs
+Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit
 
 <details><summary>Example script</summary>
 

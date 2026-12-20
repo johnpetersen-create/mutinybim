@@ -2969,13 +2969,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (!detail && !grep && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined)) {
           return failure(inspectNeedsScript(args.grep));
         }
-        const blocked = detail || grep ? null : await machineWords(helpers, extra);
+        // The index already carries ready:false. Keep the runner's reason verbatim
+        // and reserve the longer recovery instructions for actual run attempts.
+        const machine = detail || grep ? null : await helpers.runner(extra).availability();
         const ignored = detail && (args.lines !== undefined || args.grep !== undefined || args.context !== undefined) ? inspectIgnoredNote(args, programmable) : undefined;
         const answer = () => {
           if (grep) return { content: [{ type: "text" as const, text: grepDeclarations(grep, args.context) }] };
           const lookup = referenceDetail(args, programmable, ignored);
           if (lookup) return lookup;
-          const script_machine = blocked ? { ready: false, message: blocked } : { ready: true };
+          const script_machine = machine && !machine.ok ? { ready: false, message: machine.reason } : { ready: true };
           if (programmable) {
             const reads = scriptAddOnReads();
             return indexAnswer({ script_machine, ...discoveryGuide, ...(reads.length ? { addon_reads: reads } : optInHint()) }, args.offset);

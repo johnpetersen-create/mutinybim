@@ -455,6 +455,7 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
         { pathId: "missing", reason: "unresolved_level" }, { pathId: "contradiction", reason: "unresolved_level" },
         { pathId: "duplicate", reason: "duplicate_path_id" },
       ],
+      exitDoors: { source: "exterior_doors", designated: [], sampled: [] },
     });
     const missingChoice = evaluateEgressPhotometrics(m, { explicitOnly: true, egressPaths: [{ id: "no-level", name: "Unbound", outline }] });
     expect(missingChoice.paths).toEqual([]);
@@ -465,6 +466,11 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     const m = buildCorridorModel({ emergencyMode: "battery_pack", fixtureCount: 2, emergencyLumens: 1400 });
     const automatic = evaluateEgressPhotometrics(m);
     expect(automatic.coverage.status).toBe("pass");
+    // A passing corridor alone cannot answer a request for designated exits when none were supplied.
+    const empty = evaluateEgressPhotometrics(m, { exitDoorIds: [] });
+    expect(empty.coverage.status).toBe("not_checked");
+    expect(empty.pass).toBe(false);
+    expect(empty.paths).toEqual(automatic.paths);
     const explicit = evaluateEgressPhotometrics(m, { explicitOnly: true, egressPaths: [] });
     expect(explicit).toMatchObject({ coverage: { status: "not_checked", scope: "explicit_only" }, paths: [] });
     expect(evaluateEgressPhotometrics(m)).toBe(automatic);

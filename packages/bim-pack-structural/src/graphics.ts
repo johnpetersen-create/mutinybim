@@ -1,9 +1,10 @@
 import { columnSectionPlan, lengthText, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { STRUCT_KEYS } from "./frame";
+import { sectionNameOf, STRUCT_KEYS } from "./frame";
 import { liveLoadRate } from "./live-loads";
-import { drawnFootingThicknessMm, precastSectionOf } from "./bodies";
+import { drawnFootingThicknessMm, precastBlockoutsOf, precastSectionOf } from "./bodies";
+import { blockedOutPlanOutline, keptAlong } from "./blockouts";
 import { sectionById } from "./sections";
 
 /**
@@ -17,7 +18,9 @@ import { sectionById } from "./sections";
  * - Precast concrete beams (`struct.beam_precast`): the member's outline at
  *   its widest (a double tee's flange, an inverted tee's ledges), web faces
  *   thin, double-tee stems dashed below the flange the way precast framing
- *   plans draw them, and a mark + designation tag along the member.
+ *   plans draw them, and a mark + designation tag along the member. A
+ *   blockout (`struct.blockouts`) notches the outline, and a stem or web
+ *   face it cuts stops at the notch.
  * - Footings (`struct.footing_pad`, and any other `struct.footing` with a
  *   body): NCS dashed footing outline below grade at the footing's size and
  *   turn, with a footing mark + dimension callout.
@@ -25,8 +28,6 @@ import { sectionById } from "./sections";
  *   slab perimeter + holes with an NCS double-headed span-direction arrow and
  *   live-load designation at the deck centroid.
  */
-
-type Elements = Readonly<Record<string, BimElement>>;
 
 const FT = 304.8;
 const IN = 25.4;
@@ -47,13 +48,6 @@ function textVal(el: BimElement, key: string): string | null {
   const vals = "values" in el ? el.values : undefined;
   const v = vals?.[key];
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
-}
-
-function sectionTextOf(elements: Elements, el: BimElement): string | null {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim().length > 0) return v.trim();
-  if (el.kind === "beam" && el.sectionName.trim().length > 0) return el.sectionName.trim();
-  return null;
 }
 
 function feetInchesCompact(mm: number): string {
@@ -89,7 +83,7 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const secName = sectionTextOf(ctx.elements, el);
+    const secName = sectionNameOf(ctx.elements, el);
     const sec = secName ? sectionById(secName) : null;
     const dMm = sec ? to(sec.depth, "mm") : el.size.y;
     const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;
@@ -138,7 +132,7 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const setback = len > 1200 ? Math.min(200, len * 0.08) : 0;
     const a = add(el.start, mul(u, setback));
     const b = add(el.end, mul(u, -setback));
-    const secName = sectionTextOf(ctx.elements, el);
+    const secName = sectionNameOf(ctx.elements, el);
     const sec = secName ? sectionById(secName) : null;
     const out: PlanGraphic[] = [{ form: "line", a, b, pen: "wide" }];
     if (ctx.detail === "fine") {
@@ -153,7 +147,7 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       );
     }
     const labelParts: string[] = [];
-    const secDisplay = sec?.label ?? secName ?? el.sectionName;
+    const secDisplay = sec?.label ?? secName;
     if (secDisplay) labelParts.push(secDisplay);
     const rawCamber = elementTypeValue(ctx.elements, el, "struct.camber");
     if (typeof rawCamber === "number" && rawCamber > 0) {
@@ -198,25 +192,33 @@ export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const xs = sec.profile.map((p) => p.x);
     const lo = Math.min(...xs);
     const hi = Math.max(...xs);
-    const out: PlanGraphic[] = [{ form: "polyline", points: [across(lo, el.start), across(hi, el.start), across(hi, el.end), across(lo, el.end)], closed: true, pen: "medium" }];
+    const blockouts = precastBlockoutsOf(el, sec);
+    const at = (s: number, x: number): Vec2 => across(x, add(el.start, mul(u, s)));
+    const outline = blockouts ? blockedOutPlanOutline(sec.profile, blockouts, len).map((q) => at(q.s, q.x)) : [across(lo, el.start), across(hi, el.start), across(hi, el.end), across(lo, el.end)];
+    const out: PlanGraphic[] = [{ form: "polyline", points: outline, closed: true, pen: "medium" }];
+    /** A line along the member at `f` across it, where it is still there (a blockout cuts it short). */
+    const lineAlong = (f: number, pen: { readonly pen: "thin"; readonly dash?: "hidden" }) => {
+      if (!blockouts) {
+        const [a, b] = line(f);
+        out.push({ form: "line", a, b, ...pen });
+        return;
+      }
+      for (const [s0, s1] of keptAlong(sec.profile, blockouts, len, f)) out.push({ form: "line", a: at(s0, f), b: at(s1, f), ...pen });
+    };
     if (sec.family === "double_tee" && sec.stemSpacing && sec.stemWidthBottom) {
       // Stems hang below the flange: hidden lines at each stem's bottom faces (fine), or its centreline.
       const c = to(sec.stemSpacing, "mm") / 2;
       const hb = to(sec.stemWidthBottom, "mm") / 2;
       for (const centre of [-c, c]) {
         const faces = ctx.detail === "coarse" ? [centre] : [centre - hb, centre + hb];
-        for (const f of faces) {
-          const [a, b] = line(f);
-          out.push({ form: "line", a, b, pen: "thin", dash: "hidden" });
-        }
+        for (const f of faces) lineAlong(f, { pen: "thin", dash: "hidden" });
       }
     } else if ((sec.family === "inverted_tee" || sec.family === "l_beam") && sec.webWidth) {
       // The web rises above the ledges: its faces are seen from above, the ledge tops between them and the outline.
       const hw = to(sec.webWidth, "mm") / 2;
       for (const f of [-hw, hw]) {
         if (Math.abs(f - lo) < 1 || Math.abs(f - hi) < 1) continue;
-        const [a, b] = line(f);
-        out.push({ form: "line", a, b, pen: "thin" });
+        lineAlong(f, { pen: "thin" });
       }
     }
     const mark = textVal(el, "mark");

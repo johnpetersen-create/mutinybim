@@ -92,6 +92,7 @@ import { paperTextWidth, defaultTagStyleFor, drawDimension, drawTag, tagColumns,
 import { PATTERN_DASH, categoryOf, drawDetailItem } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
+import { resolvePartPlan } from "./part-outline";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle } from "./runs";
 import { partClearances } from "../spatial";
 import { clearanceLabel } from "../part-model/clearance";
@@ -1272,16 +1273,22 @@ function drawPlan(
   const coveringRuns = marksShown ? cover?.coveringRuns() : undefined;
   const roomNames = runLabelsShown(view) ? cover?.names() : undefined;
   const symScale = view.props?.symbolScale ?? 1;
-  const deferredParts: { readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
-  const isBackgroundPart = (el: PartInstance, topZ: number | undefined, maxRunNear: number): boolean => {
-    // In a floor plan looking down (higher z = closer to eye), ANY part physically below overhead
-    // double-line runs (including ceiling-mounted devices below overhead runs AND floor devices)
-    // draws behind those runs and clips cleanly via splitHidden.
+  const deferredParts: { resolved?: ReturnType<typeof resolvePartPlan>; readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
+  const isBackgroundPart = (dp: (typeof deferredParts)[number], topZ: number | undefined, maxRunNear: number): boolean => {
+    const { el } = dp;
+    const wallHost = el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face";
     if (topZ !== undefined && Number.isFinite(maxRunNear)) {
-      return topZ < maxRunNear - 1;
+      if (topZ >= maxRunNear - 1) return false;
+      // A wall device's paper symbol is an annotation at the finish face.
+      // Paint it above the run masks, even when its physical box is below
+      // the run. Projected bodies still obey physical depth.
+      if (wallHost) {
+        dp.resolved = resolvePartPlan(model, el, dp.planSymbol, dp.detail, frame.scale, symScale);
+        if (dp.resolved?.planDisplay === "symbol" && dp.resolved.symbols.some(s => s.units === "paper" || s.minPaperMm)) return false;
+      }
+      return true;
     }
-    if (el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face") return false;
-    return (el.offsetMm ?? 0) < 2000 && (topZ === undefined || topZ < floor + 2200);
+    return !wallHost && (el.offsetMm ?? 0) < 2000 && (topZ === undefined || topZ < floor + 2200);
   };
   const drawPartList = (list: typeof deferredParts, occlude?: { readonly index: FaceIndex; readonly top: ReadonlyMap<string, number> }): number => {
     const startIdx = list.length > 0 ? p.prims.length : -1;
@@ -1328,6 +1335,7 @@ function drawPlan(
         {
           scale: frame.scale,
           symbolScale: symScale,
+          resolvedPlan: dp.resolved,
           showMark: showPartMark,
           fill: (pts, grey) => {
             for (const piece of clipFillToPainter(p, pts)) {
@@ -1784,8 +1792,13 @@ function drawPlan(
     const rn = top.get(id);
     if (rn !== undefined && rn > maxRunNear) maxRunNear = rn;
   }
-  const bgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : [];
-  const fgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => !isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : deferredParts;
+  const bgParts: typeof deferredParts = [];
+  const fgParts = maskedRunOwners.size > 0 ? [] : deferredParts;
+  if (maskedRunOwners.size > 0) {
+    for (const dp of deferredParts) {
+      (isBackgroundPart(dp, top.get(dp.el.id), maxRunNear) ? bgParts : fgParts).push(dp);
+    }
+  }
   const bgStart = bgParts.length > 0 ? drawPartList(bgParts, { index, top }) : -1;
   // In hidden-line floor plans, opaque white interior masks for double-line overhead runs & fittings
   // paint inline over walls, cut poché, room labels, grids, and lower furniture before the run's own ink outlines draw on top.
