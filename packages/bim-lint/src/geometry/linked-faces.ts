@@ -52,3 +52,24 @@ export function linkedFaceCrossing(pieces: readonly Convex[], box: Aabb, xyz: re
   }
   return enclosed ? undefined : null;
 }
+
+/** Highest face at the placement point in world mm. Same projected triangle
+ * test as linked point samples. Never assume a height for a vertical face,
+ * an invalid occurrence, or a point outside the measured surface. */
+export function linkedTopAt(xyz: readonly number[], x: number, y: number): number | undefined {
+  if (!xyz.length || xyz.length % 9 || !validFaces(xyz)) return undefined;
+  let top: number | undefined;
+  for (let i = 0; i < xyz.length; i += 9) {
+    const ax = xyz[i]!, ay = xyz[i + 1]!, az = xyz[i + 2]!;
+    const bx = xyz[i + 3]! - ax, by = xyz[i + 4]! - ay;
+    const cx = xyz[i + 6]! - ax, cy = xyz[i + 7]! - ay;
+    const det = bx * cy - cx * by;
+    if (Math.abs(det) < 1e-9) continue;
+    const u = ((x - ax) * cy - (y - ay) * cx) / det;
+    const v = (bx * (y - ay) - by * (x - ax)) / det;
+    if (!(u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9)) continue;
+    const z = az + u * (xyz[i + 5]! - az) + v * (xyz[i + 8]! - az);
+    if (top === undefined || z > top) top = z;
+  }
+  return top;
+}

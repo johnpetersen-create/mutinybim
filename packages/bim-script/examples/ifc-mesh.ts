@@ -3,7 +3,7 @@
  * Run with npm run example -- ifc-mesh --showcase
  *
  * Reads the mesh files of objects imported from an IFC file. Showcase sheet
- * G-917 has two planters and a faceted boulder whose shape in their file was a
+ * G-918 has two planters and a faceted boulder whose shape in their file was a
  * free-form mesh (triangles, not a box or an extrusion). Each came in as a
  * native part whose shape is a mesh file: named by its content digest, kept
  * beside the model, never inside it. The two planters share one file.

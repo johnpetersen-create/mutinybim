@@ -513,7 +513,10 @@ export interface PackSheetSpec {
 export interface DiagramPaginationHints {
   /** Tighten horizontal column/stack spacing for dense diagrams. */
   readonly compact?: boolean;
-  /** Target maximum diagram paper width in mm (e.g. `820` for ARCH D). */
+  /**
+   * Target maximum diagram paper width in mm (e.g. `820` for ARCH D): the widest the drawing itself may be. Its printed
+   * frame (`documents.printedSize`) is 8 mm wider on each side, so ask for the room on the sheet less 16 mm.
+   */
   readonly maxWidthMm?: number;
   /** 1-based sheet index when splitting a wide diagram across multiple sheets. */
   readonly sheetIndex?: number;

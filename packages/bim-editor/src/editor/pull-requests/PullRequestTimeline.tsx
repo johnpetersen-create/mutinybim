@@ -35,7 +35,7 @@ function CommentBox({ pull, save, busy, thread, anchor, cancel }: {
   const [body, setBody] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (thread || anchor) ref.current?.focus()
+    if (thread?.id !== undefined || anchor) ref.current?.focus()
   }, [thread?.id, anchor])
   const id = thread ? 'reply-' + thread.id : 'pr-comment-body'
   return <form className="flex flex-col gap-2" onSubmit={async e => {

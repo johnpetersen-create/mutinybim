@@ -8,6 +8,7 @@ import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placem
 import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
 import { columnVerticalSpan } from "../placement/top-tie";
+import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
 import type { BimElement, Wall } from "../types";
@@ -232,7 +233,7 @@ const COLUMN_RULE: MeasureRuleDef = {
   id: "kernel.column",
   label: "Columns",
   kinds: ["column"],
-  measures: [primary(COUNT), { ...LENGTH, from: "column height (base offset to top constraint or height)" }, { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × height", label: "Volume" }, MASS_UNIT],
+  measures: [primary(COUNT), { ...LENGTH, from: "column height (base offset to top constraint or height)" }, { key: "qto.volume", kind: "volume", unit: "m3", from: "width × depth × height (its own section outline's area × height when it has one)", label: "Volume" }, MASS_UNIT],
   reads(_el, elements) {
     const ids: string[] = [];
     for (const other of elementsOfKind(elements, "level")) ids.push(other.id);
@@ -246,7 +247,9 @@ const COLUMN_RULE: MeasureRuleDef = {
     const span = columnVerticalSpan(elements, el, floorMm);
     const length = span.heightMm / MM_PER_M;
     const out: Record<string, number> = { "qto.count": 1, "qto.length": length };
-    if (el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) out["qto.volume"] = (el.size.x * el.size.y * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    // A column with its own section (an imported I or H) is that outline's area, not its box.
+    const areaMm2 = memberSectionAreaMm2(el) ?? (el.size.x > 0 && el.size.y > 0 ? el.size.x * el.size.y : null);
+    if (areaMm2 !== null && span.heightMm > 0) out["qto.volume"] = (areaMm2 * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
     withUnitMass(out, elements, el, 1);
     if (out["qto.mass"] === undefined) withLinearMass(out, elements, el, length);
     return out;
@@ -260,7 +263,7 @@ const BEAM_RULE: MeasureRuleDef = {
   measures: [
     primary({ ...LENGTH, from: "centreline length, slope included" }),
     COUNT,
-    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's)", label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "width × vertical depth × plan length (its own size, else its type's; its own section outline's area when it has one)", label: "Volume" },
     MASS_LINEAR,
   ],
   measure(el, elements) {
@@ -271,8 +274,10 @@ const BEAM_RULE: MeasureRuleDef = {
     // The kernel's beam is a rectangle; a pack rule for a sectioned class (or a named catalogue section) measures its own section.
     // Its depth is plumb, so a sloped beam's prism is the plan length × that depth. An unstated size has no volume:
     // the drawing's 200 × 400 mm placeholder is no quantity to price.
+    // A beam with its own section (an imported I, L or angle) is that outline's area, swept with plumb ends like its box.
     const size = statedBeamDimensions(elements, el);
-    if (size) out["qto.volume"] = (size.widthMm * size.depthMm * planMm) / (MM2_PER_M2 * MM_PER_M);
+    const areaMm2 = memberSectionAreaMm2(el) ?? (size ? size.widthMm * size.depthMm : null);
+    if (areaMm2 !== null) out["qto.volume"] = (areaMm2 * planMm) / (MM2_PER_M2 * MM_PER_M);
     withLinearMass(out, elements, el, length);
     return out;
   },

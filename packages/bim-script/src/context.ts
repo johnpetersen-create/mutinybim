@@ -800,6 +800,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
         ...(render ? { render } : {}),
       });
     },
@@ -833,16 +834,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       // Derive project adopted code editions & jurisdiction from active model-level
       // determinations (`jurisdiction`, `code_of_record.*`) when not explicitly supplied.
       const adoptions = readActiveCodeAdoptions(working, {
-        electrical: "NEC",
+        electrical: "Electrical",
         plumbing: "IPC",
         fuel_gas: "IFGC",
       });
       const jurisdiction = request.jurisdiction ?? adoptions.jurisdiction ?? undefined;
       const toAdoption = (a: (typeof adoptions.byDomain)[string] | undefined) =>
-        a ? { codeName: a.codeName, edition: a.edition, status: a.status } : undefined;
+        a ? { codeName: a.codeName, edition: a.edition, status: a.status, ...(a.instrument ? { instrument: a.instrument } : {}) } : undefined;
       const plumbingAdopt = toAdoption(adoptions.byDomain.plumbing);
       const fuelGasAdopt = toAdoption(adoptions.byDomain.fuel_gas);
-      const electricalAdopt = toAdoption(adoptions.byDomain.electrical);
+      const electrical = adoptions.byDomain.electrical;
+      const electricalAdopt = electrical
+        ? { ...toAdoption(electrical)!, ...(adoptions.jurisdiction ? { jurisdiction: adoptions.jurisdiction } : {}) }
+        : undefined;
       let modelKey: string | undefined;
       if (readsModel) {
         const scope = info.modelKinds ? JSON.stringify([...new Set(info.modelKinds)].sort()) : "*";

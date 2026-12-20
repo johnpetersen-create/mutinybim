@@ -179,6 +179,8 @@ interface ScriptOptions {
   apply: boolean;
   values?: Readonly<Record<string, string | number | boolean>>;
   acceptReports?: boolean;
+  /** bim_run_script's `clashes` option, as an agent sends it (e.g. `{ scope: "touched", types: ["hard"] }`). */
+  clashes?: boolean | Readonly<Record<string, unknown>>;
   beforeApply?: () => void;
   /** Never infer permission to save a firm library script from a model apply. */
   partSaveAs?: { key: string; name: string; version: string };
@@ -196,7 +198,7 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   if (checked.status === "refused" || (Array.isArray(checked.findings) && checked.findings.length)) {
     return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null };
   }
-  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values });
+  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values, ...(options.clashes !== undefined ? { clashes: options.clashes } : {}) });
   const ok = preview.status === "previewed" || (options.acceptReports === true && preview.status === "reported");
   if (!options.apply || preview.status !== "previewed") return { ok, stage: "bim_run_script", checked, preview, applied: null };
   const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;

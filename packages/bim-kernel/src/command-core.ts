@@ -129,6 +129,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "mep_system" ? canonicalJson(el.design ?? null) + canonicalJson(el.fittingDefaults ?? null) + canonicalJson(el.coefficientTable ?? null) : undefined;
     case "host":
       return el.kind === "part" ? canonicalJson(el.host ?? null) + canonicalJson(el.curbMm ?? null) : undefined;
+    case "supportedRunId":
+      return el.kind === "part" ? canonicalJson(el.supportedRunId ?? null) : undefined;
     case "clearances":
       return el.kind === "part" ? canonicalJson(el.clearances ?? null) : el.kind === "part_type" ? canonicalJson(el.definition.clearances ?? null) : undefined;
     case "size":

@@ -176,6 +176,7 @@ export class HttpThermalSolver implements ThermalSolver {
       const diagnostics: ThermalAnalysisDiagnostic[] = [];
       let summarySource: unknown = payload;
       let tabularCsv: string | undefined;
+      let variablesEso: string | undefined;
       let remoteVersion = this.engineVersion;
       const remoteWarnings: string[] = [];
 
@@ -185,6 +186,7 @@ export class HttpThermalSolver implements ThermalSolver {
           for (const w of payload.warnings) if (typeof w === "string") remoteWarnings.push(w);
         }
         if (typeof payload.tabularCsv === "string") tabularCsv = payload.tabularCsv;
+        if (typeof payload.variablesEso === "string") variablesEso = payload.variablesEso;
         if (payload.summaryJson !== undefined) summarySource = payload.summaryJson;
         if (payload.status === "failed" || typeof payload.error === "string") {
           const msg = typeof payload.error === "string" ? payload.error : "Thermal worker reported failure.";
@@ -213,7 +215,7 @@ export class HttpThermalSolver implements ThermalSolver {
           ...(tabularCsv !== undefined ? { tabularCsv } : {}),
         })
         : undefined;
-      const parsed = parseEnergyPlusSummaryOutput(compiled, summarySource, tabularCsv);
+      const parsed = parseEnergyPlusSummaryOutput(compiled, summarySource, tabularCsv, variablesEso);
       return {
         engine: this.engine,
         engineVersion: remoteVersion,
@@ -223,7 +225,8 @@ export class HttpThermalSolver implements ThermalSolver {
         spaces: parsed.spaces,
         ...(nativeReceipt ? { nativeDesignDayReceipt: nativeReceipt } : {}),
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
-        warnings: [...compiled.warnings, ...remoteWarnings, ...parsed.warnings],
+        // What the loads cover comes first: hosts show only the first warnings of a long list.
+        warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,
         durationMs: Math.max(0, Date.now() - startMs),
       };

@@ -233,6 +233,12 @@ function isGrandfatheredDraft(pr, limits) {
   return Number.isFinite(cutoffMs) && Number.isFinite(createdMs) && createdMs < cutoffMs;
 }
 
+// The Founding Contributors roster is independent of reviewer and maintainer permissions.
+function isFoundingContributor(author, config) {
+  const login = normalizeLogin(author);
+  return config.limits.extended?.logins.some((name) => normalizeLogin(name) === login) ?? false;
+}
+
 /**
  * Evaluate per-contributor open PR WIP caps (ready, draft, and total).
  * `openPrsByAuthor` may or may not already contain `currentPrNumber`; we normalize cleanly.
@@ -247,12 +253,7 @@ function evaluateWipLimits({
   openPrsByAuthor = [],
   config,
 }) {
-  // Queue capacity is independent of reviewer and maintainer privileges.
-  const { extended } = config.limits;
-  const login = normalizeLogin(author);
-  const limits = extended?.logins.some((name) => normalizeLogin(name) === login)
-    ? extended
-    : config.limits;
+  const limits = isFoundingContributor(author, config) ? config.limits.extended : config.limits;
   if (isMaintainer(author, config) || isBot(author, config)) {
     return {
       exempt: true,
@@ -605,13 +606,14 @@ function classifyOpenPrsForDigest({ prs = [], config, nowMs = Date.now() }) {
     } else if (changesReq || entry.ciState === "failure" || hasWipLimit) {
       waitingOnAuthor.push(entry);
     } else {
-      needsReview.push(entry);
+      needsReview.push({ ...entry, priorityReview: isFoundingContributor(login, config) });
     }
   }
 
   const byNumberAsc = (a, b) => a.number - b.number;
   readyToMerge.sort(byNumberAsc);
-  needsReview.sort(byNumberAsc);
+  // Order only the review queue, before the Discord digest takes its first ten.
+  needsReview.sort((a, b) => Number(b.priorityReview) - Number(a.priorityReview) || byNumberAsc(a, b));
   waitingOnAuthor.sort(byNumberAsc);
 
   const draftsByAuthor = [...draftGroups.values()].sort(
@@ -632,6 +634,12 @@ function classifyOpenPrsForDigest({ prs = [], config, nowMs = Date.now() }) {
     },
     maintainers: config.maintainers,
   };
+}
+
+function reviewTags(pr) {
+  const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
+  const priority = pr.priorityReview ? " **Priority review**" : "";
+  return priority + (areas.length ? ` [${areas.join(", ")}]` : "");
 }
 
 function formatDigestMarkdown(digest, { repo = "permitzip/mutinybim", dateIso } = {}) {
@@ -659,10 +667,8 @@ function formatDigestMarkdown(digest, { repo = "permitzip/mutinybim", dateIso } 
     lines.push("_None right now._");
   } else {
     for (const pr of digest.needsReview) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
       const ciNote = pr.ciState === "pending" ? " (CI running)" : "";
-      lines.push(`- [#${pr.number}](${pr.url}) ${pr.title} (@${pr.author}, ${pr.ageDays}d)${tag}${ciNote}`);
+      lines.push(`- [#${pr.number}](${pr.url}) ${pr.title} (@${pr.author}, ${pr.ageDays}d)${reviewTags(pr)}${ciNote}`);
     }
   }
 
@@ -743,9 +749,7 @@ function formatDigestDiscord(
     lines.push("• None");
   } else {
     for (const pr of digest.readyToMerge.slice(0, 10)) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
-      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
+      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${reviewTags(pr)}`);
     }
     if (digest.readyToMerge.length > 10) {
       lines.push(`• …and ${digest.readyToMerge.length - 10} more`);
@@ -760,9 +764,7 @@ function formatDigestDiscord(
     lines.push("• None");
   } else {
     for (const pr of digest.needsReview.slice(0, 10)) {
-      const areas = pr.labels.filter((l) => l.startsWith("area:") || l.startsWith("discipline:"));
-      const tag = areas.length ? ` [${areas.join(", ")}]` : "";
-      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${tag}`);
+      lines.push(`• [#${pr.number}](<${pr.url}>) ${pr.title} (${actor(pr.author)})${reviewTags(pr)}`);
     }
     if (digest.needsReview.length > 10) {
       lines.push(`• …and ${digest.needsReview.length - 10} more`);

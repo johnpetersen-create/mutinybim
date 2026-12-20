@@ -213,6 +213,7 @@ export async function exportScriptRequests(
         ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
         ...(req.version !== undefined ? { version: req.version } : {}),
         ...(req.mode !== undefined ? { mode: req.mode } : {}),
+        ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
       },
     };
     const artifact = req.target === "pdf" ? await printSheet(input, opts) : exportTo(req.target, input);

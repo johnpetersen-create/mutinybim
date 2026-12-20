@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ScriptContext } from "./context";
-import type { ScriptPullAnchor, ScriptPullComment, ScriptPullRequest } from "./pull-requests";
+import type { ScriptPullAnchor, ScriptPullComment, ScriptPullConflict, ScriptPullRequest } from "./pull-requests";
 import { ScriptBuildError, recordBranchAction, workingSlice } from "./working";
 
 function discussion(ctx: ScriptContext): ScriptPullRequest | null {
@@ -36,6 +36,19 @@ export const pullRequests = {
    * approvals still belong to that earlier pair of revisions. */
   get(ctx: ScriptContext): ScriptPullRequest | null {
     return discussion(ctx);
+  },
+  /**
+   * What stops the request merging cleanly: each element that conflicts with
+   * the target at the revisions `get` reports (`branchHead`, `mainHead`), with
+   * its record kind and name, the kind of conflict and the conflicting field
+   * paths. A short value is given whole; a long list, map or text is given as
+   * counts and a few added, removed or changed ids (`compact`). Empty: no
+   * conflicts. `get(ctx).conflictsCount` is the total when the host cut the
+   * list. Null when this host has no model pull request service.
+   */
+  conflicts(ctx: ScriptContext): readonly ScriptPullConflict[] | null {
+    const pull = discussion(ctx);
+    return pull ? pull.conflicts ?? [] : null;
   },
   comment(ctx: ScriptContext, spec: { body: string; anchor?: ScriptPullAnchor }): void {
     postComment(ctx, spec.body, { anchor: spec.anchor });

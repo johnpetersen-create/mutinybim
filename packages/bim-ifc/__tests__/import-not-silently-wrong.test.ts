@@ -111,7 +111,11 @@ describe("a mapped item with a different scale on each axis", () => {
     const turned = (t: IfcText) => t.rect(300, 300, [0, 0], [Math.SQRT1_2, Math.SQRT1_2]);
     const [rhombus] = mapped("1.,$,2.,1.", true, turned, true).products;
     expect(rhombus?.geometry.extrusions[0]?.rectangle).toBeUndefined();
-    expect(ofKind(mapped("1.,$,2.,1.", true, turned).records, "column")).toHaveLength(0);
+    // Read as what it is: a rhombus, the column's own section outline (#923), never a rectangle.
+    const rhombi = ofKind(mapped("1.,$,2.,1.", true, turned).records, "column");
+    expect(rhombi).toHaveLength(1);
+    expect(rhombi[0]).toMatchObject({ sectionOutline: expect.any(Array) });
+    expect(rhombi[0]?.kind === "column" ? rhombi[0].sectionOutline : []).toHaveLength(4);
     // Unturned, the same map still gives a 300 x 600 rectangle, read from its corners.
     const [c] = ofKind(mapped("1.,$,2.,1.").records, "column");
     expect(c).toMatchObject({ size: { x: 300, y: 600 }, height: 1500 });

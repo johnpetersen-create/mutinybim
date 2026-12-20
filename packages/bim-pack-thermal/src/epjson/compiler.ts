@@ -34,9 +34,11 @@ import {
   DEFAULT_OA_M3S_PER_M2,
   DEFAULT_OA_M3S_PER_PERSON,
   DEFAULT_OCCUPANTS_PER_M2,
+  resolveSpaceDesignOutdoorAir,
   resolveSpaceInternalLoads,
   type LoadAssumptionSource,
   type ResolvedSpaceInternalLoads,
+  type SpaceDesignOutdoorAir,
 } from "../internal-loads";
 import {
   DEFAULT_CEILING_R_SI,
@@ -72,6 +74,13 @@ import {
   type AnnualRunPeriodResult,
 } from "./annual-run-period";
 import { canonicalizeEpJson } from "./canonicalize";
+import {
+  DEFAULT_INDOOR_DESIGN_RELATIVE_HUMIDITY,
+  INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE,
+  INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE,
+  idealLoadsReportOutputVariables,
+  idealLoadsSystemName,
+} from "./ideal-loads-report";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
 import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
 import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
@@ -158,6 +167,12 @@ export interface EpJsonCompileOptions {
   readonly hvacOptions?: HvacTopologyOptions;
   /** Optional annual 8,760-hr EPW run-period configuration (`RunPeriod`, `Site:Location`, monthly `Output:Meter`). */
   readonly annual?: AnnualRunPeriodOptions;
+  /**
+   * Indoor design relative humidity as a fraction in (0, 1) (default `0.5`). The
+   * ideal-loads systems dehumidify to it, so their latent cooling is the load of
+   * holding the room there, not a fixed share of the sensible load.
+   */
+  readonly indoorRelativeHumidity?: number;
 }
 
 export interface EpJsonCompileCounts {
@@ -244,6 +259,23 @@ export interface EpJsonCompileResult {
   readonly climate: ResolvedSiteClimate;
   /** True when the default design days were emitted because the site has none. */
   readonly defaultDesignDays: boolean;
+  /** `SizingPeriod:DesignDay` object name -> the site design condition it was compiled from. */
+  readonly designDayNameToConditionId: ReadonlyMap<string, string>;
+  /**
+   * The design outdoor air written for each zone's `DesignSpecification:OutdoorAir`
+   * and where it came from: the governing ventilation result (Voz) when the
+   * outdoor-air reader gives one, else the space-use rates.
+   */
+  readonly designOutdoorAir: ReadonlyMap<ElementId, SpaceDesignOutdoorAir>;
+  /** Indoor design relative humidity (fraction) the ideal-loads systems dehumidify to. */
+  readonly indoorRelativeHumidity: number;
+  /**
+   * True when the document asks EnergyPlus for each ideal-loads system's coil
+   * and outdoor-air rates at every design-day timestep, so a run's latent and
+   * ventilation loads can be read back. False for runs with real HVAC systems
+   * (`hvacMode` `"auto"` / `"detailed"`) and weather-file runs.
+   */
+  readonly coilLoadReport: boolean;
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -759,6 +791,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   if (infiltrationAch !== undefined && (!Number.isFinite(infiltrationAch) || infiltrationAch < 0 || infiltrationAch > 50)) {
     throw new RangeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
   }
+  const indoorRelativeHumidity = opts.indoorRelativeHumidity ?? DEFAULT_INDOOR_DESIGN_RELATIVE_HUMIDITY;
+  if (!Number.isFinite(indoorRelativeHumidity) || indoorRelativeHumidity <= 0 || indoorRelativeHumidity >= 1) {
+    throw new RangeError("Set indoorRelativeHumidity to a fraction between 0 and 1, such as 0.5 for 50 %.");
+  }
   const warnings: string[] = [];
   const rawBoundaries = extractModelAnalyticalBoundaries(model, {
     ...(opts.materialLayerSets ? { materialLayerSets: opts.materialLayerSets } : {}),
@@ -803,9 +839,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   const designDayObjects: Record<string, Record<string, unknown>> = {};
   const usedDesignDayNames = new Set<string>();
+  const designDayNameToConditionId = new Map<string, string>();
   for (const cond of designConditions) {
     const ddName = makeUniqueName(cond.label ? `${cond.id} - ${cond.label}` : cond.id, usedDesignDayNames);
     designDayObjects[ddName] = compileDesignDay(cond, barometricPa);
+    designDayNameToConditionId.set(ddName, cond.id);
   }
 
   const matReg = createMaterialRegistry(warnings);
@@ -818,6 +856,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const equipObj: Record<string, Record<string, unknown>> = {};
   const infiltrationObj: Record<string, Record<string, unknown>> = {};
   const dsoaObj: Record<string, Record<string, unknown>> = {};
+  const humidistatObj: Record<string, Record<string, unknown>> = {};
+  const designOutdoorAir = new Map<ElementId, SpaceDesignOutdoorAir>();
   const sizingZoneObj: Record<string, Record<string, unknown>> = {};
   const idealLoadsObj: Record<string, Record<string, unknown>> = {};
   const equipListObj: Record<string, Record<string, unknown>> = {};
@@ -956,12 +996,22 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         };
       }
 
+      // One design outdoor air for every load path: the governing ventilation result (Voz)
+      // when the outdoor-air reader has one, else the space-use people and area rates.
+      const resolvedOutdoorAir = resolveSpaceDesignOutdoorAir(model, sp.spaceId, loads);
+      const flowPerZone = resolvedOutdoorAir.source === "ventilation_calc" || resolvedOutdoorAir.source === "load_point";
+      // The figure on record is the one written into the document.
+      const outdoorAir = flowPerZone ? { ...resolvedOutdoorAir, m3PerS: roundN(resolvedOutdoorAir.m3PerS, 6) } : resolvedOutdoorAir;
+      designOutdoorAir.set(sp.spaceId, outdoorAir);
       const dsoaName = `DSOA_${zoneName}`;
-      dsoaObj[dsoaName] = {
-        outdoor_air_method: "Sum",
-        outdoor_air_flow_per_person: loads.oaPerPersonM3PerS,
-        outdoor_air_flow_per_zone_floor_area: loads.oaPerAreaM3PerSM2,
-      };
+      dsoaObj[dsoaName] =
+        flowPerZone
+          ? { outdoor_air_method: "Flow/Zone", outdoor_air_flow_per_zone: outdoorAir.m3PerS }
+          : {
+              outdoor_air_method: "Sum",
+              outdoor_air_flow_per_person: loads.oaPerPersonM3PerS,
+              outdoor_air_flow_per_zone_floor_area: loads.oaPerAreaM3PerSM2,
+            };
 
       sizingZoneObj[`SizingZone_${zoneName}`] = {
         zone_or_zonelist_name: zoneName,
@@ -987,7 +1037,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         ...(loads.heatingSetpointC !== undefined ? { heatingSetpointC: loads.heatingSetpointC } : {}),
       });
 
-      const idealName = `IdealLoads_${zoneName}`;
+      const idealName = idealLoadsSystemName(zoneName);
       const supplyNode = `${zoneName}_SupplyNode`;
       const airNode = `${zoneName}_AirNode`;
       const returnNode = `${zoneName}_ReturnNode`;
@@ -1009,6 +1059,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         demand_controlled_ventilation_type: "None",
         outdoor_air_economizer_type: "NoEconomizer",
         heat_recovery_type: "None",
+      };
+      humidistatObj[`Humidistat_${zoneName}`] = {
+        zone_name: zoneName,
+        humidifying_relative_humidity_setpoint_schedule_name: INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE,
+        dehumidifying_relative_humidity_setpoint_schedule_name: INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE,
       };
 
       equipListObj[equipListName] = {
@@ -1377,6 +1432,19 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     warnings.push(...hvacCompiled.warnings);
   }
   const simCtrlOverrides = hvacCompiled?.summary.simulationControlOverrides;
+  const weatherFileRun = Boolean(opts.runWeatherFilePeriod || opts.annual);
+  // A design-day run on ideal-loads systems alone reports their coil and outdoor-air rates, so
+  // its latent and ventilation loads are read from EnergyPlus. For the latent rate to be a load,
+  // each system holds its room at the design humidity: the EnergyPlus default (a constant
+  // sensible heat ratio) reports a fixed share of the sensible load instead. Weather-file runs
+  // keep their earlier input: a timestep series over a year would be thousands of times larger.
+  const coilLoadReport = !hvacCompiled && !weatherFileRun && Object.keys(idealLoadsObj).length > 0;
+  if (coilLoadReport) {
+    for (const ideal of Object.values(idealLoadsObj)) {
+      ideal.dehumidification_control_type = "Humidistat";
+      delete ideal.cooling_sensible_heat_ratio;
+    }
+  }
 
   const rawDoc: Record<string, unknown> = {
     Version: {
@@ -1390,7 +1458,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         do_system_sizing_calculation: simCtrlOverrides?.do_system_sizing_calculation ?? "No",
         do_plant_sizing_calculation: simCtrlOverrides?.do_plant_sizing_calculation ?? "No",
         run_simulation_for_sizing_periods: "Yes",
-        run_simulation_for_weather_file_run_periods: opts.runWeatherFilePeriod || opts.annual ? "Yes" : "No",
+        run_simulation_for_weather_file_run_periods: weatherFileRun ? "Yes" : "No",
       },
     },
     Building: {
@@ -1446,6 +1514,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       Temperature: { lower_limit_value: -60.0, upper_limit_value: 200.0, numeric_type: "Continuous", unit_type: "Temperature" },
       ActivityLevel: { lower_limit_value: 0.0, numeric_type: "Continuous", unit_type: "ActivityLevel" },
       ControlType: { lower_limit_value: 0, upper_limit_value: 4, numeric_type: "Discrete" },
+      ...(coilLoadReport
+        ? { RelativeHumidity: { lower_limit_value: 0.0, upper_limit_value: 100.0, numeric_type: "Continuous", unit_type: "Percent" } }
+        : {}),
     },
     "Schedule:Constant": {
       AlwaysOn: { schedule_type_limits_name: "Fraction", hourly_value: 1.0 },
@@ -1453,6 +1524,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       HeatingSetpoint: { schedule_type_limits_name: "Temperature", hourly_value: heatingSetpointC },
       CoolingSetpoint: { schedule_type_limits_name: "Temperature", hourly_value: coolingSetpointC },
       ThermostatControlType: { schedule_type_limits_name: "ControlType", hourly_value: 4 },
+      ...(coilLoadReport
+        ? {
+            [INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE]: { schedule_type_limits_name: "RelativeHumidity", hourly_value: roundN(indoorRelativeHumidity * 100, 2) },
+            // No humidification: the ideal-loads systems never add moisture.
+            [INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE]: { schedule_type_limits_name: "RelativeHumidity", hourly_value: 0.0 },
+          }
+        : {}),
       ...extraSchedulesObj,
     },
     "Schedule:Compact": {
@@ -1503,6 +1581,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ...(Object.keys(sizingZoneObj).length > 0 ? { "Sizing:Zone": sizingZoneObj } : {}),
     "ThermostatSetpoint:DualSetpoint": dualSetpointObj,
     ...(Object.keys(thermostatObj).length > 0 ? { "ZoneControl:Thermostat": thermostatObj } : {}),
+    ...(coilLoadReport ? { "ZoneControl:Humidistat": humidistatObj } : {}),
     ...(!hvacCompiled && Object.keys(idealLoadsObj).length > 0 ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj } : {}),
     ...(!hvacCompiled && Object.keys(equipListObj).length > 0 ? { "ZoneHVAC:EquipmentList": equipListObj } : {}),
     ...(!hvacCompiled && Object.keys(equipConnObj).length > 0 ? { "ZoneHVAC:EquipmentConnections": equipConnObj } : {}),
@@ -1516,6 +1595,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         column_separator: "CommaAndHTML",
       },
     },
+    ...(coilLoadReport ? { "Output:Variable": idealLoadsReportOutputVariables() } : {}),
   };
 
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
@@ -1591,6 +1671,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ...(annualRunPeriod ? { annualRunPeriod } : {}),
     climate,
     defaultDesignDays,
+    designDayNameToConditionId,
+    designOutdoorAir,
+    indoorRelativeHumidity,
+    coilLoadReport,
   };
 }
 
@@ -1608,6 +1692,9 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
   const opts = input.options ?? {};
   if (opts.infiltrationAch !== undefined && typeof opts.infiltrationAch !== "number") {
     throw new TypeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
+  }
+  if (opts.indoorRelativeHumidity !== undefined && typeof opts.indoorRelativeHumidity !== "number") {
+    throw new TypeError("Set indoorRelativeHumidity to a fraction between 0 and 1, such as 0.5 for 50 %.");
   }
   const terrainRaw = typeof opts.terrain === "string" ? opts.terrain : undefined;
   const terrain = terrainRaw && VALID_EXPORT_TERRAINS.has(terrainRaw) ? (terrainRaw as BuildingTerrain) : undefined;
@@ -1636,6 +1723,7 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
 
   return {
     ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
+    ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
     ...(version !== undefined ? { version } : {}),
     ...(terrain !== undefined ? { terrain } : {}),
     ...(timestepsPerHour !== undefined ? { timestepsPerHour } : {}),

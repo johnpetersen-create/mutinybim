@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Showcase G-917: site objects shaped by a free-form mesh in their IFC file land as native parts whose shape is a
+ * Showcase G-918: site objects shaped by a free-form mesh in their IFC file land as native parts whose shape is a
  * mesh file. Two planters share one file; the sheet's table is read from the mesh file records; the objects keep
  * clear of the rest of the Showcase.
  */
@@ -9,7 +9,7 @@ import { MESH_FILE_KIND, buildViewScene, encodeMeshFile, meshFileBodies, meshFil
 import { createShowcaseDemoModel } from "../src/seed";
 import { IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, IFC_MESH_X0, IFC_MESH_Y0 } from "../src/seed/showcase-ifc-mesh";
 
-const model: ModelState = createShowcaseDemoModel("showcase-g917");
+const model: ModelState = createShowcaseDemoModel("showcase-g918");
 const partOf = (id: string) => model.elements[id] as PartInstance;
 const typeOf = (id: string) => model.elements[partOf(id).typeId] as PartTypeElement;
 
@@ -36,7 +36,7 @@ it("draws each from its loaded file: the planter's volume is a tapered box's", (
 
 it("draws the objects in plan and section from their files, and nothing of them while the files are missing", () => {
   const lines = (viewId: string) => buildViewScene(model, viewId).scene.primitives.filter((p) => p.kind === "line").length;
-  const views = ["view-g917-ifc-mesh-plan", "view-g917-ifc-mesh-section"];
+  const views = ["view-g918-ifc-mesh-plan", "view-g918-ifc-mesh-section"];
   const drawn = views.map(lines);
   const digests = [...new Set(IFC_MESH_PART_IDS.map((id) => meshFileBodyOf(typeOf(id).definition)!.contentHash))];
   const kept = digests.map((d) => [d, meshFileBodies.exactMesh(d)!] as const);
@@ -53,10 +53,10 @@ it("draws the objects in plan and section from their files, and nothing of them 
   expect(views.map(lines)).toEqual(drawn);
 });
 
-it("puts G-917 in the sheet list with the table of the meshes on it", () => {
-  expect(model.elements[IFC_MESH_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-917" });
-  expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-917")).toHaveLength(1);
-  const table = model.elements["view-g917-ifc-mesh"];
+it("puts G-918 in the sheet list with the table of the meshes on it", () => {
+  expect(model.elements[IFC_MESH_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-918" });
+  expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-918")).toHaveLength(1);
+  const table = model.elements["view-g918-ifc-mesh"];
   const rows = Reflect.get(Reflect.get(Reflect.get(Reflect.get(table ?? {}, "props") ?? {}, "scheduleV2") ?? {}, "source") ?? {}, "rows") as Record<string, string>[];
   expect(rows.map((r) => [r.mark, r.triangles])).toEqual([["PL-1", "12"], ["PL-2", "12"], ["BL-1", "8"]]);
   expect(rows[0]?.volume).toBe("0.399 m³");
@@ -74,6 +74,6 @@ it("keeps clear of the rest of the Showcase", () => {
 });
 
 it("leaves the model valid", () => {
-  const issues = validateModel(model).filter((i) => i.elementIds?.some((id) => IFC_MESH_PART_IDS.some((p) => p === id) || id.includes("g917") || id.startsWith("mesh.")));
+  const issues = validateModel(model).filter((i) => i.elementIds?.some((id) => IFC_MESH_PART_IDS.some((p) => p === id) || id.includes("g918") || id.startsWith("mesh.")));
   expect(issues).toEqual([]);
 });

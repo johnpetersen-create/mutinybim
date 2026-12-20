@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
-import { defineScript, parseScriptOutput, pullRequests, runScript, sliceModel, type ScriptPullRequest } from "../src/index";
+import { defineScript, parseScriptOutput, pullRequests, runScript, scriptPullRequestSchema, sliceModel, type ScriptPullRequest } from "../src/index";
 
 function reviewFixture() {
   const model: ModelState = { modelId: "demo", revision: 2 as ModelState["revision"], elements: {}, settings: DEFAULT_SETTINGS, connections: [] };
@@ -40,4 +40,37 @@ test("model pull request scripts can request review without choosing recipients,
   for (const fields of [{ recipients: [] }, { author: pull.author }, { agent: pull.author }, { decision: "approved" }, { purpose: "merge" }]) {
     expect(() => parseScriptOutput({ ...output, branchAction: { ...action, ...fields } })).toThrow();
   }
+});
+
+test("a script reads which elements and fields conflict, compactly, and nothing a host did not declare", async () => {
+  const { pull, reads } = reviewFixture();
+  const conflict = {
+    elementId: "view-1", elementKind: "view", elementName: "Level 1 ductwork", kind: "both_modified",
+    words: "Main and this branch both changed Level 1 ductwork, differently.",
+    fields: [
+      { path: "name", base: "Ductwork", ours: "Level 1 ductwork", theirs: "L1 ducts" },
+      { path: "elementIds", compact: { type: "list", baseSize: 900, ours: { size: 901, added: 1, removed: 0, changed: 0, addedIds: ["duct-a"] }, theirs: { size: 899, added: 0, removed: 1, changed: 0, removedIds: ["duct-7"] } } },
+    ],
+  };
+  // The projection keeps the declared conflict fields and drops anything else a host might attach.
+  const blocked = scriptPullRequestSchema.parse({
+    ...pull, blockers: ["Resolve the merge conflicts on the branch: 1 element (view-1)."],
+    conflicts: [{ ...conflict, record: { secret: true } }], conflictsCount: 40, membership: ["owner"],
+  });
+  expect(blocked.conflicts).toEqual([conflict]);
+  expect(blocked).not.toHaveProperty("membership");
+  const model: ModelState = { modelId: "demo", revision: 2 as ModelState["revision"], elements: {}, settings: DEFAULT_SETTINGS, connections: [] };
+  const read = (rows: ScriptPullRequest[] | undefined) => runScript(defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { ctx.report("conflicts", { list: pullRequests.conflicts(ctx), total: pullRequests.get(ctx)?.conflictsCount ?? null }); },
+  }), { slice: sliceModel(model, reads, [], [], {}, rows ? { pullRequests: rows } : {}), values: {}, scriptHash: "sha256:conflicts" });
+  const reported = async (rows: ScriptPullRequest[] | undefined) => {
+    const output = parseScriptOutput(await read(rows));
+    if (!("report" in output) || !output.report) throw new Error("Expected a report");
+    return output.report[0]!.value;
+  };
+  expect(await reported([blocked])).toEqual({ list: [conflict], total: 40 });
+  // Control: a request with nothing in conflict reads as an empty list; a host without reviews reads as null.
+  expect(await reported([pull])).toEqual({ list: [], total: null });
+  expect(await reported(undefined)).toEqual({ list: null, total: null });
 });

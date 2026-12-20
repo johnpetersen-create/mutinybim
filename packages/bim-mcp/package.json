@@ -17,7 +17,8 @@
     "./local": "./src/local/index.ts",
     "./examples": "./src/examples.ts",
     "./scripts/tier": "./src/scripts/tier.ts",
-    "./render-service": "./src/render/service.ts"
+    "./render-service": "./src/render/service.ts",
+    "./script-machine": "./src/machine/scripts.ts"
   },
   "bin": {
     "mutinybim-mcp": "bin/mutinybim-mcp.mjs",

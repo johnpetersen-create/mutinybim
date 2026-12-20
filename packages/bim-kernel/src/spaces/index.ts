@@ -9,6 +9,7 @@ export * from "./space-use";
 export * from "./space-index";
 export * from "./space-density";
 export * from "./space-fingerprint";
+export { axisRectangle } from "./rectangle-coverage";
 export * from "./floor-coverage";
 export * from "./level-coverage";
 export * from "./zone-servers";

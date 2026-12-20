@@ -10,6 +10,10 @@
  * room line (written once per room) and one cut to fit under a ceiling, which
  * EnergyPlus refuses unless each fits inside its base surface.
  *
+ * A design-day run of the Showcase on ideal-loads systems returns coil loads
+ * with outdoor air: the latent load and outdoor-air flow are read from
+ * EnergyPlus, and each zone draws the governing ventilation rate written for it.
+ *
  * Needs the EnergyPlus binary: `MUTINYBIM_ENERGYPLUS_BIN`, else `energyplus`
  * on the PATH; skipped otherwise. CI's EnergyPlus job installs 26.1.0 and sets
  * MUTINYBIM_ENERGYPLUS=required, so there a missing binary fails instead of
@@ -21,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { compileModelToEpJson } from "@permitzip/bim-pack-thermal";
+import { compileModelToEpJson, parseEnergyPlusSummaryOutput, planThermalLoadWriteback, sumThermalSpaceLoads } from "@permitzip/bim-pack-thermal";
 import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
@@ -86,6 +90,53 @@ describe("energyplus-smoke", () => {
       const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
       expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
       expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
+    }, 600_000);
+
+    it("returns coil loads with outdoor air and a solved latent load for a design-day ideal-loads run", () => {
+      const model = createShowcaseDemoModel("energyplus-smoke-coil-loads");
+      const compiled = compileModelToEpJson(model);
+      expect(compiled.coilLoadReport).toBe(true);
+      const input = join(dir, "coil.epJSON");
+      writeFileSync(input, compiled.jsonText);
+      const out = join(dir, "coil-out");
+      // The thermal worker's call: design days only.
+      const run = spawnSync(BIN, ["--design-day", "-d", out, input], { encoding: "utf8", timeout: 300_000 });
+      const err = readFileSync(join(out, "eplusout.err"), "utf8");
+      const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
+      expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+
+      const csv = readFileSync(join(out, "eplustbl.csv"), "utf8");
+      const tablesOnly = parseEnergyPlusSummaryOutput(compiled, undefined, csv);
+      const parsed = parseEnergyPlusSummaryOutput(compiled, undefined, csv, readFileSync(join(out, "eplusout.eso"), "utf8"));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.spaces).toHaveLength(compiled.counts.zones);
+      const roomSensible = new Map(tablesOnly.spaces.map((s) => [s.spaceId, s]));
+      for (const space of parsed.spaces) {
+        expect(space.loadBasis).toBe("coil_with_ventilation");
+        expect(space.unavailable).toBeUndefined();
+        expect(space.coolingLatentW).toBeGreaterThan(0);
+        expect(space.coolingTotalW).toBeCloseTo(space.coolingSensibleW + space.coolingLatentW!, 1);
+        // The zone draws the outdoor air written for it (standard-density flow, so a few percent off at altitude).
+        const written = compiled.designOutdoorAir.get(space.spaceId)!.m3PerS;
+        expect(Math.abs(space.outdoorAirM3PerS! - written)).toBeLessThanOrEqual(written * 0.1 + 1e-4);
+        // The coil load holds the outdoor-air load the room-only table leaves out.
+        const room = roomSensible.get(space.spaceId)!;
+        expect(room).toMatchObject({ loadBasis: "zone", coolingLatentW: null, coolingTotalW: null });
+        if (written > 0) expect(space.heatingTotalW).toBeGreaterThan(room.heatingTotalW);
+      }
+      // Solved at the design humidity, room by room: not one fixed share of the sensible load
+      // (the old 20 %, or the 3/7 of a constant sensible heat ratio of 0.7).
+      const ratios = parsed.spaces.map((s) => s.coolingLatentW! / s.coolingSensibleW);
+      expect(Math.max(...ratios) - Math.min(...ratios)).toBeGreaterThan(0.5);
+      const totals = sumThermalSpaceLoads(parsed.spaces);
+      expect(totals.loadBasis).toBe("coil_with_ventilation");
+      expect(totals.outdoorAirM3PerS).toBeGreaterThan(0);
+      // Room-only results are refused; coil-side results are written.
+      const result = { engine: "energyplus_native", engineVersion: "26.1.0", status: "succeeded" as const, inputFingerprint: "sha256:smoke", watchedElementIds: [], warnings: [], diagnostics: [], durationMs: 0 };
+      expect(planThermalLoadWriteback(model, { ...result, spaces: tablesOnly.spaces, totals: sumThermalSpaceLoads(tablesOnly.spaces) }).commands).toEqual([]);
+      const plan = planThermalLoadWriteback(model, { ...result, spaces: parsed.spaces, totals });
+      expect(plan.skipped).toEqual([]);
+      expect(plan.commands.length).toBeGreaterThan(0);
     }, 600_000);
   });
 });

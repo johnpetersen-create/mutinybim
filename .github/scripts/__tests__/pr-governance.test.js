@@ -189,14 +189,14 @@ describe("pr-governance config and rules", () => {
 
     it.each(["5hyycjb77y", "ReverseZoom2151"])("gives %s higher caps without exemption", (author) => {
       expect(gov.isMaintainer(author, config)).toBe(false);
-      expect(queue(author, 5, 4, false)).toMatchObject({ exempt: false, overLimit: false });
-      expect(queue(author, 4, 5, true)).toMatchObject({ exempt: false, overLimit: false });
-      expect(queue(author, 6, 0, false).reasons).toEqual(["ready-for-review PRs: 7 open (limit 6)"]);
-      expect(queue(author, 0, 6, true).reasons).toEqual(["draft PRs: 7 open (limit 6)"]);
-      const overflow = queue(author.toUpperCase(), 5, 5, true);
-      expect(overflow.reasons).toEqual(["total open PRs: 11 open (limit 10)"]);
+      expect(queue(author, 11, 8, false)).toMatchObject({ exempt: false, overLimit: false });
+      expect(queue(author, 8, 11, true)).toMatchObject({ exempt: false, overLimit: false });
+      expect(queue(author, 12, 0, false).reasons).toEqual(["ready-for-review PRs: 13 open (limit 12)"]);
+      expect(queue(author, 0, 12, true).reasons).toEqual(["draft PRs: 13 open (limit 12)"]);
+      const overflow = queue(author.toUpperCase(), 10, 10, true);
+      expect(overflow.reasons).toEqual(["total open PRs: 21 open (limit 20)"]);
       expect(gov.buildWipLimitComment({ author, evaluation: overflow, closed: true }))
-        .toContain("max **6** ready, **6** draft, **10** total");
+        .toContain("max **12** ready, **12** draft, **20** total");
     });
 
     it("does not grant larger queues through reviewer status or a partial login match", () => {
@@ -223,14 +223,14 @@ describe("pr-governance config and rules", () => {
 
     it("excludes the current legacy draft on a push but counts it when marked ready", () => {
       const old = { number: 42, draft: true, created_at: "2026-12-06T12:00:00Z" };
-      const ready = Array.from({ length: 6 }, (_, number) => ({ number, draft: false }));
+      const ready = Array.from({ length: 12 }, (_, number) => ({ number, draft: false }));
       const args = { author: "ReverseZoom2151", openPrsByAuthor: [...ready, old], config };
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: true }))
-        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 6, draft: 0 }, overLimit: false });
+        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 12, draft: 0 }, overLimit: false });
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 43, isDraft: true }))
-        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 6, draft: 1 }, overLimit: false });
+        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 12, draft: 1 }, overLimit: false });
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: false }))
-        .toMatchObject({ grandfatheredDrafts: 0, counts: { ready: 7, draft: 0 }, overLimit: true });
+        .toMatchObject({ grandfatheredDrafts: 0, counts: { ready: 13, draft: 0 }, overLimit: true });
     });
 
     it("exempts maintainers and bots", () => {
@@ -611,6 +611,34 @@ describe("pr-governance config and rules", () => {
   });
 
   describe("classifyOpenPrsForDigest and formatting", () => {
+    it("prioritizes the current roster before truncation, without moving holds or granting reviews", () => {
+      const policy = { ...config, limits: { ...config.limits,
+        extended: { ...config.limits.extended, logins: ["new-founder"] },
+      } };
+      const row = (number, login, patch = {}) => ({
+        number, user: { login }, title: "Proposal", html_url: "https://example.org/" + number, ...patch,
+      });
+      const prs = [
+        row(23, "NEW-founder"), row(21, "new-founder"), row(16, "new-founder-extra"),
+        row(20, "ReverseZoom2151"), row(25, "new-founder", { draft: true }),
+        row(26, "new-founder", { labels: ["wip-limit"] }),
+        row(27, "new-founder", { reviewState: "CHANGES_REQUESTED" }),
+        row(28, "new-founder", { ciState: "failure" }),
+        ...Array.from({ length: 10 }, (_, i) => row(i + 1, "regular")),
+      ];
+      const digest = gov.classifyOpenPrsForDigest({ prs, config: policy });
+      expect(digest.needsReview.map((p) => p.number)).toEqual([21, 23, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 20]);
+      expect(digest.waitingOnAuthor.map((p) => p.number)).toEqual([26, 27, 28]);
+      expect(digest.readyToMerge).toEqual([]);
+      expect(digest.drafts.total).toBe(1);
+      for (const render of [gov.formatDigestMarkdown, gov.formatDigestDiscord]) {
+        const text = render(digest);
+        expect(text.match(/Priority review/g)).toHaveLength(2);
+        expect(text.indexOf("[#21]")).toBeLessThan(text.indexOf("[#1]"));
+      }
+      expect(gov.isEligibleReviewer({ login: "new-founder", author_association: "NONE" }, policy)).toBe(false);
+    });
+
     it("sorts PRs into 4 buckets and collapses drafts by author", () => {
       const now = Date.parse("2026-12-06T17:00:00Z");
       const prs = [

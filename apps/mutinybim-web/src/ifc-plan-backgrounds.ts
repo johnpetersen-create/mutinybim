@@ -35,11 +35,19 @@ export type CutInput = {
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };
 type Drawn = { label: string; plan: ReferencePlan };
 type WorkerFailure = { failure: "frame" | "cut" };
+// Only these fixed strings may cross the worker boundary. Never forward subprocess errors.
+const planMessages = {
+  frame: "Could not verify the linked IFC placement. Check its units, levels and placed geometry.",
+  cut: "Could not cut the linked IFC plan. Check the storey and view range.",
+  busy: "The linked plan renderer is busy. Wait for a running cut to finish and retry.",
+  count: "Plan rendering supports up to 8 linked IFC files per model. Review the active links.",
+  bytes: "The visible IFC files exceed 150 MiB for this plan. Hide unneeded links in the view and retry.",
+  output: "The linked plan worker reached its output limit. Reduce the linked detail or view range and retry.",
+  timeout: "The linked plan worker reached its time limit. Reduce the linked detail or view range and retry.",
+};
 export class PlanCutFailure extends Error {
-  constructor(phase: WorkerFailure["failure"]) {
-    super(phase === "frame"
-      ? "Could not verify the linked IFC placement. Check its units, levels and placed geometry."
-      : "Could not cut the linked IFC plan. Check the storey and view range.");
+  constructor(phase: keyof typeof planMessages) {
+    super(planMessages[phase]);
   }
 }
 type Allowed = () => Promise<boolean>;
@@ -51,19 +59,29 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
   let active = 0;
   return async (model: string, input: unknown, allowed: Allowed, expected?: readonly string[]) => {
     const cut = request.parse(input);
-    if (active >= 2 || !await allowed()) throw new Error("Plan unavailable.");
+    if (!await allowed()) throw new Error("Plan unavailable.");
+    if (active >= 2) throw new PlanCutFailure("busy");
     const refs = await list(model);
     if (expected && !matchesRegistration(model, refs, expected)) throw new Error("Plan changed.");
-    if (refs.length > 8 || active >= 2) throw new Error("Plan budget exceeded.");
+    if (refs.length > 8 || active >= 2) {
+      if (!await allowed()) throw new Error("Plan unavailable.");
+      throw new PlanCutFailure(refs.length > 8 ? "count" : "busy");
+    }
     active++;
     try {
       const backgrounds: Drawn[] = [], skipped: Skipped[] = [];
-      let failure: WorkerFailure | undefined;
-      let total = 0;
-      for (const ref of refs) {
-        if (cut.excludeReferenceIds?.includes(ref.id)) continue;
+      let failure: keyof typeof planMessages | undefined;
+      // Admit the entire visible cut before opening any source. A worker on an
+      // earlier link must not hide a known aggregate limit or do needless work.
+      const visible = refs.filter(ref => !cut.excludeReferenceIds?.includes(ref.id)).map(ref => {
         const v = ref.versions.find(v => v.id === ref.currentVersionId);
-        if (!v || (total += v.bytes) > 150 * 1024 ** 2 || !await allowed()) throw new Error("Plan unavailable.");
+        if (!v) throw new Error("Plan unavailable.");
+        return { ref, v };
+      });
+      if (visible.reduce((sum, { v }) => sum + v.bytes, 0) > 150 * 1024 ** 2) failure = "bytes";
+      for (const { ref, v } of visible) {
+        if (failure) break;
+        if (!await allowed()) throw new Error("Plan unavailable.");
         const upload = await uploads.find(model, v.fileId);
         if (!upload?.committed || upload.category !== "ifc" || upload.model_id !== model || upload.id !== v.fileId || upload.size_bytes !== v.bytes)
           throw new Error("Missing IFC.");
@@ -78,12 +96,17 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
           const spec: CutInput = { id: ref.id, label: ref.label, cut, placement: placement(ref.adjustment),
             discipline };
           const worker = existsSync(imageWorker) ? imageWorker : await packagePlanWorker(folder);
-          const { stdout } = await promisify(execFile)(process.execPath,
+          const output = await promisify(execFile)(process.execPath,
             ["--max-old-space-size=1536", worker, file, JSON.stringify(spec)], {
               timeout: 45000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
+            }).catch((error: unknown) => {
+              if (error instanceof Error && "code" in error && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "output" as const;
+              if (error instanceof Error && "killed" in error && error.killed && "signal" in error && error.signal === "SIGKILL") return "timeout" as const;
+              throw error;
             });
-          const result = JSON.parse(stdout) as Drawn | Skipped | WorkerFailure;
-          if ("failure" in result) { failure = result; break; }
+          if (typeof output === "string") { failure = output; break; }
+          const result = JSON.parse(output.stdout) as Drawn | Skipped | WorkerFailure;
+          if ("failure" in result) { failure = result.failure; break; }
           if ("plan" in result) {
             if (!isReferencePlan(result.plan) || result.plan.id !== ref.id) throw new Error("Invalid drawing.");
             backgrounds.push(result);
@@ -91,7 +114,7 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
         } finally { await rm(folder, { recursive: true, force: true }); }
       }
       if (!await allowed() || JSON.stringify(refs) !== JSON.stringify(await list(model)) || !await allowed()) throw new Error("Plan changed.");
-      if (failure) throw new PlanCutFailure(failure.failure);
+      if (failure) throw new PlanCutFailure(failure);
       return { backgrounds, skipped };
     } finally { active--; }
   };
@@ -111,7 +134,7 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
       // Process failures can include the command line, local paths and user-supplied linked file labels.
       const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
         if (error instanceof PlanCutFailure) throw error;
-        throw new Error("The linked plan is unavailable. Check access and retry with fewer sheets.");
+        throw new Error("The linked plan is unavailable. Check access and the current IFC revision before retrying.");
       });
       if (answer.skipped.length) throw new Error("Choose a linked storey in view properties before rendering.");
       byCut.set(key, answer.backgrounds.map(b => sheetReferenceOf(b.plan)));

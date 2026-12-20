@@ -6,6 +6,7 @@ export * from "./units";
 export * from "./density";
 export * from "./registry";
 export * from "./packs/nec/pack";
+export * from "./packs/structural/editions";
 export * from "./packs/nec/sizes";
 export * as necTables from "./packs/nec/tables";
 export type { ConduitSize, ConduitType, DemandStep, InsulationType, LightingOccupancy, MotorOcpdDevice, Table9Raceway, TableSource, TempColumns } from "./packs/nec/tables";

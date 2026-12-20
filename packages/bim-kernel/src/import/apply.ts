@@ -6,6 +6,7 @@ import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { validateModel } from "../validate";
+import { isProjectAssetRecord } from "../materials/project";
 
 /**
  * Landing an import on a branch (round 9 I9). The model server applies a
@@ -60,7 +61,7 @@ export function landImportChunk(model: ModelState, records: readonly BimElement[
     if (reader.find(r.id) || working[r.id] !== model.elements[r.id]) {
       return { ok: false, error: { code: "already_exists", message: `${r.id} is already in this model; an import only adds. Nothing changed.`, elementIds: [r.id] } };
     }
-    if (!sharedByContent(r) && typeof provenanceOf(r) !== "object") {
+    if (!sharedByContent(r) && !isProjectAssetRecord(r) && typeof provenanceOf(r) !== "object") {
       return { ok: false, error: { code: "invalid_value", message: `${r.id} doesn't say which linked model it came from. Nothing changed.`, elementIds: [r.id] } };
     }
     working[r.id] = r;
@@ -191,7 +192,7 @@ export function importRefusals(model: ModelState, records: readonly BimElement[]
   const seen = new Set<ElementId>();
   for (const r of records) {
     if (model.elements[r.id] || seen.has(r.id)) refuse(r.id, `${r.id} is already in this model; an import only adds. Nothing changed.`);
-    else if (!sharedByContent(r) && typeof provenanceOf(r) !== "object") refuse(r.id, `${r.id} doesn't say which linked model it came from. Nothing changed.`);
+    else if (!sharedByContent(r) && !isProjectAssetRecord(r) && typeof provenanceOf(r) !== "object") refuse(r.id, `${r.id} doesn't say which linked model it came from. Nothing changed.`);
     seen.add(r.id);
   }
   // The rest is checked as it would land: without what is refused so far, what can't land without it, and the joins to them.

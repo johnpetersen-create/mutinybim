@@ -5,9 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { referenceSurfaceContacts } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, asRevision, referenceSurfaceContacts, type ViewElement } from "@permitzip/bim-kernel";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
-import { hostedPlans } from "../src/ifc-plan-backgrounds";
+import { hostedPlans, scriptPlans } from "../src/ifc-plan-backgrounds";
 import { OccurrenceFaces } from "../src/ifc-faces";
 import { Elevations } from "../src/ifc-elevations";
 import { fragmentReader, hostedSurfaces } from "../src/ifc-surfaces";
@@ -219,6 +219,44 @@ test("branch pins bind the full active set, Main identity, file revision and tra
   expect(await result.verify?.()).toBe(false);
 });
 
+test("a copy's read is rechecked whether pinned or as registered, and only an admitted caller learns the current revisions", async () => {
+  const first = fixture("a"), second = fixture("b");
+  let refs = [first, second];
+  const read = jest.fn(async () => ({ elements: [], skipped: 0 }));
+  const load = hostedSurfaces(async () => refs, read);
+  const main = await load("m-1", allow);
+  const pins = main.sources.map(s => String(s.revision));
+  // Main reads its own registration with no recheck handed back, as before.
+  expect(main).not.toHaveProperty("verify");
+  expect(main).not.toHaveProperty("currentRevisions");
+  let allowed = true;
+  const asRegistered = await load("m-1", async () => allowed, undefined, "current");
+  expect(asRegistered.sources.map(s => s.revision)).toEqual(pins);
+  expect(asRegistered).not.toHaveProperty("currentRevisions");
+  expect(await asRegistered.verify?.()).toBe(true);
+  allowed = false;
+  expect(await asRegistered.verify?.()).toBe(false);
+  allowed = true;
+  refs = [first, { ...second, currentVersionId: "b-old" }];
+  expect(await asRegistered.verify?.()).toBe(false);
+  // The second file was replaced. The stale pins read nothing and are answered with the registration to pin.
+  read.mockClear();
+  const stale = await load("m-1", allow, undefined, pins);
+  expect(stale).toMatchObject({ sources: [], note: expect.stringContaining("unverified") });
+  expect(stale).not.toHaveProperty("verify");
+  expect(stale.currentRevisions).toHaveLength(2);
+  expect(stale.currentRevisions?.[0]).toBe(pins[0]);
+  expect(stale.currentRevisions?.[1]).not.toBe(pins[1]);
+  expect(read).not.toHaveBeenCalled();
+  expect((await load("m-1", allow, undefined, [...(stale.currentRevisions ?? [])])).sources).toHaveLength(2);
+  // Someone the host does not admit learns neither the geometry nor the revisions.
+  for (const expected of [pins, "current"] as const) {
+    const denied = await load("m-1", async () => false, undefined, expected);
+    expect(denied).toEqual({ sources: [], note: expect.stringContaining("unverified") });
+  }
+  expect((await load("m-1~copy", allow, undefined, "current")).sources).toEqual([]);
+});
+
 
 test("a stale or partial branch registration never opens IFC source bytes to cut a plan", async () => {
   const refs = [fixture("north"), fixture("south")];
@@ -249,4 +287,68 @@ test("a missing or over-budget instance part withholds the whole occurrence mesh
     broken.add(xyz, bad);
     expect(broken.trianglesMm).toBeUndefined();
   }
+});
+
+test("a single plan names its source budget only with a current grant and never exposes worker details", async () => {
+  const model = { modelId: "m-1", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const view: ViewElement = {
+    id: asElementId("v"), kind: "view", name: "Test", version: 1, authoredRev: {},
+    cropMin: { x: 0, y: 0 }, cropMax: { x: 3000, y: 3000 }, viewType: "floor_plan", props: { level: "Level 1" },
+  };
+  const link = fixture("a");
+  const huge = { ...link, versions: link.versions.map(v => ({ ...v, bytes: 150 * 1024 ** 2 + 1 })) };
+  let refs = [huge];
+  const find = jest.fn(async () => null);
+  const load = hostedPlans(async () => refs, { find, open: async () => null }, () => null);
+  const render = (check = allow) => scriptPlans(model, [view], load, check);
+  await expect(render()).rejects.toThrow("150 MiB");
+  await expect(render(async () => false)).rejects.toThrow("The linked plan is unavailable.");
+  let calls = 0;
+  await expect(render(async () => ++calls === 1)).rejects.toThrow("The linked plan is unavailable.");
+  // The combined budget must be checked before opening even the smallest source.
+  const atLimit = { ...huge, versions: huge.versions.map(v => ({ ...v, bytes: 150 * 1024 ** 2 })) };
+  refs = [fixture("tiny"), atLimit];
+  await expect(render()).rejects.toThrow("150 MiB");
+  expect(find).not.toHaveBeenCalled();
+  await expect(load("m-1", { kind: "plan", level: "Level 1", cutHeightMm: 1200,
+    excludeReferenceIds: ["tiny", link.id] }, allow)).resolves.toEqual({ backgrounds: [], skipped: [] });
+  refs = Array.from({ length: 9 }, (_, i) => fixture(String(i)));
+  await expect(render()).rejects.toThrow("8 linked");
+  await expect(scriptPlans(model, [view], async () => { throw new Error("private worker path"); }, allow))
+    .rejects.toThrow(/^The linked plan is unavailable\. Check access and the current IFC revision before retrying\.$/);
+  expect(find).not.toHaveBeenCalled();
+  // Exactly the limit is admissible when the small link is hidden.
+  refs = [fixture("tiny"), atLimit];
+  await expect(load("m-1", { kind: "plan", level: "Level 1", cutHeightMm: 1200,
+    excludeReferenceIds: ["tiny"] }, allow)).rejects.toThrow("Missing IFC.");
+  expect(find).toHaveBeenCalledTimes(1);
+  refs = [];
+  await expect(render()).resolves.toEqual({ v: [] });
+});
+
+test("two occupied plan slots advise waiting, hide that state after revocation, and release both slots", async () => {
+  let release!: () => void, occupied!: () => void;
+  const block = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { occupied = resolve; });
+  let pending = 0;
+  const load = hostedPlans(async () => [fixture("a")], {
+    find: async () => {
+      if (++pending === 2) occupied();
+      await block;
+      return null;
+    },
+    open: async () => null,
+  }, () => null);
+  const cut = { kind: "plan", level: "Level 1", cutHeightMm: 1200 };
+  const render = (check = allow) => load("m-1", cut, check);
+  const first = Promise.allSettled([render(), render()]);
+  await ready;
+  try {
+    await expect(render()).rejects.toThrow("renderer is busy");
+    await expect(render(async () => false)).rejects.toThrow("Plan unavailable.");
+  } finally {
+    release();
+    await first;
+  }
+  await expect(render()).rejects.toThrow("Missing IFC.");
 });
