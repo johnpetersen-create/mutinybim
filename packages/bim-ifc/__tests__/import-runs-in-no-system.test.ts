@@ -74,6 +74,30 @@ describe("runs the file puts in no system", () => {
     expect(runs(p)[0]?.start.x).toBe(0);
   });
 
+  it.each([false, true])("does not infer a system from contradictory Revit properties (reverse %s)", (reverse) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 6.35 });
+    join(t, a.ports[1]!, b.ports[0]!);
+    material(t, "Copper", [a.id, b.id]);
+    const sets = [["Mechanical", "Cold"], ["PSet_Revit_Mechanical", "Hot"]] as const;
+    for (const [set, word] of reverse ? [...sets].reverse() : sets) {
+      t.pset(set, [a.id], { "System Classification": `Domestic ${word} Water`, "System Name": `${word} 1` });
+    }
+    const p = plan(t);
+    expect(runs(p)).toEqual([]);
+    expect(linkedReasons(p).sort()).toEqual(["its system properties disagree", "what it joins has conflicting system properties"]);
+  });
+
+  it("accepts matching service properties under both set names", () => {
+    const t = start();
+    const a = segment(t, "IFCDUCTSEGMENT", "Duct A", [0, 0, 3000], [4000, 0, 3000], { w: 400, h: 300 });
+    for (const set of ["Mechanical", "PSet_Revit_Mechanical"]) {
+      t.pset(set, [a.id], { "System Classification": "Supply Air", "System Name": "Supply 1" });
+    }
+    expect(systems(plan(t))).toEqual([{ name: "Supply 1", systemKind: "supply_air" }]);
+  });
+
   it("a pipe joined to nothing in a system comes in in one catch-all system; a duct stays linked and says why", () => {
     const t = start();
     const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });

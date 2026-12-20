@@ -55,6 +55,40 @@ describe("a pipe's Revit size label", () => {
     expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
   });
 
+  it.each([false, true])("keeps conflicting IFC nominal diameters linked before label or OD fallback (reverse %s)", (reverse) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Conflicting diameters", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    for (const mm of reverse ? [12.7, 9.525] : [9.525, 12.7]) {
+      const diameter = t.add("IFCPROPERTYSINGLEVALUE", `'NominalDiameter',$,IFCLENGTHMEASURE(${mm}),$`);
+      const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${diameter})`);
+      t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    }
+    t.pset("Dimensions", [a.id], { Size: '0.5"' });
+    t.pset("Mechanical", [a.id], COLD);
+    material(t, "Copper", [a.id]);
+    const p = plan(t);
+    expect(nominals(p)).toEqual([]);
+    expect(linkedReasons(p)).toEqual(["its stated nominal diameters disagree"]);
+    expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
+  });
+
+  it("accepts the same explicit nominal in different units before a size label", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Same nominal", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    const metres = t.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.");
+    for (const [value, unit] of [[9.525, "$"], [0.009525, `#${metres}`]] as const) {
+      const diameter = t.add("IFCPROPERTYSINGLEVALUE", `'NominalDiameter',$,IFCLENGTHMEASURE(${value}),${unit}`);
+      const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${diameter})`);
+      t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    }
+    t.pset("Dimensions", [a.id], { Size: '0.5"' });
+    t.pset("Mechanical", [a.id], COLD);
+    material(t, "Copper", [a.id]);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(nominals(p)).toEqual([9.525]);
+  });
+
   it("uses the kernel DN mapping above DN400 before an outside diameter can settle the size", () => {
     const t = start();
     // The 15.875 mm OD alone matches half-inch copper. DN450 explicitly says 18 inches.

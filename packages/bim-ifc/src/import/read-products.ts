@@ -914,11 +914,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const projectLength = opts.collectObjectEvidence ? projectUnit("LENGTHUNIT") : null;
   const measuresOpeningPositions = projectLength !== null && Math.abs(projectLength - scale / 1000) < 1e-12;
 
-  /** Diameter properties on the pipe or its type, with the pipe's own property taking precedence. */
-  const runNominalMm = (id: number, type: ReadEntity | undefined): number | undefined => {
-    let standard: number | undefined;
-    let privateSize: number | undefined;
-    for (const setId of [...refs(type?.args[5]), ...(psetsOf.get(id) ?? [])]) {
+  /** Collect stated diameters by source. Null means contradictory values at the same precedence. */
+  const nominalSizes = (setIds: readonly number[]) => {
+    let standard: number | null | undefined;
+    let privateSize: number | null | undefined;
+    for (const setId of setIds) {
       const set = file.entities.get(setId);
       if (set?.type !== "IFCPROPERTYSET") continue;
       const name = str(set.args[2]);
@@ -936,11 +936,17 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         const factor = named === undefined ? (isLength ? projectUnit("LENGTHUNIT") : null)
           : (isLength || plain) && enumOf(unit?.args[1]) === "LENGTHUNIT" ? siFactor(file, unit) : null;
         const mm = typeof v === "number" && factor !== null && v > 0 && factor > 0 ? Number((v * factor * 1000).toPrecision(15)) : undefined;
-        if (name === "Pset_PipeSegmentTypeCommon") standard = mm;
-        else privateSize = mm;
+        if (mm === undefined || !Number.isFinite(mm)) continue;
+        if (name === "Pset_PipeSegmentTypeCommon") standard = standard === undefined || standard === mm ? mm : null;
+        else privateSize = privateSize === undefined || privateSize === mm ? mm : null;
       }
     }
-    return standard ?? privateSize;
+    return { standard, privateSize };
+  };
+  const runNominalMm = (id: number, type: ReadEntity | undefined): number | null | undefined => {
+    const own = nominalSizes(psetsOf.get(id) ?? []);
+    const inherited = nominalSizes(refs(type?.args[5]));
+    return [own.standard, inherited.standard, own.privateSize, inherited.privateSize].find((size) => size !== undefined);
   };
 
   /**
@@ -1551,7 +1557,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const sets = properties(e.id, type, opening);
     // A piece the file puts in no system, whose own properties name the one it is in (Revit's IFC2X3 export).
-    const madeSystem = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g)) ? null : revitSystemOf(sets);
+    const ownRunValues = readValues(psetsOf.get(e.id) ?? []);
+    const typeRunValues = type ? readValues(refs(type.args[5])) : [];
+    const system = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g)) ? null : revitSystemOf(ownRunValues, typeRunValues);
+    const madeSystem = system === "conflict" ? null : system;
     if (madeSystem) {
       const key = revitSystemKey(madeSystem);
       const made = madeSystems.get(key) ?? { system: madeSystem, members: [] };
@@ -1572,7 +1581,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const sectionName = typeof section === "string" && section.trim() ? section.trim() : undefined;
     const pipe = entity === "IfcPipeSegment" || general.includes("IfcPipeSegment");
     // A nominal size the file states: its own (the IFC set, ours), else the size label Revit writes (`revitNominalMm`).
-    const runValues = readValues([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
+    const runValues = [...typeRunValues, ...ownRunValues];
     const fileNominalMm = pipe ? runNominalMm(e.id, type) : undefined;
     const labelNominalMm = pipe && fileNominalMm === undefined ? revitNominalMm(runValues) : undefined;
     const nominalMm = fileNominalMm ?? labelNominalMm ?? undefined;
@@ -1601,10 +1610,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       shape: "conduit", tradeSizeMm: Number(fromSI(diameter, "mm").toPrecision(12)), conduitType: sets.MutinyBIM_Run?.conduitType,
     });
     const tradeSize = trade?.success && trade.data.shape === "conduit" ? trade.data : undefined;
-    const runSizing = labelNominalMm === null || nominalMm !== undefined || storedRun || tradeSize || revitMaterial === null || revitMaterial?.material ? {
+    const runSizing = fileNominalMm === null || labelNominalMm === null || nominalMm !== undefined || storedRun || tradeSize || revitMaterial === null || revitMaterial?.material ? {
       ...(revitMaterial === null ? { conflictingMaterialLabels: true } : {}),
       ...(tradeSize ? { tradeSize } : {}),
       ...(nominalMm !== undefined ? { nominalMm } : {}),
+      ...(fileNominalMm === null ? { conflictingNominalDiameters: true } : {}),
       ...(labelNominalMm === null ? { conflictingNominalLabels: true } : {}),
       ...(typeof labelNominalMm === "number" ? { nominalFromLabel: true } : {}),
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
@@ -1657,6 +1667,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
+      ...(system === "conflict" ? { conflictingSystemLabels: true } : {}),
       groupIds: [...(groupsOf.get(e.id) ?? []), ...(madeSystem ? [revitSystemKey(madeSystem)] : [])],
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}), ...(pieces ? { pieces } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,

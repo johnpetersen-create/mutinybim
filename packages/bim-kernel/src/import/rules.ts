@@ -1150,6 +1150,7 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
   const near = new Map<string, ImportProduct>();
   for (const port of p.ports) {
     for (const far of ctx.joinedTo(port)) {
+      if (far.product.conflictingSystemLabels) return "what it joins has conflicting system properties";
       // A single adjacent product may belong to multiple systems.
       for (const id of far.product.groupIds) {
         if (systemGroup(ctx, id)) near.set(id, far.product);
@@ -1276,6 +1277,7 @@ const runSegment: ImportRuleDef = {
   label: "Straight run segments",
   forKinds: ["run_segment"],
   convert(p, ctx) {
+    if (p.conflictingSystemLabels) return fail("its system properties disagree");
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const pipeEntity = p.entity === "IfcPipeSegment" || p.generalEntities?.includes("IfcPipeSegment");
@@ -1805,6 +1807,7 @@ const runFitting: ImportRuleDef = {
   forKinds: ["run_fitting"],
   order: 20,
   convert(p, ctx) {
+    if (p.conflictingSystemLabels) return fail("its system properties disagree");
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const type = p.predefinedType ?? "";

@@ -292,6 +292,8 @@ export interface ImportProduct {
   readonly features?: readonly ImportFeature[];
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
+  /** Conflicting system properties cannot be resolved from neighboring products. */
+  readonly conflictingSystemLabels?: boolean;
   readonly geometry: ImportGeometry;
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
@@ -364,6 +366,8 @@ export interface ImportProduct {
     readonly nominalFromLabel?: boolean;
     /** Incompatible label sizes must not silently fall back to the outside diameter. */
     readonly conflictingNominalLabels?: boolean;
+    /** The same nominal diameter property supplied two different measured lengths. */
+    readonly conflictingNominalDiameters?: boolean;
     /** A shared outside diameter cannot distinguish conflicting material names. */
     readonly conflictingMaterialLabels?: boolean;
   };

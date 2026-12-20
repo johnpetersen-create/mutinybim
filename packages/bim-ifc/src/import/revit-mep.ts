@@ -9,7 +9,6 @@ import { inchesOfDn, type ImportGroup, type ParamValue } from "@permitzip/bim-ke
  */
 
 type Property = { readonly set: string; readonly name: string; readonly value: ParamValue };
-type Sets = Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
 
 const MECHANICAL_SET = /^(?:PSet_Revit_)?(?:Type_)?Mechanical$/i;
 /** Revit's word for a piece that is in no system. */
@@ -20,22 +19,31 @@ const SYSTEM_TYPE_PREFIX = /^(?:piping|duct)\s+system\s*:\s*/i;
 /** The words a group made from these properties is said to come from, for the import report. */
 export const REVIT_SYSTEM_WORDS = "the system name its pieces carry in their Revit property sets";
 
-function text(sets: Sets, key: string): string | null {
-  for (const [set, values] of Object.entries(sets)) {
-    if (!MECHANICAL_SET.test(set)) continue;
-    const v = values[key];
-    if (typeof v === "string" && v.trim()) return v.trim();
+/** A repeated property may appear under several set names. Compare peers before flattening them. */
+function systemWord(properties: readonly Property[], key: string): string | null | undefined {
+  let found: string | undefined;
+  for (const { set, name, value } of properties) {
+    if (name !== key || !MECHANICAL_SET.test(set) || typeof value !== "string") continue;
+    const word = (key === "System Type" ? value.replace(SYSTEM_TYPE_PREFIX, "") : value).trim();
+    if (!word) continue;
+    if (found !== undefined && found !== word) return null;
+    found = word;
   }
-  return null;
+  return found;
 }
 
-/** The system a piece's Revit properties put it in: its name and its classification. Null when they put it in none, or in more than one. */
-export function revitSystemOf(sets: Sets): { readonly name: string; readonly classification: string } | null {
-  const named = text(sets, "System Name");
-  const typeWords = text(sets, "System Type")?.replace(SYSTEM_TYPE_PREFIX, "") ?? null;
+/** Read a product's system before its type's. A contradiction is distinct from an absent system. */
+export function revitSystemOf(own: readonly Property[], inherited: readonly Property[]): { readonly name: string; readonly classification: string } | "conflict" | null {
+  const read = (key: string) => {
+    const value = systemWord(own, key);
+    return value === undefined ? systemWord(inherited, key) : value;
+  };
+  const named = read("System Name");
+  const stated = read("System Classification");
   // An older export has no classification: its "System Type" is the classification.
-  const classification = text(sets, "System Classification") ?? typeWords;
-  if (classification === null || NO_SYSTEM.test(classification)) return null;
+  const classification = stated === undefined ? read("System Type") : stated;
+  if (named === null || classification === null) return "conflict";
+  if (classification === undefined || NO_SYSTEM.test(classification)) return null;
   const name = named && !NO_SYSTEM.test(named) ? named : classification;
   // Equipment in several systems lists them all, joined by commas: no one system to put it in.
   if (name.includes(",") || classification.includes(",")) return null;

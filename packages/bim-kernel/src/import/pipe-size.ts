@@ -40,6 +40,7 @@ function namedMaterial(name: string): MaterialMatch | null {
 export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: ImportRuleContext["reviewPipeSize"]): RunSize | string {
   const stated = p.runSizing;
   if (stated?.conflictingMaterialLabels) return "its material labels disagree";
+  if (stated?.conflictingNominalDiameters) return "its stated nominal diameters disagree";
   if (stated?.conflictingNominalLabels) return "its size labels give different nominal diameters";
   const exactId = stated?.materialId?.trim() || stated?.material?.trim();
   const name = p.material?.trim();
