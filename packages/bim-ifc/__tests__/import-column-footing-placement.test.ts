@@ -156,8 +156,11 @@ describe("an imported column or footing keeps its height, turn and height above 
       checked += 1;
     }
     // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B),
-    // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226),
+    // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226)
+    // and its beam pocket's PC24X36 column on its pad,
     // and S-505's pad, strip and turned footings.
-    expect(checked).toBe(106);
+    // S-506 adds two steel columns with their own section outline.
+    // The two precast columns on S-507 keep their placement after re-sectioning.
+    expect(checked).toBe(112);
   }, 180_000);
 });

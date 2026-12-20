@@ -1,19 +1,24 @@
 import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
+import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
-import { partGeometryReady, partMesh } from "../part-model/engine";
+import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
+import type { MaterialDef } from "../materials/contract";
+import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
+import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
+import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
 import { ceilingBody, slabBody } from "../drawing/layer-bodies";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -31,6 +36,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
 import type { ExportScope } from "./target-point";
 
@@ -70,6 +76,26 @@ export interface ExportMaterial {
   readonly roughnessFactor: number;
   readonly doubleSided: boolean;
   readonly alphaMode: "OPAQUE" | "BLEND";
+  /**
+   * Linear RGB self-illumination per glTF 2.0 `emissiveFactor`, each in [0, 1],
+   * from the material's `emissive` hex. An `emissiveIntensity` below 1 is folded
+   * in here. Absent for a material that gives off no light.
+   */
+  readonly emissiveFactor?: readonly [number, number, number];
+  /**
+   * The material's `emissiveIntensity` when it is above 1: the multiplier on
+   * `emissiveFactor` that glTF's `KHR_materials_emissive_strength` carries.
+   * Absent at 1 or below.
+   */
+  readonly emissiveStrength?: number;
+}
+
+export interface ExportMaterialGroup {
+  readonly materialIndex: number;
+  readonly vertexStart: number;
+  readonly vertexCount: number;
+  readonly indexStart: number;
+  readonly indexCount: number;
 }
 
 export interface ExportMeshNode {
@@ -77,8 +103,10 @@ export interface ExportMeshNode {
   readonly name: string;
   readonly kind: string;
   readonly materialIndex: number;
+  /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
+  readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
-  readonly positions: Float32Array;
+  readonly positions: Float32Array | Float64Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
   readonly normals: Float32Array;
   /** Triangle vertex indices (counter-clockwise outward winding), length = triangleCount * 3. */
@@ -139,6 +167,26 @@ function clamp01(value: number, fallback: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+type ExportEmission = Pick<ExportMaterial, "emissiveFactor" | "emissiveStrength">;
+
+/**
+ * A material's light as glTF carries it, matching the 3D viewer
+ * (`emissive` colour times `emissiveIntensity`, default 1): the colour in
+ * linear RGB as `emissiveFactor`, an intensity below 1 folded into that
+ * factor, and one above 1 kept as `emissiveStrength`. Nothing when the
+ * material has no valid `emissive`, or no light (black, or intensity 0).
+ */
+function emissionOf(mat: Pick<MaterialDef, "emissive" | "emissiveIntensity">): ExportEmission {
+  if (mat.emissive === undefined || parseHexColor(mat.emissive) === null) return {};
+  const raw = mat.emissiveIntensity ?? 1;
+  const intensity = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  const scale = Math.min(intensity, 1);
+  const [r, g, b] = hexToLinearRgb(mat.emissive);
+  const factor: [number, number, number] = [r * scale, g * scale, b * scale];
+  if (Math.max(...factor) <= 0) return {};
+  return { emissiveFactor: factor, ...(intensity > 1 ? { emissiveStrength: intensity } : {}) };
+}
+
 function levelElevation(model: ModelState, levelId: string | undefined): number {
   if (!levelId) return 0;
   const level = model.elements[levelId];
@@ -172,11 +220,32 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
+// Grouped and ungrouped positions must retain world precision until the
+// scene origin is known. The target decides whether to narrow them.
+type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
   readonly pos: number[] = [];
   readonly nrm: number[] = [];
   readonly idx: number[] = [];
+
+  /** Keep triangles together by finish, even for non-adjacent features. */
+  private readonly surfaces?: Map<string, MeshBuilder>;
+
+  constructor(readonly splitMaterials = false) {
+    if (splitMaterials) this.surfaces = new Map();
+  }
+
+  surface(material?: string): MeshBuilder {
+    if (!material || !this.surfaces) return this;
+    let surface = this.surfaces.get(material);
+    if (!surface) {
+      surface = new MeshBuilder();
+      this.surfaces.set(material, surface);
+    }
+    return surface;
+  }
 
   addVertex(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
     const i = this.pos.length / 3;
@@ -237,13 +306,47 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
-    if (this.idx.length < 3 || this.pos.length < 9) return null;
-    return {
-      positions: Float32Array.from(this.pos),
-      normals: Float32Array.from(this.nrm),
-      indices: Uint32Array.from(this.idx),
-    };
+  build(material: (ref?: string) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
+    if (!this.surfaces?.size) {
+      if (this.idx.length < 3 || this.pos.length < 9) return null;
+      return {
+        materialIndex: material(),
+        positions: this.pos,
+        normals: Float32Array.from(this.nrm),
+        indices: Uint32Array.from(this.idx),
+      };
+    }
+    // Surfaces that resolve to one material (a lens naming its housing's own finish,
+    // or a material that doesn't resolve) share one group: one primitive per material.
+    const byMaterial = new Map<number, MeshBuilder[]>();
+    let positionCount = 0, totalIndices = 0;
+    for (const [ref, part] of [[undefined, this] as const, ...this.surfaces]) {
+      if (!part.idx.length) continue;
+      const key = material(ref);
+      const group = byMaterial.get(key);
+      if (group) group.push(part);
+      else byMaterial.set(key, [part]);
+      positionCount += part.pos.length;
+      totalIndices += part.idx.length;
+    }
+    if (!byMaterial.size) return null;
+    const positions = new Float64Array(positionCount);
+    const normals = new Float32Array(positionCount);
+    const indices = new Uint32Array(totalIndices);
+    let vertex = 0, index = 0;
+    const materialGroups: ExportMaterialGroup[] = [];
+    for (const [materialIndex, parts] of byMaterial) {
+      const vertexStart = vertex, indexStart = index;
+      for (const part of parts) {
+        positions.set(part.pos, vertex * 3);
+        normals.set(part.nrm, vertex * 3);
+        for (const i of part.idx) indices[index++] = vertex + i;
+        vertex += part.pos.length / 3;
+      }
+      materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
+    }
+    return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
+      ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
 }
 
@@ -467,12 +570,13 @@ function appendTriMeshWithCreaseNormals(
 }
 
 function appendResolvedPrimitives(
-  builder: MeshBuilder,
+  target: MeshBuilder,
   prims: readonly ResolvedPrimitive[],
   radialSegments: number,
   toWorld: (lx: number, ly: number, lz: number) => RunPoint,
 ): void {
   for (const prim of prims) {
+    const builder = target.surface(prim.material);
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
       const [sx, sy, sz] = prim.size;
@@ -598,16 +702,20 @@ function appendPartInstance(
 
   const hasModeled = type.definition.model !== undefined;
   if (hasModeled && partGeometryReady()) {
-    const local = partMesh(type.definition, el.values, detail);
-    const mounted = mountedPositions(local.positions, el.mount);
-    const worldPos = new Float64Array(mounted.length);
-    for (let i = 0; i < mounted.length; i += 3) {
-      const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
-      worldPos[i] = w.x;
-      worldPos[i + 1] = w.y;
-      worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(type.definition, el.values, detail)
+      : [{ mesh: partMesh(type.definition, el.values, detail), material: undefined }];
+    for (const { mesh: local, material } of pieces) {
+      const mounted = mountedPositions(local.positions, el.mount);
+      const worldPos = new Float64Array(mounted.length);
+      for (let i = 0; i < mounted.length; i += 3) {
+        const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
+        worldPos[i] = w.x;
+        worldPos[i + 1] = w.y;
+        worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+      }
+      appendTriMeshWithCreaseNormals(builder.surface(material), worldPos, local.indices, creaseAngleDeg);
     }
-    appendTriMeshWithCreaseNormals(builder, worldPos, local.indices, creaseAngleDeg);
     appendResolvedPrimitives(builder, placedIntakePrimitives(type, el), radialSegments, toWorld);
     return;
   }
@@ -628,8 +736,12 @@ function appendPartTypeDefinition(
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
   if (el.definition.model !== undefined && partGeometryReady()) {
-    const local = partMesh(el.definition, el.definition.typeValues, detail);
-    appendTriMeshWithCreaseNormals(builder, local.positions, local.indices, creaseAngleDeg);
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
+      : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
+    for (const { mesh, material } of pieces) {
+      appendTriMeshWithCreaseNormals(builder.surface(material), mesh.positions, mesh.indices, creaseAngleDeg);
+    }
     return;
   }
   if (el.definition.model !== undefined && !partGeometryReady()) {
@@ -672,72 +784,19 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
   }
 }
 
-function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<ExportMaterial, "id"> & { key: string } {
-  const mat = resolveElementSurfaceMaterial(model, el);
-  if (mat) {
-    const alpha = clamp01(mat.opacity ?? 1, 1);
-    const [r, g, b] = hexToLinearRgb(mat.color);
-    return {
-      key: `mat:${mat.id}`,
-      name: mat.name,
-      hexColor: mat.color,
-      baseColorFactor: [r, g, b, alpha],
-      metallicFactor: clamp01(mat.metalness ?? 0, 0),
-      roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
-      doubleSided: false,
-      alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-    };
-  }
+function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  if (type?.kind !== "part_type") return null;
+  const values = type.definition.typeValues;
+  const ref = values["material.id"] ?? values.material_id;
+  return typeof ref === "string" ? materialIn(model.elements, ref) : null;
+}
 
-  // Check part_type feature material fallback when typeValues has no explicit material_id.
-  const partType = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
-  if (partType?.kind === "part_type") {
-    const typeMatId = partType.definition.typeValues["material_id"];
-    if (typeof typeMatId === "string") {
-      const resolved = materialIn(model.elements, typeMatId);
-      if (resolved) {
-        const alpha = clamp01(resolved.opacity ?? 1, 1);
-        const [r, g, b] = hexToLinearRgb(resolved.color);
-        return {
-          key: `mat:${resolved.id}`,
-          name: resolved.name,
-          hexColor: resolved.color,
-          baseColorFactor: [r, g, b, alpha],
-          metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-          roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-          doubleSided: false,
-          alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-        };
-      }
-    }
-    const defModel = partType.definition.model;
-    if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
-      for (const f of defModel.features) {
-        if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-          const resolved = materialIn(model.elements, f.material);
-          if (resolved) {
-            const alpha = clamp01(resolved.opacity ?? 1, 1);
-            const [r, g, b] = hexToLinearRgb(resolved.color);
-            return {
-              key: `mat:${resolved.id}`,
-              name: resolved.name,
-              hexColor: resolved.color,
-              baseColorFactor: [r, g, b, alpha],
-              metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-              roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-              doubleSided: false,
-              alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-            };
-          }
-        }
-      }
-    }
-  }
-
+function fallbackMaterial(model: ModelState, el: BimElement): ExportMaterial {
   const fallback = defaultMaterialHexForElement(model, el);
   const [r, g, b] = hexToLinearRgb(fallback.hex);
   return {
-    key: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
+    id: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
     name: fallback.name,
     hexColor: fallback.hex,
     baseColorFactor: [r, g, b, 1],
@@ -863,10 +922,17 @@ function appendElementGeometry(
       return "handled";
     }
     case "column": {
+      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+      // A column with its own section is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm) : null;
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
-      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
@@ -875,6 +941,12 @@ function appendElementGeometry(
       return "handled";
     }
     case "beam": {
+      // A beam with its own section is that outline swept along its line.
+      const own = beamSectionMesh(el, floorMm);
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (block) appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
       return "handled";
@@ -987,6 +1059,18 @@ function appendElementGeometry(
 }
 
 function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (msg: string) => void, missing: (id: ElementId) => void): BimElement[] {
+  if (scope.kind === "view") {
+    const view = model.elements[scope.viewId];
+    if (!view || view.kind !== "view" || view.deleted) {
+      warn(`View "${scope.viewId}" was not found in the model.`);
+      return [];
+    }
+    // Match the drawing's template, phase, category and individual visibility.
+    // A hidden part type is never a stand-alone body in a placed view.
+    return visibleViewLevelElements(model, view)
+      .filter((el) => el.kind !== "part_type")
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
   if (scope.kind === "elements") {
     const seen = new Set<ElementId>();
     const out: BimElement[] = [];
@@ -1018,11 +1102,22 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+interface SceneOptions extends ExportMeshOptions {
+  readonly separatePartMaterials?: boolean;
+  readonly doublePrecision?: boolean;
+  /** Unit of the serialized positions when the writer performs a second float32 conversion. */
+  readonly float32Unit?: ExportUnit;
+}
+
 /**
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
+  return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
+}
+
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1045,26 +1140,32 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
-  const getMaterialIndex = (el: BimElement): number => {
-    const mat = resolveMaterialForExport(model, el);
-    const existing = materialMap.get(mat.key);
+  const getMaterialIndex = (el: BimElement, ref?: string): number => {
+    const mat = (ref ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+    const fallback = mat ? undefined : fallbackMaterial(model, el);
+    const id = mat ? `mat:${mat.id}` : fallback!.id;
+    const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
-    materialMap.set(mat.key, idx);
-    materials.push({
-      id: mat.key,
-      name: mat.name,
-      baseColorFactor: mat.baseColorFactor,
-      hexColor: mat.hexColor,
-      metallicFactor: mat.metallicFactor,
-      roughnessFactor: mat.roughnessFactor,
-      doubleSided: mat.doubleSided,
-      alphaMode: mat.alphaMode,
-    });
+    materialMap.set(id, idx);
+    if (mat) {
+      const alpha = clamp01(mat.opacity ?? 1, 1);
+      materials.push({
+        id, name: mat.name, hexColor: mat.color,
+        baseColorFactor: [...hexToLinearRgb(mat.color), alpha],
+        metallicFactor: clamp01(mat.metalness ?? 0, 0),
+        roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
+        doubleSided: false,
+        alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
+        ...emissionOf(mat),
+      });
+    } else {
+      materials.push(fallback!);
+    }
     return idx;
   };
 
-  const nodes: ExportMeshNode[] = [];
+  const nodes: WorldMeshNode[] = [];
   const included = meshIdSample();
   let typeDefinitions = 0;
   let skippedPlanned = 0;
@@ -1079,9 +1180,10 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   let maxZ = -Infinity;
 
   for (const el of selected) {
-    const builder = new MeshBuilder();
+    const split = options.separatePartMaterials === true && (el.kind === "part" || el.kind === "part_type") && !instanceMaterial(model, el);
+    const builder = new MeshBuilder(split);
     const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
-    const built = builder.build();
+    const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
         skippedPlanned += 1;
@@ -1102,7 +1204,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     }
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
-    const materialIndex = getMaterialIndex(el);
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
       const y = built.positions[i + 1] ?? 0;
@@ -1118,10 +1219,7 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       id: el.id,
       name: elementDisplayName(model, el),
       kind: el.kind,
-      materialIndex,
-      positions: built.positions,
-      normals: built.normals,
-      indices: built.indices,
+      ...built,
     });
   }
 
@@ -1145,7 +1243,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       ? options.centerAtOrigin
       : scope.kind === "elements" && (nodes.length === 1 || hasPartType);
 
-  let finalNodes = nodes;
   let boundsMm: ExportMeshScene["boundsMm"] =
     nodes.length > 0 && Number.isFinite(minX)
       ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
@@ -1157,20 +1254,32 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
     const cz = boundsMm.min[2];
     originMm = [cx, cy, cz];
-    finalNodes = nodes.map((node) => {
-      const shifted = new Float32Array(node.positions.length);
-      for (let i = 0; i < node.positions.length; i += 3) {
-        shifted[i] = (node.positions[i] ?? 0) - cx;
-        shifted[i + 1] = (node.positions[i + 1] ?? 0) - cy;
-        shifted[i + 2] = (node.positions[i + 2] ?? 0) - cz;
-      }
-      return { ...node, positions: shifted };
-    });
     boundsMm = {
       min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
       max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
     };
   }
+
+  // Float32 has 23 fraction bits. The first spacing greater than a millimetre
+  // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
+  const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
+  const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set centerAtOrigin and retain the mesh origin for placement.");
+  }
+  const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  const Positions = options.doublePrecision ? Float64Array : Float32Array;
+  const finalNodes: ExportMeshNode[] = nodes.map(node => {
+    const src = node.positions;
+    if (!shouldCenter) return { ...node, positions: new Positions(src) };
+    const positions = new Positions(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      positions[i] = src[i]! - ox;
+      positions[i + 1] = src[i + 1]! - oy;
+      positions[i + 2] = src[i + 2]! - oz;
+    }
+    return { ...node, positions };
+  });
 
   let triangleCount = 0;
   let vertexCount = 0;

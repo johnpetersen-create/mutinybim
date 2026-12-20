@@ -1,5 +1,11 @@
 /** @jest-environment node */
-import { exampleFloorDrain, exampleFoldingLeaves, partClashPrisms, partHollowPrisms, partThroughRings, type PartTypeDefinition, type Sketch } from "../src";
+import { drawPartSymbol } from "../src/drawing/runs";
+import { elementSolid } from "../src/drawing/solids";
+import {
+  DEFAULT_SETTINGS, asElementId, asRevision, exampleFloorDrain, exampleFoldingLeaves,
+  partClashPrisms, partHollowPrisms, partThroughRings,
+  type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Sketch,
+} from "../src";
 
 function bore(end: number, offset = 0, operation: "cut" | "join" | "intersect" = "cut"): PartTypeDefinition {
   const circle = (id: string, radius: number, u: number): Sketch => ({
@@ -110,5 +116,39 @@ it("keeps both offset ends of a straight constant-section loft without a mesh pr
 
 it("defers tapered and coplanar lofts to general geometry", () => {
   expect(partClashPrisms(offsetLoft(8))).toBeNull();
+  expect(partClashPrisms(offsetLoft(10.0004))).toBeNull(); // Sub-grid radius change, not rounded sketch coordinates.
   expect(partClashPrisms(offsetLoft(10, 0))).toBeNull();
+});
+
+it("projects the translated profile without a provider in a plan and a section", () => {
+  const type: PartTypeElement = {
+    id: asElementId("type"), kind: "part_type", version: 0, authoredRev: {}, definition: offsetLoft(),
+  };
+  const part: PartInstance = {
+    id: asElementId("part"), kind: "part", typeId: type.id, levelId: asElementId("level"), version: 0,
+    authoredRev: {}, position: { x: 1000, y: 2000 }, rotationDeg: 0, offsetMm: 300, mark: "B", values: {},
+  };
+  const level = { id: part.levelId, kind: "level" as const, version: 0, authoredRev: {}, name: "Level", elevationMm: 4000 };
+  const model: ModelState = {
+    modelId: "offset", revision: asRevision(1), elements: { type, part, level }, connections: [], settings: DEFAULT_SETTINGS,
+  };
+  const solid = elementSolid(model, part, 0);
+  expect(solid?.mesh).toBeDefined();
+  const mesh = solid!.mesh!;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const x = mesh.positions[i]! - 1000;
+    expect(Math.abs(mesh.positions[i + 1]! - 2000 - x)).toBeLessThanOrEqual(10.001);
+    expect(Math.abs(mesh.positions[i + 2]! - 4300 - x / 10)).toBeLessThanOrEqual(10.001);
+  }
+  const lines: number[] = [];
+  drawPartSymbol(model, part, (a, b) => lines.push(Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y))), () => {}, false);
+  expect(Math.max(...lines)).toBeGreaterThan(5900);
+  const definition = type.definition;
+  for (const unsupported of [
+    offsetLoft(8), offsetLoft(10, 0),
+    { ...definition, model: { ...definition.model!, profiles: [] } },
+  ]) {
+    const other = { ...model, elements: { ...model.elements, type: { ...type, definition: unsupported } } };
+    expect(elementSolid(other, part, 0)?.mesh).toBeUndefined();
+  }
 });

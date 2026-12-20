@@ -39,7 +39,7 @@ import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
 import { readAll } from "@permitzip/bim-object-store/streams";
 import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
-import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
+import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, isBearerExport, modelExportKind, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import type { Fetch } from "../src/oauth";
 
@@ -179,7 +179,7 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
   const fileId = "00000000-0000-4000-8000-000000000003";
   const newer = "00000000-0000-4000-8000-000000000004";
   const otherFile = "00000000-0000-4000-8000-000000000005";
-  const bytes = "ISO-10303-21;\r\nEND-ISO-10303-21;\r\n";
+  const bytes = await readFile(new URL("../../../scripts/bim/studio.ifc", import.meta.url), "utf8");
   const name = "L'entrée (A).ifc";
   const version = { id: versionId, fileId, number: 1, bytes: bytes.length, fragBytes: 8, originalFileName: name,
     createdAt: "2026-01-01", suppliedBy: { name: "Test", organization: null } };
@@ -218,6 +218,21 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
   const session = await (await get(root + "/ifc?session", viewer)).json();
   expect(session[0].url).toBe(root + "/ifc/" + versionId);
   expect(session[0].sourceIfcDownloadPath).toBeUndefined();
+  const plan = (cookie: string, extra = {}) => fetch(base + root + "/ifc?plan", {
+    method: "POST", headers: { cookie, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ kind: "plan", level: "Level 1", cutHeightMm: 1200, ...extra }),
+  });
+  expect((await plan(stranger)).status).toBe(404);
+  expect((await plan(viewer, { fileId: otherFile })).status).toBe(409);
+  expect((await (await plan(viewer, { excludeReferenceIds: [id] })).json()).backgrounds).toEqual([]);
+  const cut = await plan(viewer);
+  expect(cut.status).toBe(200);
+  expect(cut.headers.get("cache-control")).toContain("no-store");
+  const background = (await cut.json()).backgrounds[0].plan;
+  expect(background.id).toBe(id);
+  // Studio IFC wall spans x=-2134..-2007 and y=5182..7315 mm. Rotate once and translate +2 m.
+  expect(background.bounds).toEqual({ min: { x: -5315, y: -2134 }, max: { x: -3182, y: -2007 } });
+  expect(background.layers[0].segments.length).toBeGreaterThan(0);
   const url = panel.references[0].sourceIfcDownloadPath;
   expect(url).toBe(`${root}/${fileId}?download&referenceId=${id}&versionId=${versionId}`);
   expect((await get(url)).status).toBe(401);
@@ -244,6 +259,7 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
     const removed = await post(`/models/${modelId}/share/${userId("reader@example.com")}/delete`, {}, owner);
     expect(removed.status).toBe(200);
   };
+  expect((await plan(viewer)).status).toBe(409);
   expect((await get(url, viewer)).status).toBe(404);
   onRead = async () => { expect((await post("/logout", {}, owner)).status).toBe(303); };
   expect((await get(url, owner)).status).toBe(404);
@@ -688,6 +704,14 @@ test("a download's name, a size and a kind read plainly", () => {
   expect(downloadName("Sample Warehouse", { name: "RTU-1.obj", revision: 4, content_type: "model/obj" })).toBe("Sample-Warehouse-RTU-1-rev4.obj");
   expect([fileKindLabel("export_3d"), fileKindLabel("export_ifc")]).toEqual(["3D export", "IFC export"]);
   expect(fileGroups([of("a", "export_3d"), of("b", "issued_set")]).map((g) => g.title)).toEqual(["Issued sets", "3D exports"]);
+  // A script's renders: their own kind and group, saved as PNG or ZIP, and never released to a model token.
+  expect([modelExportKind("still"), modelExportKind("flythrough"), modelExportKind("glb"), modelExportKind("ifc")]).toEqual(["export_render", "export_render", "export_3d", "export_ifc"]);
+  expect(fileKindLabel("export_render")).toBe("Render");
+  expect(fileKindHint({ kind: "export_render", revision: 7 })).toBe("Render: a path-traced still (PNG) or flythrough frames (ZIP of PNG) made from the saved model at Rev 7.");
+  expect(fileGroups([of("a", "export_render"), of("b", "export_3d")]).map((g) => g.title)).toEqual(["3D exports", "Renders"]);
+  expect(downloadName("Sample Pavilion", { name: "entry.png", revision: 5, content_type: "image/png" })).toBe("Sample-Pavilion-entry-rev5.png");
+  expect(downloadName("Sample Pavilion", { name: "approach.zip", revision: 5, content_type: "application/zip" })).toBe("Sample-Pavilion-approach-rev5.zip");
+  expect([isBearerExport("export_render", "image/png"), isBearerExport("export_render", "application/zip"), isBearerExport("export_3d", "model/gltf-binary")]).toEqual([false, false, true]);
 });
 
 test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {
@@ -714,6 +738,29 @@ test("the base model file store refuses private-copy exports and drawing PDFs be
   expect(sources).toEqual([copy]);
   expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 0 }]);
   await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("sheet exports have their own review grouping, authenticated PDF link and original bytes", async () => {
+  await start();
+  const owner = await signUp("print@example.com", "Alex");
+  const other = await signUp("elsewhere@example.com", "Dee");
+  const modelId = await makeModel(owner, "Plan print");
+  const db = openDb(path.join(dataDir, "accounts.sqlite"));
+  const store = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: db.files, origin: base });
+  const bytes = Buffer.from("%PDF-1.7\nreview fixture\n");
+  const saved = await store.saveExport({
+    personId: userId("print@example.com"), modelId, target: "pdf",
+    label: "M-101", fileName: "M-101.pdf", mime: "application/pdf", bytes, sha256: sha(bytes), revision: 2,
+  });
+  await db.close();
+  const pathName = new URL(saved.downloadUrl).pathname;
+  expect((await get(pathName, other)).status).toBe(404);
+  const page = await (await get(`/models/${modelId}/files`, owner)).text();
+  expect(page).toContain("Sheet PDFs");
+  const file = await get(pathName, owner);
+  expect(file.headers.get("content-type")).toBe("application/pdf");
+  expect(file.headers.get("content-disposition")).toContain(".pdf");
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
 });
 
 test("3D exports saved via saveExport appear in model files and download exact bytes", async () => {

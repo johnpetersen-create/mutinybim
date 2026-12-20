@@ -9,13 +9,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.setSystemDesign`](#mechanicalsetsystemdesign): Configures design parameters on a duct system via `set_system_design`: altitude, air temperature, duct material, friction method, wrap/liner insulation, and equal-friction/velocity/aspect-ratio sizing criteria. `insulation` goes on every duct and fitting of the system already drawn (one `set_run_insulation`, scope system) and on new runs; `existing: "keep"` sets only the default for new runs.
 - [`mechanical.sizeDucts`](#mechanicalsizeducts): Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`.
 - [`mechanical.airBalance`](#mechanicalairbalance): Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system.
+- [`mechanical.setPressureDrop`](#mechanicalsetpressuredrop): Enter the air pressure drop of placed parts on a duct system so the fan's external static pressure counts them: inline balancing, fire and smoke dampers, sound attenuators, filters and coils, and the diffuser, grille, register or louver a path ends on. `drop` is a pressure measure or a number in inches of water (in. w.g.), with `atCfm` when it is rated at another airflow (the report scales it by the square of the flow ratio); or give `lossCoefficient` (C on the velocity pressure at the part's fan-side duct connector).
 - [`mechanical.mountRegister`](#mechanicalmountregister): Mount a duct-mounted register, grille or diffuser directly on exposed round, rectangular or flat oval duct without a branch segment.
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
-- [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
+- [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days.
 - [`mechanical.thermalDesignDayBasis`](#mechanicalthermaldesigndaybasis): Review the prepared EnergyPlus design-day inputs for the script's model slice, with exact epJSON checksum, units, and missing authored facts.
 - [`mechanical.envelopeSchedule`](#mechanicalenvelopeschedule): Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).
 - [`mechanical.setSpaceThermalLoads`](#mechanicalsetspacethermalloads): Sets or clears per-space thermal internal-load parameters (`mechanical.lighting_w_per_m2`, `mechanical.plug_load_w_per_m2`, `mechanical.infiltration_ach`, cooling/heating setpoints) via typed `bim-units` measures so EnergyPlus 26.1, design-day loads, Sheet M-303, and the editable Space Thermal Loads Schedule stay synchronized.
@@ -79,13 +80,13 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance. With `system`, `pressure.requiredEspInWc` is duct friction and routed fittings plus every inline part and terminal that has a pressure drop entered; `pressure.criticalPath` lists each step (`kind`: duct, fitting or part) with what it adds in in. w.g., and `pressure.partsWithoutDrop` names the parts the total leaves out (also one warning in `pressure.issues`). Enter them with `mechanical.setPressureDrop` or `PartBuilder.airPressureDrop`. See duct-pressure-part-losses.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult
 ```
 
-Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure
+Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure, external static pressure, critical path, duct pressure
 
 <details><summary>Example script</summary>
 
@@ -99,6 +100,121 @@ export default defineScript({
     equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@2", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
     const bal = mechanical.airBalance(ctx, { scope: "model" });
     ctx.report("Air balance", bal.building);
+  },
+});
+```
+
+</details>
+
+## mechanical.setPressureDrop
+
+Enter the air pressure drop of placed parts on a duct system so the fan's external static pressure counts them: inline balancing, fire and smoke dampers, sound attenuators, filters and coils, and the diffuser, grille, register or louver a path ends on. `drop` is a pressure measure or a number in inches of water (in. w.g.), with `atCfm` when it is rated at another airflow (the report scales it by the square of the flow ratio); or give `lossCoefficient` (C on the velocity pressure at the part's fan-side duct connector). Stored on each part as `mechanical.pressure_drop`, `mechanical.pressure_drop_airflow` and `mechanical.loss_coefficient` (also accepted in `equipment.place(..., { values })`); a value on a placed part wins over its type's (`PartBuilder.airPressureDrop`). Pass `null` to clear. The value is the manufacturer's or the engineer's; nothing is looked up. Read the result with `mechanical.airBalance(ctx, { system })`.
+
+```ts
+setPressureDrop(ctx: ScriptContext, spec: SetPressureDropSpec): SetPressureDropResult
+```
+
+Topics: mechanical, hvac, pressure drop, air pressure drop, static pressure, external static pressure, fan esp, critical path, balancing damper, volume damper, fire damper, smoke damper, sound attenuator, silencer, filter, coil, diffuser, grille, register, louver, terminal pressure drop, loss coefficient, mechanical.pressure_drop, in. w.g., parts carry no pressure drop
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Duct static pressure with the parts counted: a rooftop unit, a trunk, a
+ * sound attenuator, a balancing damper and a ceiling diffuser.
+ *
+ * The duct pressure report counts duct friction and routed fittings on its
+ * own. A part the air passes through (a damper, an attenuator, a filter, a
+ * coil) and the terminal a path ends on (a diffuser, grille, register,
+ * louver) add only what is entered for them. Until then the report says, in
+ * one warning, which parts its total leaves out.
+ *
+ * Two ways to enter the value are shown here:
+ *   - on the part type, with `PartBuilder.airPressureDrop` (the attenuator:
+ *     0.12 in. w.g. at 1,000 CFM on every placement of the type);
+ *   - on one placed part, with `mechanical.setPressureDrop` (the damper and
+ *     the diffuser). A value on the placed part wins over its type's.
+ * A loss coefficient on the connector's velocity pressure works in both
+ * places too, for a part whose catalog gives C in place of a pressure drop.
+ *
+ * A drop rated at another airflow is scaled by the square of the flow ratio:
+ * the attenuator carries 800 CFM, so it adds 0.12 x (800 / 1,000)² = 0.0768
+ * in. w.g. The script reports the critical path before and after.
+ *
+ * The numbers here are made up. Use the manufacturer's published pressure
+ * drop for the selected product, or the engineer's own value.
+ *
+ * Run it: `npm run example -- duct-pressure-part-losses`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** Design supply airflow at the diffuser. */
+const SUPPLY_CFM = 800;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Enter the pressure drop of an attenuator, a balancing damper and a diffuser, and read the fan's external static before and after." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point"], calc: ["mech.pressurization", "mech.duct_system_pressure"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. The unit and the diffuser the trunk ends on.
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@2", at: at(0, 0), height: ft(12), mark: "RTU-1" });
+    const diffuser = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(40, 0), height: ft(8), mark: "S-101", values: { airflow: SUPPLY_CFM } });
+
+    // 2. The supply trunk, 18x12 at 10 ft 6 in., from the unit to the diffuser's neck.
+    const sa = routes.along(ctx, {
+      id: "sa-trunk",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(18), inch(12)),
+      system: { id: "sa-1", kind: "supply_air", name: "Supply Air" },
+      height: ft(10.5),
+      from: rtu.connector("supply"),
+      to: diffuser.connector("neck"),
+      points: [],
+    });
+    // The route drops out of the unit, runs level, then drops into the diffuser: segment 2 is the level trunk.
+    const trunk = sa.segment(2);
+
+    // 3. A balancing damper 20 ft along the trunk, with nothing entered yet. Placing a part splits the run and
+    //    the handle keeps the piece nearer the start, so the part further from the unit goes in first.
+    const damper = mechanical.placeDamper(ctx, { segment: trunk, at: ft(20), kind: "volume", mark: "VD-1" });
+
+    // 4. A sound attenuator 8 ft from the unit, whose type carries the manufacturer's pressure drop.
+    const attenuator = parts.part("Sound attenuator", { type: "18x12, 36 in. long", category: "duct_accessory" });
+    attenuator.box({ length: inch(36), width: inch(18), height: inch(12) });
+    attenuator.connector("left", { id: "in", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(18), height: inch(12), flowDirection: "in" });
+    attenuator.connector("right", { id: "out", label: "Outlet", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(18), height: inch(12), flowDirection: "out" });
+    attenuator.airPressureDrop({ inWc: 0.12, atCfm: 1000 });
+    const attenuatorType = "example.sound-attenuator-18x12";
+    ctx.edit({ type: "save_part_types", label: "Sound attenuator, 18x12", types: [{ typeId: attenuatorType, definition: attenuator.build() }] });
+    const sa1 = mechanical.placeAccessory(ctx, { segment: trunk, at: ft(8), typeId: attenuatorType, mark: "SA-1" });
+
+    // 5. Before: the attenuator counts (its type has a drop); the damper and the diffuser do not.
+    const before = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    // 6. Enter the damper's and the diffuser's drop on the placed parts.
+    mechanical.setPressureDrop(ctx, { parts: damper.id, drop: 0.05, atCfm: 1000 });
+    mechanical.setPressureDrop(ctx, { parts: diffuser, drop: units.of("pressure", 0.08, "in_wc") });
+
+    // 7. After: every part on the path is a step of the critical path.
+    const after = mechanical.airBalance(ctx, { system: "sa-1" }).pressure;
+
+    const partSteps = (p: typeof after) => (p?.criticalPath ?? []).filter((s) => s.kind === "part").map((s) => ({ part: s.label, addsInWc: s.lossInWc }));
+    ctx.report("fanStaticPressure", {
+      before: { requiredEspInWc: before?.requiredEspInWc, partsCounted: partSteps(before), partsLeftOut: before?.partsWithoutDrop.map((p) => p.label) },
+      after: { requiredEspInWc: after?.requiredEspInWc, partsCounted: partSteps(after), partsLeftOut: after?.partsWithoutDrop.map((p) => p.label) },
+      criticalPath: after?.criticalPath.map((s) => ({ step: s.label, kind: s.kind, addsInWc: s.lossInWc, runningInWc: s.cumulativeInWc })),
+      placed: { attenuator: sa1.id, damper: damper.id, diffuser: diffuser.id },
+    });
+    ctx.label(`Supply Air: fan external static ${before?.requiredEspInWc ?? "?"} in. w.g. before the damper and diffuser carry their pressure drop, ${after?.requiredEspInWc ?? "?"} after`);
   },
 });
 ```
@@ -347,13 +463,13 @@ export default defineScript({
 
 ## mechanical.designDayLoads
 
-Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from #304 3D space boundaries and site design days; pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
+Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Solar gains use true bearings. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
 
 ```ts
 designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult
 ```
 
-Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energyplus, tonnage, load_point
+Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energyplus, tonnage, load_point, solar gains, true bearings
 
 <details><summary>Example script</summary>
 
@@ -361,7 +477,7 @@ Topics: mechanical, hvac, thermal, loads, cooling, heating, design day, energypl
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] },
+  reads: { levels: true, kinds: ["site", "space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] },
   parameters: {},
   run(ctx) {
     const loads = mechanical.designDayLoads(ctx);

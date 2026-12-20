@@ -17,6 +17,7 @@ import { branchFitMessage, systemRules, domainWord, fittingLabel, sameSize, size
 import { branchClearance, partLabelOf, runLabel } from "./validate";
 import { hostedPipeLayout, hostedSlidePlan, hostedSlideWords, type HostedPipeSlide, type HostedSlidePlan } from "./pipe/run-checks";
 import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Splitting a run, and changing the size or shape of a stretch of it.
@@ -35,7 +36,7 @@ import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunP
  *   short for its fittings.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 
 export const stretchCommandSchemas = [

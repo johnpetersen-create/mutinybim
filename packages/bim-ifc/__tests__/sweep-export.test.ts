@@ -6,7 +6,7 @@
  * mediterranean-facade example.
  */
 import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { runScript, sliceModel, type ScriptDefinition } from "@permitzip/bim-script";
+import { building, defineScript, runScript, sliceModel, units, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { danglingReferences, exportIfc, readStep, type ReadEntity, type StepFile } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -33,11 +33,31 @@ function get(file: StepFile, id: number): ReadEntity {
   return e;
 }
 
+/** A 40-point closed cornice round a drum and a 60-point open band course along a half circle: each one sweep. */
+const longRings = defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["architecture.sweep"] },
+  run(ctx) {
+    const ft = units.ft;
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const ring = (n: number, r: number, from: number, through: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const t = ((from + (through === 360 ? through / n : through / (n - 1)) * i) * Math.PI) / 180;
+        return { x: ft(1600 + r * Math.cos(t)), y: ft(1600 + r * Math.sin(t)) };
+      });
+    building.sweep(ctx, { level, points: ring(40, 20, 0, 360), closed: true, side: "outside", base: ft(10), section: building.trimProfile("cornice"), mark: "CR-40" });
+    building.sweep(ctx, { level, points: ring(60, 30, 180, 180), side: "right", base: ft(4), section: building.trimProfile("band"), mark: "BC-60" });
+  },
+});
+
 describe("exportIfc: swept trim", () => {
-  it("writes each sweep as an IfcCovering MOLDING with a body, and nothing dangles", async () => {
-    const model = await build(mediterraneanFacade);
+  it.each([
+    ["the mediterranean-facade example", mediterraneanFacade, 3],
+    ["a 40-point closed cornice and a 60-point open band course", longRings, 2],
+  ] as const)("writes each sweep of %s as an IfcCovering MOLDING with a body, and nothing dangles", async (_name, script, count) => {
+    const model = await build(script);
     const sweeps = ofKind(model, "architecture.sweep");
-    expect(sweeps).toHaveLength(3);
+    expect(sweeps).toHaveLength(count);
 
     const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
     const file = readStep(out.text);

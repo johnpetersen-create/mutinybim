@@ -7,12 +7,13 @@ What a script's `run(ctx)` gets: reading the model slice it declared, sending ed
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`ctx.model`](#ctxmodel): The model as far as the script's reads go.
+- [`ctx.model.selection`](#ctxmodelselection): Review assistant selection IDs with the assistant-selection example.
 - [`ctx.model.linkedModels`](#ctxmodellinkedmodels): Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`).
 - [`ctx.model.linkedPointSamples`](#ctxmodellinkedpointsamples): Vertical intersections with linked roof, slab and covering meshes in reads.linkedPoints order (1–32 world XY points in mm).
 - [`ctx.model.linkedWalls`](#ctxmodellinkedwalls): Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
-- [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists rooms/spaces (bounding box, plan polygon, elevation span, and area in m²) extracted from linked IFC/architectural models attached to the run.
-- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+- [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists linked rooms: `number` (IfcSpace Name), `name` (LongName, else Name), `storey`, stated `occupancyType` and `occupants`, and plan geometry. `footprintSource` identifies the basis of `polygon`, `holes` and `areaM2` (m²): `mesh` is the room's own outline, read from its body (an L-shaped room is its six corners), simplified to 64 corners a ring; `hull` and `bounding_box` are fallbacks that can overstate room area, so check `footprintSource` before using an area for loads.
+- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none).
 - [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
@@ -70,15 +71,41 @@ export default defineScript({
 
 </details>
 
+## ctx.model.selection
+
+Review assistant selection IDs with the assistant-selection example. Pass the original selection_context to bim_run_script for the saved project, model, branch, revision and view checks. The draft carries IDs. The script can read selected records within existing access. Attach again after switching projects.
+
+```ts
+model.selection(): BimElement[]
+```
+
+Topics: assistant selection, selection_context, attached IDs, selection draft, project switch, assistant context, selected records, selection receipt
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: "selection" },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Selected IDs", ctx.model.selection().map((e) => e.id));
+  },
+});
+```
+
+</details>
+
 ## ctx.model.linkedModels
 
-Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources.
+Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. documents.renderSheet proofs and sheet PDF exports on a copy need those pins. Run other exports separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
 
 ```ts
 model.linkedModels(): readonly LinkedModelSummary[]
 ```
 
-Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels
+Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels, linkedRevisions, linked_revisions, branch IFC, branch linked edit, branch of a branch, branch sheet, branch IFC PDF, pinned sheet background
 
 <details><summary>Example script</summary>
 
@@ -125,13 +152,13 @@ export default defineScript({
 
 ## ctx.model.linkedWalls
 
-Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
+Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Each wall carries what the file states: `name`, `typeName`, `isExternal` (Pset_WallCommon) and `uValueWPerM2K` (ThermalTransmittance, W/(m²·K)); a field the file does not state is absent, which is not "interior". Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]
 ```
 
-Topics: linked, linked walls, ifc, architecture, wall, wall segment, background, linkedWalls
+Topics: linked, linked walls, ifc, architecture, wall, wall segment, background, linkedWalls, exterior wall, isExternal, U-value, thermal transmittance, envelope, wall type
 
 <details><summary>Example script</summary>
 
@@ -143,7 +170,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const walls = ctx.model.linkedWalls({ levelId: "L1" });
-    ctx.report("Linked walls on L1", { count: walls.length, sample: walls.slice(0, 3).map((w) => ({ id: w.globalId, lengthMm: w.lengthMm, thicknessMm: w.thicknessMm })) });
+    ctx.report("Linked walls on L1", { count: walls.length, exterior: walls.filter((w) => w.isExternal === true).map((w) => ({ id: w.globalId, type: w.typeName ?? w.name, lengthMm: w.lengthMm, uValueWPerM2K: w.uValueWPerM2K ?? null })) });
   },
 });
 ```
@@ -152,13 +179,13 @@ export default defineScript({
 
 ## ctx.model.linkedOpenings
 
-Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run. Filter by `levelId`, `elevationMm`, `toleranceMm`, `kind` (`"door" | "window" | "opening"`), or `modelId`.
+Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run. Each carries what the file states: `name`, `typeName`, `isExternal`, `uValueWPerM2K` (W/(m²·K)) and `shgc`, absent when not stated. `hostGlobalId` is the linked wall it sits in: `hostSource` "ifc" when the file relates them, "geometry" when it is the wall whose plan box holds the opening (check it). Filter by `levelId`, `elevationMm`, `toleranceMm`, `kind` (`"door" | "window" | "opening"`), or `modelId`.
 
 ```ts
 model.linkedOpenings(filter?: LinkedOpeningsFilter): readonly LinkedOpening[]
 ```
 
-Topics: linked, linked openings, linked doors, linked windows, ifc, door, window, opening, linkedOpenings
+Topics: linked, linked openings, linked doors, linked windows, ifc, door, window, opening, linkedOpenings, host wall, window U-value, SHGC, solar heat gain, glazing, isExternal
 
 <details><summary>Example script</summary>
 
@@ -169,8 +196,8 @@ export default defineScript({
   reads: { levels: true, linked: true },
   parameters: {},
   run(ctx) {
-    const doors = ctx.model.linkedOpenings({ levelId: "L1", kind: "door" });
-    ctx.report("Linked doors on L1", { count: doors.length, widthsMm: doors.slice(0, 5).map((d) => d.widthMm) });
+    const windows = ctx.model.linkedOpenings({ levelId: "L1", kind: "window" });
+    ctx.report("Linked windows on L1", windows.slice(0, 5).map((w) => ({ name: w.name, widthMm: w.widthMm, wall: w.hostGlobalId ?? null, wallFrom: w.hostSource ?? null, uValueWPerM2K: w.uValueWPerM2K ?? null, shgc: w.shgc ?? null })));
   },
 });
 ```
@@ -179,13 +206,13 @@ export default defineScript({
 
 ## ctx.model.linkedSpaces
 
-Lists rooms/spaces (bounding box, plan polygon, elevation span, and area in m²) extracted from linked IFC/architectural models attached to the run. Filter by `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+Lists linked rooms: `number` (IfcSpace Name), `name` (LongName, else Name), `storey`, stated `occupancyType` and `occupants`, and plan geometry. `footprintSource` identifies the basis of `polygon`, `holes` and `areaM2` (m²): `mesh` is the room's own outline, read from its body (an L-shaped room is its six corners), simplified to 64 corners a ring; `hull` and `bounding_box` are fallbacks that can overstate room area, so check `footprintSource` before using an area for loads. A link indexed before names and outlines were read still answers with its IFC class and box. Filter by `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[]
 ```
 
-Topics: linked, linked spaces, linked rooms, ifc, space, room, area, polygon, linkedSpaces
+Topics: linked, linked spaces, linked rooms, ifc, space, room, area, polygon, linkedSpaces, room name, room number, room schedule, LongName, room outline, footprint, occupancy, architect's rooms
 
 <details><summary>Example script</summary>
 
@@ -197,7 +224,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const spaces = ctx.model.linkedSpaces({ levelId: "L1" });
-    ctx.report("Linked spaces on L1", spaces.map((s) => ({ name: s.name, areaM2: s.areaM2 })));
+    ctx.report("Linked rooms on L1", spaces.map((s) => ({ number: s.number ?? null, name: s.name, areaM2: s.areaM2, source: s.footprintSource, checkArea: s.footprintSource === "hull" || s.footprintSource === "bounding_box" })));
   },
 });
 ```
@@ -206,7 +233,7 @@ export default defineScript({
 
 ## ctx.model.linkedElements
 
-Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). Walls, curtain walls, doors, windows, slabs, roofs and rooms also carry what the file states where the host read it: `typeName`, `storey`, `isExternal`, `uValueWPerM2K`, `shgc`, `hostGlobalId`.
 
 ```ts
 model.linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[]
@@ -608,7 +635,7 @@ export default defineScript({
     building.walls(ctx, { level: "L1", points: [{ x: units.ft(14), y: units.ft(0) }, { x: units.ft(14), y: units.ft(14) }], thickness: units.in(4), height: units.ft(9) });
     const bedroom = building.room(ctx, { level: "L1", number: "101", name: "Bedroom", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(14), y: units.ft(0) }, { x: units.ft(14), y: units.ft(14) }, { x: units.ft(0), y: units.ft(14) }] });
     const living = building.room(ctx, { level: "L1", number: "102", name: "Living room", outline: [{ x: units.ft(14), y: units.ft(0) }, { x: units.ft(32), y: units.ft(0) }, { x: units.ft(32), y: units.ft(14) }, { x: units.ft(14), y: units.ft(14) }] });
-    equipment.place(ctx, { level: "L1", type: "builtin:panelboard-125-208-1ph@2", at: { x: units.ft(1), y: units.ft(13) }, mark: "LP-1" });
+    equipment.place(ctx, { level: "L1", type: "builtin:panelboard-125-208-1ph@3", at: { x: units.ft(1), y: units.ft(13) }, mark: "LP-1" });
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: "2023" } });
     ctx.acceptGhosts(proposal.ghosts, proposal.summary);
     ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "Dwelling unit", description: "Bedroom and living room receptacles", rules: [{ room: "bedroom", devices: "receptacles" }, { room: "living", devices: "receptacles" }] } });

@@ -50,6 +50,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import { HVAC_HEATING_TYPES, HVAC_RATING_PARAMS, HVAC_RATING_PARAM_DEFS, type HvacHeatingType } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
@@ -543,6 +544,70 @@ const PARAMETER_OPTIONS = {
 const PART_PARAM_OPTIONS = knownOptionKeys<TypeParameter>({ ...PARAMETER_OPTIONS, value: true });
 const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<InstanceParameter>({ ...PARAMETER_OPTIONS, default: true, showDefaultAsBlank: true });
 const TERMINAL_PARAM_OPTIONS = knownOptionKeys<{ readonly airflow?: number }>({ airflow: true });
+
+/**
+ * A part's air pressure drop (`PartBuilder.airPressureDrop`): the
+ * manufacturer's published value or the engineer's own entry. Give `inWc`
+ * (inches of water) with the airflow it is rated at (`atCfm`; leave it out
+ * when the drop is already at the part's design airflow), or a
+ * `lossCoefficient` C on the velocity pressure at the part's duct connector.
+ */
+export interface AirPressureDrop {
+  /** Pressure drop in inches of water (in. w.g.), 0 or more. */
+  readonly inWc?: number;
+  /** The airflow `inWc` is rated at, CFM. The duct pressure report scales the drop by the square of the flow ratio. */
+  readonly atCfm?: number;
+  /** Loss coefficient C, used when no `inWc` is given: loss = C x velocity pressure at the part's fan-side duct connector. */
+  readonly lossCoefficient?: number;
+}
+const AIR_PRESSURE_DROP_OPTIONS = knownOptionKeys<AirPressureDrop>({ inWc: true, atCfm: true, lossCoefficient: true });
+/** The type parameters the duct pressure report reads a part's drop from (bim-pack-mechanical routing/part-pressure.ts). */
+const AIR_PRESSURE_DROP_PARAMS = { drop: "pressure_drop", ratedAirflow: "pressure_drop_airflow", lossCoefficient: "loss_coefficient" } as const;
+/** No real product sits above these; a value beyond them is a typing slip (10 in. w.g. is 2.5 kPa). */
+const AIR_PRESSURE_DROP_MAX_IN_WC = 10;
+const AIR_LOSS_COEFFICIENT_MAX = 1000;
+
+/**
+ * A unit's manufacturer ratings for the energy model (`PartBuilder.hvacRatings`).
+ * `heating` is required: the export never guesses a packaged terminal unit's or
+ * an air handler's heat. Capacities are AHRI net ratings.
+ */
+export interface HvacRatings {
+  readonly heating: HvacHeatingType;
+  /** Rated (AHRI, net) cooling capacity, Btu/h. */
+  readonly coolingBtuh?: number;
+  /** Rated heating output, Btu/h (a heat pump at 47 °F, a furnace's output, an electric coil's output). */
+  readonly heatingBtuh?: number;
+  /** A heat pump's supplemental electric heat, kW. */
+  readonly supplementalHeatKw?: number;
+  /** Rated supply airflow, cfm. */
+  readonly airflowCfm?: number;
+  /** Outdoor airflow, cfm, when the unit brings in outdoor air. */
+  readonly outdoorAirCfm?: number;
+  readonly seer2?: number;
+  readonly eer2?: number;
+  readonly hspf2?: number;
+  /** EER (AHRI 310/380, packaged terminal units). */
+  readonly eer?: number;
+  /** Heating COP at 47 °F (AHRI 310/380). */
+  readonly cop47?: number;
+  /** AFUE or thermal efficiency, percent. */
+  readonly afue?: number;
+}
+const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, string>> = {
+  coolingBtuh: HVAC_RATING_PARAMS.coolingCapacityBtuh,
+  heatingBtuh: HVAC_RATING_PARAMS.heatingCapacityBtuh,
+  supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
+  airflowCfm: HVAC_RATING_PARAMS.airflowCfm,
+  outdoorAirCfm: HVAC_RATING_PARAMS.outdoorAirCfm,
+  seer2: HVAC_RATING_PARAMS.seer2,
+  eer2: HVAC_RATING_PARAMS.eer2,
+  hspf2: HVAC_RATING_PARAMS.hspf2,
+  eer: HVAC_RATING_PARAMS.eer,
+  cop47: HVAC_RATING_PARAMS.cop47,
+  afue: HVAC_RATING_PARAMS.afue,
+};
+const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
 /** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
 const TERMINAL_AIRFLOW = "airflow";
 const TERMINAL_ROOM = "room";
@@ -742,7 +807,7 @@ type ClearanceSpec = Omit<Readonly<ClearanceZone>, "depth" | "width" | "height" 
 
 const PART_CLEARANCE_OPTIONS = knownOptionKeys<ClearanceSpec>({
   id: true, name: true, purpose: true, face: true, depth: true, width: true, height: true, offset: true,
-  fromFloor: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
+  fromFloor: true, depthFromFace: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
 });
 
 const CONNECTOR_OPTIONS = {
@@ -887,6 +952,64 @@ export class PartBuilder {
     this.instanceParam(TERMINAL_AIRFLOW, { kind: "number", label: "Airflow", unit: "cfm", min: 0, max: TERMINAL_MAX_CFM, default: cfm });
     this.instanceParam(TERMINAL_ROOM, { kind: "text", label: "Room" });
     this.terminal = true;
+    return this;
+  }
+
+  /**
+   * What this part takes out of the air passing through it, on its type: a
+   * damper, sound attenuator, filter, coil or modeled fitting the air passes
+   * through, or the diffuser, grille, register or louver a duct path ends on.
+   * Declares `pressure_drop` (in. w.g.) with `pressure_drop_airflow` (CFM),
+   * or `loss_coefficient`. The duct pressure report
+   * (`mechanical.airBalance(ctx, { system })`) adds it to every path through
+   * the part and to the fan's external static pressure; a part without one
+   * adds nothing and is named in the report's warning. The value is the
+   * manufacturer's or the engineer's: nothing is built in. One placement can
+   * carry its own value instead (`mechanical.setPressureDrop`).
+   */
+  airPressureDrop(spec: AirPressureDrop): this {
+    assertKnownOptions(spec, AIR_PRESSURE_DROP_OPTIONS, "PartBuilder.airPressureDrop");
+    const { inWc, atCfm, lossCoefficient } = spec;
+    const bad = (v: unknown, max: number, zero: boolean) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || (!zero && v === 0) || v > max;
+    if (inWc === undefined && lossCoefficient === undefined) throw new PartBuildError("airPressureDrop: give inWc (pressure drop in inches of water, with atCfm for the airflow it is rated at) or lossCoefficient.");
+    if (inWc !== undefined && lossCoefficient !== undefined) throw new PartBuildError("airPressureDrop: give inWc or lossCoefficient, not both. The report would use the pressure drop and ignore the coefficient.");
+    if (inWc !== undefined && bad(inWc, AIR_PRESSURE_DROP_MAX_IN_WC, true)) throw new PartBuildError(`airPressureDrop: inWc is the pressure drop in inches of water, from 0 to ${AIR_PRESSURE_DROP_MAX_IN_WC} (got ${describeInvalidValue(inWc)}).`);
+    if (atCfm !== undefined && inWc === undefined) throw new PartBuildError("airPressureDrop: atCfm is the airflow a pressure drop is rated at; give inWc with it. A loss coefficient needs no airflow.");
+    if (atCfm !== undefined && bad(atCfm, 1_000_000, false)) throw new PartBuildError(`airPressureDrop: atCfm is the airflow the drop is rated at, in CFM, above 0 (got ${describeInvalidValue(atCfm)}).`);
+    if (lossCoefficient !== undefined && bad(lossCoefficient, AIR_LOSS_COEFFICIENT_MAX, true)) throw new PartBuildError(`airPressureDrop: lossCoefficient is a number from 0 to ${AIR_LOSS_COEFFICIENT_MAX} (got ${describeInvalidValue(lossCoefficient)}).`);
+    if (inWc !== undefined) {
+      this.param(AIR_PRESSURE_DROP_PARAMS.drop, { kind: "number", label: "Air pressure drop", unit: "in_wc", min: 0, max: AIR_PRESSURE_DROP_MAX_IN_WC, value: inWc });
+      if (atCfm !== undefined) this.param(AIR_PRESSURE_DROP_PARAMS.ratedAirflow, { kind: "number", label: "Pressure drop rated at", unit: "cfm", min: 0, value: atCfm });
+    } else if (lossCoefficient !== undefined) {
+      this.param(AIR_PRESSURE_DROP_PARAMS.lossCoefficient, { kind: "number", label: "Loss coefficient (C)", min: 0, max: AIR_LOSS_COEFFICIENT_MAX, value: lossCoefficient });
+    }
+    return this;
+  }
+
+  /**
+   * The unit's manufacturer ratings as typed type parameters the energy export
+   * reads (`thermal.compileEpJson`): `heating_type` (heat_pump,
+   * electric_resistance, gas, hot_water, none) and, where given, rated
+   * capacities, airflow and SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE. A rated
+   * value becomes a hard-sized EnergyPlus input; one left out is autosized.
+   */
+  hvacRatings(ratings: HvacRatings): this {
+    assertKnownOptions(ratings, HVAC_RATING_OPTIONS, "PartBuilder.hvacRatings");
+    if (!(HVAC_HEATING_TYPES as readonly string[]).includes(ratings.heating)) {
+      throw new PartBuildError(`hvacRatings: heating is one of ${HVAC_HEATING_TYPES.join(", ")} (got ${describeInvalidValue(ratings.heating)}).`);
+    }
+    const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
+    const heating = def(HVAC_RATING_PARAMS.heatingType);
+    this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
+    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating">, string][]) {
+      const v = ratings[key];
+      if (v === undefined) continue;
+      const d = def(name);
+      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (d.max !== undefined && v > d.max)) {
+        throw new PartBuildError(`hvacRatings: ${key} is a positive number${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      }
+      this.param(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+    }
     return this;
   }
 
@@ -1190,7 +1313,13 @@ export class PartBuilder {
     return this;
   }
 
-  /** A solid through two or more sections (a rectangle-to-round transition, a hood, a cone): each section a profile on its own plane, in order. */
+  /**
+   * A solid through two or more sections (a rectangle-to-round transition, a
+   * hood, a cone): each section a profile on its own plane, in order.
+   * Neighbouring sections with the same number of corners are joined corner
+   * to corner, so a rectangle to a rectangle has four flat sides; others are
+   * matched by distance round each outline.
+   */
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
@@ -1265,7 +1394,7 @@ export class PartBuilder {
   /**
    * A taper along x between two rectangular openings (both width and height
    * change), centred on one axis unless `offset` moves the outlet (y, z): the
-   * body between two openings of different sizes.
+   * body between two openings of different sizes, its four sides flat.
    */
   transition(spec: { readonly length: Length; readonly fromWidth: Length; readonly toWidth: Length; readonly height?: Length; readonly fromHeight?: Length; readonly toHeight?: Length; readonly offset?: readonly [Length, Length] } & BodyOptions): this {
     assertKnownOptions(spec, PART_TRANSITION_OPTIONS, "PartBuilder.transition");
@@ -1433,6 +1562,7 @@ export class PartBuilder {
       ...(zone.height !== undefined ? { height: mm(zone.height, `${zone.name} height`) } : {}),
       ...(zone.offset !== undefined ? { offset: mm(zone.offset, `${zone.name} offset`) } : {}),
       ...(zone.fromFloor !== undefined ? { fromFloor: zone.fromFloor } : {}),
+      ...(zone.depthFromFace !== undefined ? { depthFromFace: zone.depthFromFace } : {}),
       ...(zone.basis ? { basis: { ...zone.basis } } : {}),
       ...(zone.excludes !== undefined ? { excludes: zone.excludes } : {}),
       ...(zone.toStructure !== undefined ? { toStructure: zone.toStructure } : {}),

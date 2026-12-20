@@ -10,6 +10,7 @@ export {
   RECENT_UNDO_CHANGESETS,
   modelAddOns,
   modelSliceSchema,
+  MAX_LINKED_FOOTPRINT_POINTS,
   ScriptReadError,
   globMatch,
   sliceModel,
@@ -32,8 +33,10 @@ export {
   type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
+export { scriptPullRequestSchema, scriptPullConflictSchema, type ScriptPullRequest, type ScriptPullAnchor, type ScriptPullComment, type ScriptPullConflict } from "./pull-requests";
+export * from "./render-job";
 // Automated checks on a merge proposal (the host runs them when a branch is proposed; `branches.list` carries them on the branch).
-export { mergeProposalChecks, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "@permitzip/bim-lint";
+export { mergeProposalChecks, mergeProposalChecksAsync, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "@permitzip/bim-lint";
 export * from "./context";
 export * from "./check";
 export * from "./provenance";
@@ -66,6 +69,7 @@ export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";
 export * from "./kit-sightlines";
+export { pullRequests } from "./kit-pull-requests";
 export * from "./kit-ifc";
 export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchApprovalsSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
 export * from "./self-clash";

@@ -195,6 +195,17 @@ export function drawnRunSelects(segments: readonly Pick<RunSegment, "id" | "star
   return (segments.find((s) => Math.abs(s.start.z - s.end.z) < LEVEL_MM) ?? segments[0])?.id;
 }
 
+/**
+ * What leaves a station. An inline part (a damper, a sound attenuator) is one station, not one per connector:
+ * the air that enters one connector leaves by the part's others, so their runs are this station's.
+ */
+function downstreamOf(elements: Elements, w: Walk, at: RunGraphNode): readonly RunGraphNode[] {
+  const kids = w.children.get(at) ?? [];
+  if (at === w.root || !at.includes("#")) return kids;
+  const partId = elementOf(elements, at)?.id;
+  return kids.flatMap((c) => (c.includes("#") && elementOf(elements, c)?.id === partId ? w.children.get(c) ?? [] : [c]));
+}
+
 function treeOf(
   elements: Elements,
   system: MepSystem,
@@ -206,7 +217,7 @@ function treeOf(
   fallbackCfm = 0,
 ): DiagramNode {
   const kids: DiagramNode[] = [];
-  for (const c of w.children.get(at) ?? []) {
+  for (const c of downstreamOf(elements, w, at)) {
     const run = runToStation(elements, w, c);
     if (hidden.has(run.end)) continue;
     kids.push(treeOf(elements, system, w, run.end, edgeFor(w, run.ids, run.segments, run.end, fallbackCfm), hidden, dischargeBranch, fallbackCfm));
@@ -271,6 +282,8 @@ interface AirPressureSummary {
   readonly criticalEndIds: ReadonlySet<string>;
   readonly endLossInWcByElementId: ReadonlyMap<string, number>;
   readonly unitEspInWcByUnitId: ReadonlyMap<string, number>;
+  /** The pressure drop counted for each part that has one entered (in. w.g.). */
+  readonly partLossInWcByElementId: ReadonlyMap<string, number>;
 }
 
 function computeAirPressureSummary(elements: Elements, systems: readonly MepSystem[]): AirPressureSummary {
@@ -279,6 +292,7 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
   const criticalEndIds = new Set<string>();
   const endLossInWcByElementId = new Map<string, number>();
   const unitEspInWcByUnitId = new Map<string, number>();
+  const partLossInWcByElementId = new Map<string, number>();
 
   for (const sys of systems) {
     let report: SystemPressureReport | null = null;
@@ -291,6 +305,9 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
 
     for (const step of report.criticalPath) {
       criticalElementIds.add(step.elementId);
+    }
+    for (const [id, e] of Object.entries(report.elements)) {
+      if (e.kind === "part") partLossInWcByElementId.set(id, e.lossPa / PA_PER_IN_WC);
     }
     let maxEnd: { readonly elementId: ElementId; readonly pathPa: number } | null = null;
     for (const end of report.ends) {
@@ -308,7 +325,7 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
     }
   }
 
-  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId };
+  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId, partLossInWcByElementId };
 }
 
 /** The air schematic's graph: one tree per unit (combining Supply + Return trunks or Exhaust Intake + Roof Discharge off the same unit), or per duct system when no unit is attached yet. */
@@ -727,15 +744,29 @@ export function layoutAirSchematic(roots: readonly DiagramNode[], opts: AirSchem
           isCritTerminal && lossInWc !== undefined
             ? [...n.lines, { text: `CRIT · ΔP ${lossInWc.toFixed(2)} in.w.g.`, bold: true }]
             : n.lines;
-        // Place terminal mark + CFM (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
-        items.push({
-          shape: "text",
-          at: pt(at.x + sym.w / 2 + 2.8, at.y + 2.6),
-          widthMm: isCritTerminal ? 44 : 34,
-          lines: termLines,
-          nodeId: n.id,
-          role: "equipment",
-        });
+        if (n.children.length > 0) {
+          // An inline part (a damper, a sound attenuator): the next run's label sits to its right, so its mark,
+          // airflow and counted pressure drop go below the symbol.
+          const partLossInWc = pressure && n.elementId ? pressure.partLossInWcByElementId.get(n.elementId) : undefined;
+          items.push({
+            shape: "text",
+            at: pt(at.x - sym.w / 2, at.y - sym.h / 2 - 1.5),
+            widthMm: 34,
+            lines: partLossInWc !== undefined ? [...n.lines, { text: `ΔP ${partLossInWc.toFixed(2)} in.w.g.` }] : n.lines,
+            nodeId: n.id,
+            role: "equipment",
+          });
+        } else {
+          // Place terminal mark + CFM (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
+          items.push({
+            shape: "text",
+            at: pt(at.x + sym.w / 2 + 2.8, at.y + 2.6),
+            widthMm: isCritTerminal ? 44 : 34,
+            lines: termLines,
+            nodeId: n.id,
+            role: "equipment",
+          });
+        }
       }
       nodes.push({ id: n.id, name: n.name, center: at, depth, kind: String(n.kind) });
       for (const c of n.children) {

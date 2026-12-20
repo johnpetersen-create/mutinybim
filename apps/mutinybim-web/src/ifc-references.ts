@@ -12,6 +12,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { ifcChange, ifcReference, type IfcReference } from "@permitzip/bim-script/model-files";
+import { hostedPlans } from "./ifc-plan-backgrounds";
 import { fragmentReader, hostedSurfaces } from "./ifc-surfaces";
 import type { WebRest } from "./db-supabase";
 import type { ManagedFiles } from "./managed-files";
@@ -81,6 +82,7 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
     } finally { busy = false; }
   }
   return {
+    plans: hostedPlans(list, uploads, placement),
     surfaces: hostedSurfaces(list, fragmentReader(fragments)),
     async panel(model: string, canEdit: boolean) {
       return { canEdit, revitModel: null, autodeskExport: null, docsImports: [],

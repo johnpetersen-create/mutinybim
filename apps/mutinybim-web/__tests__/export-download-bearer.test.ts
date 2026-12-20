@@ -10,6 +10,9 @@
  * - Refused: no credentials, another person's token, a CLI grant for another
  *   model (or for Main, on a copy's file), an unknown, expired or revoked
  *   token (never rescued by a browser cookie), and a reader whose share ended.
+ * - A script's renders (PNG stills, ZIPs of frames) are not model files a
+ *   token may fetch: like the other non-GLB formats they open in the
+ *   signed-in browser of someone who can open the model.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -74,8 +77,8 @@ async function signUp(email: string, name: string): Promise<string> {
   return cookie;
 }
 
-async function makeModel(cookie: string, name: string): Promise<string> {
-  const response = await post("/models", { name, start: "blank" }, cookie);
+async function makeModel(cookie: string, name: string, start: "blank" | "sample" = "blank"): Promise<string> {
+  const response = await post("/models", { name, start }, cookie);
   const id = response.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
   if (!id) throw new Error("no model id");
   return id;
@@ -256,3 +259,56 @@ test("a private copy's export takes a token that reaches that copy and refuses o
   expect((await bearer(file.download_url, await token(stranger))).status).toBe(404);
   expect((await fetch(file.download_url, { headers: { cookie: stranger } })).status).toBe(404);
 }, 120_000);
+
+const RENDER = `import { defineScript, rendering, units } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
+  rendering.renderStill(ctx, { width: 64, height: 36, samples: 1, bounces: 1, lighting: "noon", fileName: "overview.png" });
+  const path = rendering.cameraPath(ctx, { name: "Orbit", keyframes: [
+    { timeSec: 0, eye: [units.m(-40), units.m(-40), units.m(20)], target: [units.m(0), units.m(0), units.m(3)] },
+    { timeSec: 0.5, eye: [units.m(-30), units.m(-45), units.m(18)], target: [units.m(0), units.m(0), units.m(3)] },
+  ] });
+  rendering.renderFlythrough(ctx, { path, width: 32, height: 18, samples: 1, bounces: 1, fps: 2, fileName: "orbit.zip" });
+} });`;
+
+test("a script's render is saved as a Render file the signed-in browser downloads and a model token can't", async () => {
+  const owner = await signUp("render-owner@example.test", "Render Owner");
+  const stranger = await signUp("render-stranger@example.test", "Render Stranger");
+  const modelId = await makeModel(owner, "Example Pavilion", "sample");
+  const ownerToken = await token(owner);
+  const client = new Client({ name: "test-assistant", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${ownerToken}` } } }));
+  let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number } } })[] = [];
+  try {
+    const result = await client.callTool({ name: "bim_run_script", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: RENDER, reads: {} } } }, undefined, { timeout: 180_000 });
+    const text = ((result as { content?: { text?: string }[] }).content ?? []).map((c) => c.text ?? "").join("\n");
+    const body = JSON.parse(text) as { status: string; exported_files?: typeof rows };
+    expect(body.status).toBe("reported");
+    rows = body.exported_files ?? [];
+  } finally { await client.close(); }
+  const [still, frames] = rows;
+  expect([still?.target, still?.mime, still?.file_name, frames?.target, frames?.mime]).toEqual(["still", "image/png", "overview.png", "flythrough", "application/zip"]);
+  expect([still?.metadata?.render?.quality_tier, frames?.metadata?.render?.frames]).toEqual(["cpu_path_traced", 2]);
+  for (const row of [still!, frames!]) {
+    expect(new URL(row.download_url).pathname).toMatch(/^\/files\/f-[0-9a-f]{32}$/);
+    expect(row.download_auth).toBeUndefined();
+    // The token that made it, even beside the owner's cookie, gets the missing-file answer.
+    const status = async (answer: Promise<Response>) => { const r = await answer; await r.arrayBuffer(); return r.status; };
+    expect(await status(bearer(row.download_url, ownerToken))).toBe(404);
+    expect(await status(bearer(row.download_url, ownerToken, owner))).toBe(404);
+    expect(await status(fetch(row.download_url, { headers: { cookie: stranger } }))).toBe(404);
+    expect(await status(fetch(row.download_url, { redirect: "manual" }))).toBe(303);
+  }
+  const png = await fetch(still!.download_url, { headers: { cookie: owner } });
+  expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
+  const bytes = Buffer.from(await png.arrayBuffer());
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(still!.sha256);
+  expect([bytes.subarray(1, 4).toString(), bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual(["PNG", 64, 36]);
+  const zip = await fetch(frames!.download_url, { headers: { cookie: owner } });
+  expect(zip.status).toBe(200);
+  const zipBytes = Buffer.from(await zip.arrayBuffer());
+  expect(zipBytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  expect(createHash("sha256").update(zipBytes).digest("hex")).toBe(frames!.sha256);
+  expect(zip.headers.get("content-disposition")).toMatch(/^attachment; filename="Example-Pavilion-Orbit-rev\d+\.zip"$/);
+  const stored = await app!.db.files.byId(new URL(still!.download_url).pathname.split("/").at(-1)!);
+  expect(stored?.kind).toBe("export_render");
+}, 180_000);

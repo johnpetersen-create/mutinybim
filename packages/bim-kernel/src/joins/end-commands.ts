@@ -11,6 +11,7 @@ import { asElementId, type BimElement, type ElementId, type ModelState, type Vec
 import { MIN_WALL_MM } from "../validate";
 import { carryJoinedEndsOfReshapeCommand } from "./carry";
 import { lineJoinRow } from "./contract";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Drag one end of a line-placed element (`kernel.line_join` kinds whose row
@@ -26,7 +27,7 @@ const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() }).strict
 export const lineEndCommandSchemas = [
   z.object({
     type: z.literal("move_line_end"),
-    elementId: z.string().min(1).max(200),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     end: z.enum(["start", "end"]),
     /** Where the end goes, plan mm. */
     to: vec2,

@@ -1,4 +1,4 @@
-import { lengthText, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
+import { columnSectionPlan, lengthText, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
@@ -98,14 +98,22 @@ export const STEEL_COLUMN_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const twMm = Math.min(bfMm * 0.22, Math.max(sec ? to(sec.webThickness, "mm") : 14, 18));
     const hx = bfMm / 2;
     const hy = dMm / 2;
-    const out: PlanGraphic[] = [
-      // White background mask under the column section so grid lines break cleanly behind the steel profile.
-      { form: "polyline", points: rectPoly(c, -hx - 12, hx + 12, -hy - 12, hy + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
-      // Wide-flange I-section: top flange, web, bottom flange filled solid dark steel.
-      { form: "polyline", points: rectPoly(c, -hx, hx, hy - tfMm, hy, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-      { form: "polyline", points: rectPoly(c, -twMm / 2, twMm / 2, -hy + tfMm, hy - tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-      { form: "polyline", points: rectPoly(c, -hx, hx, -hy, -hy + tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
-    ];
+    // A column with its own outline (from an IFC file) is cut as that outline, whatever section it names.
+    const own = columnSectionPlan(el);
+    const ownBox = own ? sectionOutlineBox(memberSectionOutline(el) ?? []) : null;
+    const out: PlanGraphic[] = own && ownBox
+      ? [
+        { form: "polyline", points: rectPoly(c, ownBox.minX - 12, ownBox.maxX + 12, ownBox.minY - 12, ownBox.maxY + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
+        { form: "polyline", points: own, closed: true, pen: "cut", fill: "#222222" },
+      ]
+      : [
+        // White background mask under the column section so grid lines break cleanly behind the steel profile.
+        { form: "polyline", points: rectPoly(c, -hx - 12, hx + 12, -hy - 12, hy + 12, cos, sin), closed: true, pen: "none", fill: "#ffffff" },
+        // Wide-flange I-section: top flange, web, bottom flange filled solid dark steel.
+        { form: "polyline", points: rectPoly(c, -hx, hx, hy - tfMm, hy, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+        { form: "polyline", points: rectPoly(c, -twMm / 2, twMm / 2, -hy + tfMm, hy - tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+        { form: "polyline", points: rectPoly(c, -hx, hx, -hy, -hy + tfMm, cos, sin), closed: true, pen: "cut", fill: "#222222" },
+      ];
     const mark = textVal(el, "mark");
     if (mark && ctx.discipline === "structure") {
       const off = Math.max(hx, hy) + Math.max(180, 2.2 * ctx.scale);
@@ -134,10 +142,14 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const sec = secName ? sectionById(secName) : null;
     const out: PlanGraphic[] = [{ form: "line", a, b, pen: "wide" }];
     if (ctx.detail === "fine") {
+      // Its own outline's sides (from an IFC file, maybe off the line), else the named section's flange.
+      const own = memberSectionOutline(el);
+      const box = own ? sectionOutlineBox(own) : null;
       const halfBf = (sec ? to(sec.flangeWidth, "mm") : 150) / 2;
+      const [left, right] = box ? [box.maxX, box.minX] : [halfBf, -halfBf];
       out.push(
-        { form: "line", a: add(a, mul(n, halfBf)), b: add(b, mul(n, halfBf)), pen: "thin", dash: "dashed" },
-        { form: "line", a: add(a, mul(n, -halfBf)), b: add(b, mul(n, -halfBf)), pen: "thin", dash: "dashed" },
+        { form: "line", a: add(a, mul(n, left)), b: add(b, mul(n, left)), pen: "thin", dash: "dashed" },
+        { form: "line", a: add(a, mul(n, right)), b: add(b, mul(n, right)), pen: "thin", dash: "dashed" },
       );
     }
     const labelParts: string[] = [];
@@ -172,7 +184,7 @@ export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "struct.beam_precast",
   label: "Precast beam framing",
   planGraphics(el, ctx) {
-    if (el.kind !== "beam") return null;
+    if (el.kind !== "beam" || memberSectionOutline(el)) return null;
     const sec = precastSectionOf(ctx.elements, el);
     if (!sec || sec.member !== "beam") return null;
     const dx = el.end.x - el.start.x;

@@ -120,6 +120,8 @@ describe("kit reference declarations and examples", () => {
     [...KIT_ENTRIES, ...KIT_RECIPES].forEach((e, i) =>
       files.set(`/ex/${i}-${e.name.replace(/\W/g, "_")}.ts`, e.example),
     );
+    // The editor must accept the same trial ACH as the runtime compiler.
+    files.set("/ex/thermal-design-day-receipt.ts", kit.KIT_EXAMPLE_SOURCES["thermal-design-day-receipt"]!);
     // The stored script schema requires labeled options, unlike a part parameter.
     files.set("/ex/script-choice.ts", `
       import type { ParameterDecl } from "@permitzip/bim-script";

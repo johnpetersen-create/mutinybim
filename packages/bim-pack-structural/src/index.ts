@@ -18,6 +18,7 @@ export { STRUCTURAL_CLASSES } from "./classes";
 export { STRUCTURAL_FIELD_PROVIDER } from "./fields";
 export { STRUCT_CLASSES, STRUCT_PARAMETER_SET, GRAVITY_LOAD_SERVICE, GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
 export { WIDE_FLANGE_SECTIONS, sectionById, memberSectionById, isPrecastSection, sectionProblem, type MemberSection, type WideFlangeSection } from "./sections";
+export { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 export * from "./steel-catalogue";
 export * from "./steel-catalogue/lookup-table";
 export { PRECAST_FAMILIES, PRECAST_SECTIONS, doubleTeeOfWidth, doubleTeeWidthRange, withFlangeWidth, precastSectionById, precastFamiliesText, profileProperties, sectionKey, type PrecastFamily, type PrecastSection, type ProfilePoint } from "./sections-precast";

@@ -1,6 +1,7 @@
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { stairArrivalDependencies } from "./stair-reads";
 import { z } from "zod";
+import { scriptPullRequestSchema, type ScriptPullRequest } from "./pull-requests";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
   isProjectAssetRecord,
@@ -71,7 +72,7 @@ export interface SliceBranchInfo {
 }
 
 /**
- * The open merge proposal into Main on a branch, with the automated checks
+ * The open merge proposal into the parent of a branch, with the automated checks
  * the host ran over what the branch changed when it was proposed (like CI on
  * a pull request). Read on `branches.list` / `branches.current`.
  */
@@ -85,9 +86,9 @@ export interface SliceBranchProposal {
   readonly proposedAt?: string;
   /** The branch revision proposed (and checked). */
   readonly branchHead?: number;
-  /** Main's head when it was proposed; absent when the host couldn't preview the merge. */
+  /** The parent revision when the merge was proposed. Absent when the host couldn't preview the merge. */
   readonly mainHead?: number;
-  /** Clash, validation and Print Proof findings over what the branch changed. They inform the review and never block it. */
+  /** Clash, validation and Print Proof findings over what the branch changed. The target branch may require passing checks. */
   readonly checks?: MergeProposalChecks;
 }
 
@@ -152,6 +153,8 @@ export interface ModelSlice {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on this model slice (undefined when server does not support branches). */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authorized model review rows, only when explicitly requested and supported by the host. */
+  readonly pullRequests?: readonly ScriptPullRequest[];
   /**
    * Optional revision used to seed deterministic `ctx.id(...)` / `ctx.random()` values.
    * When rebasing a previewed script onto a newer disjoint HEAD, passing the preview's
@@ -194,6 +197,8 @@ export interface SliceModelOptions {
   readonly branch?: SliceBranchInfo | null;
   /** Hosted branches known on the model when read from a branch-capable model server. */
   readonly branches?: readonly SliceBranchInfo[];
+  /** Authorized model review rows, only when explicitly requested and supported by the host. */
+  readonly pullRequests?: readonly ScriptPullRequest[];
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
@@ -276,6 +281,9 @@ const linkedPointSampleSchema = z.object({
 });
 export type LinkedPointSample = z.infer<typeof linkedPointSampleSchema>;
 
+/** Most corners one ring of a linked room's outline carries into a script. A host simplifies to fit. */
+export const MAX_LINKED_FOOTPRINT_POINTS = 64;
+
 const linkedSurfaceElementSchema = z.object({
   globalId: z.string().min(1).max(200),
   name: z.string().max(400),
@@ -291,7 +299,20 @@ const linkedSurfaceElementSchema = z.object({
     z.number().finite(),
   ]),
   hull: z.array(z.number().finite()).max(512).optional(),
+  trianglesMm: z.array(z.number().finite()).min(9).max(2048 * 9).refine(v => v.length % 9 === 0).optional(),
   wallCuts: z.array(z.object({ zMm: z.number().finite(), segments: z.array(z.number().finite()).max(8192) })).max(64).optional(),
+  // What the linked file states, as the host read it. Absent from indexes built before a host read them.
+  number: z.string().max(200).optional(),
+  typeName: z.string().max(400).optional(),
+  isExternal: z.boolean().optional(),
+  uValueWPerM2K: z.number().finite().positive().optional(),
+  shgc: z.number().min(0).max(1).optional(),
+  hostGlobalId: z.string().min(1).max(200).optional(),
+  occupancyType: z.string().max(200).optional(),
+  occupants: z.number().finite().min(0).optional(),
+  footprint: z.array(z.number().finite()).min(6).max(MAX_LINKED_FOOTPRINT_POINTS * 2).refine(v => v.length % 2 === 0).optional(),
+  footprintHoles: z.array(z.array(z.number().finite()).min(6).max(MAX_LINKED_FOOTPRINT_POINTS * 2).refine(v => v.length % 2 === 0)).max(8).optional(),
+  footprintSource: z.string().min(1).max(40).optional(),
 });
 
 const linkedSurfaceSourceSchema = z.object({
@@ -331,6 +352,7 @@ export const modelSliceSchema = z.object({
   }).optional(),
   branch: sliceBranchInfoSchema.nullable().optional(),
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
+  pullRequests: z.array(scriptPullRequestSchema).optional(),
   seedRevision: z.number().int().min(0).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
   linkedSamples: z.array(linkedPointSampleSchema).max(32).optional(),
@@ -770,6 +792,7 @@ export function sliceModel(
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
     ...(options.branch !== undefined ? { branch: options.branch } : {}),
+    ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),

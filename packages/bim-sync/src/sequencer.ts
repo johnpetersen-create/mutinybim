@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, managedRecordsChanged, planCommit, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, managedRecordsChanged, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -30,12 +30,15 @@ type Listener = (cs: Changeset) => void;
 /** Everything through `durableRevision` is durable; `committed` are the edits this write made durable. */
 type DurableListener = (durableRevision: number, committed: readonly Changeset[]) => void;
 /** Why edits are refused right now, or null when they are accepted. */
-export type WriteGate = () => string | null;
+export type WriteGate = (write: BranchWrite) => string | null;
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
 type SubmissionContext = ServerCommandContext & {
   readonly readOnlyReason?: string;
   /** Server-only authority check after entering the decision queue. No client input. */
   readonly recheck?: () => Promise<string | null>;
+  /** Only the trusted pull request handler can attest to a reviewed landing.
+   * Other internal landers may also supply records for merge_branch_part. */
+  readonly reviewedMerge?: true;
   /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
   readonly managerRequired?: true;
 };
@@ -246,7 +249,9 @@ export class Sequencer {
 
   private plan(request: CommandRequest, earlier: readonly Changeset[] | null, server: SubmissionContext) {
     return (head: ModelState, sinceBase: readonly Changeset[]): CommitDecision => {
-      const refusal = server.readOnlyReason ?? this.writeGate();
+      const write: BranchWrite = request.command.type !== "merge_branch_part" ? "direct"
+        : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge";
+      const refusal = server.readOnlyReason ?? this.writeGate(write);
       if (refusal !== null) return { ok: false, error: { code: "forbidden", message: refusal, elementIds: [] } };
       const decision = decideWithUpgrades(request.command, this._upgradePolicy, () =>
         planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),

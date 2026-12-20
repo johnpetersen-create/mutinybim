@@ -1,9 +1,10 @@
-import { DEDICATED_SPACE_RULE, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
+import { linkedTopAt } from "../../geometry/linked-faces";
 import type { BodyRecord } from "../../index-state";
 import { convexHull2, sweepWitnessPieces } from "../../shapes";
-import type { LinkedKind } from "../../types";
+import type { LinkedElement, LinkedKind } from "../../types";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -286,7 +287,7 @@ export const clearanceRules: readonly RuleDef[] = [
     version: 1,
     pack: "clearance",
     severity: "error",
-    title: "A duct, pipe or other foreign system in the dedicated space above electrical equipment (NEC 110.26(E))",
+    title: "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))",
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
@@ -316,23 +317,26 @@ export const clearanceRules: readonly RuleDef[] = [
           if (m.kind !== "overlap") continue;
           reported.add(body.key);
           const other = body.linked ? `${body.linked.name} (linked)` : ctx.name(body.elementId ?? "");
-          const depth = lengthText(top.topMm - zone.bottomMm, units);
+          const depth = lengthText(depthOf(zone), units);
+          const space = zone.fromFloor ? `dedicated space for ${owner}` : `dedicated space above ${owner}`;
           const reach =
             top.endsAt === "suspended_ceiling"
               ? `below its suspended ceiling`
               : top.endsAt === "structure"
                 ? `below the structure`
-                : top.structureAssumed
-                  ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
-                  : `within ${depth}`;
+                : zone.fromFloor
+                  ? `floor to ${depth} above ${zone.depthFromFace ? "equipment" : "floor"}${top.structureAssumed ? ", structural ceiling unknown" : ""}`
+                  : top.structureAssumed
+                    ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
+                    : `within ${depth}`;
           ctx.emit({
             rule: "dedicated-space-intrusion",
             severity: relation === "surrounds" ? "warning" : "error",
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the dedicated space above ${owner} (${reach}): ${cite}`),
-            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the space above ${owner} or above a suspended ceiling, or move ${owner}`, 120) },
+            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the ${space} (${reach}): ${cite}`),
+            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the ${space}, or move ${owner}`, 120) },
           });
         }
       }
@@ -374,13 +378,15 @@ function isForeign(ctx: RuleContext, body: BodyRecord, own: Discipline | null): 
   return d !== null && SYSTEM_DISCIPLINES.has(d) && d !== own;
 }
 
-/** The structure (lowest slab or roof underside above the zone's base) and a linked suspended ceiling over the zone's centre, as model elevations. */
+/** The structure (lowest slab or roof underside above the reference face) and a linked suspended ceiling over the zone's centre, as model elevations. */
 function buildingAbove(ctx: RuleContext, zone: PlacedClearance, x: number, y: number): { structureMm: number | null; suspendedCeilingMm: number | null } {
   let structureMm: number | null = null;
+  const face = clearanceFaceElevation(zone);
   for (const s of ctx.surfacesAt(x, y)) {
-    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= zone.bottomMm) continue;
+    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= face) continue;
     if (structureMm === null || s.bottom < structureMm) structureMm = s.bottom;
   }
+  if (!zone.endsAtSuspendedCeiling) return { structureMm, suspendedCeilingMm: null };
   let suspendedCeilingMm: number | null = null;
   const probe = { min: { x: x - 1, y: y - 1, z: zone.bottomMm }, max: { x: x + 1, y: y + 1, z: zone.topMm } };
   for (const b of ctx.bodiesNear(probe)) {
@@ -388,6 +394,19 @@ function buildingAbove(ctx: RuleContext, zone: PlacedClearance, x: number, y: nu
     if (suspendedCeilingMm === null || b.box.min.z < suspendedCeilingMm) suspendedCeilingMm = b.box.min.z;
   }
   return { structureMm, suspendedCeilingMm };
+}
+
+// An index is immutable for one linked version and placement. Build this
+// lookup once, preserving ambiguity instead of letting file order pick a roof.
+const linkedHosts = new WeakMap<readonly LinkedElement[], Map<string, LinkedElement | null>>();
+function linkedHost(elements: readonly LinkedElement[], id: string): LinkedElement | null | undefined {
+  let byId = linkedHosts.get(elements);
+  if (!byId) {
+    byId = new Map();
+    for (const el of elements) byId.set(el.globalId, byId.has(el.globalId) ? null : el);
+    linkedHosts.set(elements, byId);
+  }
+  return byId.get(id);
 }
 
 /**
@@ -413,13 +432,29 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   }
   const host = el.host;
   if (host.kind === "linked" && ctx.config.include_linked) {
-    const model = ctx.linked.find((m) => m.modelId === host.referenceId);
-    const element = host.globalId ? model?.elements.find((e) => e.globalId === host.globalId) : undefined;
+    // One IFC version may be placed several times. A stable link names one
+    // placement. A legacy model ID can only identify a unique placement.
+    const stable = ctx.linked.filter(m => m.linkId === host.referenceId);
+    const matches = stable.length ? stable : ctx.linked.filter(m => m.modelId === host.referenceId);
+    if (matches.length > 1) {
+      return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at,
+        message: clip(`${name}'s host ${host.name} matches more than one linked placement. Choose the intended link before seating it again.`) };
+    }
+    const model = matches[0];
+    const element = model && host.globalId ? linkedHost(model.elements, host.globalId) : undefined;
+    if (model && element === null) {
+      return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at,
+        message: clip(`${name}'s host ${host.name} matches more than one element in ${model.label}. Check the linked IFC IDs before seating it again.`) };
+    }
     if (model && host.globalId && !element) {
       return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name}'s host ${host.name} is no longer in ${model.label}`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on the roof as the linked model has it now` } };
     }
     if (element) {
-      const top = element.box[5];
+      // A pitched deck's high edge is not its elevation under the part.
+      const local = element.trianglesMm && (element.kind === "slab" || element.kind === "roof")
+        ? linkedTopAt(element.trianglesMm, el.position.x, el.position.y)
+        : undefined;
+      const top = local ?? element.box[5];
       const moved = top - host.topMm;
       if (Math.abs(moved) > ctx.config.tolerance_in * MM_PER_IN) {
         return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], linked: [{ modelId: model?.modelId ?? host.referenceId, globalId: element.globalId, name: element.name, ifcClass: element.ifcClass }], at, message: clip(`${host.name} (linked) moved ${moved > 0 ? "up" : "down"} ${lengthText(Math.abs(moved), units)} since ${name} was stood on it`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on it again (top ${lengthText(top, units)})` } };

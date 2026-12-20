@@ -87,7 +87,7 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `clearance-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | Something inside a part's service, combustible, economizer or NEC 110.26 working clearance |
-| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space above electrical equipment (NEC 110.26(E)) |
+| `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
 | `duct-ceiling-clearance` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step comes within the clearance of a duct's top |
 | `typical-copy-intake-near-exhaust` | warning | 1 | `default`, `coordination`, `issue` | none | A typical copy's outdoor-air intake lands within 10 ft of another copy's exhaust or plumbing vent |
 
@@ -98,10 +98,10 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 1 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 2 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 1 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 3 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
@@ -163,8 +163,8 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 2 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
-| `floating-equipment` | warning | 2 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
+| `outside-building` | error | 4 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `floating-equipment` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
 
@@ -185,7 +185,7 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `struct.footing_unsupported` | error | 1 | `default`, `issue` | none | Column with no footing below it |
-| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
+| `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
 | `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length) | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
 | `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
 | `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |

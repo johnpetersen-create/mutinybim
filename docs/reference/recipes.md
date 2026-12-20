@@ -383,6 +383,19 @@ Read the concrete volume of beams drawn as plain beams (cast-in-place, or precas
 
 Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
 
+## Steel members with their own section
+
+Task: steel section outline
+
+Draw a beam or column with its own cross-section (an angle, a channel, an I or an H read from a file), one closed outline with no holes. It is drawn in 3D, cut in plans and sections, measured (volume = outline area × length), checked for clashes and exported to IFC as that outline, and keeps its place relative to the member's line or point, so a section hung off-centre stays off-centre. Its outer box is the member's width and depth for readers that only know a box. Moving or lengthening it keeps the outline; a new type or a catalogue section chosen for it replaces the outline (undo brings it back). A beam or column imported from IFC whose section is one closed outline comes in the same way.
+
+1. building.beam with outline: points across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); leave width and depth out, the outline sets them.
+2. building.column with outline: its plan section in its turned axes around `at` (rotationDeg turns it).
+3. Add section: "W12X26" (or values { "struct.section": … }) only when the outline is that section: the takeoff then has its weight. A member with an outline and no named section has a volume and no weight.
+4. documents.schedule over struct.beam and struct.column with qto.volume, qto.mass and qto.measured_from; documents.scheduleRows reads them back.
+
+Uses: `building.beam`, `building.column`, `documents.schedule`, `documents.scheduleRows`
+
 ## Footing concrete volume
 
 Task: footing concrete volume
@@ -940,7 +953,7 @@ Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, 
 2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.
 3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
 4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
-5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
+5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so solved coil loads with outdoor air write back as `calculationMethod: "energyplus_native"` with provenance. Read each space's `loadBasis` first: a room-only result (`"zone"`) or one with a `null` latent load is not written, and `writebackSkipped` says why.
 
 Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`, `thermal.compileEpJson`, `thermal.exportEpJson`, `thermal.runEnergyPlus`
 

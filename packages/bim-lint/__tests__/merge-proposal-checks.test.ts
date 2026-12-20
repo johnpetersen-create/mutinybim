@@ -5,7 +5,8 @@
  * changed, validation issues naming it, and Print Proof on the sheets it
  * changed. They inform the review and never block it.
  */
-import { changedSheets, mergeProposalChecks } from "../src";
+import { MODEL_SETTINGS_MERGE_ID } from "@permitzip/bim-kernel";
+import { changedSheets, mergeProposalChecks, mergeProposalChecksAsync } from "../src";
 import { FT, Model, RETURN, SUPPLY } from "./fixtures";
 
 const LONG_CLIENT = "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division";
@@ -66,9 +67,10 @@ describe("mergeProposalChecks", () => {
 
   it("distinguishes unchecked removals from an empty change", () => {
     const m = new Model();
-    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2", "gone-1"]);
+    const checks = mergeProposalChecks(m.head, ["gone-1", "gone-2", "gone-1", MODEL_SETTINGS_MERGE_ID]);
     expect(checks).toMatchObject({ checked: 0, removed: 2, total: 0, sheets: [], complete: true, blocking: false });
     expect(checks.words).toBe("2 removed elements were not checked. Inspect the comparison before approving.");
+    expect(mergeProposalChecks(m.head, [MODEL_SETTINGS_MERGE_ID])).toEqual(mergeProposalChecks(m.head, []));
     expect(mergeProposalChecks(m.head, []).words).toBe("Checked 0 changed elements: no findings.");
   });
 
@@ -94,6 +96,31 @@ describe("mergeProposalChecks", () => {
     const capped = mergeProposalChecks(busy.head, changed, { top: 2 });
     expect(capped.total).toBeGreaterThan(2);
     expect(capped.top).toHaveLength(2);
+  });
+
+  it("proofs every changed sheet once and keeps late failures even with a short top list", async () => {
+    const m = new Model();
+    const ids = Array.from({ length: 25 }, (_, i) => {
+      const sheetId = "review-" + String(i).padStart(2, "0");
+      m.ok({
+        type: "create_sheet", sheetId, number: (i % 2 ? "A-" : "M-") + (101 + i), name: "PLAN",
+        ...(i === 24 ? { fields: { client: LONG_CLIENT } } : {}),
+      });
+      return sheetId;
+    });
+    const checks = mergeProposalChecks(m.head, [...ids].reverse().concat(ids), { top: 1 });
+    expect(checks.sheets).toEqual(ids.map((_, i) => (i % 2 ? "A-" : "M-") + (101 + i)));
+    expect(checks).toMatchObject({ complete: true, total: 1, counts: { error: 1 } });
+    expect(checks.top).toEqual([expect.objectContaining({ sheet: "M-125", rule: "title_block_overflow" })]);
+    await expect(mergeProposalChecksAsync(m.head, ids, { top: 1 })).resolves.toEqual(checks);
+    const controller = new AbortController();
+    const pending = mergeProposalChecksAsync(m.head, ids, {}, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    const partial = mergeProposalChecks(m.head, ids, { maxSheets: 9 });
+    expect(partial).toMatchObject({ complete: false, total: 0 });
+    expect(partial.words).toContain("Proofed 9 of 25");
+    expect(mergeProposalChecks(m.head, ids, { maxSheets: 0 })).toMatchObject({ complete: false, sheets: [] });
   });
 
   it("does not clear a proposal when a sheet was skipped", () => {

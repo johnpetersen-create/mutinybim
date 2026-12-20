@@ -7,6 +7,7 @@
  * and weight from the takeoff) and the printed sheet, and stay off every
  * other view.
  */
+import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
 import { buildSheetSceneFor, buildViewScene, documentIndex, executeCommand, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, sheetProof, tagSituation, takeoffTotals, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { doubleTeeOfWidth, footingUnsupportedAll, PRECAST_SCHEDULE, precastSectionById, profileProperties, type PrecastSection } from "@permitzip/bim-pack-structural";
@@ -15,6 +16,7 @@ import { createShowcaseDemoModel } from "../src/seed";
 import { PRECAST_CROSS_SECTION_VIEW, PRECAST_ELEMENT_IDS, PRECAST_PLAN_VIEW, PRECAST_SCHEDULE_VIEW, PRECAST_SHEET } from "../src/seed/showcase-precast";
 import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 import { WALL_HEAD_GAP_IDS } from "../src/seed/showcase-wall-head-gap";
+import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 
 const FT = 304.8;
 const model: ModelState = createShowcaseDemoModel("showcase-precast");
@@ -55,8 +57,9 @@ it("schedules each member's designation, concrete volume and weight from the tak
   const bay = PRECAST_ELEMENT_IDS.filter((id) => !id.includes("ftg"));
   // S-603's two 12DT34 tees (jet fans in their troughs) are precast members too.
   const troughs = Object.values(DOUBLE_TEE_TROUGH_IDS.tees);
-  // So is A-202's 12DT34 over a partition (16 ft).
-  expect(result.elementIds.flat().sort()).toEqual([...bay, ...ramp, ...troughs, WALL_HEAD_GAP_IDS.tee].sort());
+  // So is A-202's 12DT34 over a partition (16 ft), and S-601's IT-3 (IT42/24, 30 ft) and PC-5 through beam pocket BP-1.
+  const pocket = [SHOWCASE_PRECAST_BAY_IDS.pocketGirder, SHOWCASE_PRECAST_BAY_IDS.pocketColumn];
+  expect(result.elementIds.flat().sort()).toEqual([...bay, ...ramp, ...troughs, WALL_HEAD_GAP_IDS.tee, ...pocket, ...Object.values(COLUMN_RESECTION_IDS)].sort());
   const vol = takeoffTotals(model.elements).filter((t) => t.classId === "struct.beam_precast" && t.measure.key === "qto.volume").reduce((s, t) => s + t.value, 0);
   // 3 × 12DT30 × 60 ft + L42/24 and IT42/24 × 36 ft + 2 × SP72/8 × 62 ft, m³.
   const a = (id: string) => to(precastSectionById(id)!.area, "m2");
@@ -69,7 +72,9 @@ it("schedules each member's designation, concrete volume and weight from the tak
   const troughVolume = 2 * a("12DT34") * 40 * FT * 1e-3;
   // A-202 places the tee's ends on whole millimetres: 16 ft is 4,877 mm.
   const headGapVolume = a("12DT34") * Math.round(16 * FT) * 1e-3;
-  expect(vol).toBeCloseTo(bayVolume + rampVolume + troughVolume + headGapVolume, 6);
+  const resectionVolume = a("IT42/24") * 24 * FT * 1e-3;
+  const pocketVolume = a("IT42/24") * 30 * FT * 1e-3;
+  expect(vol).toBeCloseTo(bayVolume + rampVolume + troughVolume + headGapVolume + pocketVolume + resectionVolume, 6);
   const rampPage = sceneToSvg(buildSheetSceneFor(model, "sheet-s202", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
   expect(rampPage).toContain("PLAN LENGTH FOR PLUMB ENDS");
   expect(rampPage).not.toContain("MEASURE MEMBERS ALONG THEIR SLOPE");

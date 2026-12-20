@@ -5,7 +5,7 @@ import type { ParamValue } from "../types";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
 import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing, signedPolygonArea } from "../placement/area-pieces";
-import { inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
+import { featureMaterials, inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
 import { apply } from "./resolve-2";
 import type { DetailLevel } from "./schema";
 import { GROUND_BODY, isPartModel3, type AnyPartModel, type PartModel3 } from "./schema-3";
@@ -91,69 +91,54 @@ export interface PartMaterialMesh {
  * modeled parts (e.g. wood frame + stone top + metal hardware) keep distinct
  * PBR materials per feature in 3D viewers and glTF exports.
  *
- * When every solid feature shares zero or one material (or the model uses
- * schema 3 moving bodies), returns a single entry using the cached `partMesh`.
+ * A single finish uses the cached whole mesh. For moving bodies the engine
+ * draws each body separately before the current pose is applied.
  */
 export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
   if (!provider) throw new PartGeometryUnavailableError();
 
-  const featureMatById = new Map<string, string | undefined>();
-  const distinctMats = new Set<string | undefined>();
-  if ("features" in model && Array.isArray(model.features)) {
-    for (const f of model.features) {
-      if (!f || typeof f !== "object" || !("id" in f) || typeof f.id !== "string") continue;
-      const mat = "material" in f && typeof f.material === "string" && f.material.trim().length > 0 ? f.material.trim() : undefined;
-      featureMatById.set(f.id, mat);
-      if (!("operation" in f) || f.operation === "join") distinctMats.add(mat);
-    }
-  }
-  const namedMats = [...distinctMats].filter((m): m is string => m !== undefined);
-  if (isPartModel3(model) || namedMats.length <= 1) {
-    const singleMat = namedMats[0];
+  const { finishes, forId } = featureMaterials(model);
+  // An unpainted solid uses the type finish. It must not inherit a named
+  // finish from a different feature (especially an emissive lens).
+  if (finishes.size <= 1) {
+    const singleMat = finishes.values().next().value;
     return [{ ...(singleMat ? { material: singleMat } : {}), mesh: partMesh(def, values, detail) }];
   }
 
-  const fullProgram = programOf(def, model, values, detail);
-  // Group join steps by feature material; any cut/intersect step applies to all prior material buckets.
-  const buckets = new Map<string, SolidProgram["steps"][number][]>();
-  const bucketOrder: string[] = [];
-  const UNSET = "";
-  const baseKey = partMeshKey(def, values, detail);
-
-  for (const step of fullProgram.steps) {
-    // Step ids can be "<featureId>" or "<featureId>#<copy>" for patterned steps.
-    const rawFeatureId = step.id.split("#")[0] ?? step.id;
-    const matKey = featureMatById.get(rawFeatureId) ?? UNSET;
-    if (step.operation === "join") {
-      let list = buckets.get(matKey);
-      if (!list) {
-        list = [];
-        buckets.set(matKey, list);
-        bucketOrder.push(matKey);
+  const moving = isPartModel3(model);
+  const baseKey = moving ? bodiesKey(def, model, values, detail) : partMeshKey(def, values, detail);
+  const bodies = moving ? posedBodies(def, model, values, detail)
+    : [{ id: GROUND_BODY, program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
+  const byFinish = new Map<string | undefined, TriangleMesh[]>();
+  for (const { id, program, transform } of bodies) {
+    // Booleans affect earlier solids in this body alone. A cut on one leaf
+    // must never cut a neighbouring leaf that happens to use the same finish.
+    const buckets = new Map<string | undefined, SolidStep[]>();
+    for (const step of program.steps) {
+      if (step.operation === "join") {
+        const material = forId(step.id);
+        const bucket = buckets.get(material);
+        if (bucket) bucket.push(step);
+        else buckets.set(material, [step]);
+      } else {
+        for (const bucket of buckets.values()) bucket.push(step);
       }
-      list.push(step);
-    } else {
-      for (const list of buckets.values()) list.push(step);
+    }
+    const bodyKey = moving ? `${baseKey}|body:${id}` : baseKey;
+    for (const [material, steps] of buckets) {
+      // Share the provider's whole-body entry whenever this body has one finish.
+      const mesh = buckets.size === 1 ? provider.get(bodyKey, () => program)
+        : provider.get(`${bodyKey}|mat:${material ?? ""}`, () => ({ steps, circularSegments: program.circularSegments }));
+      if (!mesh.triangleCount) continue;
+      const posed = movedMesh(mesh, transform);
+      const group = byFinish.get(material);
+      if (group) group.push(posed);
+      else byFinish.set(material, [posed]);
     }
   }
-
-  if (bucketOrder.length <= 1) {
-    const onlyKey = bucketOrder[0] || undefined;
-    return [{ ...(onlyKey ? { material: onlyKey } : {}), mesh: partMesh(def, values, detail) }];
-  }
-
-  const out: PartMaterialMesh[] = [];
-  for (const matKey of bucketOrder) {
-    const steps = buckets.get(matKey);
-    if (!steps || steps.length === 0) continue;
-    const mesh = provider.get(`${baseKey}|mat:${matKey}`, () => ({ steps, circularSegments: fullProgram.circularSegments }));
-    if (mesh.triangleCount > 0) {
-      out.push({ ...(matKey ? { material: matKey } : {}), mesh });
-    }
-  }
-  return out.length > 0 ? out : [{ mesh: partMesh(def, values, detail) }];
+  return Array.from(byFinish, ([material, meshes]) => ({ ...(material ? { material } : {}), mesh: joinedMesh(meshes) }));
 }
 
 /** One rigid piece of a part, as triangles where the part's joints now put it (the part's local frame, millimetres). */
@@ -403,6 +388,23 @@ export function partClashPrisms(
   return remember(clashPieces, key, result);
 }
 
+/**
+ * Before a mesh provider loads, a single translated loft can be drawn from
+ * exactly the rings validated for collision. Other bodies need their Boolean
+ * operations resolved. Keep the bounds fallback for incomplete sketches.
+ */
+export function singleLoftPrism(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): HollowPrism | null {
+  const features = def.model?.features;
+  if (features?.length !== 1 || features[0]?.kind !== "loft") return null;
+  try {
+    const rings = partClashPrisms(def, values);
+    return rings?.length === 1 ? rings[0]! : null;
+  } catch (error) {
+    if (error instanceof PartModelError) return null;
+    throw error;
+  }
+}
+
 function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat4Tuple }[]): HollowPrism[] | null {
   const material: HollowPrism[] = [];
   for (const { program: { steps }, transform } of bodies) {
@@ -425,7 +427,9 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
 /**
  * A convex profile translated between two parallel planes stays a prism
  * even if its axis is oblique. Corresponding corners on the two sections
- * move by the same vector, so perimeter matching cannot twist a face.
+ * move by the same vector, and the solid engine joins sections with the
+ * same number of corners corner to corner by the nearest pairing, so its
+ * mesh is this prism (`part-loft-prism-agreement.test.ts`).
  * Do not fill the box beside it in hosts without the mesh provider.
  */
 function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null {
@@ -435,15 +439,27 @@ function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null
   // Sketch planes use a fixed UV frame per axis. Distinct planes give the solid depth.
   if (a.frame.normal.some((v, i) => v !== b.frame.normal[i]) ||
       a.frame.origin.every((v, i) => v === b.frame.origin[i])) return null;
-  const du = b.loop[0][0] - a.loop[0][0];
-  const dv = b.loop[0][1] - a.loop[0][1];
+  // PartBuilder rounds each sketch coordinate independently to 0.001 mm.
+  // A single translation then gives one or two adjacent displacements per
+  // axis. Bound their whole spread: comparing only to the first corner can
+  // admit a taper of two steps. Retain both actual loops for projection.
   const epsMm = 1e-7;
-  for (const [i, [u, v]] of a.loop.entries()) {
-    const other = b.loop[i]!;
-    if (Math.abs(other[0] - u - du) > epsMm || Math.abs(other[1] - v - dv) > epsMm) return null;
+  let rounded = false;
+  for (const axis of [0, 1] as const) {
+    let min = Infinity, max = -Infinity;
+    for (let i = 0; i < a.loop.length; i++) {
+      const delta = b.loop[i]![axis] - a.loop[i]![axis];
+      min = Math.min(min, delta);
+      max = Math.max(max, delta);
+    }
+    if (max - min > 0.001 + epsMm) return null;
+    if (max - min > epsMm) rounded = true;
   }
-  const ring = a.loop.map(([x, y]) => ({ x, y }));
-  if (areaRingsProblem(ring, []) || !isConvexRing(ring) || Math.abs(signedPolygonArea(ring.slice(0, 3))) <= 1e-9) return null;
+  for (const section of rounded ? [a, b] : [a]) {
+    if (rounded && !section.loop.every(point => point.every(v => Math.abs(v - Math.round(v * 1000) / 1000) <= epsMm))) return null;
+    const ring = section.loop.map(([x, y]) => ({ x, y }));
+    if (areaRingsProblem(ring, []) || !isConvexRing(ring) || Math.abs(signedPolygonArea(ring.slice(0, 3))) <= 1e-9) return null;
+  }
   const cap = (section: NonNullable<typeof a>) => section.loop.map(([u, v]) => {
     const point = inFrame(section.frame, u, v, 0);
     const placed = step.transform ? apply(step.transform, point) : point;

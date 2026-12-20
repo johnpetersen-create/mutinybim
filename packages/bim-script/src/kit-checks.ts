@@ -8,6 +8,8 @@ export type { DecisionReview } from "@permitzip/bim-lint";
 import { prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
+  MAX_REFERENCE_TRIANGLES,
+  referenceSurfaceContacts,
   ROUTING_ZONE_KINDS,
   buildHistoryGraph,
   collapseHistoryRows,
@@ -52,7 +54,9 @@ import {
   type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
+import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
+import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
@@ -202,7 +206,7 @@ export interface ClashCheckSpec {
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
-  /** "touched" (edited elements and junctions that depend on them), "level", or "all" (default for checks.clashes). */
+  /** "touched" (edited elements, the placed parts of an edited part type, and junctions that depend on them), "level", or "all" (default for checks.clashes). */
   readonly scope?: ClashScope;
   /** One level's findings only (its name). */
   readonly level?: string;
@@ -551,12 +555,25 @@ export function evaluateClashes(
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
 ): readonly Finding[] {
+  const scoped = touchedScopeOf(model, options, touchedIds)?.ids ?? touchedIds;
+  return evaluateScopedClashes(model, options, scoped, input, linkedSources);
+}
+
+// Re-expanding a bounded scope would add the next page of instances while
+// the report and junction preload still describe only the first page.
+function evaluateScopedClashes(
+  model: ModelState,
+  options: RawClashReportOptions,
+  scoped: readonly string[],
+  input?: ModelSlice | ModelState,
+  linkedSources?: readonly LinkedSurfaceSource[],
+): readonly Finding[] {
   const scope: ClashScope = options.scope ?? "all";
   const ids =
     options.ids && options.ids.length > 0
       ? options.ids
       : scope === "touched"
-        ? touchedIds
+        ? scoped
         : undefined;
   // Named rules are looked for in every rule set unless the script names one.
   const ruleset: Ruleset = options.ruleset ?? (options.onlyRules ? "issue" : "coordination");
@@ -651,7 +668,7 @@ export function evaluateClashes(
     scope,
     ...(options.level ? { level: options.level } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
-  }, touchedIds);
+  }, scoped);
   return [...kept, ...[...ends.runEnds, ...ends.partConnectors].map((e) => openEndFinding(model, e))];
 }
 
@@ -762,7 +779,9 @@ export function evaluateClashReport(
   const resolvedLinked = linkedSources ?? slice?.linkedSources ?? [];
   const effectiveIncludeLinked = options.includeLinked !== false && resolvedLinked.length > 0;
   const linkedModels = effectiveIncludeLinked ? resolvedLinked.length : 0;
-  const all = evaluateClashes(model, options, touchedIds, input, linkedSources);
+  const reach = touchedScopeOf(model, options, touchedIds);
+  const scoped = reach?.ids ?? touchedIds;
+  const all = evaluateScopedClashes(model, options, scoped, input, linkedSources);
   const bySeverity = { error: 0, warning: 0, info: 0 };
   const byRule: Record<string, number> = {};
   for (const f of all) {
@@ -779,10 +798,11 @@ export function evaluateClashReport(
   const capped = options.maxFindings !== undefined && options.maxFindings > MAX_CLASH_FINDINGS && all.length > MAX_CLASH_FINDINGS
     ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Narrow with types, level, ids or onlyRules to list the rest.`
     : undefined;
+  const reachCut = touchedScopeWarning(reach);
   const turnedOff = clashRulesTurnedOff(model, options);
   const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
-  const notChecked = options.types?.includes("junctions") ? junctionsNotChecked(model, options, touchedIds) : null;
+  const notChecked = options.types?.includes("junctions") ? junctionsNotChecked(model, options, scoped) : null;
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
     ...(notChecked ? { not_checked: [notChecked] } : {}),
@@ -790,7 +810,7 @@ export function evaluateClashReport(
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
     ...(givenIds ? { ids: { match: options.involving ? "involving" as const : "near" as const, given: givenIds.length, ...(notFound.length > 0 ? { notFound: notFound.slice(0, 20) } : {}) } } : {}),
-    ...(warning || capped ? { warning: [warning, capped].filter(Boolean).join(" ") } : {}),
+    ...(warning || capped || reachCut ? { warning: [warning, capped, reachCut].filter(Boolean).join(" ") } : {}),
   };
   if (detail === "summary") return { ...report, shown: 0 };
   const sliced = all.slice(0, maxFindings);
@@ -915,7 +935,7 @@ function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): El
 }
 
 export interface OpenEndsSpec {
-  /** "touched" (only elements this script created or edited), "level", or "all" (default). */
+  /** "touched" (only elements this script created or edited, and the placed parts of a part type it edited), "level", or "all" (default). */
   readonly scope?: ClashScope;
   /** One level's open ends only (its id or name). */
   readonly level?: string;
@@ -939,12 +959,8 @@ export interface OpenEndsReport {
 
 export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, touchedIds: readonly string[] = []): OpenEndsReport {
   const scope: ClashScope = spec.scope ?? "all";
-  const ids =
-    spec.ids && spec.ids.length > 0
-      ? spec.ids
-      : scope === "touched"
-        ? touchedIds
-        : undefined;
+  const reach = touchedScopeOf(model, spec, touchedIds);
+  const ids = spec.ids?.length ? spec.ids : reach?.ids;
   if (scope === "touched" && (!ids || ids.length === 0)) {
     return { scope, total: 0, runEnds: [], partConnectors: [], intentionalCount: 0, byDomain: {}, summary: "No open run ends or unconnected part connectors" };
   }
@@ -964,7 +980,8 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
     visible.length === 0
       ? `No open run ends or unconnected part connectors${intentionalCount > 0 ? ` (${intentionalCount} intentionally open)` : ""}`
       : `${visible.length} open end${visible.length === 1 ? "" : "s"} (${runEnds.length} run end${runEnds.length === 1 ? "" : "s"}, ${partConnectors.length} part connector${partConnectors.length === 1 ? "" : "s"})${intentionalCount > 0 && !spec.includeIntentional ? `, ${intentionalCount} intentionally open` : ""}`;
-  return { scope, total: visible.length, runEnds, partConnectors, intentionalCount, byDomain, summary };
+  const cut = touchedScopeWarning(reach);
+  return { scope, total: visible.length, runEnds, partConnectors, intentionalCount, byDomain, summary: cut ? `${cut} ${summary}` : summary };
 }
 
 export {
@@ -1036,7 +1053,32 @@ export interface ConfigureRulesResult {
 
 const LAYER_NAME: Readonly<Record<RuleSettingLayer, "Project" | "Firm">> = { project: "Project", firm: "Firm" };
 
+export interface SurfaceContactsSpec {
+  readonly min: Point3Spec;
+  readonly max: Point3Spec;
+  readonly triangles: readonly (readonly Point3Spec[])[];
+}
+export type SurfaceContactsResult = ReturnType<typeof referenceSurfaceContacts>;
+
+function contactPointMm(p: Point3Spec) {
+  if (p?.x?.kind !== "length" || p.y?.kind !== "length" || p.z?.kind !== "length") {
+    throw new ScriptBuildError("Give x, y and z as lengths in checks.surfaceContacts.");
+  }
+  return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
+}
+
 export const checks = {
+  /** Test supplied faces against a 3D region without inferring a material thickness. */
+  surfaceContacts({ min, max, triangles }: SurfaceContactsSpec): SurfaceContactsResult {
+    if (!Array.isArray(triangles) || triangles.length > MAX_REFERENCE_TRIANGLES) {
+      throw new ScriptBuildError(`Pass at most ${MAX_REFERENCE_TRIANGLES} triangles per check.`);
+    }
+    const faces = triangles.map((triangle, i) => {
+      if (!Array.isArray(triangle) || triangle.length !== 3) throw new ScriptBuildError(`Give three points for triangle ${i}.`);
+      return triangle.map(contactPointMm);
+    });
+    return referenceSurfaceContacts({ min: contactPointMm(min), max: contactPointMm(max) }, faces);
+  },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
@@ -1127,7 +1169,10 @@ export const checks = {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {
       const slice = sliceOf(ctx);
-      const all = evaluateClashes(model, raw, touchedIds, slice);
+      const reach = touchedScopeOf(model, raw, touchedIds);
+      const all = evaluateScopedClashes(model, raw, reach?.ids ?? touchedIds, slice);
+      const cut = touchedScopeWarning(reach);
+      if (cut) ctx.report("Clash check scope cut short", cut);
       if (slice && !slice.complete && !warnedContexts.has(ctx)) {
         ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
         warnedContexts.add(ctx);

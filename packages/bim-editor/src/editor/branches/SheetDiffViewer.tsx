@@ -42,7 +42,8 @@ export interface SheetDiffViewerProps {
   readonly focusRequest?: { readonly elementId: string; readonly nonce: number } | null
   /** Live pixel width of the docked right-hand `]` rail so the diff viewer stops flush at its edge. */
   readonly rightInsetPx?: number
-  readonly onClose: () => void
+  readonly onClose?: () => void
+  readonly closeLabel?: string
   readonly onOpenSheet?: (sheetId: string) => void
 }
 
@@ -80,6 +81,7 @@ export function SheetDiffViewer({
   focusRequest,
   rightInsetPx = 0,
   onClose,
+  closeLabel = 'Back to model',
   onOpenSheet,
 }: SheetDiffViewerProps) {
   const [internalMode, setInternalMode] = useState<SheetDiffMode>('overlay')
@@ -315,18 +317,15 @@ export function SheetDiffViewer({
     >
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background px-3 py-2 text-xs shadow-xs">
-        <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex min-w-0 max-w-full flex-1 basis-40 items-center gap-2 overflow-hidden">
           <Badge variant="secondary" className="shrink-0 font-mono">
             {sheet.number}
           </Badge>
-          <span className="min-w-0 truncate font-medium">{sheet.name}</span>
-          <span className="hidden shrink-0 text-muted-foreground xl:inline">
-            ({baseLabel} → {targetLabel})
-          </span>
+          <span title={sheet.name} className="min-w-0 truncate font-medium">{sheet.name}</span>
         </div>
 
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-1" role="group" aria-label="Sheet comparison mode">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Sheet comparison mode">
             {MODES.map((m) => (
               <Button
                 key={m.id}
@@ -412,10 +411,10 @@ export function SheetDiffViewer({
             </Button>
           ) : null}
 
-          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
+          {onClose && <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="sheet-diff-close">
             <X className="mr-1 size-3" aria-hidden />
-            Back to model
-          </Button>
+            {closeLabel}
+          </Button>}
         </div>
       </div>
 

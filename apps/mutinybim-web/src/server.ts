@@ -6,6 +6,7 @@
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { createLocalWebStorage } from "./web-storage";
 import { createApp } from "./app";
+import { startWebApp } from "./host-adapter";
 import { prepareStarterTemplates } from "./models";
 import { configuredReviews } from "./review-provider";
 import { parseStorage, readConfig, senderDomain } from "./config";
@@ -53,7 +54,7 @@ const timer = hosted && setInterval(() => {
   cleanup ??= hosted.uploads.reap().then(() => hosted.ifc?.reap()).catch(() => console.error("Upload cleanup failed. Will retry."))
     .finally(() => { cleanup = undefined; });
 }, 60_000).unref();
-const app = createApp(config, {
+const app = await startWebApp(createApp, config, {
   storage: (context) => createLocalWebStorage(context, bucket, hosted),
   reviews: configuredReviews(config.origin),
 });
@@ -93,8 +94,10 @@ app
       trustProxy: Boolean(config.trustProxy),
       quote: config.quote ? config.quote.provider : "off",
       signup: config.signupOpen ? "open" : "closed",
-      scripts: config.scripts?.mode ?? "sealed",
+      scripts: (config.scripts?.mode ?? "sealed") !== "sealed" || !config.scriptMachine ? config.scripts?.mode ?? "sealed"
+        : "issue" in config.scriptMachine ? "refused: the script machine isn't set up" : `sealed, on the script machine at ${new URL(config.scriptMachine.url).host}${config.scriptMachine.fallback === "local" ? ", else this machine" : ""}`,
       mail: config.mail ? { kind: config.mail.kind, from: senderDomain(config.mail) } : "off",
+      renders: !config.render ? "this machine" : "issue" in config.render ? "refused: the render machine isn't set up" : `render machine at ${new URL(config.render.url).host}${config.render.fallback === "local" ? ", else this machine" : ""}`,
       starterTemplatesMs,
     });
   })

@@ -741,7 +741,7 @@ test("hosted IFC summaries use each authorized model even during concurrent read
     editor: false,
     storage: context => ({
       ...createLocalWebStorage(context),
-      ifc: { surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+      ifc: { plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
         isCurrentSource: async () => false,
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
     }),

@@ -11,6 +11,7 @@ import { floorForPiece, frameShiftMm, levelsByHeight, partitionOnFloor } from ".
 import { systemRules, sizeLabel } from "./rules";
 import type { RunPoint, RunSegment, RunSize } from "./types";
 import { partLabelOf, runLabel } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Flexible duct: the short, bendable round duct from a branch's open end
@@ -35,7 +36,7 @@ export const FLEX_LENGTH_WARNING_MM = 6 * MM_PER_FT;
 /** Hard limit: past this it isn't a flex connection any more; route duct. */
 export const FLEX_LENGTH_LIMIT_MM = 25 * MM_PER_FT;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const flexCommandSchemas = [
   z.object({

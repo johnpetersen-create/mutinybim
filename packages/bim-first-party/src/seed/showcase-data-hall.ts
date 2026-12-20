@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
-import { elementValues, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementValues, OPENING_SILL_KEY, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, UTILITY_MATERIAL, UTILITY_SERVICE } from "@permitzip/bim-pack-civil";
 import { ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
@@ -931,7 +931,9 @@ export function showcaseDataHall(): readonly Command[] {
     {
       type: "set_element_values",
       elementIds: ["win-dh-lobby-w", "win-dh-lobby-e", "win-dh-noc-s1", "win-dh-noc-s2", "win-dh-noc-e1", "win-dh-noc-e2"],
-      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
+      // The sill the model reads is opening.sill_mm (else 900 mm). At 1 ft the 9 ft
+      // glazing heads out at the NOC and office's 10 ft ceilings instead of above them.
+      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
     },
 
     // 10 Real Mission-Critical Data Center Program Spaces
@@ -1498,11 +1500,69 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
               { key: "instrument", value: "IBC" },
               { key: "edition", value: "2024" },
               { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
             ],
             reasoning: "Governs steel framing, equipment pads, and nonstructural seismic anchorage (Ip = 1.5) for critical MEP systems.",
             decidedBy: "K. Example, PE",
             decidedAt: "2026-09-01T12:00:00Z",
             edition: "2024",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-asce7",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.asce7",
+            title: "Structural Code of Record — ASCE 7-22",
+            value: "ASCE 7 2022",
+            inputs: [
+              { key: "instrument", value: "ASCE 7" },
+              { key: "edition", value: "2022" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active load standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2022",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-aisc360",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.aisc360",
+            title: "Structural Code of Record — AISC 360-22",
+            value: "AISC 360 2022",
+            inputs: [
+              { key: "instrument", value: "AISC 360" },
+              { key: "edition", value: "2022" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2022",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-aci318",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.aci318",
+            title: "Structural Code of Record — ACI 318-19",
+            value: "ACI 318 2019",
+            inputs: [
+              { key: "instrument", value: "ACI 318" },
+              { key: "edition", value: "2019" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2019",
             confidence: "high" as const,
           },
           {

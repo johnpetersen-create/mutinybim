@@ -286,7 +286,8 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
   }
   const samples: Sample[] = [];
   const sampleType = (type: number, limit: number, directOnly = false): void => {
-    const ids = api.GetLineIDsWithType(modelId, type);
+    // Include products such as IfcWallStandardCase. web-ifc defaults to exact class matches.
+    const ids = api.GetLineIDsWithType(modelId, type, true);
     const count = directOnly ? Math.min(ids.size(), 60) : ids.size();
     for (let i = 0; i < count && samples.length < limit; i++) {
       const id = ids.get(i);

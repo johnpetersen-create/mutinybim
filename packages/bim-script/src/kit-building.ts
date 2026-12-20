@@ -1,10 +1,12 @@
-import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, railingPathForDrawing, railingPlacementEnd } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, signedPolygonArea, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
+import { componentBaseMm, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
   ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
+  ELEMENTS_CREATE_LONG_VALUES_FEATURE,
+  ELEMENTS_CREATE_POLYLINE_FEATURE,
   HOST_VOID_POINT,
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
@@ -14,6 +16,7 @@ import {
   OPENING_SILL_KEY,
   hostVoidsOf,
   openingCutOf,
+  openingSillMm,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
@@ -146,6 +149,7 @@ export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemb
 import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
+import { passageBottleneckEvidence } from "./passage-evidence";
 import { materialFlow } from "./kit-material-flow";
 import { pathOfTravel } from "./kit-path-of-travel";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
@@ -164,6 +168,8 @@ import { placeValueRefusal } from "./place-values";
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 export type { NativeSubsystemRecipe, NativeSubsystemReceipt } from "@permitzip/bim-kernel";
 export type { GlazingDividers } from "@permitzip/bim-pack-architecture";
+
+export type { PassageBottleneckEvidence, PassageBottleneckSpec, PassageSection, PassageSectionEvidence } from "./passage-evidence";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -341,7 +347,7 @@ export interface ChainSpec {
   readonly material?: string;
   readonly values?: Values;
   readonly label?: string;
-  /** Ids start with this; absent: a fresh id from the run's seed. */
+  /** Ids start with this: `<id>-1`, `<id>-2`…, each at most 200 characters whole, so leave room for the last `-<n>`; absent: a fresh id from the run's seed. */
   readonly id?: string;
 }
 
@@ -732,7 +738,20 @@ export interface WindowSpec extends OpeningSpec {
   readonly partitioning?: WindowPartitioning;
 }
 
+/** A value key that names a sill but isn't `opening.sill_mm`, the one sill the hole, 3D, energy and daylight read. */
+const NOT_THE_SILL_KEY = /(^|[._])sill_height(_mm)?$/i;
+
+/** Refuse a sill given under a key no reader takes: the opening would stand at its type's sill or 900 mm instead. */
+function refuseOtherSillKeys(values: Values | undefined): void {
+  for (const key of Object.keys(values ?? {})) {
+    if (NOT_THE_SILL_KEY.test(key)) {
+      throw new Error(`No reader of a sill takes "${key}": the opening would stand at its type's sill, else 900 mm. Give \`sill\` instead (stored as "${OPENING_SILL_KEY}"), or change it later with building.setOpeningSill.`);
+    }
+  }
+}
+
 function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues?: Values, resolvedSide?: 1 | -1): string {
+  refuseOtherSillKeys(spec.values);
   const size = sizeMm({ width: spec.width, height: spec.height });
   const merged: Record<string, string | number | boolean> = {
     ...(spec.values ?? {}),
@@ -1126,6 +1145,12 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   landingDepth: true, wellGap: true, material: true, id: true,
 });
+/** A section's corners, the first one repeated last not counted again (a sweep's section is closed either way). */
+function sweepSectionCorners(section: readonly { readonly x: number; readonly y: number }[]): number {
+  const first = section[0];
+  const last = section[section.length - 1];
+  return section.length > 3 && first && last && first.x === last.x && first.y === last.y ? section.length - 1 : section.length;
+}
 const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
 const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
@@ -1833,6 +1858,8 @@ export const building = {
    * A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight segment (`from` → `to`) or
    * continuous polyline (`points`); defaults to 42" IBC commercial height; returns its id. `closed: true` (or a last
    * point equal to the first) runs it on round to its first point as one continuous loop, a post at every corner.
+   * The path takes up to 512 points (`RAILING_PATH_MAX_POINTS`), sent as plan geometry (a `polyline` placement), so a
+   * guard round a curved balcony or a fountain drawn as a ring of many sides is one railing with no joints.
    */
   railing(
     ctx: ScriptContext,
@@ -1860,6 +1887,16 @@ export const building = {
     if (!start || !end) {
       throw new Error("building.railing requires either { from, to } or { points } with at least 2 points");
     }
+    const closed = poly !== null && railingPathClosed(poly);
+    const corners = poly ? (closed ? poly.slice(0, -1) : poly) : null;
+    if (corners && corners.length > RAILING_PATH_MAX_POINTS) throw new ScriptRunError(`building.railing: the path has ${corners.length} points; give at most ${RAILING_PATH_MAX_POINTS}.`);
+    // A path through more than two points goes as plan geometry (a polyline placement) wherever the model server takes
+    // it; an older one takes it as text in a value, which holds at most 400 characters.
+    const asPolyline = corners !== null && poly!.length > 2 && hasSliceFeature(ctx, ELEMENTS_CREATE_POLYLINE_FEATURE);
+    const pathText = !asPolyline && poly && poly.length > 2 ? encodeRailingPath(poly) : null;
+    if (pathText !== null && pathText.length > PARAM_TEXT_DEFAULT_MAX) {
+      throw new ScriptRunError(`building.railing: the model server this model is open on is an older version that takes a railing's path as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters, and this path of ${corners!.length} points needs ${pathText.length}. Try again once the server is updated.`);
+    }
     const heightMm = spec.height !== undefined ? mm(spec.height, "Railing height") : undefined;
     const postSpacingMm = spec.postSpacing !== undefined ? mm(spec.postSpacing, "Railing post spacing") : undefined;
     const balusterSpacingMm = spec.balusterSpacing !== undefined ? mm(spec.balusterSpacing, "Railing baluster spacing") : undefined;
@@ -1871,7 +1908,7 @@ export const building = {
       ...(balusterSpacingMm !== undefined ? { "architecture.baluster_spacing_mm": balusterSpacingMm } : {}),
       ...(spec.handrail !== undefined ? { "architecture.rail_handrail": spec.handrail } : {}),
       ...(baseOffsetMm !== undefined ? { "architecture.base_offset_mm": baseOffsetMm } : {}),
-      ...(poly && poly.length > 2 ? { "architecture.railing_path": encodeRailingPath(poly) } : {}),
+      ...(pathText !== null ? { [RAILING_PATH_KEY]: pathText } : {}),
       ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
     };
     const command: CreateElement = {
@@ -1879,7 +1916,7 @@ export const building = {
       elementId: spec.id ?? ctx.id("railing"),
       levelId: levelOf(ctx, spec.level),
       kind: "architecture.railing",
-      placement: { kind: "line", start, end },
+      placement: asPolyline ? { kind: "polyline", points: [...corners!], ...(closed ? { closed: true } : {}) } : { kind: "line", start, end },
       ...(heightMm !== undefined ? { size: { heightMm } } : {}),
       ...(Object.keys(mergedValues).length > 0 ? { values: mergedValues } : {}),
     };
@@ -1905,7 +1942,11 @@ export const building = {
    * building, a sill, a ridge cap; returns its id. `section` is one closed outline (`x` out from the path, `y` up from
    * it; `building.trimProfile` makes the usual ones). `side` is where `x` points: `"left"` of travel (default) or
    * `"right"`, or for a closed loop `"outside"` / `"inside"`. `base` is the path's height above the level. Corners are
-   * mitred; `closed: true` (or the first point repeated last) runs round with no ends.
+   * mitred; `closed: true` (or the first point repeated last) runs round with no ends. The path takes up to 512 points
+   * (`SWEEP_PATH_MAX_POINTS`), sent as plan geometry (a `polyline` placement), so a cornice round a ring of many corners
+   * is one sweep with no joints. The section takes up to 128 corners (`SWEEP_SECTION_MAX_CORNERS`): a round bead or a
+   * torus drawn with 96 to 128 corners is one section (`elements:create_long_values`; an older model server takes about
+   * 30 to 40).
    */
   sweep(
     ctx: ScriptContext,
@@ -1939,15 +1980,37 @@ export const building = {
     const mirror = side === "right" || (side === "outside" && ccw) || (side === "inside" && closed && !ccw);
     const section = spec.section.map((p, i) => planMm(p, `Section corner ${i + 1}`)).map((p) => (mirror ? { x: -p.x, y: p.y } : p));
     const baseMm = spec.base !== undefined ? mm(spec.base, "Sweep base") : 0;
+    const corners = closed ? path.slice(0, -1) : path;
+    if (corners.length > SWEEP_PATH_MAX_POINTS) throw new ScriptRunError(`building.sweep: the path has ${corners.length} points; give at most ${SWEEP_PATH_MAX_POINTS}.`);
+    // A path through more than two points goes as plan geometry (a polyline placement) wherever the model server takes
+    // it; an older one takes it as text in a value, which holds at most 400 characters.
+    const asPolyline = path.length > 2 && hasSliceFeature(ctx, ELEMENTS_CREATE_POLYLINE_FEATURE);
+    const pathText = asPolyline ? null : encodeRailingPath(path);
+    if (pathText !== null && pathText.length > PARAM_TEXT_DEFAULT_MAX) {
+      throw new ScriptRunError(`building.sweep: the model server this model is open on is an older version that takes a sweep's path as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters, and this path of ${corners.length} points needs ${pathText.length}. Try again once the server is updated.`);
+    }
+    // The section travels as text in a value the sweep declares long enough for its 128 corners
+    // (`elements:create_long_values`); an older model server takes 400 characters, about 30 to 40 corners.
+    const sectionCorners = sweepSectionCorners(section);
+    if (sectionCorners > SWEEP_SECTION_MAX_CORNERS) throw new ScriptRunError(`building.sweep: the section has ${sectionCorners} corners; give at most ${SWEEP_SECTION_MAX_CORNERS}.`);
+    const sectionText = encodeRailingPath(section);
+    if (sectionText.length > PARAM_TEXT_DEFAULT_MAX && !hasSliceFeature(ctx, ELEMENTS_CREATE_LONG_VALUES_FEATURE)) {
+      throw new ScriptRunError(`building.sweep: the model server this model is open on is an older version that takes a sweep's section as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters (about 30 to 40 corners), and this section of ${sectionCorners} corners needs ${sectionText.length} characters. Try again once the server is updated, or draw the section with fewer corners.`);
+    }
+    if (sectionText.length > SWEEP_SECTION_MAX_LENGTH) {
+      throw new ScriptRunError(`building.sweep: the section's ${sectionCorners} corners take ${sectionText.length} characters as text, and a sweep's section holds at most ${SWEEP_SECTION_MAX_LENGTH}; keep every corner within 20 m of the path.`);
+    }
     const command: CreateElement = {
       type: "create_element",
       elementId: spec.id ?? ctx.id("sweep"),
       levelId: levelOf(ctx, spec.level),
       kind: "architecture.sweep",
-      placement: { kind: "line", start: path[0]!, end: closed ? path[path.length - 2]! : path[path.length - 1]! },
+      placement: asPolyline
+        ? { kind: "polyline", points: corners, ...(closed ? { closed: true } : {}) }
+        : { kind: "line", start: path[0]!, end: closed ? path[path.length - 2]! : path[path.length - 1]! },
       values: {
-        "architecture.sweep_path": encodeRailingPath(path),
-        "architecture.sweep_section": encodeRailingPath(section),
+        ...(pathText !== null ? { "architecture.sweep_path": pathText } : {}),
+        "architecture.sweep_section": sectionText,
         ...(baseMm !== 0 ? { "architecture.base_offset_mm": baseMm } : {}),
         ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
         ...(spec.mark ? { mark: spec.mark } : {}),
@@ -2053,11 +2116,17 @@ export const building = {
       readonly mark?: string;
       readonly columnMaterial?: string;
       readonly material?: string;
+      /**
+       * Its own plan section, one closed outline with no holes (an H or a cruciform), in its turned axes around `at`.
+       * Its box is its width and depth (leave those out). Drawn, cut, measured and exported as that outline.
+       */
+      readonly outline?: readonly PlanPoint[];
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
   ): string {
     const sec = spec.section !== undefined ? memberSection(spec.section, "column") : null;
+    if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.column: an outline sets the column's width and depth; leave width and depth out.");
     checkPrecastSize(ctx, sec, spec);
     const precast = isPrecastSection(sec) ? sec : null;
     const size = sizeMm({
@@ -2093,6 +2162,7 @@ export const building = {
       ...(spec.topLevel ? { topLevelId: levelOf(ctx, spec.topLevel, "The top level") } : {}),
       ...(spec.topOffset ? { topOffsetMm: mm(spec.topOffset, "Top offset") } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Base offset") } : {}),
+      ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Column outline corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
@@ -2107,7 +2177,7 @@ export const building = {
     } as unknown as Command);
     return id;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). Its own section (an angle, a lintel, an I from a file): `outline`, across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth. */
   beam(
     ctx: ScriptContext,
     spec: {
@@ -2129,10 +2199,19 @@ export const building = {
       readonly typeId?: string;
       readonly classId?: string;
       readonly material?: string;
+      /**
+       * Its own section, one closed outline with no holes, across its line: `x` to its left looking from `from` to
+       * `to`, `y` up. Its top is placed on the line, at whatever height it was drawn (top at 0 is usual). Its box is its width and depth (leave those out).
+       * Drawn, cut, measured and exported as that outline.
+       */
+      readonly outline?: readonly PlanPoint[];
+      /** Its section's name as written (`L4X3X3/8`), shown in its tag and Properties when `section` names no catalogue row. */
+      readonly label?: string;
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
   ): string {
+    if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.beam: an outline sets the beam's width and depth; leave width and depth out.");
     if (spec.values?.["struct.flange_width"] !== undefined) throw new ScriptRunError("building.beam: set a double tee's flange width with width and section so its dimensions can be checked.");
     const sec = spec.section !== undefined ? memberSection(spec.section, "beam") : null;
     const precast = checkPrecastSize(ctx, sec, spec);
@@ -2174,14 +2253,41 @@ export const building = {
       placement: { kind: "line", start: planMm(spec.from, "Beam start"), end: planMm(spec.to, "Beam end") },
       ...(spec.classId ? { classId: spec.classId } : sec ? { classId: precast ? "struct.beam_precast" : "struct.beam_steel" } : {}),
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
-      ...(sec ? { label: sec.id } : {}),
+      ...(sec ? { label: sec.id } : spec.label ? { label: spec.label } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
-      ...(size ? { size } : {}),
+      ...(size && !spec.outline ? { size } : {}),
+      ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Beam outline corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * Re-section columns or beams in place (`section`: `PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from
+   * the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section
+   * name) and keeps its id, placement, mark, phase and construction stage. An unknown section, a beam section on a
+   * column, or steel on a precast member (or precast on a steel one) is refused in words listing what it can take.
+   * A double tee keeps its flange width when given another tee, or takes `width`; any other section drops it.
+   */
+  setSection(ctx: ScriptContext, memberIds: string | readonly string[], section: string, opts: { readonly width?: Measure } = {}): void {
+    const ids = typeof memberIds === "string" ? [memberIds] : [...memberIds];
+    if (ids.length === 0) throw new ScriptRunError("building.setSection: name the columns or beams to re-section.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "column" && el.kind !== "beam") throw new ScriptRunError(`building.setSection: ${id} is a ${el.kind.replace(/_/g, " ")}, not a column or beam.`);
+      const named = typeof section === "string" ? memberSectionById(section) : null;
+      const member = el?.kind === "beam" || el?.kind === "column" ? el.kind : isPrecastSection(named) ? named.member : "column";
+      const problem = typeof section === "string" ? sectionProblem(section, member) : `the section must be a designation such as "PC24X36" or "W16X26"`;
+      if (problem) throw new ScriptRunError(`building.setSection: ${id}: ${problem}`);
+    }
+    const sec = memberSectionById(section)!;
+    const tee = isPrecastSection(sec) && sec.family === "double_tee";
+    if (opts.width !== undefined && !tee) throw new ScriptRunError(`building.setSection: ${sec.id} isn't a double tee, so it takes no flange width; leave width out.`);
+    editElementValues(ctx, ids, {
+      "struct.section": sec.id,
+      ...(opts.width !== undefined ? { "struct.flange_width": mm(opts.width, "Flange width") } : tee ? {} : { "struct.flange_width": null }),
+    });
   },
   /** A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` (plus optional `baseOffset`); returns its id. */
   footing(
@@ -2643,6 +2749,27 @@ export const building = {
     if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
     ctx.edit({ type: "set_element_values", elementIds: [openingId], values: holeValues(ctx, reach ?? {}, true) });
   },
+  /**
+   * The sill a door, window or opening stands at above its wall's base, mm: its own `opening.sill_mm`, else its
+   * type's, else 0 for a door and 900 mm for anything else. The hole, 3D, energy export and daylight all read it.
+   */
+  openingSill(ctx: ScriptContext, openingId: string): number {
+    return onWorking(ctx, "building.openingSill", (model) => {
+      const el = model.elements[openingId];
+      if (el?.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
+      return openingSillMm(el, model.elements);
+    });
+  },
+  /**
+   * Give a door, window or opening its own sill above its wall's base (stored as `opening.sill_mm`); null clears it,
+   * so the opening takes its type's sill again, else the default. The kernel refuses a sill that puts the head above
+   * the wall.
+   */
+  setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null): void {
+    const el = ctx.model.get(openingId);
+    if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
+    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: { [OPENING_SILL_KEY]: sill === null ? null : mm(sill, "Sill height") } });
+  },
   /** The hole a door, window or opening cuts in its wall, and how far it reaches past it on each side, mm. */
   openingHole(ctx: ScriptContext, openingId: string): OpeningHole {
     return onWorking(ctx, "building.openingHole", (model) => {
@@ -2710,7 +2837,8 @@ export const building = {
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
    * A straight run whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a penetration, not a clash,
-   * and a part seated in it (a unit's wall plenum) meets no wall; one that clips its rim is still a hard clash that says the opening is too small or off-centre. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
+   * and a part seated in it (a unit's wall plenum) meets no wall; one that clips its rim is still a hard clash that says the opening is too small or off-centre.
+   * Cut as a beam pocket, a girder or column through it meets no wall in the structure check (`struct.member_clash`). Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
    */
   wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
     assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");
@@ -2770,6 +2898,8 @@ export const building = {
     ctx.edit({ type: "create_space", spaces: [space] });
     return spaceId;
   },
+  /** Compare modeled widths at explicitly selected sections. Does not find a route or check clear width. */
+  passageBottleneckEvidence,
   /** Review what rejoining a saved native split would do, without editing it. */
   previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview {
     return previewSpaceRejoin(ctx, spec);
@@ -3622,7 +3752,7 @@ export interface PlaceSpec {
   readonly at?: PlanPoint;
   /**
    * Height of its base above the level (a unit on a roof curb, a heater on a stand, a receptacle at 18" AFF).
-   * For a wall cabinet (panelboard, switchboard) at version 2, the bottom of the enclosure; version 1
+   * For a wall cabinet (panelboard, switchboard) at version 2 or 3, the bottom of the enclosure; version 1
    * (`builtin:panelboard-…@1`) drew the enclosure 300 mm above this height.
    */
   readonly height?: Measure;

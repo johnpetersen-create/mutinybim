@@ -67,11 +67,15 @@ export const BRANCH_CLOSE_APPROVAL_REASON = "Closing a branch makes it read-only
 /** #1339: every branch-to-branch merge is approved by a person, each time. */
 export const BRANCH_MERGE_INTO_APPROVAL_REASON = "Merging one branch into another requires approval each time.";
 
+export const BRANCH_PROPOSAL_APPROVAL_REASON = "Saving a proposal requires approval each time. This does not approve or apply the merge.";
+
 export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
   const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
   const tier: ScriptApprovalTier =
-    output.branchAction.action === "propose_merge"
-      ? { tier: "ask_every_time", reasons: ["Proposing a merge to Main requires approval each time."] }
+    output.branchAction.action === "pull_comment"
+      ? { tier: "ask_every_time", reasons: ["Publishing a comment to a model pull request requires approval each time."] }
+      : output.branchAction.action === "propose_merge"
+      ? { tier: "ask_every_time", reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] }
       : output.branchAction.action === "close"
         ? { tier: "ask_every_time", reasons: [BRANCH_CLOSE_APPROVAL_REASON] }
         : output.branchAction.action === "merge_into"

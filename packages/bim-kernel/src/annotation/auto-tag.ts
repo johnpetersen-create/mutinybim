@@ -1,6 +1,6 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
-import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchor, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
+import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
 import { viewModelLevel } from "../levels";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
@@ -12,6 +12,7 @@ import { HEAD_RADIUS_MM, planReferenceViews, planReferenceClip, sectionMarkLinew
 import type { DrawingItem } from "../documents";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { anchorInView, defaultTagStyleFor, dimensionLabels, dimensionPoints, isGasRun, isPointInsideHostArea, paperTextWidth, tagFieldValue, tagHeadBox, tagItemBox, tagLines, tagRotationDeg, tagShape, tagTextSizeMm, type AnnotationBox, type TagSpec, type TagTemplate } from "./annotations";
+import { derivedId } from "../derived-id";
 
 /**
  * Tag everything of some categories in a view, deterministically: elements in
@@ -560,7 +561,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     const named: Array<{ id: string; lines: ReadonlyArray<{ text: string; at: Vec2; sizeMm: number }> }> = [];
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
-      const anchor = spaceLabelAnchor(model, space);
+      const anchor = spaceLabelAnchorInView(model, view, space);
       if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale) });
     }
     for (const el of levelEls) {
@@ -678,7 +679,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     // A tag with a leader may also move further off, past the words in its way; only `keepOffWords` uses these.
     const far = isArea || opts.leader === "never" ? [] : c.seg ? runCandidates(c.seg.a, c.seg.b, c.seg.half, w, h, RUN_FAR_GAPS) : foot ? footprintCandidates(foot, w, h, FOOTPRINT_FAR_RADII) : pointCandidates(c.anchor, w, h, POINT_FAR_RADII);
     const spots = [...near, ...far];
-    const itemId = `${opts.idPrefix}-${c.el.id}`.slice(0, 200);
+    const itemId = derivedId(`${opts.idPrefix}-${c.el.id}`);
     const boxes = spots.map((p) => tagHeadBox(itemId, lines, p, textMm, rotation, shape));
     // The passes see the near spots only: a far spot is never "clear" to them.
     const slot: Slot = { order, c, itemId, lines, spec, given, isArea, spots, near: near.length, onMemberCount: onMember.length, boxes, clear: boxes.map((b, i) => i < near.length && !obstacles.hits(b, c.seg ?? undefined)), sizeKey, pieceKey, elementId: c.el.id };

@@ -28,6 +28,7 @@ import {
   type View3dCamera,
 } from "../view3d";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Saved 3D view commands. They run inside the views/sheets executor (so they
@@ -36,7 +37,7 @@ import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
  * delete are the ordinary view commands.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(120);
 const elementIds = z.array(id).min(1).max(5000);
 const planPoint = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) });

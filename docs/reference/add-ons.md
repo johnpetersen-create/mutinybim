@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 104 |
+| Built-in part types | 109 |
 | Calculations | 11 |
 | Catalog record types | 5 |
 | Commands | 1 |
@@ -139,7 +139,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
 | Pack reads | 3 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
 | Schematic role glyphs | 32 |
@@ -218,6 +218,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Parameter sets | 1 |
 | Parametric detail components | 13 |
 | Plan graphics by class | 7 |
+| Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |
@@ -234,6 +235,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 11 |
+| Built-in part types | 17 |
 | Calculations | 16 |
 | Commands | 6 |
 | Element classes | 48 |
@@ -242,7 +244,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Field providers | 1 |
 | Form schedules | 3 |
 | Lint rules | 26 |
-| Materials | 17 |
+| Materials | 35 |
 | Measure rules | 3 |
 | Network adapters | 1 |
 | Pack reads | 12 |

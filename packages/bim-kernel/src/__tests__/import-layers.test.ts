@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * MutinyBIM layer guard (KERNEL-FOUNDATION §2, MIGRATION-PLAN §2).
  *

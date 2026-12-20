@@ -565,6 +565,21 @@ export class GeometryWriter {
     return this.shape(this.extrude(this.rectangle(section.width, section.height), frame, length, { x: 0, y: dz / length, z: run / length }));
   }
 
+  /**
+   * A member's own section (`outline`: x to the left of travel seen from above, y up, its top at 0) swept from
+   * `start` (the top of the section, on its line) to `end`, with plumb ends, as a beam is. `name`: the section's
+   * designation, written as the profile's name. Null when it has no length.
+   */
+  sweepOutline(start: Vec3, end: Vec3, outline: readonly Vec2[], name?: string): StepRef | null {
+    const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
+    const run = Math.hypot(dx, dy);
+    if (!(run > EPS) || outline.length < 3) return null;
+    const length = Math.hypot(run, dz);
+    const frame = this.axis(start, { x: dx / run, y: dy / run, z: 0 }, { x: -dy / run, y: dx / run, z: 0 });
+    const profile = this.g.add("IFCARBITRARYCLOSEDPROFILEDEF", [en("AREA"), name ? str(name) : $, this.closedPolyline(outline)]);
+    return this.shape(this.extrude(profile, frame, length, { x: 0, y: dz / length, z: run / length }));
+  }
+
   /** One open rectangular section extruded along a level path, with no top lid. */
   sweepOpenSection(start: Vec3, end: Vec3, width: number, height: number, wall: number): StepRef | null {
     const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);

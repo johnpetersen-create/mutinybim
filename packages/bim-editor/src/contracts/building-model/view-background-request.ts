@@ -22,6 +22,8 @@ export interface BackgroundCutContext {
   readonly elements?: Readonly<Record<string, BimElement>>;
   /** Known linked-model ids on this project; when every one is explicitly `visible: false`, the cut is skipped (`null`). */
   readonly projectReferenceIds?: readonly string[];
+  /** Cache scope only. A link can keep its id when its placement or file changes. */
+  readonly referenceRevision?: string;
 }
 
 export type ViewBackgroundCut =
@@ -108,7 +110,9 @@ export function backgroundCutFor(
 function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackgroundCut | null {
   const props = view.props ?? {};
   if ((view.viewType === "floor_plan" || view.viewType === "ceiling_plan") && props.level) {
-    const chosen = hostLevel(levels, props.level, props.levelElevationMm)?.linkedStoreys;
+    const host = hostLevel(levels, props.level, props.levelElevationMm);
+    const chosen = host?.linkedStoreys;
+    const levelElevationMm = props.levelElevationMm ?? host?.elevationMm;
     const isRcp = view.viewType === "ceiling_plan";
     const defaultCutMm = isRcp ? 2743.2 : DEFAULT_CUT_HEIGHT_MM;
     const topAboveLevelMm = planBackgroundTopAboveLevelMm(view, levels);
@@ -122,7 +126,7 @@ function backgroundCutOf(view: ViewElement, levels: readonly Level[]): ViewBackg
     return {
       kind: "plan",
       level: props.level,
-      ...(props.levelElevationMm !== undefined ? { levelElevationMm: props.levelElevationMm } : {}),
+      ...(levelElevationMm !== undefined ? { levelElevationMm } : {}),
       cutHeightMm: props.cutHeightMm ?? defaultCutMm,
       ...(lowestAboveLevelMm !== undefined ? { lowestAboveLevelMm } : {}),
       ...(topAboveLevelMm !== undefined ? { topAboveLevelMm } : {}),

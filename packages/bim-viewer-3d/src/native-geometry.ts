@@ -8,6 +8,9 @@
  */
 import {
   beamDimensions,
+  beamSectionMesh,
+  columnSectionPlan,
+  uprightSectionMesh,
   componentBaseMm,
   componentHeightMm,
   rectangularBeamPrism,
@@ -68,8 +71,7 @@ import {
   activeClassRegistry,
   classSolidsOf,
   hasClassSolids,
-  MATERIAL_ID_KEY,
-  materialIn,
+  instanceMaterial,
   materialOf,
   resolveElementFaceMaterials,
   resolveElementSurfaceMaterial,
@@ -219,21 +221,8 @@ const PART_GROUP: Readonly<Record<PartCategory, RenderGroup>> = {
  */
 export function partSolids(part: PartInstance, type: PartTypeElement, levelElevationMm: number): Solid[] {
   const group = PART_GROUP[type.definition.category];
-  // Check Schema-1/Schema-2 feature material names so scripted parts inherit real materials automatically.
-  let featureMaterialId: string | undefined;
-  const defModel = type.definition.model;
-  if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
-    for (const f of defModel.features) {
-      if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-        const resolved = materialOf(f.material);
-        if (resolved) {
-          featureMaterialId = resolved.id;
-          break;
-        }
-      }
-    }
-  }
-  const base = { elementId: part.id, version: part.version, group, ...(featureMaterialId ? { materialId: featureMaterialId } : {}) };
+  // Keep unnamed pieces unpainted so elementSolids can apply the type's finish.
+  const base = { elementId: part.id, version: part.version, group };
   // Until the geometry engine has loaded, a modeled part draws as its features' bounding boxes (below); the session says so and redraws once it is ready.
   const out =
     type.definition.model && partGeometryReady()
@@ -541,13 +530,7 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
     // roof, stair, railing, or other element's material on the instance, that
     // override must take precedence over default feature/run/class materials
     // (preserving glazing, insulation, and wall/slab per-face splits).
-    const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
-    const directRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
-    const hasInstanceOverride =
-      el.kind !== "wall" &&
-      el.kind !== "slab" &&
-      typeof directRef === "string" &&
-      materialIn(model.elements, directRef) !== null;
+    const hasInstanceOverride = el.kind !== "wall" && el.kind !== "slab" && instanceMaterial(model, el) !== null;
     return raw.map((s) => {
       if (s.group === "glazing" || s.group === "insulation") return s;
       if (hasInstanceOverride) {
@@ -1011,6 +994,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
         }
       }
       const rotDeg = el.placement?.kind === "point" ? el.placement.rotationDeg : 0;
+      // A column with its own section (an imported I or H) is that outline over the same span; picked by its box.
+      const ownPlan = columnSectionPlan(el);
+      const ownMesh = ownPlan && uprightSectionMesh(ownPlan, baseZ, baseZ + colH);
+      const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
+      if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (el.size.x / 2) * MM, halfWidth: (el.size.y / 2) * MM, yaw: ((rotDeg ?? 0) * Math.PI) / 180 } }];
       return [
         {
           ...base,
@@ -1030,6 +1018,10 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const { widthMm: width, depthMm: depth } = beamDimensions(model?.elements ?? {}, el);
       const p = el.placement?.kind === "line" ? el.placement : null;
       const yaw = planAngleToSceneYaw(dx, dy);
+      // A beam with its own section (an imported I, L or angle) is that outline swept along its line; picked by its box.
+      const ownMesh = beamSectionMesh(el, floor);
+      const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
+      if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }];
       if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
         // Pitching a box would rotate the end faces and change the vertical depth.
         const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });

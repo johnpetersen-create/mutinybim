@@ -9,6 +9,7 @@ import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { tiedHeightMm, tiedToAny, topTieOf, withTiedHeight } from "../placement/top-tie";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { peerReads } from "../elements/feature";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /** How a refusal names an element: its kind and id (wall arch-wall-3). */
 const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())} ${el.id}`;
@@ -44,7 +45,7 @@ const SAME_FLOOR_MM = 5;
 /** Changes smaller than this are not moves (a storey's elevation is rounded to its export's unit). */
 const MOVE_EPS_MM = 0.5;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const nameSchema = z.string().trim().min(1).max(40);
 const elevationSchema = z.number().finite().min(-1_000_000).max(1_000_000);
 

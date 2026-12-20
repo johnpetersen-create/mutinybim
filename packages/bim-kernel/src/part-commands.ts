@@ -72,8 +72,9 @@ import { PACK_PARAMETER_KEY, resolveConnectors } from "./parts";
 import { topTieOf } from "./placement/top-tie";
 import { hostedIds } from "./qto/hosted";
 import { partTypeFor, retypeParts } from "./part-retype";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
@@ -264,6 +265,12 @@ export interface MergeLanding {
   readonly remove: readonly Connection[];
   /** Optional merged model settings landed alongside or instead of element writes (#828). */
   readonly settings?: ModelSettings;
+  /**
+   * Writes the receiving line already stores exactly as written (a rebase carrying a branch's own
+   * unchanged record): the landing starts from them, so a problem they already had stays open
+   * instead of refusing (`landMergePart`).
+   */
+  readonly asStored?: readonly ElementId[];
 }
 
 const NO_INTENTS = (): IntentPredicate[] => [];
@@ -675,7 +682,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts`, [id]);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
     if (reader.find(newId) || ids.includes(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
-    const { links: _connected, served: _served, feeds: _feeds, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     working[newId] = {
       ...unconnected,
