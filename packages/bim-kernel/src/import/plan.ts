@@ -16,7 +16,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
-import { meetAtFittings, stageFitting } from "./fitting-meets";
+import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { closeLinks } from "./links";
@@ -486,8 +486,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   chosen.sort((a, b) => {
     const [ao, ap] = orderOf(a);
     const [bo, bp] = orderOf(b);
-    // Settle elbows and transitions before seating taps measured along their runs.
-    return ao - bo || ap - bp || (proposals.get(b.product.sourceId)?.moves.length ?? 0) - (proposals.get(a.product.sourceId)?.moves.length ?? 0);
+    // Settle elbows, transitions and caps before seating taps measured along their runs.
+    return ao - bo || ap - bp || settleRank(proposals.get(b.product.sourceId)) - settleRank(proposals.get(a.product.sourceId));
   });
   // A repeated GlobalId names no single product. Neither a product nor a
   // group rule should get whichever object happened to come last in the file.

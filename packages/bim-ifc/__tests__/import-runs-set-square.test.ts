@@ -93,10 +93,11 @@ describe("runs drawn a hair off square", () => {
     const made = pieces.map(([a, b], i) => segment(t, "IFCPIPESEGMENT", `Pipe ${i}`, a, b, { r: R }));
     t.pset("Mechanical", made.map((m) => m.id), COLD);
     material(t, "Copper", made.map((m) => m.id));
-    // A fitting with one opening at each end, of no kind the import reads: each stays on the linked model.
+    // A fitting with one opening at each end, its body to one side of that end (so not an end cap), of no kind the
+    // import reads: each stays on the linked model.
     pieces.forEach(([a, b], i) => {
-      const below = fitting(t, "IFCPIPEFITTING", `Below ${i}`, [a[0] - 10, a[1], a[2]], [a]);
-      const above = fitting(t, "IFCPIPEFITTING", `Above ${i}`, [b[0] + 10, b[1], b[2]], [b]);
+      const below = fitting(t, "IFCPIPEFITTING", `Below ${i}`, [a[0], a[1] - 10, a[2]], [a]);
+      const above = fitting(t, "IFCPIPEFITTING", `Above ${i}`, [b[0], b[1] - 10, b[2]], [b]);
       join(t, made[i]!.ports[0]!, below.ports[0]!);
       join(t, made[i]!.ports[1]!, above.ports[0]!);
     });

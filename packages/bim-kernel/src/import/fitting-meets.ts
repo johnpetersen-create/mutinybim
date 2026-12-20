@@ -4,6 +4,7 @@ import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
 import type { ImportPoint, ImportPort, ImportProduct } from "./types";
 import { runSweep, type StraightSweep } from "./shape";
+import { capFace, offsetFaceHit } from "./fitting-kinds";
 
 /**
  * Fittings the file draws with length (round 9 I9). Here a fitting sits at the one point where the centre lines of
@@ -34,6 +35,7 @@ import { runSweep, type StraightSweep } from "./shape";
 const BEND = "BEND";
 const TRANSITION = "TRANSITION";
 const JUNCTION = "JUNCTION";
+const CAP = "OBSTRUCTION";
 
 /** How near, mm: two lines that cross, a point on an end or a line, a meeting point inside a fitting's box. */
 const MEET_MM = 1;
@@ -177,7 +179,7 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
     const [side] = sides as [Meeting];
     const [branch] = ends as [Meeting];
     if (!branch.at) return null;
-    const hit = faceHit(side.sweep, branch.at, branch.out);
+    const hit = faceHit(side.sweep, branch.at, branch.out) ?? offsetFaceHit(side.sweep, branch.at, branch.out, branch.sweep);
     if (!hit || (side.at && dist(hit, side.at) > MEET_MM)) return null;
     // The branch drawn on along its own line, to across from the hit.
     const to = add(branch.at, mul(branch.out, dot(sub(hit, branch.at), branch.out)));
@@ -190,6 +192,23 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
     return { type: JUNCTION, points: new Map(ends.flatMap((m) => (m.at ? [[m.port.id, m.at], [m.farPort.id, m.at]] : []))), moves: [] };
   }
   return null;
+}
+
+/** An end cap (`capFace`): one opening, on a piece's end, the piece drawn on to the cap's far face. Null otherwise. */
+function readCap(fitting: ImportProduct, meetings: readonly Meeting[]): Reading | null {
+  const [only] = meetings;
+  if (meetings.length !== 1 || fitting.ports.length !== 1 || !only?.end || !only.at) return null;
+  const to = capFace(fitting, only.at, only.out, only.sweep);
+  return to ? { type: CAP, points: new Map([[only.port.id, to], [only.farPort.id, to]]), moves: [{ meeting: only, to }] } : null;
+}
+
+/**
+ * Which proposals settle first: every fitting at a run's end (a bend, a transition, a cap) before any branch, so a
+ * branch is measured from a run's start no other fitting will move; among those, the one that moves more ends first.
+ */
+export function settleRank(reading: Reading | undefined): number {
+  if (!reading) return 0;
+  return (reading.type === JUNCTION ? 0 : 10) + reading.moves.length;
 }
 
 /** Proposals only. The original geometry and openings stay as supplied, even if a later rule declines the fitting. */
@@ -220,7 +239,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       meetings.push(meeting);
     }
     if (meetings.length !== fitting.ports.length) continue;
-    const reading = readFitting(meetings);
+    const reading = readFitting(meetings) ?? readCap(fitting, meetings);
     if (!reading) continue;
     // Positioned openings still need a local fitting. Check the proposed move to the face of a tap,
     // not just the distance to the host axis beyond that face.

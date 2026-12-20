@@ -35,7 +35,7 @@ function triangles(loop: readonly P3[]): P3[][] {
   const drop = [0, 1, 2].reduce((a, b) => (Math.abs(n[b]!) > Math.abs(n[a]!) ? b : a));
   const [u, v] = [(drop + 1) % 3, (drop + 2) % 3] as [number, number];
   const sign = Math.sign(n[drop]!);
-  const flat = (p: P3) => [p[u], p[v]] as const;
+  const flat = (p: P3): [number, number] => [p[u] as number, p[v] as number];
   const cross = (a: P3, b: P3, c: P3) => {
     const [ax, ay] = flat(a), [bx, by] = flat(b), [cx, cy] = flat(c);
     return sign * ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
@@ -71,15 +71,6 @@ function faceSet(f: IfcText, faces: readonly (readonly P3[])[], closed = ".T.", 
   const tris = faces.flatMap(triangles).slice(drop).map((t) => `(${t.map(index).join(",")})`);
   const list = f.add("IFCCARTESIANPOINTLIST3D", `(${coords.map((p) => `(${p.map((x) => (Number.isInteger(x) ? `${x}.` : `${x}`)).join(",")})`).join(",")})`);
   return f.add("IFCTRIANGULATEDFACESET", `#${list},$,${closed},(${tris.join(",")}),$`);
-}
-
-function prismFaces(outline: readonly P2[], z0: number, height: number): P3[][] {
-  const z1 = z0 + height;
-  const sides = outline.map(([x, y], i): P3[] => {
-    const [nx, ny] = outline[(i + 1) % outline.length] as P2;
-    return [[x, y, z0], [nx, ny, z0], [nx, ny, z1], [x, y, z1]];
-  });
-  return [[...outline].reverse().map(([x, y]): P3 => [x, y, z0]), outline.map(([x, y]): P3 => [x, y, z1]), ...sides];
 }
 
 /** A wall 4000 long, 200 thick and 3000 high, with a 3 mm notch 150 mm long and 43 mm deep at its start's corner. */

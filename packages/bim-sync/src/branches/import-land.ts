@@ -7,6 +7,7 @@ import {
   elementValues,
   importChunks,
   importRefusals,
+  spareHosts,
   keptRefusing,
   linksLostWith,
   planIfcImport,
@@ -177,7 +178,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
         landedRevision = outcome.revision;
         break;
       }
-      const named = new Set(outcome.error.elementIds);
+      const named = new Set(spareHosts(pending, outcome.error.elementIds));
       const hit = pending.filter((r) => named.has(r.id));
       if (hit.length === 0) {
         console.error("[bim-sync/import-land] a chunk was refused; closing the branch", { branch: branch.modelId, chunk: i + 1, of: chunks.length, error: outcome.error });
