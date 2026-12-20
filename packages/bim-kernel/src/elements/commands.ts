@@ -7,7 +7,8 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
-import { incompatibleSection, memberCatalogues } from "./member-catalogue";
+import { sectionOutlineBox } from "./member-section";
+import { catalogueSectionOf, incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
@@ -564,9 +565,24 @@ function withoutSectionOutline<T extends CoreElement>(el: T): T {
 }
 
 /** Catalogue choices affect plain as well as classified members, even on a type. */
-function outlinedSectionFields(el: BimElement): readonly string[] {
-  if ((el.kind !== "beam" && el.kind !== "column") || el.sectionOutline === undefined) return [];
+function memberSectionFields(el: BimElement): readonly string[] {
+  if (el.kind !== "beam" && el.kind !== "column") return [];
   return memberCatalogues().filter((c) => c.kind === el.kind).map((c) => c.field);
+}
+
+/** A selected profile replaces the previous outline and its stored box together.
+ * Keep an unsized, type-only beam dependent on its type rather than making it an override. */
+function applyCatalogueBox(el: Extract<CoreElement, { kind: "beam" | "column" }>, elements: ModelState["elements"]) {
+  const member = withoutSectionOutline(el);
+  const profile = catalogueSectionOf(member, elements);
+  if (!profile) return member;
+  const box = sectionOutlineBox(profile.outline);
+  const widthMm = roundDim(box.width);
+  const depthMm = roundDim(box.depth);
+  if (member.kind === "column") {
+    return member.size.x === widthMm && member.size.y === depthMm ? member : { ...member, size: { x: widthMm, y: depthMm } };
+  }
+  return member.widthMm === widthMm && member.depthMm === depthMm ? member : { ...member, widthMm, depthMm };
 }
 
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
@@ -1023,11 +1039,12 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const valued = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
           // Choosing a section from the catalogue replaces the member's own outline (undo brings it back).
-          const fields = outlinedSectionFields(valued);
-          const next = fields.some((key) => typeof effValues[key] === "string") ? without(valued, "sectionOutline") : valued;
+          const fields = memberSectionFields(valued);
+          const choose = fields.some((key) => typeof effValues[key] === "string");
+          const next = choose && (valued.kind === "beam" || valued.kind === "column") ? applyCatalogueBox(valued, working) : valued;
           if (fields.some((key) => effValues[key] === null)) clearedSections.add(el.id);
           write(el, next);
-          if (next.kind === "element_type") typeValueEdits.set(next.id, effValues);
+          if (next.kind === "element_type" && memberCatalogues().some((c) => effValues[c.field] !== undefined)) typeValueEdits.set(next.id, effValues);
           if (next.kind === "opening" && Object.values(OPENING_CUT_KEYS).some((k) => effValues[k] !== undefined)) {
             const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
@@ -1055,13 +1072,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           for (const member of [...elementsOfKind(working, "beam"), ...elementsOfKind(working, "column")]) {
             const edit = member.typeId === undefined ? undefined : typeValueEdits.get(member.typeId);
             // A member that names its own section keeps it: the type's choice isn't its.
-            if (!edit) continue;
-            const inherited = outlinedSectionFields(member).filter((field) => member.values?.[field] === undefined);
+            if (!edit || (member.kind === "beam" && !member.sectionOutline && member.widthMm === undefined && member.depthMm === undefined)) continue;
+            const inherited = memberSectionFields(member).filter((field) => member.values?.[field] === undefined);
             if (inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
             if (!inherited.some((key) => typeof edit[key] === "string")) continue;
+            const next = applyCatalogueBox(member, working);
+            if (next === member) continue;
             reader.find(member.id);
             writable(member);
-            write(member, withoutSectionOutline(current(member)));
+            write(member, current(next));
           }
         }
         // Removing an override may expose an incompatible inherited weight. Check

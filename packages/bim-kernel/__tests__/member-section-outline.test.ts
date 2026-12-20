@@ -205,12 +205,21 @@ describe("a member's own section outline", () => {
     // On the member: a plain beam, an unclassed beam and an unclassed column.
     const pick = m.ok({ type: "set_element_values", elementIds: ["plain", "bare", "col"], values: { "struct.section": "W14X22" } });
     expect(["plain", "bare", "col"].some(outlined)).toBe(false);
+    expect(beam(m, "plain")).toMatchObject({ widthMm: 127, depthMm: 348 });
+    expect(element(m.head, "col")).toMatchObject({ size: { x: 127, y: 348 } });
     expect(["plain-t", "bare-t", "col-t"].every(outlined)).toBe(true);
     m.ok({ type: "undo", revision: pick.revision });
     expect(["plain", "bare", "col"].every(outlined)).toBe(true);
     // On their types.
     const typed = m.ok({ type: "set_element_values", elementIds: ["zz.type.beam", "zz.type.col"], values: { "struct.section": "W14X22" } });
     expect(["plain-t", "bare-t", "col-t"].some(outlined)).toBe(false);
+    expect(beam(m, "bare-t")).toMatchObject({ widthMm: 127, depthMm: 348 });
+    expect(element(m.head, "col-t")).toMatchObject({ size: { x: 127, y: 348 } });
+    const again = m.ok({ type: "set_element_values", elementIds: ["zz.type.beam", "zz.type.col"], values: { "struct.section": "W8X31" } });
+    expect(beam(m, "bare-t")).toMatchObject({ widthMm: 203.2, depthMm: 203.2 });
+    expect(element(m.head, "col-t")).toMatchObject({ size: { x: 203.2, y: 203.2 } });
+    m.ok({ type: "undo", revision: again.revision });
+    expect(beam(m, "bare-t")).toMatchObject({ widthMm: 127, depthMm: 348 });
     expect(["plain", "bare", "col"].every(outlined)).toBe(true);
     m.ok({ type: "undo", revision: typed.revision });
     expect(["plain-t", "bare-t", "col-t"].every(outlined)).toBe(true);
