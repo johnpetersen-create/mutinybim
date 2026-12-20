@@ -521,7 +521,7 @@ export function wallRecessOf(def: PartTypeDefinition) {
 export const PART_HOSTING_MODES = ["free", "wall_face", "ceiling", "floor"] as const;
 export type PartHostingMode = (typeof PART_HOSTING_MODES)[number];
 
-/** Shared physical port budget for authored and imported part types, independent of circuit capacity. */
+/** Maximum number of physical connectors on an authored or imported part type, regardless of load capacity. */
 export const PART_CONNECTOR_LIMIT = 96;
 export const LEGACY_PART_CONNECTOR_LIMIT = 24;
 export const PARTS_EXTENDED_CONNECTORS_FEATURE = "parts:extended_connectors";
