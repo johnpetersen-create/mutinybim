@@ -130,7 +130,7 @@ export default defineScript({
 
 ## ifc.holes
 
-The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. Read-only.
+The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. For walls include `opening` in `reads.kinds`. Read-only.
 
 ```ts
 holes(ctx: ScriptContext, hostId: string): IfcHolesRead

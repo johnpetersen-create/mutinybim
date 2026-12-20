@@ -4871,7 +4871,7 @@ export default defineScript({
   },
   {
     name: "ifc.holes",
-    summary: "The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. Read-only.",
+    summary: "The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. For walls include `opening` in `reads.kinds`. Read-only.",
     signature: "holes(ctx: ScriptContext, hostId: string): IfcHolesRead",
     example: KIT_EXAMPLE_SOURCES["ifc-holes"] ?? "",
     searchPhrases: ["openings in an imported wall", "IFC opening with nothing in it", "slab holes from the IFC file"],

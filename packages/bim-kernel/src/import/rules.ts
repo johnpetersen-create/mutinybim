@@ -398,7 +398,12 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     if (body.stations) { leave(f, EMPTY_NOT_LEVEL); continue; }
     if (!f.extrusions) { leave(f, EMPTY_NO_BODY); continue; }
     if (!f.sourceId) { leave(f, EMPTY_NO_ID); continue; }
-    const box = squareBox(f.extrusions.flatMap(({ base: b, along: up }) => b.flatMap((q) => [q, { x: q.x + up.x, y: q.y + up.y, z: q.z + up.z }])), along, across);
+    // Eight bounding corners alone don't prove that the opening removes everything inside them.
+    // A hollow or rounded profile can supply just its bounds, and distinct wedges can share the same box.
+    const [solid] = f.extrusions;
+    if (!solid || f.extrusions.length !== 1 || solid.outerBound || solid.holes?.length || solid.circle) { leave(f, EMPTY_NOT_BOX); continue; }
+    const up = solid.along;
+    const box = squareBox(solid.base.flatMap((q) => [q, { x: q.x + up.x, y: q.y + up.y, z: q.z + up.z }]), along, across);
     if (!box) { leave(f, EMPTY_NOT_BOX); continue; }
     if (box.min[1] > -wall.thickness / 2 + CUT_MATCH_MM || box.max[1] < wall.thickness / 2 - CUT_MATCH_MM) { leave(f, EMPTY_PART_WAY); continue; }
     const a = Math.max(0, steady(box.min[0])), b = Math.min(length, steady(box.max[0]));

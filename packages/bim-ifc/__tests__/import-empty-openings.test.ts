@@ -181,6 +181,19 @@ describe("an opening with nothing in it, in a wall", () => {
     expect(linkedReasons(plan)).toEqual([expect.stringContaining("1 opening with nothing in it (it isn't a box square to the wall)")]);
   });
 
+  it.each(["hollow", "two wedges"])("doesn't cut a full rectangular hole for a %s profile with the same outer corners", (shape) => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = f.wall("Level 1", "Wall", [0, 0], 6000, 200, 2800);
+    const solids = shape === "hollow"
+      ? [f.extrude(f.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${f.axis2([0, 0])},1200.,400.,40.,$,$`), 2100)]
+      : [-600, 600].map((x) => f.extrude(f.polygon([[-600, -200], [600, -200], [x, 200]]), 2100));
+    openingIn(f, "IFC4", wall, [2000, 0, 0], f.body(solids));
+    const { plan, openings } = imported(f.text());
+    expect(openings).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([expect.stringContaining("isn't a box square to the wall")]);
+  });
+
   it("a box 1 mm off square is still a box; 2 mm off isn't", () => {
     const skew = (off: number) => (f: IfcText) => f.body([f.extrude(f.polygon([[-500, -200], [500, -200], [500 + off, 200], [-500 + off, 200]]), 2100)]);
     for (const [off, comes] of [[1, true], [2, false]] as const) {

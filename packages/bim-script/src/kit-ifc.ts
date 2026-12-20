@@ -1,6 +1,7 @@
 import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { onWorking, sliceOf } from "./working";
 
 /**
  * Reads of the data an imported element kept from its IFC file: every property set and quantity set the file gave it
@@ -91,6 +92,10 @@ export const ifc = {
       return { hostId, kind: "slab", ifcGlobalId: globalIdOf(el), holes: rings.map((ring) => ({ corners: ring.map((q) => ({ x: q.x, y: q.y })), areaM2: Math.round(Math.abs(ring.reduce((sum, p, i) => { const q = ring[(i + 1) % ring.length] ?? p; return sum + p.x * q.y - q.x * p.y; }, 0) / 2) / 1e4) / 100 })) };
     }
     if (el.kind !== "wall") throw new ScriptRunError(`ifc.holes reads a wall or a slab; ${hostId} is a ${el.kind}.`);
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "opening")) {
+      throw new ScriptReadError('To list all openings in a wall with ifc.holes, include "opening" in reads.kinds or set reads.all to true.');
+    }
     return onWorking(ctx, "ifc.holes", (model) => {
       const voids = hostVoidsOf(model.elements, hostId);
       const holes = hostedOpenings(model.elements, asElementId(hostId)).flatMap((o): IfcHole[] => {
