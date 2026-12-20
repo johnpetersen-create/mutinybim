@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { availableParallelism } from "node:os";
@@ -8,6 +8,7 @@ import { gunzip, gzip } from "node:zlib";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { PRESENTATION_RENDER_LIMITS, type ScriptExportRequest } from "@permitzip/bim-script";
 import { renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./job";
+import { MAX_MACHINE_CLOCK_SKEW_MS, MIN_MACHINE_SECRET_CHARS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "../machine/signing";
 import { RenderJobError, ranPastWords } from "./words";
 
 export { loadSolidEngine } from "./solid-engine";
@@ -56,13 +57,13 @@ export const RENDER_SERVICE_LIMITS = {
   /** The request's JSON once inflated. */
   maxInflatedBytes: 256 * 1024 * 1024,
   /** How far apart the two machines' clocks may be on a signed request. */
-  maxClockSkewMs: 120_000,
+  maxClockSkewMs: MAX_MACHINE_CLOCK_SKEW_MS,
   /** How long a finished job's file waits for its client to read it. */
   keepResultMs: 120_000,
   /** Longest a status read waits for news. */
   maxWaitMs: 20_000,
   /** The shortest shared secret either side accepts. */
-  minSecretChars: 32,
+  minSecretChars: MIN_MACHINE_SECRET_CHARS,
 } as const;
 
 const MAX_RUNTIME_MS = PRESENTATION_RENDER_LIMITS.maxRuntimeSec * 1000;
@@ -82,25 +83,10 @@ const DEADLINE_MARGIN_MS = 250;
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
 
-// ---------------------------------------------------------------- signing
+// ---------------------------------------------------------------- signing (HMAC-SHA-384: ../machine/signing)
 
-const sha384 = (data: Uint8Array | string): string => createHash("sha384").update(data).digest("base64url");
-const mac = (secret: string, text: string): Buffer => createHmac("sha384", secret).update(text).digest();
 const requestText = (method: string, path: string, time: string, left: string, bodyHash: string) => `mutinybim-render/${RENDER_SERVICE_PROTOCOL} request\n${method}\n${path}\n${time}\n${left}\n${bodyHash}`;
 const responseText = (requestSignature: string, status: number, time: string, bodyHash: string) => `mutinybim-render/${RENDER_SERVICE_PROTOCOL} response\n${requestSignature}\n${status}\n${time}\n${bodyHash}`;
-
-/** A signature matches: equal length (public), then the bytes in constant time. */
-function sameMac(expected: Buffer, given: string | undefined): boolean {
-  if (!given) return false;
-  const got = Buffer.from(given, "base64url");
-  return got.length === expected.length && timingSafeEqual(got, expected);
-}
-
-function secretIssue(secret: string | undefined, name: string): string | null {
-  if (!secret) return `${name} is not set.`;
-  if (secret.length < RENDER_SERVICE_LIMITS.minSecretChars) return `${name} is ${secret.length} characters; use at least ${RENDER_SERVICE_LIMITS.minSecretChars} random ones (openssl rand -hex 32).`;
-  return null;
-}
 
 // ---------------------------------------------------------------- wire
 
@@ -127,9 +113,6 @@ function encodeResult(artifact: PresentationRenderArtifact): Buffer {
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).copy(out, 4 + head.length);
   return out;
 }
-
-/** A byte count in words: "64 MB", "900 KB". */
-const sizeWords = (bytes: number) => (bytes >= 1048576 ? `${Math.round(bytes / 1048576)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
@@ -498,11 +481,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const skew = Math.abs(now() - Number(time));
     const left = header(H.left) ?? "";
     const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, left, bodyHash) : null;
-    const matchedSecret = textToVerify && sameMac(mac(secret, textToVerify), signature)
-      ? secret
-      : textToVerify && previousSecret && sameMac(mac(previousSecret, textToVerify), signature)
-        ? previousSecret
-        : null;
+    const matchedSecret = signingSecret(textToVerify, signature, secret, previousSecret);
     if (!matchedSecret) {
       req.resume();
       log(`request refused: its signature doesn't match this machine's secret`);
@@ -661,16 +640,6 @@ type Heard =
   | { readonly kind: "unverified"; readonly status: number; readonly body: Buffer }
   | { readonly kind: "unreachable"; readonly reason: string };
 
-const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
-  const done = () => {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", done);
-    resolve();
-  };
-  const timer = setTimeout(done, ms);
-  signal?.addEventListener("abort", done, { once: true });
-});
-
 /** A JSON answer's fields the client reads: a refusal's code and words, or a job's status and progress. */
 function answerOf(body: Buffer): { readonly code?: string; readonly message?: string; readonly status?: string; readonly progress?: number } {
   try {
@@ -685,14 +654,6 @@ function answerOf(body: Buffer): { readonly code?: string; readonly message?: st
   } catch {
     return {};
   }
-}
-
-/** Words for an error from fetch: the cause's code when there is one (ECONNREFUSED, ENOTFOUND), never a URL's secret. */
-function reasonOf(err: unknown): string {
-  const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
-  if (cause?.code) return cause.code;
-  if (err instanceof Error && err.name === "TimeoutError") return "no answer in time";
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** The app's side: a `PresentationRenderer` that has the render machine make each render. */

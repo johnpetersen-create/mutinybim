@@ -152,8 +152,9 @@ this machine made with bubblewrap, a Linux sandbox that needs no root:
   user, scripts are refused in words rather than run unsealed.
 
 What the box shares with the app is the machine's kernel; a kernel flaw is
-the one way out of it. The next step, when traffic warrants it, is the same
-box on a separate machine that holds no data.
+the one way out of it. With a [script machine](#script-machine) set, the same
+box runs on a separate machine that holds no data, so it shares a kernel with
+nothing but itself.
 
 ## Settings
 
@@ -187,7 +188,10 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_RENDER_URL` | none (renders on this machine) | A [render machine](#render-machine) for presentation renders, such as `http://mutinybim-render.flycast`. |
 | `MUTINYBIM_WEB_RENDER_SECRET` | none | The secret this app and its render machine share: 32+ random characters, set as a secret on both. With only one of the two set, every render is refused in words that say which is missing; the server still starts. |
 | `MUTINYBIM_WEB_RENDER_FALLBACK` | `refuse` | `local` renders on this machine when the render machine can't be reached; `refuse` says so in words instead. |
-| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render machine refuse to work across different builds. |
+| `MUTINYBIM_WEB_SCRIPT_URL` | none (scripts run in this machine's box) | A [script machine](#script-machine) for sealed scripts, such as `http://mutinybim-scripts.flycast`. Used only with `MUTINYBIM_WEB_SCRIPTS=sealed`. |
+| `MUTINYBIM_WEB_SCRIPT_SECRET` | none | The secret this app and its script machine share: 32+ random characters, set as a secret on both. With only one of the two set, every script is refused in words that say which is missing; the server still starts. |
+| `MUTINYBIM_WEB_SCRIPT_FALLBACK` | `refuse` | `local` runs the script in this machine's box when the script machine can't be reached; `refuse` says so in words instead. |
+| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds. |
 
 ### Supabase Auth & Google sign-in
 
@@ -994,6 +998,86 @@ and signs each reply with whichever matched), and finally set
 `MUTINYBIM_WEB_RENDER_SECRET` on `mutinybim-web`. To stop
 using it, `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_RENDER_URL MUTINYBIM_WEB_RENDER_SECRET`:
 renders run on the app's machine again.
+
+### Script machine
+
+An outside assistant's scripts (`bim_run_script` previews, the run
+`bim_apply_output` repeats before it saves, clash and other check scripts,
+part previews and catalog lookups) run in [the sealed script box](#the-sealed-script-box).
+On the app's own shared-CPU machine a heavy one (a clash check across a large
+model) uses up the burst balance; Fly then throttles the whole machine, the
+editor slows down, and the next scripts run past their 30 s and stop.
+`fly.scripts.toml` is a third Fly app, `mutinybim-scripts`, that runs the same
+image with another command (`src/script-server.ts`): the same box, on two
+dedicated processors, with no volume and nothing kept.
+
+- **What crosses.** The app still decides who may run what, reads the model
+  and cuts the slice the script's manifest declares and the person may read.
+  It sends the script, its values and that slice, gzipped; nothing else in a
+  request is read (no limits, no flags). The script machine has no database,
+  no model files and no setting but its secret, so a script there can never
+  read more of a model than the app sent. It sends back the run's answer,
+  which the app checks again exactly as it checks its own box's: the result's
+  shape, then the kit's output parser. Applying, approvals and the model
+  server stay on the app.
+- **The same limits.** The box there is the box here: no network, nothing but
+  the request, nobody's user, 1 GB of JavaScript memory, 30 s, 2 MB of
+  output, set by the script machine itself. The 30 s stays wall-clock time,
+  as everywhere the runner contract holds; on dedicated processors that
+  never throttle, a script's 30 s is its own work rather than time lost
+  waiting for a throttled processor. CPU time stays capped too, at 45 s.
+- **Turns.** One run at a time per person and two at once
+  (`MUTINYBIM_WEB_SCRIPT_RUNS`) are still kept on the app, so a person's place
+  in line is the same wherever the box is. The script machine takes two at
+  once and two waiting (`MUTINYBIM_SCRIPT_RUNS`, `MUTINYBIM_SCRIPT_QUEUE`);
+  a run that can't get a turn within 30 s, and any past those, are refused in
+  words ("busy … Run the script again in a minute").
+- **Who can reach it.** No public address, only a private (flycast) one, and
+  no `http_service`. Every request is signed with HMAC-SHA-384 under the
+  shared secret, which never crosses the wire, and checked in constant time;
+  every answer is signed back and an unsigned one is never believed. Signed
+  texts start with the protocol's name, so a request signed for the render
+  machine is never taken here. Scripts and model data are never logged.
+- **When idle.** Fly stops the machine when no request is open and starts it
+  on the next one; the app keeps handing over the same run for up to a
+  minute meanwhile, and a retried send never runs twice. A run's status reads
+  stay open while it runs, so the proxy never stops it mid-run.
+- **When it can't be reached.** The script is refused in words, and nothing
+  runs on the app's machine: running there would load the very machine the
+  script machine exists to spare, and would hide an outage. Set
+  `MUTINYBIM_WEB_SCRIPT_FALLBACK=local` on `mutinybim-web` to run in its own
+  box instead.
+
+From the repository root, once (no secret value is typed or shown):
+
+```bash
+fly apps create mutinybim-scripts
+fly ips allocate-v6 --private --app mutinybim-scripts       # http://mutinybim-scripts.flycast
+secret="$(openssl rand -hex 32)"
+fly secrets set --stage --app mutinybim-scripts MUTINYBIM_SCRIPT_SECRET="$secret"
+fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_SCRIPT_SECRET="$secret" MUTINYBIM_WEB_SCRIPT_URL=http://mutinybim-scripts.flycast
+unset secret
+```
+
+Then on every release, all apps from the same commit, the script machine
+before the app:
+
+```bash
+build="$(git rev-parse HEAD)"
+fly deploy . --config apps/mutinybim-web/fly.scripts.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build"
+fly ips list --app mutinybim-scripts                         # one private address, no public one
+fly logs --app mutinybim-scripts --no-tail | grep "script box" # "the script box is sealed", else why it isn't
+fly logs --app mutinybim-web --no-tail | grep "scripts"      # "sealed, on the script machine at mutinybim-scripts.flycast"
+```
+
+To rotate its secret with zero downtime, park the outgoing secret in
+`MUTINYBIM_SCRIPT_SECRET_PREVIOUS` on `mutinybim-scripts` first, then set the
+new `MUTINYBIM_SCRIPT_SECRET` there (it takes both and signs each reply with
+whichever matched), then set `MUTINYBIM_WEB_SCRIPT_SECRET` on `mutinybim-web`,
+and finally unset the previous one. To stop using it,
+`fly secrets unset --app mutinybim-web MUTINYBIM_WEB_SCRIPT_URL MUTINYBIM_WEB_SCRIPT_SECRET`:
+scripts run in the app's own box again.
 
 ## Embedded storage backends
 

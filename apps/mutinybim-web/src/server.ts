@@ -93,7 +93,8 @@ app
       trustProxy: Boolean(config.trustProxy),
       quote: config.quote ? config.quote.provider : "off",
       signup: config.signupOpen ? "open" : "closed",
-      scripts: config.scripts?.mode ?? "sealed",
+      scripts: (config.scripts?.mode ?? "sealed") !== "sealed" || !config.scriptMachine ? config.scripts?.mode ?? "sealed"
+        : "issue" in config.scriptMachine ? "refused: the script machine isn't set up" : `sealed, on the script machine at ${new URL(config.scriptMachine.url).host}${config.scriptMachine.fallback === "local" ? ", else this machine" : ""}`,
       mail: config.mail ? { kind: config.mail.kind, from: senderDomain(config.mail) } : "off",
       renders: !config.render ? "this machine" : "issue" in config.render ? "refused: the render machine isn't set up" : `render machine at ${new URL(config.render.url).host}${config.render.fallback === "local" ? ", else this machine" : ""}`,
       starterTemplatesMs,

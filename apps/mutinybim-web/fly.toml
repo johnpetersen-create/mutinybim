@@ -10,7 +10,9 @@
 # passes are kept under; it is written by the operator's secret rotation, never by hand.
 # For S3 storage, see "Private bucket" in the web app README. Presentation renders run on the render
 # machine (fly.render.toml) once MUTINYBIM_WEB_RENDER_URL and MUTINYBIM_WEB_RENDER_SECRET are Fly secrets
-# here (README "Render machine"); without them they run on this machine.
+# here (README "Render machine"); without them they run on this machine. Likewise outside assistants' sealed
+# scripts run on the script machine (fly.scripts.toml) once MUTINYBIM_WEB_SCRIPT_URL and
+# MUTINYBIM_WEB_SCRIPT_SECRET are Fly secrets here (README "Script machine").
 app = "mutinybim-web"
 primary_region = "iad"
 kill_signal = "SIGTERM"
