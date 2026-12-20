@@ -15,7 +15,7 @@ import {
 import { fineLengthText, type UnitSystem } from "../display-units";
 import { allMaterials, materialLayerSetCatalogue } from "../materials/registry";
 import { GLOBAL_PARTITION } from "../partition";
-import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type ElementId, type MaterialLayer, type MaterialLayerSet, type ParamValue } from "../types";
+import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type ElementId, type MaterialLayer, type ParamValue } from "../types";
 import type { ImportMaterialLayer, ImportMaterialLayers, ImportProduct } from "./types";
 
 /**
@@ -47,7 +47,6 @@ export const IMPORTED_MATERIAL_COLOR = "#a6a6a6";
 /** The name of a material the file leaves unnamed. */
 export const UNNAMED_MATERIAL = "Unnamed material";
 
-/** The element kinds a build-up lands on, and which way their layers run. A roof is an add-on's kind. */
 /**
  * Which way an element's layers run: across a wall, up a slab, or up a roof. A roof converts to an add-on's kind, so
  * it is known by its file's entity (`IfcRoof`, or an `IfcSlab` of type `ROOF`), not by the kind the kernel can't name.
@@ -68,6 +67,11 @@ function thicknessOf(el: BimElement): number | null {
 
 /** Whole hundredths of a millimetre, as a layer's thickness is kept. */
 const hundredths = (mm: number): number => Math.round(mm * 100) / 100;
+
+/** A layer's role matters even if its material and thickness match another layer. */
+function layerKey(layers: readonly MaterialLayer[]): string {
+  return JSON.stringify(layers.map((l) => [l.materialId, hundredths(l.thicknessMm), l.function]));
+}
 
 const IFC_CATEGORY_FUNCTIONS: Readonly<Record<string, string>> = { loadbearing: "structure", insulation: "insulation", finish: "finish" };
 
@@ -146,11 +150,13 @@ export interface ImportLayerPlannerContext {
  */
 export class ImportLayerPlanner {
   private readonly materials = new Map<string, string>();
-  private readonly sets = new Map<string, string>();
+  private sets: Map<string, string> | null = null;
+  private readonly nextSuffix = new Map<string, number>();
+  private indexedRecords = 0;
   private readonly leftOff = new Map<LeftOff, Map<string, number>>();
   private readonly addOnMaterials: ReadonlyMap<string, string>;
   private readonly addOnIds: ReadonlySet<string>;
-  private existingMaterials: ReadonlyMap<string, string> | null = null;
+  private existingMaterials: Map<string, string> | null = null;
 
   constructor(private readonly ctx: ImportLayerPlannerContext) {
     const byName = new Map<string, string>();
@@ -253,7 +259,7 @@ export class ImportLayerPlanner {
     }
     if (!id) {
       const name = (layer.material ?? UNNAMED_MATERIAL).slice(0, 120);
-      id = this.freeId(slug(name, "imported_material"), (candidate) => this.materialTaken(candidate));
+      id = this.freeId(slug(name, "imported_material"), "material");
       const entry = { type: PROJECT_MATERIAL_ENTRY_TYPE, id, name, color: IMPORTED_MATERIAL_COLOR };
       projectMaterialEntrySchema.parse(entry);
       this.ctx.push(catalogRecord(projectMaterialRecordId(id), entry));
@@ -272,8 +278,11 @@ export class ImportLayerPlanner {
       }
       this.existingMaterials = byName;
     }
-    const out = new Map(this.existingMaterials);
-    for (const r of this.ctx.records()) {
+    // The plan only appends records. Visit each one once across all material lookups.
+    const out = this.existingMaterials;
+    const records = this.ctx.records();
+    while (this.indexedRecords < records.length) {
+      const r = records[this.indexedRecords++]!;
       if (r.kind !== "service_catalog") continue;
       const entry = r.entry as unknown as Readonly<Record<string, unknown>>;
       if (entry.type === PROJECT_MATERIAL_ENTRY_TYPE && typeof entry.name === "string" && typeof entry.id === "string" && entry.name !== UNNAMED_MATERIAL) {
@@ -294,12 +303,15 @@ export class ImportLayerPlanner {
     return materialLayerSetCatalogue().has(id) || this.ctx.elements[rid] !== undefined || this.ctx.planned(rid) !== undefined;
   }
 
-  private freeId(word: string, taken: (id: string) => boolean): string {
-    const first = `project.${word}`;
-    if (!taken(first)) return first;
-    for (let n = 2; ; n++) {
-      const next = `project.${word}_${n}`;
-      if (!taken(next)) return next;
+  private freeId(word: string, kind: "material" | "set"): string {
+    const key = kind + ":" + word;
+    const base = "project." + word;
+    for (let n = this.nextSuffix.get(key) ?? 1; ; n++) {
+      const suffix = n === 1 ? "" : "_" + n;
+      const id = base.slice(0, PROJECT_ASSET_ID_MAX_LENGTH - suffix.length) + suffix;
+      if (kind === "material" ? this.materialTaken(id) : this.setTaken(id)) continue;
+      this.nextSuffix.set(key, n + 1);
+      return id;
     }
   }
 
@@ -309,16 +321,19 @@ export class ImportLayerPlanner {
       const fn = layerFunctionOf(l);
       return { materialId: this.material(l), thicknessMm: hundredths(l.thicknessMm), ...(fn ? { function: fn } : {}) };
     });
-    const key = native.map((l) => `${l.materialId}|${l.thicknessMm}`).join("\n");
-    const known = this.sets.get(key);
-    if (known) return known;
-    const same = (s: MaterialLayerSet) => s.layers.length === native.length && s.layers.every((l, i) => l.materialId === native[i]?.materialId && Math.abs(l.thicknessMm - (native[i]?.thicknessMm ?? NaN)) < 0.005);
-    let id: string | undefined;
-    for (const s of materialLayerSetCatalogue().values()) if (!id && same(s)) id = s.id;
-    for (const s of projectLayerSets({ elements: this.ctx.elements })) if (!id && same(s)) id = s.id;
+    if (!this.sets) {
+      // Index once, retaining the existing priority of add-on sets over project sets.
+      this.sets = new Map();
+      for (const s of [...materialLayerSetCatalogue().values(), ...projectLayerSets({ elements: this.ctx.elements })]) {
+        const existing = layerKey(s.layers);
+        if (!this.sets.has(existing)) this.sets.set(existing, s.id);
+      }
+    }
+    const key = layerKey(native);
+    let id = this.sets.get(key);
     if (!id) {
       const name = (layers.name ?? (product.typeName?.trim() ? `${product.typeName.trim()} layers` : "Imported layer set")).slice(0, 120);
-      id = this.freeId(slug(name, "imported_layers"), (candidate) => this.setTaken(candidate));
+      id = this.freeId(slug(name, "imported_layers"), "set");
       const entry = { type: PROJECT_LAYER_SET_ENTRY_TYPE, id, name, layers: native };
       if (!projectLayerSetEntrySchema.safeParse(entry).success) return { why: "unread" };
       this.ctx.push(catalogRecord(projectLayerSetRecordId(id), entry));

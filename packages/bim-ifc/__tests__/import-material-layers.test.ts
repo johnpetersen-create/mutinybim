@@ -331,6 +331,16 @@ describe("material layers on a converted wall", () => {
     expect(valueOf(p.records.find((r) => r.kind === "wall"), "material.layer_set")).toBe("project.brick_wall");
     expect(kinds(p.records, "material_layer_set")).toEqual([]);
     expect(kinds(p.records, "material")).toEqual([]);
+
+    // Matching dimensions alone cannot replace a function supplied by the file.
+    const other = IfcText.start();
+    other.storey("Level 1", 0);
+    const hostWall = wallAt(other, "W", [0, 0], 3000, 200);
+    const finish = layerSet(other, "Finish", [["Brick", 100, "Finish"], ["Gypsum board", 100]]);
+    associate(other, usage(other, finish, "AXIS2", "POSITIVE", -100), hostWall);
+    expect(kinds(plan(other, model).records, "material_layer_set")).toMatchObject([
+      { entry: { layers: [{ function: "finish" }, { thicknessMm: 100 }] } },
+    ]);
   });
 
   it("a flat roof keeps its layers, top first", () => {
@@ -378,6 +388,26 @@ describe("export, import, export", () => {
     expect(fns(after, slabOf(after))).toEqual([null, "structure"]);
     const out2 = exportIfc({ model: after, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
     expect(layerLines(out2.text)).toEqual(layerLines(out1.text));
+  });
+
+  it("preserves distinct functions on equal layers and reuses only the matching set", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const categories = ["LoadBearing", "Finish", "Insulation", "Finish"];
+    categories.forEach((category, i) => {
+      const wall = wallAt(f, "W" + i, [0, i * 4000], 3000, 200);
+      const set = layerSet(f, "Concrete", [["My concrete", 200, category]]);
+      associate(f, usage(f, set, "AXIS2", "POSITIVE", -100), wall);
+    });
+    const first = landImport(opts.model, plan(f).records).model;
+    const functions = (m: ModelState) => Object.values(m.elements).filter((e) => e.kind === "wall")
+      .map((w) => layerSetIn(m.elements, valueOf(w, "material.layer_set"))?.layers[0]?.function).sort();
+    const expected = ["finish", "finish", "insulation", "structure"];
+    expect(functions(first)).toEqual(expected);
+    expect(kinds(Object.values(first.elements), "material_layer_set")).toHaveLength(3);
+    const out = exportIfc({ model: first, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    const back = importIfc(out.text, { model: empty(), referenceId: "ref", sourceKey: "rt", ...READ });
+    expect(functions(landImport(empty(), back.records).model)).toEqual(expected);
   });
 
   it("a wall made thicker after import: the script read and the exporter both say its layers no longer fit", () => {
