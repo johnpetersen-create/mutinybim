@@ -1102,7 +1102,7 @@ export interface CeilingSpec {
   readonly thickness?: Measure;
   /** The space it is in (its id); absent: in none (a canopy, an open area). */
   readonly space?: string;
-  /** Openings cut out of it, each an outline. */
+  /** Openings cut out of it, each an outline. Small holes can be below the room area minimum. */
   readonly holes?: readonly (readonly PlanPoint[])[];
   /** A sloped ceiling: the direction it rises toward (degrees counter-clockwise from east) and its rise over run (0.25 is 3 in 12). */
   readonly slope?: { readonly directionDeg: number; readonly pitch: number };
@@ -4196,7 +4196,7 @@ export const equipment = {
       const z = level.elevationMm + part.offsetMm;
       const snap = snapToLinkedWallFace(part.position, walls.filter(w => w.baseMm <= z && z < w.topMm),
         { maxDistanceMm, ...(preferred ? { preferRoomSidePoint: preferred } : {}) });
-      if (!snap) throw new ScriptRunError(`No linked wall face in "${opts.linkedModelId}" within ${maxDistanceMm} mm of "${partId}" at its mounting height. Check the link instance, wall and room side.`);
+      if (!snap) throw new ScriptRunError(`No linked wall face in "${opts.linkedModelId}" within ${lengthText(maxDistanceMm, onWorkingIfAny(ctx, unitSystemOf))} of "${partId}" at its mounting height. Check the link instance, wall and room side.`);
       return { partId, host: snap.host, distanceMm: snap.distanceMm };
     });
     return seats.map(({ partId, host, distanceMm }) => {

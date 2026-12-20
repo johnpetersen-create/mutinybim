@@ -2,7 +2,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import branchRegister from "../examples/branch-linked-register";
 import linkedReceptacle from "../examples/linked-wall-receptacle";
-import { executeCommand, withUpgradePolicy, PARTS_LINKED_WALL_FACE_FEATURE, DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, lengthText, withUpgradePolicy, PARTS_LINKED_WALL_FACE_FEATURE, DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import {
   building,
   equipment,
@@ -318,8 +318,13 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
       },
     });
     const linkedSources = LINKED_SOURCES.map(source => ({ ...source, linkId: "studio" }));
-    const slice = sliceModel(baseModel(), script.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE], {}, { linkedSources });
-    await expect(runScript(script, { slice, values: {}, scriptHash: "ifc-wall-missing" })).rejects.toThrow(/No linked wall face/);
+    for (const unitSystem of ["imperial", "metric"] as const) {
+      const model = { ...baseModel(), settings: { ...DEFAULT_SETTINGS, unitSystem } };
+      const slice = sliceModel(model, script.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE], {}, { linkedSources });
+      await expect(runScript(script, { slice, values: {}, scriptHash: "ifc-wall-missing" })).rejects.toThrow(
+        `No linked wall face in "${linkedModelId}" within ${lengthText(distance, unitSystem)} of`,
+      );
+    }
   });
 
   it("commits the linked duplex example with a stable wall identity and exact cut placement", async () => {

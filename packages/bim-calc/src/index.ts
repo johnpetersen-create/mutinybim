@@ -4,6 +4,7 @@ import { CalcRegistry, type RegisteredCalc } from "./registry";
 export * from "./types";
 export * from "./units";
 export * from "./density";
+export * from "./loads/required-fixtures";
 export * from "./registry";
 export * from "./packs/nec/pack";
 export * from "./packs/structural/editions";

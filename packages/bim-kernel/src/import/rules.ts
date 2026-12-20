@@ -589,6 +589,7 @@ const ceiling: ImportRuleDef = {
     const holes: Vec2[][] = [];
     for (const cut of prism.holes) {
       const hole = checkCeilingHole(cut.map(roundPlan), outline);
+      if (hole.fault === "too_small") return fail("one of its holes covers less than one square millimetre");
       if (hole.fault) return fail(`one of its holes ${OUTLINE_FAULTS[hole.fault]}`);
       holes.push(hole.outline);
     }

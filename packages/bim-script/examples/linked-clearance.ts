@@ -14,7 +14,7 @@ export default defineScript({
     });
     ctx.report("Clearance review", {
       scope: links.length
-        ? "Check linked bounds in section. Only closed roof and slab faces can rule out static zone overlaps."
+        ? "Linked depths measure bounds overlap. Check actual surfaces in section. Only closed roof and slab faces can rule out static zone overlaps."
         : "No linked geometry loaded. Linked clearances remain unverified.",
       total: report.total, shown: report.shown, findings: report.findings,
       notChecked: report.not_checked, turnedOff: report.turned_off, warning: report.warning,

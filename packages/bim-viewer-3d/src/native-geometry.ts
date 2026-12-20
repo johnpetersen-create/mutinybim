@@ -66,6 +66,7 @@ import {
   levelOf as kernelLevelOf,
   asCeiling,
   ceilingThicknessMm,
+  isOpenToStructure,
   hostSolidBlocks,
   lineJoinsOf,
   wallBaseAtMm,
@@ -1097,7 +1098,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
     case "ceiling": {
       const c = asCeiling(el);
       const level = c ? model?.elements[c.levelId] : undefined;
-      if (!c) return [];
+      if (!c || isOpenToStructure(c)) return [];
       const baseZ = level?.kind === "level" ? level.elevationMm : floor;
       const z = baseZ + c.heightMm;
       // From its underside up, as thick as it is (an imported ceiling keeps the file's; else 20 mm as before).

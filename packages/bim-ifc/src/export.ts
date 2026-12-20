@@ -23,6 +23,7 @@ import {
   buildClassIndex,
   ceilingRole,
   ceilingThicknessMm,
+  isOpenToStructure,
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
@@ -1749,7 +1750,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     let written = productKinds.get(el.kind);
     if (written === undefined) productKinds.set(el.kind, (written = isProductKind(el.kind)));
-    if (!written) {
+    if (!written || (el.kind === "ceiling" && isOpenToStructure(el))) {
       skipped[el.kind] = (skipped[el.kind] ?? 0) + 1;
       continue;
     }

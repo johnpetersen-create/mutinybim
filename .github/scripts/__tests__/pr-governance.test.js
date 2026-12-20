@@ -187,7 +187,7 @@ describe("pr-governance config and rules", () => {
       });
     }
 
-    it.each(["5hyycjb77y", "ReverseZoom2151"])("gives %s higher caps without exemption", (author) => {
+    it.each(config.limits.extended.logins)("gives %s higher caps without exemption", (author) => {
       expect(gov.isMaintainer(author, config)).toBe(false);
       expect(queue(author, 11, 8, false)).toMatchObject({ exempt: false, overLimit: false });
       expect(queue(author, 8, 11, true)).toMatchObject({ exempt: false, overLimit: false });
