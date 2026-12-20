@@ -1476,6 +1476,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       }
       continue;
     }
+    const placementUnread = geo.placementUnread(placementRef);
+    const local = placementUnread === null;
     const frame = world(placementRef);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
@@ -1494,19 +1496,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       memberSections: column || entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam") || entity === "IfcMember" || entity === "IfcMemberStandardCase" || general.includes("IfcMember"),
       topCuts: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
     };
-    const shape = geo.readShape(e.args[6], frame, readOpts);
-    if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
-      // No shape of its own: its type's representation maps, placed at the product.
-      for (const m of refs(type.args[6])) {
-        const map = file.entities.get(m);
-        if (map) geo.readRepresentation(map.args[1], compose(frame, geo.axis2(map.args[0])), shape, readOpts);
-      }
+    const shape = geo.readShape(local ? e.args[6] : undefined, frame, readOpts);
+    // A type can supply a missing body, but cannot recover a failed occurrence transform.
+    if (local && shape.unread === null && shape.extrusions.length === 0 && shape.points.length === 0 && type) {
+      for (const m of refs(type.args[6])) geo.readTypeMap(file.entities.get(m), frame, shape, readOpts);
     }
     // Its own placement, and every one it is placed relative to, must be local, or it would come in at the wrong place.
     // A room's faces that aren't one prism say why in its words (a sloped ceiling, say), not only "a mesh".
     if (shape.unread === "a mesh" && shape.facesWhy) shape.unread = shape.facesWhy;
-    const placementUnread = geo.placementUnread(placementRef);
-    const local = placementUnread === null;
     if (placementUnread) shape.unread = placementUnread;
     const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
     // A roof with no shape of its own is made of its parts (its slabs), and a stair of its flights and landings: the rule reads them.
@@ -1531,7 +1528,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
     const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
-      && geo.readsLocalPlacement(placementRef);
+      && local && geo.readsLocalPlacement(placementRef);
     const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
@@ -1587,10 +1584,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const physical = isPhysicalEntity(entity) && !wholes.has(e.id);
     if (physical && parent.has(e.id)) layers.set(products.length, e.id);
     // A separate IfcRelVoidsElement removes material even when the body alone is rectangular.
-    const evidence = physical && !openings && geo.readsLocalPlacement(placementRef)
+    const evidence = physical && !openings && local && geo.readsLocalPlacement(placementRef)
       ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
     // A body of several separate solids, each traced on its own, for the classes that come in as their pieces.
-    const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && geo.readsLocalPlacement(placementRef)
+    const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && local && geo.readsLocalPlacement(placementRef)
       ? pieceEvidence(geo, frame, scale, e.args[6]) : undefined;
     const partExportClass = (evidence || pieces) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;

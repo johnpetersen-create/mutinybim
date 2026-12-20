@@ -80,7 +80,7 @@ export interface MergeProposalChecks {
 export interface MergeProposalCheckOptions {
   /** How many findings `top` lists (default 10, at most 50). */
   readonly top?: number;
-  /** Most sheets Print Proof reads (default 8). The rest are counted in the sheet check's note. */
+  /** Optional total limit on sheets read. Skipped sheets keep the check incomplete. */
   readonly maxSheets?: number;
   /** Most affected elements the clash check looks around (default 5000). */
   readonly maxClashIds?: number;
@@ -206,6 +206,26 @@ function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, 
  * since the branch base). Null means the server couldn't identify changes.
  */
 export function mergeProposalChecks(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}): MergeProposalChecks {
+  const batches = proposalBatches(model, changedIds, options);
+  let step = batches.next();
+  while (!step.done) step = batches.next();
+  return step.value;
+}
+
+/** Hosts can yield between Print Proof batches without rebuilding validation and clash indexes. */
+export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
+  const batches = proposalBatches(model, changedIds, options);
+  for (;;) {
+    signal?.throwIfAborted();
+    const step = batches.next();
+    if (step.done) return step.value;
+    await new Promise<void>(resume => setTimeout(resume, 0));
+  }
+}
+
+const PROOF_BATCH = 8;
+
+function* proposalBatches(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Generator<void, MergeProposalChecks> {
   if (changedIds === null) {
     const note = "The server couldn't identify the branch changes.";
     const counts = { error: 0, warning: 0, info: 0 };
@@ -220,33 +240,55 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
   const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000));
-  const maxSheets = Math.max(0, Math.round(options.maxSheets ?? 8));
   const topN = Math.max(1, Math.min(50, Math.round(options.top ?? 10)));
 
-  const all: MergeCheckFinding[] = [];
+  const top: MergeCheckFinding[] = [];
   const summary = {} as Record<MergeCheckKind, MergeCheckSummary>;
-  const run = (kind: MergeCheckKind, work: () => { readonly findings: readonly MergeCheckFinding[]; readonly note?: string }) => {
-    try {
-      const { findings, note } = work();
-      for (const finding of findings) all.push(finding);
-      summary[kind] = { ran: true, ...tally(findings), ...(note ? { note } : {}) };
-    } catch (err) {
-      summary[kind] = { ran: false, error: 0, warning: 0, info: 0, note: `Couldn't run: ${why(err)}` };
-    }
+  // Keep only the highest ranked candidates between batches. Counts always
+  // include every finding, including those outside the displayed top list.
+  const collect = (kind: MergeCheckKind, findings: readonly MergeCheckFinding[], note?: string) => {
+    const prev = summary[kind];
+    const n = tally(findings);
+    summary[kind] = {
+      ran: true, error: (prev?.error ?? 0) + n.error, warning: (prev?.warning ?? 0) + n.warning,
+      info: (prev?.info ?? 0) + n.info, ...(note ? { note } : {}),
+    };
+    for (const f of findings) top.push(f);
+    top.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
+    if (top.length > topN) top.length = topN;
   };
+  const failed = (kind: MergeCheckKind, err: unknown) => {
+    const prior = summary[kind] ?? { error: 0, warning: 0, info: 0 };
+    summary[kind] = { ...prior, ran: false, note: `Couldn't run: ${why(err)}` };
+  };
+  try {
+    const { findings, note } = clashFindings(model, present, maxClash);
+    collect("clash", findings, note);
+  } catch (err) { failed("clash", err); }
+  try {
+    collect("validation", changed.size ? validationFindings(model, changed) : []);
+  } catch (err) { failed("validation", err); }
 
-  run("clash", () => clashFindings(model, present, maxClash));
-  run("validation", () => ({ findings: changed.size ? validationFindings(model, changed) : [] }));
-  let numbers: string[] = [];
-  run("sheet", () => {
-    const sheetIds = present.length ? changedSheets(model, present) : [];
-    const read = sheetFindings(model, sheetIds.slice(0, maxSheets), options.projectName);
-    numbers = read.numbers;
-    return { findings: read.findings, ...(sheetIds.length > maxSheets ? { note: `Proofed ${maxSheets} of ${sheetIds.length} changed sheets.` } : {}) };
-  });
+  const numbers: string[] = [];
+  try {
+    const ids = present.length ? changedSheets(model, present) : [];
+    const limit = options.maxSheets === undefined ? ids.length : Math.max(0, Math.round(options.maxSheets) || 0);
+    const selected = ids.slice(0, limit);
+    for (let start = 0; start < selected.length; start += PROOF_BATCH) {
+      if (start) yield;
+      const read = sheetFindings(model, selected.slice(start, start + PROOF_BATCH), options.projectName);
+      numbers.push(...read.numbers);
+      collect("sheet", read.findings);
+    }
+    collect("sheet", [], numbers.length < ids.length ? `Proofed ${numbers.length} of ${ids.length} changed sheets.` : undefined);
+  } catch (err) { failed("sheet", err); }
 
-  all.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
-  const counts = tally(all);
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const kind of MERGE_CHECK_KINDS) {
+    counts.error += summary[kind].error;
+    counts.warning += summary[kind].warning;
+    counts.info += summary[kind].info;
+  }
   const removed = unique.length - present.length;
   let words = wordsFor(counts, summary, present.length, numbers.length);
   if (removed > 0) {
@@ -260,10 +302,10 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
     removed,
     sheets: numbers,
     counts,
-    total: all.length,
+    total: counts.error + counts.warning + counts.info,
     complete: MERGE_CHECK_KINDS.every((kind) => summary[kind].ran && !summary[kind].note),
     checks: summary,
-    top: all.slice(0, topN),
+    top,
     blocking: false,
     words,
   };

@@ -5,7 +5,7 @@ import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surfa
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
-import { elementName, elementShape } from "./shapes";
+import { elementName, elementShape, openingVoidBox } from "./shapes";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
 
 const NO_PARAMS: RuleContext["params"] = Object.freeze({});
@@ -292,6 +292,12 @@ export class LintEngine {
       if (s) {
         out.push(s.box);
         if (el.kind !== "slab" && el.kind !== "room") obstacles?.push(s.box);
+      }
+      // An opening's void changes what passes its wall there (a duct, a girder through a pocket), solid or not.
+      const cut = openingVoidBox(model.elements, el, levelElevation);
+      if (cut) {
+        out.push(cut);
+        obstacles?.push(cut);
       }
     }
     return out;

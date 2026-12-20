@@ -26,6 +26,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
     builds: "Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.",
     topics: ["inspect decision", "decision review", "camera path", "receiving hall", "clash witness"] },
+  { name: "structural-code-of-record", title: "Read Structural Codes of Record", fixture: "showcase",
+    builds: "Reads the independently recorded IBC, ASCE 7, AISC 360 and ACI 318 slots, including their saved source references. A missing recorded slot remains unresolved; the script supplies no defaults and makes no design check.",
+    topics: ["structural", "code of record", "Code Study", "IBC", "ASCE 7", "AISC 360", "ACI 318", "code edition", "source reference", "determination"] },
   { name: "cad-file-link", title: "Link and reload a model drawing",
     builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
@@ -1027,6 +1030,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Precast bearing and member clashes",
     builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
     topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
+  },
+  {
+    name: "beam-pocket-check",
+    title: "Girder through a beam pocket in a CMU wall",
+    builds: "Builds an IT42/24 girder on two columns crossing an 8 in. CMU wall at mid-length and checks structure against structure: with no pocket the girder through the wall is a struct.member_clash; a 30 in. pocket (building.wallOpening) still clashes and says it is too small for the 36 in. ledge; a 36 in. full-height pocket with a PC24X36 column standing in it under the girder clears both, so the check reports nothing.",
+    topics: ["structural", "precast", "beam pocket", "pocket", "girder pocket", "CMU wall", "masonry wall", "wall opening", "wallOpening", "girder through wall", "beam through wall", "column in wall", "inverted tee", "member clash", "structure against structure", "opening too small", "struct.member_clash"],
   },
   {
     name: "fan-over-shaft-opening",

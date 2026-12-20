@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import type { ModelState } from '@permitzip/bim-kernel'
-import { mergeProposalChecks, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
+import { mergeProposalChecksAsync, MERGE_CHECK_KINDS, type MergeCheckKind, type MergeProposalChecks } from '@permitzip/bim-lint'
 import { Badge, Spinner } from '@permitzip/bim-ui'
 
 /**
@@ -42,15 +42,18 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
 
   useEffect(() => {
     // After the dialog paints: the clash check reads the whole branch.
-    const timer = setTimeout(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
       try {
-        setRun({ key, checks: mergeProposalChecks(model, changedIds, projectName !== undefined ? { projectName } : {}) })
+        const checks = await mergeProposalChecksAsync(model, changedIds, projectName !== undefined ? { projectName } : {}, controller.signal)
+        if (!controller.signal.aborted) setRun({ key, checks })
       } catch (err) {
+        if (controller.signal.aborted) return
         console.error('[ProposeMerge] the automated checks failed', err)
         setRun({ key, checks: null, error: err instanceof Error ? err.message : 'The checks did not run.' })
       }
     }, 0)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); controller.abort() }
     // `key` covers the model's revision and the changed ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])

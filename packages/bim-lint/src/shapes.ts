@@ -8,6 +8,7 @@ import {
   wallBaseAtMm,
   flexPoints,
   flexRings,
+  hostVoidsOf,
   ringPoint,
   runOuterSize,
   mountedGeometry,
@@ -512,6 +513,37 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
     }
   }
   return out;
+}
+
+/**
+ * The box an opening's void cuts through its host wall: the wall's thickness
+ * over the opening's extent along it, from its sill to its head. A plain
+ * opening (a sleeve, a beam pocket) has no solid of its own, yet cutting,
+ * moving or filling it changes what passes the wall there, so an edit to it
+ * must recheck what stands in this box. Null for a hosted void in no wall.
+ */
+export function openingVoidBox(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): Aabb | null {
+  if (el.kind !== "opening") return null;
+  const host = elements[el.hostId];
+  if (!host || host.kind !== "wall") return null;
+  const w = wallBody(elements, host, levelElevationByName);
+  const v = w && hostVoidsOf(elements, host.id).find((h) => h.elementId === el.id);
+  if (!w || !v || v.profile.length < 3) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of v.profile) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  const n = { x: -w.u.y * w.half, y: w.u.x * w.half };
+  const points: P3[] = [];
+  for (const x of [x0, x1]) {
+    const base = w.floor + wallBaseAtMm(host, x);
+    const at = { x: w.start.x + w.u.x * x, y: w.start.y + w.u.y * x };
+    for (const side of [-1, 1]) for (const z of [base + y0, base + y1]) points.push(p3(at.x + side * n.x, at.y + side * n.y, z));
+  }
+  return aabbOfPoints(points);
 }
 
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */

@@ -116,7 +116,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
 
   it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
-    // S-501's seven, S-202's four and S-603's two precast members go out as their real outline, a mesh, and come back linked: #1217.
+    // S-501's seven, S-202's four, S-603's two and S-601's pocket girder IT-3 precast members go out as their real outline, a mesh, and come back linked: #1217.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const bay = level.filter((b) => b.id.startsWith("pc-"));
@@ -127,6 +127,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
     expect(meshes.map((b) => b.id).sort()).toEqual([
       "a202-dt", // A-202's 12DT34 over a partition.
+      "pc-bp-it-3", // S-601's IT42/24 through the beam pocket in CMU-1.
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
       "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
       "s603-dt-a", "s603-dt-b",
@@ -140,7 +141,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 14 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 15 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);
