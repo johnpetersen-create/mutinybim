@@ -116,7 +116,7 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/3)
+    name: Unit tests (${{ matrix.shard }}/4)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -124,11 +124,15 @@ jobs:
       fail-fast: false
       matrix:
         # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
-        # refresh it with `node tools/jest/durations.cjs --from-ci`).
-        shard: [1, 2, 3]
+        # refresh it with `node tools/jest/durations.cjs --from-ci`). The suites take about 210
+        # worker-minutes on a usual runner, which runs two workers at full speed (a third only
+        # slows the other two). Four shards of about 26 minutes leave a runner 1.5x slower than
+        # usual inside the limit; three were about 35, and slow runners reached 45.
+        # The "Unit tests" job below passes only when every shard passed, whatever their number.
+        shard: [1, 2, 3, 4]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/3)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/4)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
@@ -161,7 +165,7 @@ jobs:
           MUTINYBIM_PERF_BUDGETS: relative
         run: |
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/3 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/4 --maxWorkers=2 --workerIdleMemoryLimit=1GB \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()
@@ -171,6 +175,25 @@ jobs:
           path: ${{ runner.temp }}/ci-artifacts
           retention-days: 14
           if-no-files-found: ignore
+
+  # One check that stands for every unit-test shard, so the repository ruleset can require
+  # "Unit tests" and the shard count can change without editing the ruleset.
+  test-gate:
+    name: Unit tests
+    needs: [test]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every unit-test shard passed
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/4)\" job above."
+            exit 1
+          fi
+          echo "Every unit-test shard passed."
 
   model-server:
     name: Model server (typecheck, Docker build)

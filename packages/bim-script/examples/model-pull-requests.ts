@@ -34,7 +34,7 @@ export default defineScript({
     }
     const pull = pullRequests.get(ctx);
     if (step === "discussion") {
-      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, threads: pull.threads.slice(-5) } : "No model review service.");
+      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, commits: pull.commits?.slice(-5), threads: pull.threads.slice(-5) } : "No model review service.");
       return;
     }
     if (!pull?.canComment || !text.trim()) throw new Error("Open a writable review and supply a message.");

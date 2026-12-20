@@ -18,6 +18,7 @@ export { APPLY_ANSWER_MS, createApplyLedger, type ApplyLedger } from "./scripts/
 export { renderScriptRequests, type RenderScriptRequestsOptions } from "./scripts/render-images";
 export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
 export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";
+export { SCRIPT_MACHINE_LIMITS, SCRIPT_MACHINE_PROTOCOL, scriptMachineRunner, type ScriptMachineBox, type ScriptMachineClientOptions, type ScriptMachineRunner } from "./machine/scripts";
 export {
   exportScriptRequests,
   type ExportArtifactToPersist,

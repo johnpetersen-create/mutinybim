@@ -27,6 +27,7 @@ import {
   type ScriptExportRequest,
 } from "@permitzip/bim-script";
 import type { TraceCamera, TraceCropBox, TraceLighting, TraceMesh } from "./path-tracer";
+import { solidEngineFor } from "./solid-engine";
 import { startRenderThread } from "./thread";
 import type { RenderFrameSpec, RenderJobAnswer, RenderJobData, RenderJobProgress } from "./worker";
 import { RenderJobError, ranPastWords } from "./words";
@@ -59,6 +60,8 @@ export interface PresentationRenderOptions {
   readonly onProgress?: (fraction: number) => void;
   /** Stops the trace (its threads end, nothing is returned): the abort reason's words, if it is a `RenderJobError`. */
   readonly signal?: AbortSignal;
+  /** Loads the solid geometry engine before the scene is taken (default: the open engine, once per process). */
+  readonly solidEngine?: () => Promise<void>;
 }
 
 /**
@@ -368,6 +371,8 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   const threads = Math.max(1, Math.min(16, Math.floor(options.threads ?? defaultThreads())));
   const timeoutMs = Math.min(options.timeoutMs ?? PRESENTATION_RENDER_LIMITS.maxRuntimeSec * 1000, PRESENTATION_RENDER_LIMITS.maxRuntimeSec * 1000);
   const maxTriangles = Math.min(options.maxTriangles ?? PRESENTATION_RENDER_LIMITS.maxTriangles, PRESENTATION_RENDER_LIMITS.maxTriangles);
+  // Modeled parts are traced from their solids: every host (this machine, the hosted app, a render machine) loads the engine here first.
+  const engineWords = await solidEngineFor(model, options.solidEngine);
   const { mesh, bounds, warnings, skippedNoGeometry, glowingTriangles } = traceMeshOf(model, view, threads > 1, maxTriangles);
   if (!bounds || mesh.indices.length === 0) {
     if (view) throw new RenderJobError(`3D view "${view.name}" has no visible geometry. Check its visibility settings. Nothing was rendered.`);
@@ -437,6 +442,7 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   const cpuShare = answer.traceCpuMs !== undefined && answer.traceMs > 0 ? answer.traceCpuMs / (answer.traceMs * answer.threads) : undefined;
   const starved = cpuShare !== undefined && answer.traceMs >= CPU_STARVED_MIN_MS ? cpuStarvedWords(cpuShare, answer.threads) : "";
   const renderWarnings = [
+    ...(engineWords ? [engineWords] : []),
     ...warnings,
     ...(starved ? [starved] : []),
     ...(answer.meanLuma < DARK_LUMA ? [DARK_WORDS] : []),

@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowUpRight, Check, CircleCheck, GitMerge, GitPullRequestDraft, History, ListChecks, MessagesSquare, Pencil, RefreshCw, ScanEye } from 'lucide-react'
+import { ArrowUpRight, Check, CircleCheck, GitMerge, GitPullRequestDraft, ListChecks, MessagesSquare, Pencil, RefreshCw, ScanEye } from 'lucide-react'
 import { Field, Label, Textarea } from '@permitzip/bim-ui'
-import type { PullAnchor } from '@permitzip/bim-sync'
+import type { PullAnchor, PullRequestPort } from '@permitzip/bim-sync'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Card } from '../../ui/card'
@@ -10,9 +10,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { PullRequestChanges, PullRequestFindings } from './PullRequestChanges'
 import type { DeskProps } from './PullRequestDesk'
 import { PullRequestTimeline } from './PullRequestTimeline'
-import { Branches, DateLabel, Status, checkState, reviews, type Pull, type Save } from './presentation'
+import { ReviewSurface } from './ReviewSurface'
+import { Avatar, Branches, DateLabel, Status, checkState, reviews, type Pull, type Save } from './presentation'
 
 interface Props {
+  port: PullRequestPort
   pull: Pull
   viewerId: string
   desk: DeskProps
@@ -20,6 +22,29 @@ interface Props {
   busy: boolean
   edit: () => void
   merge: () => void
+}
+
+function CheckCoverage({ checks }: { checks: NonNullable<Pull['checks']> }) {
+  const groups = checks.checks
+  if (!groups) return <p>{checks.words}</p>
+  return <>
+    <ul className="grid gap-2 md:grid-cols-3">
+      {([['clash', 'Clashes'], ['validation', 'Model validation'], ['sheet', 'Print proof']] as const).map(([kind, label]) => {
+        const group = groups[kind]
+        const total = group.error + group.warning + group.info
+        return <li key={kind} className="rounded-lg border bg-background p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <b>{label}</b><Badge variant={group.note || !group.ran ? 'outline' : 'secondary'}>
+              {!group.ran ? 'Skipped' : group.note ? 'Partial coverage' : 'Complete'}
+            </Badge>
+          </div>
+          {group.ran && <p className="mt-1">{total} {total === 1 ? 'finding' : 'findings'}</p>}
+          {group.note && <p className="mt-1 text-muted-foreground">{group.note}</p>}
+        </li>
+      })}
+    </ul>
+    <details className="text-xs"><summary className="cursor-pointer">Check summary</summary><p className="mt-1">{checks.words}</p></details>
+  </>
 }
 
 function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
@@ -30,12 +55,13 @@ function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
   const awaitingAuthor = status === 'open' && !pull.canMerge && pull.author.id !== viewerId && !pull.blockers.length
   const landing = status === 'merged' ? pull.events.find(event => event.kind === 'merged') : undefined
   const onSource = currentBranch?.branchId === branchId && currentBranch.modelId === model?.modelId
-  const moved = onSource && pull.branchHead !== model?.revision
+  const moved = onSource && pull.branchHead !== model?.revision && !pull.submitted
   const decide = async (decision: 'approved' | 'changes_requested') => {
     if (await save({ action: 'pullReview', id, version, decision, ...(note.trim() && { note: note.trim() }) })) setNote('')
   }
   const transition = (event: 'ready' | 'draft' | 'close' | 'reopen' | 'refresh') =>
-    void save({ action: 'pullTransition', id, version, event })
+    void save({ action: 'pullTransition', id, version, event,
+      ...(event === 'refresh' && !moved && { expected: { branchHead: pull.branchHead, mainHead: pull.mainHead } }) })
   return <aside aria-label="Review and merge" className="flex min-w-0 flex-col gap-4">
     <Card className="gap-3 px-4">
       <h2 className="font-semibold">Reviewers</h2>
@@ -43,7 +69,7 @@ function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
       {reviewers.map(r => {
         const { icon: Icon, label } = reviews[r.state]
         return <div key={r.id} className="flex flex-wrap items-center justify-between gap-1">
-          <span><bdi>{r.name}</bdi>{r.id === viewerId && ' (you)'}</span>
+          <span className="inline-flex items-center gap-2"><Avatar name={r.name} small /><bdi>{r.name}</bdi>{r.id === viewerId && ' (you)'}</span>
           <span className="flex items-center gap-1 text-xs text-muted-foreground"><Icon className="size-3.5" aria-hidden /> {status === 'draft' ? 'Assigned' : label}</span>
         </div>
       })}
@@ -79,11 +105,11 @@ function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
           <GitMerge aria-hidden />Merge pull request</Button>
       </ConfirmAction>}
       {canManage && active && <>
-        {status === 'draft' ? <Button disabled={busy} data-testid="pr-ready" onClick={() => transition('ready')}>Ready for review</Button> :
+        {status === 'draft' ? <Button disabled={busy || !!pull.submitted} data-testid="pr-ready" onClick={() => transition('ready')}>Ready for review</Button> :
           <Button size="sm" variant="outline" disabled={busy} data-testid="pr-to-draft" onClick={() => transition('draft')}>
             <GitPullRequestDraft />Convert to draft</Button>}
-        <Button size="sm" variant="outline" disabled={busy} data-testid="pr-refresh" onClick={() => transition('refresh')}>
-          <RefreshCw />Update revisions and checks</Button>
+        {!pull.submitted && <Button size="sm" variant="outline" disabled={busy} data-testid="pr-refresh" onClick={() => transition('refresh')}>
+          <RefreshCw />Recheck revisions</Button>}
         <Button size="sm" variant="ghost" disabled={busy} data-testid="pr-close" onClick={() => transition('close')}>Close pull request</Button>
       </>}
       {canManage && status === 'closed' && <Button disabled={busy} data-testid="pr-reopen" onClick={() => transition('reopen')}>Reopen pull request</Button>}
@@ -92,9 +118,12 @@ function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
 }
 
 export function PullRequestDetail(props: Props) {
-  const { pull, save, busy, desk, edit } = props
+  const { pull, save, busy, desk, edit, port, viewerId } = props
   const [tab, setTab] = useState('conversation')
   const [anchor, setAnchor] = useState<PullAnchor>()
+  const [location, setLocation] = useState<PullAnchor>()
+  const locate = (next: PullAnchor) => { setLocation(next); setTab('changes') }
+  const comment = (next: PullAnchor) => { setAnchor(next); setTab('conversation') }
   const { checks, branchId, branchName, id } = pull
   const onSource = desk.currentBranch?.branchId === branchId && desk.currentBranch.modelId === desk.model?.modelId
   const discussions = pull.threads.filter(t => !t.resolved).length
@@ -105,21 +134,21 @@ export function PullRequestDetail(props: Props) {
     onOpenSheet: (sheetId: string) => desk.onOpenSheet(sheetId, id),
   }
   const timeline = {
-    pull, save, busy, anchor, clearAnchor: () => setAnchor(undefined),
+    pull, save, busy, anchor, viewerId, reactions: !!port.live, locate, clearAnchor: () => setAnchor(undefined),
     canResolve: pull.canComment && (pull.canManage || pull.canReview),
   }
   const sections = [
     { id: 'conversation', label: 'Conversation', icon: MessagesSquare, count: pull.threads.length },
     { id: 'changes', label: 'Changes', icon: ScanEye, count: pull.elementIds.length },
-    { id: 'checks', label: 'Checks', icon: ListChecks, count: checks?.total || undefined },
-    { id: 'activity', label: 'Activity', icon: History, count: pull.events.length },
+    { id: 'checks', label: 'Checks', icon: ListChecks, count: checks?.total },
   ]
   return <>
     <header className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="mr-auto min-w-0 text-xl font-semibold">{pull.title} <span className="font-normal text-muted-foreground">#{pull.number}</span></h1>
+        <Status status={pull.status} />
+        <h1 className="mr-auto min-w-0 text-2xl font-semibold tracking-tight">{pull.title} <span className="font-normal text-muted-foreground">#{pull.number}</span></h1>
         {desk.onOpenPullRequestBranch && !onSource &&
-          <Button size="sm" variant="outline" data-testid="pr-open-branch" disabled={busy}
+          <Button size="sm" variant="ghost" data-testid="pr-open-branch" disabled={busy}
             className="h-auto max-w-full py-1.5 whitespace-normal" onClick={() => desk.onOpenPullRequestBranch?.(branchId, id)}>
             <ArrowUpRight aria-hidden />Open {branchName}
           </Button>}
@@ -127,43 +156,46 @@ export function PullRequestDetail(props: Props) {
           <Button size="sm" variant="outline" data-testid="pr-edit" disabled={busy} onClick={edit}><Pencil />Edit</Button>}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Status status={pull.status} />
         {pull.status === 'merged' && <span className="text-xs text-muted-foreground">Reviewed revisions</span>}
         <Branches pull={pull} />
-        <span className="text-xs text-muted-foreground">Opened by <bdi>{pull.author.name}</bdi> · <DateLabel at={pull.createdAt} /></span>
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Avatar name={pull.author.name} small />Opened by <bdi>{pull.author.name}</bdi> · <DateLabel at={pull.createdAt} /></span>
+        <span className="flex flex-wrap items-center gap-3 text-xs">
         <span className="flex items-center gap-1">{checks?.complete && !checks.counts.error && <CircleCheck aria-hidden className="size-3.5" />}{checkState(checks)}</span><span>{discussions} unresolved {discussions === 1 ? 'thread' : 'threads'}</span>
+        </span>
       </div>
+      {pull.submitted && <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+        <RefreshCw className="size-4" aria-hidden />
+        <span className="mr-auto">Showing the latest changes and checks. Last submitted pair · Rev {pull.submitted.branchHead} into Rev {pull.submitted.mainHead}.</span>
+        {pull.canManage && <Button size="sm" disabled={busy} data-testid="pr-refresh"
+          onClick={() => void save({ action: 'pullTransition', event: 'refresh', id, version: pull.version,
+            expected: { branchHead: pull.branchHead, mainHead: pull.mainHead } })}>Submit current revisions for review</Button>}
+      </div>}
     </header>
-    <Tabs value={tab} onValueChange={setTab} className="min-w-0">
+    <Tabs value={tab} onValueChange={next => { setTab(next); setLocation(undefined) }} className="min-w-0">
       <TabsList aria-label="Pull request details" variant="line" className="h-auto w-full flex-wrap justify-start">
         {sections.map(({ id, icon: Icon, label, count }) => <TabsTrigger value={id} key={id} data-testid={'pr-tab-' + id} className="gap-2 px-2 py-2">
           <Icon className="size-4" aria-hidden />{label}
           {count !== undefined && <Badge variant="secondary" className="px-1.5 text-xs">{count}</Badge>}
         </TabsTrigger>)}
       </TabsList>
-      <TabsContent value="conversation" forceMount className="mt-4 grid min-w-0 items-start gap-5 data-[state=inactive]:hidden md:grid-cols-[minmax(0,1fr)_17rem]">
+      <TabsContent value="conversation" forceMount className="mt-4 grid min-w-0 items-start gap-5 data-[state=inactive]:hidden lg:grid-cols-[minmax(0,1fr)_19rem]">
         <PullRequestTimeline {...timeline} />
         <Decisions {...props} />
       </TabsContent>
-      <TabsContent value="changes" className="mt-4 min-w-0">
-        {desk.onComparePullRequest ? <PullRequestChanges {...context} onCompare={desk.onComparePullRequest}
-          onComment={a => { setAnchor(a); setTab('conversation') }} /> : <p>Visual comparison is unavailable here.</p>}
+      <TabsContent value="changes" forceMount={port.live ? true : undefined} className="mt-4 min-w-0 data-[state=inactive]:hidden">
+        {port.live ? <ReviewSurface visible={tab === 'changes'} port={port} pull={pull} initial={location} comment={comment} />
+          : desk.onComparePullRequest ? <PullRequestChanges {...context} onCompare={desk.onComparePullRequest}
+          onComment={comment} /> : <p>Visual comparison is unavailable here.</p>}
       </TabsContent>
       <TabsContent value="checks" className="mt-4 space-y-4">
         <Card className="gap-2 px-4">
           <h2 className="flex items-center gap-2 font-semibold">{checks?.complete && !checks.counts.error && <CircleCheck className="size-4" />}{checkState(checks)}</h2>
           {checks ? <>
-            <p className="text-sm">{checks.words}</p>
-            <p className="text-xs text-muted-foreground">Rev {checks.revision} · {checks.counts.error} errors · {checks.counts.warning} warnings · {checks.counts.info} informational</p>
+            <p className="text-xs text-muted-foreground">Rev {checks.revision} · {checks.total} {checks.total === 1 ? 'finding' : 'findings'} · {checks.counts.error} errors · {checks.counts.warning} warnings · {checks.counts.info} informational</p>
+            <CheckCoverage checks={checks} />
           </> : <p>Checks have not run for this revision.</p>}
         </Card>
-        <PullRequestFindings {...context} />
-      </TabsContent>
-      <TabsContent value="activity" className="mt-4">
-        <h2 className="mb-3 font-semibold">Revisions and activity</h2>
-        <PullRequestTimeline {...timeline} activity />
+        <PullRequestFindings {...context} locate={port.live ? locate : undefined} />
       </TabsContent>
     </Tabs>
   </>

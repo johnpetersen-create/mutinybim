@@ -11,6 +11,7 @@ const anchor = z.object({
 });
 const purpose = z.enum(["request_review", "finding"]).optional();
 const comment = z.object({
+  reactions: z.array(z.object({ kind: z.enum(["thumbs_up", "heart", "celebrate", "eyes"]), person })).optional(),
   purpose, recipients: z.array(person).optional(),
   id: z.string(), author: person, agent: person.optional(), body: z.string(), createdAt: z.string(),
 });
@@ -21,6 +22,13 @@ export const scriptPullRequestSchema = z.object({
   createdAt: z.string(), updatedAt: z.string(),
   branchId: z.string(), branchName: z.string(), targetId: z.string().nullable(), targetName: z.string(),
   branchHead: revision, mainHead: revision, baseRevision: revision,
+  submitted: z.object({ branchHead: revision, mainHead: revision }).optional(),
+  outdated: z.boolean().optional(),
+  commits: z.array(z.object({
+    revision, actorName: z.string(), actorKind: z.enum(["agent", "human", "system"]),
+    committedAt: z.string(), summary: z.string(), elementCount: revision,
+  })).optional(),
+  earlierCommits: z.boolean().optional(),
   elementIds: z.array(z.string()), blockers: z.array(z.string()), canComment: z.boolean(),
   reviewers: z.array(person.extend({ state: z.enum(["pending", "approved", "changes_requested"]) })),
   checks: z.object({

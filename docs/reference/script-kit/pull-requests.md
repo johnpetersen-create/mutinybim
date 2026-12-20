@@ -7,7 +7,7 @@ Read hosted model reviews and preview comments, replies, findings or requests fo
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`pullRequests.list`](#pullrequestslist): List visible hosted model pull request summaries with reads.pullRequests set to true.
-- [`pullRequests.get`](#pullrequestsget): Read one hosted pull request with discussion threads, participants, blockers, revision checks and events.
+- [`pullRequests.get`](#pullrequestsget): Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits.
 - [`pullRequests.comment`](#pullrequestscomment): Start a discussion on one model pull request.
 - [`pullRequests.reply`](#pullrequestsreply): Reply as the assistant to one open thread in the model pull request named by reads.pullRequests.
 - [`pullRequests.finding`](#pullrequestsfinding): Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet.
@@ -44,7 +44,7 @@ export default defineScript({
 
 ## pullRequests.get
 
-Read one hosted pull request with discussion threads, participants, blockers, revision checks and events. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
+Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When submitted is present, it identifies the revisions awaiting re-submission. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
 
 ```ts
 get(ctx: ScriptContext): ScriptPullRequest | null
@@ -64,7 +64,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const pr = pullRequests.get(ctx);
-    ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), checks: pr.checks } : "Hosted reviews unavailable");
+    ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");
   },
 });
 ```
