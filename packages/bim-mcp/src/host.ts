@@ -306,8 +306,15 @@ export interface ScriptToolHost {
    * `snapToLinkedWall`, and `building.surfacesAt`.
    */
   linkedSurfaces?(extra: unknown, projectId: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], linkedRevisions?: readonly string[]): Promise<{
-    /** Revalidate both access and pinned registration after the untrusted runner exits. Never enters the slice. */
+    /**
+     * Revalidate both access and the registration that was read after the untrusted runner exits, and
+     * again before an approved edit saves. Never enters the slice. A host returns it for a working copy
+     * that reads its first copy's (Main's) linked models: pinned by `linkedRevisions`, or as registered now.
+     * The preview is then bound to the sources' revisions.
+     */
     readonly verify?: () => Promise<boolean>;
+    /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
+    readonly currentRevisions?: readonly string[];
     readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null; readonly samples?: readonly LinkedPointSample[];
   }>;
   now?(): Date;

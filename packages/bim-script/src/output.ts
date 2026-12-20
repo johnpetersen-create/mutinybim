@@ -81,6 +81,8 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** Fraction used for ideal-loads dehumidification in an epJSON export. */
+  readonly indoorRelativeHumidity?: number;
   /**
    * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
    * the host path traces the saved revision in a render job (`rendering.renderStill`,
@@ -255,6 +257,7 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    indoorRelativeHumidity: z.number().gt(0).lt(1).optional(),
     render: presentationRenderSchema.optional(),
   })
   .strict();

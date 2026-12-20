@@ -89,6 +89,73 @@ describe("floating-equipment with a stated host", () => {
     expect(fired(m, "floating-equipment")).toEqual([`RTU-1 is 1'-0" above ROOF (linked) on a 1'-2" curb`]);
   });
 
+  // The top falls 1 ft across 40 ft. Its high edge stays put even as the slope changes.
+  function ramp(drop: number, extra: number[] = []) {
+    const link = linkedBuilding();
+    const hi = ROOF_ELEVATION, lo = hi - drop, w = 60 * FT, h = 40 * FT;
+    const trianglesMm = [
+      0, 0, hi, w, 0, hi, 0, h, lo,
+      w, h, lo, 0, h, lo, w, 0, hi,
+      0, 0, hi - FT, 0, h, lo - FT, w, 0, hi - FT,
+      w, h, lo - FT, w, 0, hi - FT, 0, h, lo - FT,
+      0, 0, hi, w, 0, hi, 0, 0, hi - FT,
+      ...extra,
+    ];
+    return [{ ...link, elements: link.elements.map(e => e.globalId === roofHost.globalId
+      ? { ...e, box: [0, 0, lo - FT, w, h, hi] as const, trianglesMm } : e) }];
+  }
+
+  it("checks both trades at their own seat on one linked roof, including the shared triangle edge", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 30 * FT, y: 20 * FT });
+    placePanel(m, { x: 50 * FT, y: 30 * FT });
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { ...roofHost, topMm: ROOF_ELEVATION - 6 * IN }, curbMm: 4 * IN });
+    m.ok({ type: "set_part_host", ids: ["mdp-1"], host: { ...roofHost, topMm: ROOF_ELEVATION - 9 * IN }, curbMm: 2 * IN });
+    expect(fired(m, "floating-equipment", ramp(FT))).toEqual([]);
+    expect(fired(m, "floating-equipment", ramp(2 * FT))).toEqual(expect.arrayContaining([
+      expect.stringContaining("moved down 0'-6\" since RTU-1"),
+      expect.stringContaining("moved down 0'-9\" since MDP-1"),
+    ]));
+    m.ok({ type: "move_elements", ids: ["rtu-1"], delta: { x: 0, y: 0 }, dzMm: FT });
+    expect(fired(m, "floating-equipment", ramp(FT))).toEqual([expect.stringContaining("RTU-1 is 1'-0\" above")]);
+  });
+
+  it("keeps the stated link across a version change and never guesses between duplicate host IDs", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 30 * FT, y: 20 * FT });
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { ...roofHost, topMm: ROOF_ELEVATION - 6 * IN } });
+    const old = ramp(FT)[0]!, current = ramp(2 * FT)[0]!;
+    const next = { ...current, linkId: roofHost.referenceId, modelId: "linked-arch-v4" };
+    expect(fired(m, "floating-equipment", [next])).toEqual([expect.stringContaining("moved down 0'-6\"")]);
+    const matching = old.elements.find(e => e.globalId === roofHost.globalId)!;
+    for (const elements of [[matching, ...current.elements], [...current.elements, matching]]) {
+      expect(fired(m, "floating-equipment", [{ ...current, elements }])).toEqual([expect.stringContaining("more than one")]);
+    }
+  });
+
+  it("requires a unique placement for legacy model IDs and prefers an explicit link", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 30 * FT, y: 20 * FT });
+    const north = { ...ramp(FT)[0]!, linkId: "north" };
+    const south = { ...ramp(2 * FT)[0]!, linkId: "south" };
+    const host = { ...roofHost, topMm: ROOF_ELEVATION - 6 * IN };
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host });
+    for (const links of [[north, south], [south, north]]) {
+      expect(fired(m, "floating-equipment", links)).toEqual([expect.stringContaining("more than one linked placement")]);
+    }
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { ...host, referenceId: "south" } });
+    expect(fired(m, "floating-equipment", [north, south])).toEqual([expect.stringContaining("moved down 0'-6\"")]);
+  });
+
+  it("keeps bounds review for an invalid face set or a seat outside the supplied triangles", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 30 * FT, y: 20 * FT });
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { ...roofHost, topMm: ROOF_ELEVATION - 6 * IN } });
+    expect(fired(m, "floating-equipment", ramp(FT, Array(9).fill(0)))[0]).toContain("moved up");
+    m.ok({ type: "move_elements", ids: ["rtu-1"], delta: { x: 50 * FT, y: 0 } });
+    expect(fired(m, "floating-equipment", ramp(FT))[0]).toContain("moved up");
+  });
+
   it("the architect raised the roof since: says the host moved", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });

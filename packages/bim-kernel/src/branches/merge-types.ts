@@ -64,6 +64,10 @@ export interface MergeTargetLock {
 /** An element both sides changed differently, with both plain words and structured field-level details for agents & UIs. */
 export interface MergeConflict {
   readonly elementId: ElementId;
+  /** The element's record kind (`"wall"`, `"level"`, `"view"`), when the merge read its record. */
+  readonly elementKind?: string;
+  /** The element's mark, name or label, when it has one. */
+  readonly elementName?: string;
   readonly words: string;
   readonly kind?: MergeConflictKind;
   /** Structured per-field differences when both sides modified or added the element. */

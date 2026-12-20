@@ -1,3 +1,4 @@
+import { parseHexColor } from "./luminance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, MaterialLayerSet, ModelState } from "../types";
@@ -143,11 +144,7 @@ export function layerSetIn(elements: Elements | undefined | null, ref: unknown, 
   return catalogue.get(trimmed) ?? (elements ? projectLayerSetOf(elements, trimmed) : null);
 }
 
-/** Parse a #rrggbb string to a 24-bit integer color (0xRRGGBB). */
-export function parseHexColor(hex: string): number | null {
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
-  return parseInt(hex.slice(1), 16);
-}
+export { parseHexColor };
 
 /** Convert a material's `planCutFill` to a monochrome greyscale value in [0, 1] (0 = black, 1 = white). */
 export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 0.82): number {

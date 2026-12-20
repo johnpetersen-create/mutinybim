@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition, type ProjectElectricalAdoption } from "@permitzip/bim-calc";
-import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, readActiveCodeAdoptions, type ModelState } from "@permitzip/bim-kernel";
+import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, type ModelState } from "@permitzip/bim-kernel";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { demandProfileEntries, demandProfileEntryOf, type DemandProfileEntry } from "./catalog/demand-profiles";
 import { electricalNodeDisplayReport, electricalNodeSizingReport, electricalRulesById, hasRegisteredElectricalRules } from "./fields/rules-registry";
@@ -13,7 +13,8 @@ import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport, vaP
 import { distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
 import { planRebalance } from "./connections/rebalance";
-import { CONNECTED_LOAD_ONLY } from "./connections/rules";
+import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connections/recorded-code";
+import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
@@ -49,7 +50,7 @@ export function findRoomId(elements: Elements, key: string): string | null {
 
 const noPanel = (elements: Elements, key: string) => ({ refused: `No panel "${key}". Distribution equipment here: ${distributionEquipment(elements).map((d) => d.name).join(", ") || "none yet"}.` });
 
-const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: model code_of_record.electrical, else jurisdiction adoption, else connected load only.");
+const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: model code_of_record.electrical, else jurisdiction adoption, else connected load only. Without a verified NEC basis, the default is connected loads. A reasoned panel profile is shown as an advisory comparison.");
 
 const occupancy = z.enum(NEC_LIGHTING_OCCUPANCIES as [LightingOccupancy, ...LightingOccupancy[]]).optional().describe("Occupancy for the general lighting demand table; absent: all other occupancies (100%).");
 const method = z.enum(NEC_DEMAND_METHODS).optional().describe("standard (default): Article 220 Part III by load class. dwelling_optional: the optional method for one dwelling unit (unverified until licensed review; every result says so).");
@@ -100,23 +101,7 @@ function savedProfile(model: Pick<ModelState, "elements">, name: string): Demand
 
 export type ElectricalCodeSource = "explicit" | "code_of_record" | "jurisdiction" | "connected_only";
 
-export interface ModelElectricalCodeRecord {
-  readonly adoption: ProjectElectricalAdoption | null;
-  readonly jurisdiction: string | null;
-}
-
-/**
- * Reads active model-level `code_of_record.electrical` and `jurisdiction` determinations
- * (ignoring superseded/rejected records), matching `ctx.calc`.
- */
-export function readModelElectricalCodeRecord(model: Pick<ModelState, "elements">): ModelElectricalCodeRecord {
-  const { jurisdiction, byDomain } = readActiveCodeAdoptions(model, { electrical: "NEC" });
-  const hit = byDomain.electrical;
-  const adoption: ProjectElectricalAdoption | null = hit
-    ? { codeName: hit.codeName, edition: hit.edition, status: hit.status }
-    : null;
-  return { adoption, jurisdiction };
-}
+export { readModelElectricalCodeRecord, type ModelElectricalCodeRecord } from "./connections/recorded-code";
 
 export type ResolvedElectricalRules =
   | {
@@ -133,6 +118,10 @@ export type ResolvedElectricalRules =
  * 2. Model's active `code_of_record.electrical` determination
  * 3. Model's active `jurisdiction` adopted NEC edition
  * 4. Fallback to `CONNECTED_LOAD_ONLY` (with its placeholder note)
+ *
+ * A recorded code without a verified NEC basis stops at step 2. Default to
+ * connected loads, naming that code. Step 1 and reasoned panel profiles
+ * still run, with the chosen and recorded bases shown together.
  */
 export function resolveModelElectricalRules(
   model: Pick<ModelState, "elements">,
@@ -151,12 +140,13 @@ export function resolveModelElectricalRules(
 
 function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDITIONS)[number] | undefined, choice: ElectricalDemandChoice): ResolvedElectricalRules {
   const record = readModelElectricalCodeRecord(model);
+  const outsideNec = modelCodeOutsideNec(model);
   let recorded: { readonly edition: NecEdition; readonly source: "code_of_record" | "jurisdiction" } | null = null;
-  if (record.adoption) {
+  if (record.adoption && !outsideNec) {
     const fromAdoption = resolveNecEdition({ projectAdoption: record.adoption });
     if (fromAdoption.ok) recorded = { edition: fromAdoption.edition, source: "code_of_record" };
   }
-  if (!recorded && record.jurisdiction) {
+  if (!recorded && record.jurisdiction && !outsideNec) {
     const fromJurisdiction = resolveNecEdition({ jurisdiction: record.jurisdiction });
     if (fromJurisdiction.ok) recorded = { edition: fromJurisdiction.edition, source: "jurisdiction" };
   }
@@ -169,7 +159,9 @@ function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDIT
     const own = resolveNecEdition({ necEdition: entry.edition });
     if (!own.ok) return { refused: own.reason };
     const asked = nec ? { edition: nec, from: "given with the read" } : recorded ? { edition: recorded.edition.edition, from: recorded.source === "code_of_record" ? "the model's code_of_record.electrical" : "the model's jurisdiction adoption" } : null;
-    const note = !asked
+    const note = outsideNec
+      ? `NEC ${own.edition.edition} is the edition saved with the profile ${entry.name}${nec && nec !== own.edition.edition ? `, so it is used instead of NEC ${nec} (given with the read)` : ""}. ${notTheRecordedCode(outsideNec)}`
+      : !asked
       ? `NEC ${own.edition.edition} is the edition saved with the profile ${entry.name}; the model records no electrical code.`
       : asked.edition !== own.edition.edition
         ? `NEC ${own.edition.edition} is the edition saved with the profile ${entry.name}, so it is used instead of NEC ${asked.edition} (${asked.from}).`
@@ -180,13 +172,19 @@ function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDIT
   if (nec) {
     const resolved = resolveNecEdition({ necEdition: nec });
     if (!resolved.ok) return { refused: resolved.reason };
-    const note =
-      recorded && recorded.edition.edition !== resolved.edition.edition
+    const note = outsideNec
+      ? `NEC ${resolved.edition.edition} was asked for. ${notTheRecordedCode(outsideNec)}`
+      : recorded && recorded.edition.edition !== resolved.edition.edition
         ? recorded.source === "code_of_record"
           ? `Explicit nec_edition ${resolved.edition.edition} differs from model code_of_record.electrical (NEC ${recorded.edition.edition}).`
           : `Explicit nec_edition ${resolved.edition.edition} differs from model jurisdiction adoption (NEC ${recorded.edition.edition}).`
         : null;
     return { rules: rulesForChoice(model, resolved.edition, choice), edition: resolved.edition, source: "explicit", note };
+  }
+
+  if (outsideNec) {
+    if (choice.profile || choice.facts || choice.method || choice.occupancy) return { refused: `${noTablesForCode(outsideNec)} A demand profile needs an NEC edition for conductors and device ratings: verify the adopted base code or pass nec_edition for an explicit NEC comparison.` };
+    return { rules: connectedLoadsOnly(outsideNec), edition: null, source: "connected_only", note: null };
   }
 
   if (record.adoption) {
@@ -354,14 +352,18 @@ function loadsRead(model: ModelState, input: unknown) {
   const partial = hasIncompleteLoad(report)
     ? `Recorded loads only. ${report.name} has incomplete loads. Check its circuits and downstream feeders before sizing.`
     : null;
-  const notes = [...(partial ? [partial] : []), ...(own ? [own.says] : []), ...(r.note ? [r.note] : [])];
+  const outsideNec = own?.used ? modelCodeOutsideNec(model) : null;
+  const codeNote = outsideNec
+    ? `Advisory comparison for ${report.name} under ${report.rules.label}. ${notTheRecordedCode(outsideNec)}`
+    : r.note;
+  const notes = [...(partial ? [partial] : []), ...(own ? [own.says] : []), ...(codeNote ? [codeNote] : [])];
   if (notes.length === 0) return report;
   return {
     ...report,
     ...(partial ? { incomplete: true, refused: partial } : {}),
     demand: { ...report.demand, notes: [...report.demand.notes, ...notes] },
     ...(own ? { override: { profile: own.profile, reason: own.reason, used: own.used } } : {}),
-    ...(r.note ? { codeNote: r.note } : {}),
+    ...(codeNote ? { codeNote } : {}),
   };
 }
 
@@ -385,10 +387,12 @@ function checkRead(model: ModelState, input: unknown) {
   // With no method asked for, each panel that names its own profile (with a reason) is checked under it.
   const items = refusable(() => electricalCheck(engine, model, { followNodes: followNodes(parsed.data), ...(panelId ? { panelId } : {}) }));
   if ("refused" in items) return items;
+  const overrides = items.some((item) => item.kind === "demand_override");
+  const label = overrides ? `Default for panels without an advisory comparison. ${r.rules.label}` : r.rules.label;
   return {
     items: items.map((i) => ({ severity: i.severity, says: i.message, elementIds: i.elementIds })),
     ...(scoped ? { scope: { panel: parsed.data.panel, nodes: scoped.map((id) => engine.loads(model, id)?.info.name ?? id) } } : {}),
-    rules: { id: r.rules.id, label: r.rules.label, placeholder: r.rules.placeholder },
+    rules: { id: r.rules.id, label, placeholder: r.rules.placeholder },
     ...(r.note ? { note: r.note } : {}),
   };
 }
@@ -435,6 +439,8 @@ function feederRead(model: ModelState, input: unknown) {
   const r = resolveModelElectricalRules(model, parsed.data.nec_edition, demandChoice(parsed.data));
   if ("refused" in r) return r;
   if (!r.edition) {
+    const outsideNec = modelCodeOutsideNec(model);
+    if (outsideNec) return { refused: `Not sized. ${noTablesForCode(outsideNec)} Verify the adopted base code and local amendments. Give nec_edition (2020 or 2023) for an explicit NEC comparison.` };
     return { refused: "Say which NEC edition the project is under (2020 or 2023), or record code_of_record.electrical or jurisdiction on the model." };
   }
   const { length_ft, material, conduit } = parsed.data;

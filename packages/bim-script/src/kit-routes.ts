@@ -485,6 +485,16 @@ export const routes = {
   reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability {
     return onWorking(ctx, "routes.reachableFrom", (model) => runReachability(model, options));
   },
+  /** Declare the segment a placed saddle, hanger or rack supports. Null clears it. */
+  setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void {
+    ctx.edit({ type: "set_run_support", partId, segmentId });
+  },
+  /** Read the declared run id, even when the target is outside this read. */
+  supportedRun(ctx: ScriptContext, partId: string): string | null {
+    const part = ctx.model.get(partId);
+    if (part.kind !== "part") throw new ScriptRunError(`Expected a support part ID, got ${part.kind} ${partId}.`);
+    return part.supportedRunId ?? null;
+  },
   /** Replace a service link's physical segment list. An empty list clears the assignment. */
   assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void {
     ctx.edit({ type: "edit_service_link", linkId, realizedBy: [...segmentIds] });

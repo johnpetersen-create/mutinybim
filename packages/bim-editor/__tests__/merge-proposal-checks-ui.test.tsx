@@ -107,3 +107,18 @@ test('reports incomplete checks when Print Proof fails without blocking proposal
   expect(screen.getByTestId('propose-merge-checks')).toHaveTextContent(/incomplete/i)
   expect(screen.getByTestId('propose-merge-propose')).toBeEnabled()
 })
+
+test('checks the final title block after eight other sheets', async () => {
+  let { model } = branchModel()
+  const ids = ['sheet-long']
+  for (let i = 0; i < 8; i++) {
+    const sheetId = 'earlier-' + i
+    model = commit(model, { type: 'create_sheet', sheetId, number: 'G-' + (100 + i), name: 'PLAN' }).model
+    ids.push(sheetId)
+  }
+  open(model, ids)
+  const words = await screen.findByTestId('propose-merge-checks-words')
+  expect(words).toHaveTextContent('9 sheets')
+  expect(screen.getByTestId('propose-merge-check-sheet')).toHaveTextContent('M-711')
+  expect(screen.getByTestId('propose-merge-checks')).not.toHaveTextContent('Incomplete')
+})

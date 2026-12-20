@@ -4,6 +4,7 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
+import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
@@ -704,12 +705,13 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
   );
 }
 
-export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage): string {
+export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
   return page(
     <>
       <PageTitle>My models</PageTitle>
+      {offer && <EarlyAccessInvite user={user} offer={offer} />}
       {invitations.map((invite) => (
         <Card key={invite.id} data-testid="invitation">
           <CardHeader>
@@ -1325,6 +1327,7 @@ export function settingsPage(
   options: {
     flash?: Flash;
     usage?: Usage;
+    earlyAccess?: string;
     passwordFree?: boolean;
     mail?: boolean;
     linkedModels?: readonly { readonly provider: LinkedProvider; readonly state: LinkedSwitch }[];
@@ -1340,6 +1343,7 @@ export function settingsPage(
       <Card>
         <CardHeader>
           <CardTitle>Your account</CardTitle>
+          {options.earlyAccess && <a className="text-sm" href="/early-access">{options.earlyAccess} early access</a>}
           <CardDescription className="flex flex-wrap items-center gap-2">
             <span>Email: {user.email}</span>
             {user.email_confirmed_at ? <Badge data-testid="email-confirmed">Confirmed</Badge> : <Badge variant="secondary" data-testid="email-unconfirmed">Not confirmed</Badge>}

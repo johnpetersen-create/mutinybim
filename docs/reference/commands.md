@@ -40,6 +40,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
 | [`copy_to_levels`](#copy_to_levels) | kernel |
+| [`copy_wall_face_device_with_branch`](#copy_wall_face_device_with_branch) | add-on |
+| [`copy_wall_face_part_to_storey`](#copy_wall_face_part_to_storey) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
 | [`create_element`](#create_element) | kernel |
@@ -205,6 +207,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_requirement_state`](#set_requirement_state) | kernel |
 | [`set_routing_zone_rules`](#set_routing_zone_rules) | kernel |
 | [`set_run_insulation`](#set_run_insulation) | add-on |
+| [`set_run_support`](#set_run_support) | kernel |
 | [`set_sheet_properties`](#set_sheet_properties) | kernel |
 | [`set_site_crs`](#set_site_crs) | kernel |
 | [`set_site_location`](#set_site_location) | kernel |
@@ -533,6 +536,18 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - marks?: "clear"|"renumber"
 - rejoin?: "coincident"
 
+## copy_wall_face_device_with_branch
+
+- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1; circuit: { sourceLinkId: string; copyLinkId: string; panelId: string; position: number } }
+- expected: { modelId: string; revision: number }
+- reviewDigest: string
+
+## copy_wall_face_part_to_storey
+
+- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
+- expected: { modelId: string; revision: number }
+- reviewDigest: string
+
 ## create_3d_view
 
 - viewId: string
@@ -573,6 +588,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
 - endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_element_type
 
@@ -603,6 +619,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
 - endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_group
 
@@ -1783,6 +1800,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - elementId: string
 - insulation: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null
 - scope: "piece"|"run"|"system"
+
+## set_run_support
+
+- partId: string
+- segmentId: string | null
 
 ## set_sheet_properties
 

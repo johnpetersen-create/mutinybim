@@ -496,7 +496,8 @@ describe("route_run places the system's fittings", () => {
     const m = fixture();
     // At 10 ft the 18" drop into SD-1 holds its radius elbow (10") and transition (5.2").
     routeTrunk(m);
-    expect(systemPressure(m.head, "sys-sa")?.warnings).toEqual([]);
+    // No leg is too short. (SD-1 has no pressure drop entered, which the report says separately.)
+    expect(systemPressure(m.head, "sys-sa")?.warnings.filter((w) => !w.includes("carries no pressure drop"))).toEqual([]);
     // At 9 ft the drop is 6": the route is refused whole, in preview and on commit.
     const tight = fixture();
     const low: Command = { type: "route_run", idPrefix: "trunk", levelId: "lvl-1", domain: "duct", size: TRUNK, elevationMm: 9 * FT, system: SA, points: [], from: { kind: "part", partId: "rtu", connectorId: "supply" }, to: { kind: "part", partId: "sd-a", connectorId: "neck" } };

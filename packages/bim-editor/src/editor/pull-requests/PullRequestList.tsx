@@ -5,7 +5,7 @@ import { Button } from '../../ui/button'
 import { Card } from '../../ui/card'
 import { Input } from '../../ui/input'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
-import { Branches, DateLabel, Status, checkState, reviews, reviewState, statuses, type Pull } from './presentation'
+import { Avatar, Branches, DateLabel, Status, checkState, reviews, reviewState, statuses, type Pull } from './presentation'
 
 export interface Filters {
   state: 'all' | Pull['status']
@@ -19,6 +19,10 @@ export interface Filters {
 }
 export const initialFilters: Filters = { state: 'all', search: '', author: '', reviewer: '', target: '', review: '', checks: '', discussions: '' }
 
+function listChecks(p: Pull) {
+  return p.outdated ? 'Verify latest revisions' : checkState(p.checks)
+}
+
 function matches(p: Pull, f: Filters) {
   const words = f.search.trim().toLowerCase().split(/\s+/)
   const text = ['#' + p.number, p.title, p.body, p.branchName, p.targetName, p.author.name, ...p.reviewers.map(r => r.name)].join(' ').toLowerCase()
@@ -27,7 +31,7 @@ function matches(p: Pull, f: Filters) {
     && (!f.reviewer || p.reviewers.some(r => r.id === f.reviewer))
     && (!f.target || (p.targetId ?? '~') === f.target)
     && (!f.review || reviewState(p) === f.review)
-    && (!f.checks || checkState(p.checks) === f.checks)
+    && (!f.checks || listChecks(p) === f.checks)
     && (!f.discussions || p.threads.some(t => !t.resolved))
 }
 
@@ -70,7 +74,7 @@ export function PullRequestList({ viewerId, pulls, open, filters, onFilter }: {
         {select('reviewer', 'Reviewer', pulls.flatMap(p => p.reviewers.map(r => [r.id, r.name] as const)))}
         {select('target', 'Target branch', pulls.map(p => [p.targetId ?? '~', p.targetName]))}
         {select('review', 'Review status', Object.entries(reviews).map(([key, r]) => [key, r.label]))}
-        {select('checks', 'Checks', pulls.map(p => [checkState(p.checks), checkState(p.checks)]))}
+        {select('checks', 'Checks', pulls.map(p => [listChecks(p), listChecks(p)]))}
         {select('discussions', 'Comments', [['unresolved', 'Unresolved threads']])}
         {Object.entries(filters).some(([key, v]) => key === 'state' ? v !== 'all' : !!v) &&
           <Button size="sm" variant="ghost" onClick={() => change(initialFilters)}>Clear filters</Button>}
@@ -111,12 +115,12 @@ export function PullRequestList({ viewerId, pulls, open, filters, onFilter }: {
                 </Button>
               </div>
               <Branches pull={p} />
-              <p className="text-xs text-muted-foreground">Opened by <bdi>{p.author.name}</bdi> · Updated <DateLabel at={p.updatedAt} /></p>
+              <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"><Avatar small name={p.author.name} />Opened by <bdi>{p.author.name}</bdi> · Updated <DateLabel at={p.updatedAt} /></p>
             </div>
             <div className="flex min-w-0 flex-col gap-1 text-xs">
               <span className="font-medium">{!p.reviewers.length ? 'Unassigned' : p.status === 'draft' ? 'Assigned' : reviews[reviewState(p)].label}</span>
               <span className="max-w-56 truncate text-muted-foreground">{p.reviewers.map(r => r.name).join(', ')}</span>
-              <span>{checkState(p.checks)}</span>
+              <span>{listChecks(p)}</span>
             </div>
             <span className="flex items-center gap-1 text-xs text-muted-foreground" title="Unresolved threads">
               <MessagesSquare aria-hidden className="size-4" />{outstanding} unresolved

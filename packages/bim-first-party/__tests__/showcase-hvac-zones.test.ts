@@ -56,6 +56,20 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(note).toContain(`${zoneCount} zones, one per room or sub-room`);
   });
 
+  it("states the outdoor air the export carries and what a native run's loads cover", () => {
+    const { outdoorAir, zoneCount } = showcaseHvacZones(model);
+    // Nearly every Showcase room has a governing ventilation rate, and the export writes it.
+    expect(outdoorAir.fromVentilationCalc).toBeGreaterThan(zoneCount / 2);
+    expect(outdoorAir.fromVentilationCalc).toBeLessThanOrEqual(zoneCount);
+    expect(outdoorAir.totalCfm).toBeGreaterThan(0);
+    const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("LOADS FROM A NATIVE ENERGYPLUS RUN");
+    expect(note).toContain(`Outdoor air: ${outdoorAir.fromVentilationCalc} of ${zoneCount} zones take the governing ventilation result (Voz)`);
+    expect(note).toContain(`${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all`);
+    expect(note).toContain("loadBasis coil_with_ventilation");
+    expect(note).toContain("never estimated");
+  });
+
   it("carries the roof assemblies as roof types", () => {
     for (const id of ["type-roof-flat-concrete", "type-roof-standing-seam"]) {
       expect(model.elements[id]).toMatchObject({ forKinds: ["architecture.roof"] });

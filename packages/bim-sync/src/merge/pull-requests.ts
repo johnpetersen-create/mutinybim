@@ -1,6 +1,6 @@
 /** Wire contract for the model's own merge records. The host supplies identity,
  * effective permissions, checks and the exact reviewed revisions. */
-import type { PullRules } from "@permitzip/bim-kernel";
+import type { ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules } from "@permitzip/bim-kernel";
 export type { PullRule, PullRules } from "@permitzip/bim-kernel";
 
 export interface PullPerson { id: string; name: string }
@@ -10,7 +10,9 @@ export interface PullAnchor {
   revision: number;
   label?: string;
 }
+export type PullReaction = "thumbs_up" | "heart" | "celebrate" | "eyes";
 export interface PullComment {
+  reactions?: { kind: PullReaction; person: PullPerson }[];
   recipients?: PullPerson[];
   purpose?: "request_review" | "finding";
   id: string;
@@ -36,6 +38,9 @@ export interface PullEvent {
   mainHead: number;
 }
 export interface PullChecks {
+  checks?: Record<"clash" | "validation" | "sheet", {
+    ran: boolean; note?: string; error: number; warning: number; info: number;
+  }>;
   revision: number;
   complete: boolean;
   total: number;
@@ -51,7 +56,14 @@ export interface PullChecks {
     level?: string;
   }[];
 }
+export type PullCommit = Pick<HistoryCommitSummary, "revision" | "actorName" | "actorKind" | "committedAt" | "summary" | "elementCount">;
+export interface PullHeads { branchHead: number; mainHead: number }
 export interface PullRequestView {
+  /** Present for a live preview ahead of the version submitted for approval. */
+  submitted?: PullHeads;
+  commits?: PullCommit[];
+  earlierCommits?: boolean;
+  outdated?: boolean;
   id: string;
   number: number;
   proposalId: string;
@@ -74,6 +86,14 @@ export interface PullRequestView {
   reviewers: (PullPerson & { state: "pending" | "approved" | "changes_requested" })[];
   checks: PullChecks | null;
   blockers: string[];
+  /**
+   * On a detail read of a draft or open request whose comparison conflicts:
+   * the elements and fields that conflict with the target at `branchHead` and
+   * `mainHead`, without long values. Absent: no conflicts, or a list row.
+   */
+  conflicts?: MergeConflictSummary[];
+  /** All conflicts, when more than `conflicts` lists. */
+  conflictsCount?: number;
   threads: PullThread[];
   events: PullEvent[];
   canMerge: boolean;
@@ -82,6 +102,7 @@ export interface PullRequestView {
   canComment: boolean;
 }
 export interface PullRequestResult {
+  comparison?: { before: ModelState; after: ModelState };
   viewerId: string;
   canConfigure: boolean;
   rules?: PullRules;
@@ -92,14 +113,16 @@ export interface PullRequestResult {
 interface Versioned { id: string; version: number }
 export type PullRequestAction =
   | { action: "pullList" }
-  | { action: "pullGet"; id: string }
+  | { action: "pullGet"; id: string; live?: boolean; compare?: PullHeads }
+  | (Versioned & { action: "pullReact"; commentId: string; kind: PullReaction; active: boolean })
   | { action: "pullRules"; rules: PullRules }
   | { action: "pullCreate"; branchId: string; title: string; body: string; draft: boolean; reviewerIds: string[]; branchHead: number; mainHead: number }
   | (Versioned & { action: "pullEdit"; title?: string; body?: string; reviewerIds?: string[] })
-  | (Versioned & { action: "pullTransition"; event: "ready" | "draft" | "close" | "reopen" | "refresh" })
+  | (Versioned & { action: "pullTransition"; expected?: PullHeads; event: "ready" | "draft" | "close" | "reopen" | "refresh" })
   | (Versioned & { action: "pullComment"; purpose?: "request_review" | "finding"; body: string; threadId?: string; anchor?: PullAnchor })
   | (Versioned & { action: "pullResolve"; threadId: string; resolved: boolean })
   | (Versioned & { action: "pullReview"; decision: "approved" | "changes_requested"; note?: string });
 export interface PullRequestPort {
+  readonly live?: boolean;
   request(action: PullRequestAction): Promise<PullRequestResult>;
 }

@@ -25,6 +25,11 @@ export interface ImportExtrusion {
   readonly along: ImportPoint;
   /** Set when the profile is a circle: its centre and radius. */
   readonly circle?: { readonly centre: ImportPoint; readonly radius: number };
+  /**
+   * A beam's or column's: the world point its solid is placed at, the origin of the profile's plane. Its section is
+   * drawn around it, maybe off-centre, so it is the member's line (a beam's) or point (a column's) in the file.
+   */
+  readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
@@ -300,6 +305,10 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
+  readonly catalogueProfile?: boolean;
+  /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */
+  readonly memberAxis?: { readonly ends: readonly [ImportPoint, ImportPoint]; readonly widthMm?: number; readonly depthMm?: number } | null;
   /** A beam's stated section, distinct from its instance name or tag. */
   readonly sectionName?: string;
   /**
@@ -360,6 +369,56 @@ export interface ImportProduct {
    * the file names no make.
    */
   readonly fittingMake?: { readonly family: string; readonly values: readonly ImportValue[] };
+  /**
+   * The material layer build-up the file gives it (`IfcMaterialLayerSetUsage` or `IfcMaterialLayerSet`), its own or
+   * its type's. Absent: the file gives it none (or another kind of material).
+   */
+  readonly materialLayers?: ImportMaterialLayers;
+}
+
+/** One layer of a build-up as the file gives it. */
+export interface ImportMaterialLayer {
+  /** Its material's name, trimmed. Null when the file names none, or gives the layer no material. */
+  readonly material: string | null;
+  /** Tells the file's materials apart where their names don't (an unnamed one): the same key, the same material. */
+  readonly materialKey: string;
+  readonly thicknessMm: number;
+  /** The file says the layer is ventilated (an air gap). */
+  readonly ventilated?: true;
+  /** The layer's category as the file writes it (IFC4 `Category`: `LoadBearing`, `Insulation`, `Finish`, …). */
+  readonly category?: string;
+}
+
+/**
+ * A build-up as the file gives it: its layers in the file's order and, when the file places them (a usage), the
+ * way they run and where they start. Lengths in mm; directions in the plan frame.
+ */
+export interface ImportMaterialLayers {
+  /** The layer set's own name (`LayerSetName`). Null: the file names none. */
+  readonly name: string | null;
+  /** Whose association it came from: the product's own, or its type's. */
+  readonly from: "occurrence" | "type";
+  readonly layers: readonly ImportMaterialLayer[];
+  /**
+   * Where the layers lie (`IfcMaterialLayerSetUsage`). Null: the file gives the layers without saying which way
+   * they run, so which face the first is on is unknown.
+   */
+  readonly usage: {
+    /** The axis of the product's own placement the layers run across (`AXIS2` for a wall, `AXIS3` for a slab). */
+    readonly direction: string;
+    /** 1: the layers are built up along the axis; -1: against it. */
+    readonly sense: 1 | -1;
+    /** The file's offset of the first layer's face from the product's reference line or plane. */
+    readonly offsetMm: number;
+    /** The way the layers are built up, a unit vector in the plan frame (the axis, turned by the sense). */
+    readonly towards: ImportPoint;
+    /** The first layer's outer face, as a distance along `towards`. */
+    readonly startMm: number;
+    /** How far the product's body reaches along `towards`, nearest and furthest. Null: it has no body to measure. */
+    readonly body: { readonly lo: number; readonly hi: number } | null;
+  } | null;
+  /** Why the build-up can't be read as layers (a layer whose thickness isn't a number). Absent: it can. */
+  readonly unread?: string;
 }
 
 export interface ImportStorey {

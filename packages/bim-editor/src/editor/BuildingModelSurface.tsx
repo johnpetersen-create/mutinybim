@@ -128,6 +128,7 @@ const ViewProperties = dynamic(() => import('./views-sheets/ViewPropertiesPanel'
 const DiagramProperties = dynamic(() => import('./diagrams/DiagramProperties').then((m) => m.DiagramProperties), { ssr: false, loading: () => <LoadingLine label="Loading diagram properties…" /> })
 const SelectionPanel = dynamic(() => import('./SelectionPanel').then((m) => m.SelectionPanel), { ssr: false, loading: () => <LoadingLine label="Loading properties…" /> })
 const GroupProperties = dynamic(() => import('./GroupProperties').then((m) => m.GroupProperties), { ssr: false, loading: () => <LoadingLine label="Loading selection properties…" /> })
+const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false, loading: () => <LoadingLine label="Loading structural settings…" /> })
 const ElementOrganizationFields = dynamic(() => import('./organization/ElementOrganizationFields').then((m) => m.ElementOrganizationFields), { ssr: false, loading: () => <LoadingLine label="Loading groups and phases…" /> })
 const LoadsBreakdownPopover = dynamic(() => import('./loads/LoadsBreakdownPopover').then((m) => m.LoadsBreakdownPopover), { ssr: false, loading: () => <LoadingLine label="Loading loads…" /> })
 const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((m) => m.OriginOverlay), {
@@ -203,7 +204,7 @@ import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rem
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
-import { captureAssistantSelection } from './connect-agent/selection-context'
+import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
 import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
@@ -1070,7 +1071,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
   const [pinnedComparison, setPinnedComparison] = useState<PinnedBranchComparison | null>(null)
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
-  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue))
+  const assistantScope = JSON.stringify([projectId, hostCapabilities.agentProjectId, authorityModelId, pageBranch, userId])
+  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue), assistantScope)
+  useLayoutEffect(() => {
+    setAssistantSelection(null)
+    setSelection(null)
+  }, [assistantScope])
   const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
   const lastAnnouncedApprovalCountRef = useRef(0)
   useEffect(() => {
@@ -1524,6 +1530,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return session?.syncChannel() === channel ? session.confirmedModel() : null
   }, [])
   const assistantProjectId = hostCapabilities.agentProjectId ?? projectId
+  const activeDraft = assistantSelection && sameAssistantTarget(assistantSelection, assistantProjectId, authorityModelId, open, selectedIds)
+  useLayoutEffect(() => {
+    if (assistantSelection && !activeDraft) setAssistantSelection(null)
+  }, [assistantSelection, activeDraft])
   const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
   const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
     ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
@@ -5721,6 +5731,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <AgentProposalQueueDrawer
+                      key={assistantScope}
                       docked
                       overlayHost={sheetDiffHost}
                       rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
@@ -5782,24 +5793,37 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                   />
                   {selection.kind === 'group' ? (
-                    <GroupProperties
-                      key={groupSelectionKeys(selection).properties}
-                      scope={selection.scope}
-                      count={selection.ids.length}
-                      totals={groupTotals}
-                      units={unitSystem}
-                      canEdit={canEdit}
-                      onMove={(delta, upMm) => {
-                        // null is success; only a missing session is "not connected".
-                        const session = sessionRef.current
-                        return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
-                      }}
-                      onResize={(size, transition) => {
-                        const session = sessionRef.current
-                        return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
-                      }}
-                      onDelete={() => requestGroupDelete(selection.ids)}
-                    />
+                    <>
+                      <GroupProperties
+                        key={groupSelectionKeys(selection).properties}
+                        scope={selection.scope}
+                        count={selection.ids.length}
+                        totals={groupTotals}
+                        units={unitSystem}
+                        canEdit={canEdit}
+                        onMove={(delta, upMm) => {
+                          // null is success; only a missing session is "not connected".
+                          const session = sessionRef.current
+                          return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
+                        }}
+                        onResize={(size, transition) => {
+                          const session = sessionRef.current
+                          return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
+                        }}
+                        onDelete={() => requestGroupDelete(selection.ids)}
+                      />
+                      <ModelFromStore store={viewStore}>
+                        {(shown) => shown && <StructuralMemberDesignSettings
+                          model={shown}
+                          selectedIds={selection.ids}
+                          canEdit={canEdit}
+                          onSubmit={(command, label) => {
+                            const session = sessionRef.current
+                            return session ? session.submitCommand(command, label) : "Live editing isn't connected."
+                          }}
+                        />}
+                      </ModelFromStore>
+                    </>
                   ) : (
                   <SelectionPanel
                     key={selection.kind === 'authored' && selection.element.kind === 'part'
@@ -6182,7 +6206,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </ModelFromStore>
       )}
       {connectAgentOpen && <ConnectAgentDialog open onOpenChange={setConnectAgentOpen} />}
-      {assistantSelection && (
+      {assistantSelection && activeDraft && (
         <AssistantSelectionDialog
           context={assistantSelection}
           blocked={() => assistantReceiptBlocked(assistantSelection)}

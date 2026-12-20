@@ -4,7 +4,7 @@ import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, DISCARD_ON_MAIN, GLOBAL_LEVEL, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, GLOBAL_LEVEL, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -217,9 +217,12 @@ function pinnedOutputHash(hash: string, context: AssistantSelectionContext | und
 // Identical edits can be previewed on two copies at the same revision.
 // Bind the routed branch even if the caller resends the source with no kept
 // preview. Main keeps its original hash. Selection evidence already pins a line.
-function scriptPreviewHash(hash: string, context: AssistantSelectionContext | undefined, modelId: string): string {
-  if (context || !parseBranchModelId(modelId)) return pinnedOutputHash(hash, context);
-  return hashApprovalPreview({ outputHash: hash, modelId });
+// A copy that read its first copy's linked models binds their revisions too:
+// the same edit previewed against another registration is another preview.
+function scriptPreviewHash(hash: string, context: AssistantSelectionContext | undefined, modelId: string, linkedRevisions?: readonly string[]): string {
+  const bound = linkedRevisions?.length ? hashApprovalPreview({ outputHash: hash, linkedRevisions }) : hash;
+  if (context || !parseBranchModelId(modelId)) return pinnedOutputHash(bound, context);
+  return hashApprovalPreview({ outputHash: bound, modelId });
 }
 
 type ScriptArg = z.infer<typeof scriptArg>;
@@ -243,6 +246,11 @@ const NO_KEPT_SCRIPTS = "This server keeps no scripts between calls, so it has n
 
 function inspectHint(scriptId: string): string {
   return `Inspect the kept script with bim_script_reference({ script_id: "${scriptId}", lines: { start, end } }) or bim_script_reference({ script_id: "${scriptId}", grep: "<pattern>" }), then patch with script: { id: "${scriptId}", replace: [{ old, new }] }.`;
+}
+
+/** Linked revisions as a refusal names them: whole, so the next preview can pin exactly these. */
+function revisionWords(revisions: readonly string[]): string {
+  return `${revisions.length === 1 ? "revision" : "revisions"} ${revisions.join(", ")}`;
 }
 
 function clip(text: string, max = MAX_MESSAGE_CHARS): string {
@@ -606,8 +614,11 @@ interface ScriptInput {
   readonly branchesAvailable?: boolean;
   /** The model server previews and lands merges (`branches:merge`): a merge proposal has somewhere to go. */
   readonly mergeAvailable?: boolean;
-  /** Uncapped host-provided linked sources when already fetched for this run. */
+  /** The host's recheck of access and the linked registration this run read (a working copy reading its first copy's links). */
   readonly verifyLinks?: () => Promise<boolean>;
+  /** The revisions that guarded read saw, in the host's order. The preview is bound to them and the apply checks them again. */
+  readonly linkedRevisions?: readonly string[];
+  /** Uncapped host-provided linked sources when already fetched for this run. */
   readonly hostLinkedSources?: readonly LinkedSurfaceSource[];
   /** Diagnostic note when linked surfaces were requested (`reads.linked` / linked queries) but unavailable or failed to load. */
   readonly linkedNote?: string;
@@ -1068,8 +1079,10 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     let linkedNote: string | undefined;
     let linkedSamples: ModelSlice["linkedSamples"];
     let verifyLinks: (() => Promise<boolean>) | undefined;
+    let linkedRevisions: readonly string[] | undefined;
+    let currentRevisions: readonly string[] | undefined;
     const pins = script.reads.linkedRevisions;
-    if (pins && !parseBranchModelId(head.modelId)) throw new ScriptToolRefusal("Use reads.linkedRevisions only for a working copy report.");
+    if (pins && !parseBranchModelId(head.modelId)) throw new ScriptToolRefusal("Use reads.linkedRevisions only on a working copy. Main reads its own linked models with reads.linked.");
     const usesLinked = !!pins || !!script.reads.linkedPoints || script.reads.linked === true || LINKED_SCRIPT_USAGE_RE.test(script.source);
     if (usesLinked || script.reads.all === true) {
       if (!helpers.linkedSurfaces) {
@@ -1083,12 +1096,16 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
             : await helpers.linkedSurfaces(extra, args.project_id, head.modelId);
           linkedSamples = fetched.samples;
           hostLinkedSources = fetched.sources;
+          currentRevisions = fetched.currentRevisions;
           if (fetched.sources.length > 0) {
             linkedSources = boundLinkedSources(fetched.sources);
-            if (pins && fetched.verify && linkedSources.length === pins.length && new Set(pins).size === pins.length &&
+            // Explicit pins name the whole registration, read whole. Without pins a copy
+            // reads the registration as it stands, under the same recheck, like Main.
+            if (fetched.verify && (!pins || (linkedSources.length === pins.length && new Set(pins).size === pins.length &&
                 pins.every(rev => linkedSources?.some(s => s.revision === rev)) &&
-                fetched.sources.every((s, i) => s.elements.length && s.elements.length === linkedSources?.[i]?.elements.length)) {
+                fetched.sources.every((s, i) => s.elements.length && s.elements.length === linkedSources?.[i]?.elements.length)))) {
               verifyLinks = fetched.verify;
+              linkedRevisions = fetched.sources.flatMap(s => s.revision ? [s.revision] : []);
             }
           }
           if (fetched.note) {
@@ -1100,7 +1117,13 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         }
       }
     }
-    if (pins && !verifyLinks) throw new ScriptToolRefusal("Unable to verify all linked revisions on this copy. Check access and read the current host revisions on Main.");
+    if (pins && !verifyLinks) {
+      // Only a host that admitted the caller says what the registration is now.
+      if (!currentRevisions) throw new ScriptToolRefusal("Unable to verify all linked revisions on this copy. Check access and read the current host revisions on Main.", "linked_revisions_unverified");
+      throw new ScriptToolRefusal(currentRevisions.length
+        ? `The linked models changed since reads.linkedRevisions was read. Main now registers ${revisionWords(currentRevisions)}. Preview again with reads.linkedRevisions set to exactly that, or with reads: { linked: true } to read what is current.`
+        : "Main registers no linked model now. Remove reads.linkedRevisions and preview again.", "stale_linked_revisions");
+    }
     const interveningChangedIds = await changesSince(session, args.baseRevision, head.revision);
     const pullRequests = script.reads.pullRequests !== undefined && helpers.pullRequests
       ? await readPullRequests(helpers, head.modelId, script.reads.pullRequests)
@@ -1131,6 +1154,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       branchesAvailable,
       mergeAvailable,
       ...(verifyLinks ? { verifyLinks } : {}),
+      ...(linkedRevisions?.length ? { linkedRevisions } : {}),
       ...(hostLinkedSources !== undefined ? { hostLinkedSources } : {}),
       ...(linkedNote ? { linkedNote } : {}),
       ...(interveningChangedIds ? { interveningChangedIds } : {}),
@@ -1205,13 +1229,16 @@ async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: 
   if (!allowed.ok) throw new ScriptToolRefusal(`The script wasn't run: ${allowed.reason}`);
   const result = await helpers.runner(extra).run({ source: script.source, scriptHash: script.seed, values, slice: input.slice }, helpers.scope(extra, args.project_id));
   if (input.verifyLinks) {
-    if (!await input.verifyLinks()) throw new ScriptToolRefusal("IFC access or registration changed during the report. Read Main again.");
-    if (result.ok) {
+    if (!await input.verifyLinks()) throw new ScriptToolRefusal("IFC access or registration changed during the run. Read Main again.");
+    // Pinned sheet output is cut from Main's linked plans at exactly these revisions. An edit is
+    // bound to them by its preview and checked again on apply; other output has no pinned source.
+    if (result.ok && script.reads.linkedRevisions) {
       const output = withModelStatePacks(input.head, () => parseScriptOutput(result.output));
-      if (output.kind !== "edits" || output.steps || output.batches.length || output.analyses?.length || output.reviewActions ||
+      const edits = output.kind === "edits" && (output.steps > 0 || output.batches.length > 0);
+      if (output.kind !== "edits" || output.analyses?.length || output.reviewActions ||
           output.renders?.some(r => r.kind !== "sheet") ||
-          output.exports?.some(r => r.target !== "pdf" || r.scope.kind !== "sheet")) {
-        throw new ScriptToolRefusal("reads.linkedRevisions supports reports only, including sheet proofs and sheet PDFs. Run edits or other exports separately.");
+          output.exports?.some(r => edits || r.target !== "pdf" || r.scope.kind !== "sheet")) {
+        throw new ScriptToolRefusal("reads.linkedRevisions supports model edits and reports, including sheet proofs and sheet PDFs. Run other exports, analyses and review actions separately, and export after the edit is saved.");
       }
     }
   }
@@ -1377,7 +1404,8 @@ async function checked(
               let model = after;
               let before = run.head;
               if (run.readSurfaces && (!clashOptions.types?.length || clashOptions.types.includes("junctions"))) {
-                const ids = clashOptions.scope === "touched" ? (clashOptions.ids?.length ? clashOptions.ids : touchedIds) : undefined;
+                // An edited type touches its placed instances; read their surfaces like the check reads them.
+                const ids = clashOptions.scope === "touched" ? (clashOptions.ids?.length ? clashOptions.ids : withTypeInstances(after.elements, touchedIds).ids) : undefined;
                 const subjects = ids ? ids.flatMap(id => after.elements[id] ?? []) : elementValues(after.elements);
                 const surfaces = await run.readSurfaces(after, subjects, {
                   includeSlabSubjects: ids !== undefined, touchedIds, reportLevel: clashOptions.level, reportIds: ids && new Set(ids),
@@ -1424,7 +1452,7 @@ async function checked(
   let selfClashes: SelfClashReport | undefined;
   try {
     const sc = evaluateSelfClashes(run.head, output, { features: run.slice.features });
-    if (sc.evaluated && sc.total > 0) selfClashes = sc;
+    if (sc.scopeWarning || (sc.evaluated && sc.total > 0)) selfClashes = sc;
   } catch {
     // Non-fatal preview enrichment; core checkScriptOutput already validated the edits.
   }
@@ -1696,6 +1724,16 @@ export const MERGE_INTO_CONFLICTS_SHOWN = 25;
  * MERGE_INTO_IDS_SHOWN and adds `<list>_count` with the total, so the answer
  * stays a few KB. A small merge answers exactly as before.
  */
+/**
+ * Conflicts as a merge or rebase answer lists them: the first
+ * MERGE_INTO_CONFLICTS_SHOWN, each summarized by the kernel (ids, kind, name
+ * and field paths; a long value as counts and a few ids, never in full).
+ */
+export function mergeConflictFields(all: readonly MergeConflict[]) {
+  const conflicts = summarizeMergeConflicts(all.slice(0, MERGE_INTO_CONFLICTS_SHOWN));
+  return { conflicts, ...(all.length > conflicts.length ? { conflicts_count: all.length } : {}) };
+}
+
 export function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_into" }>["result"]) {
   const cut = <T>(name: string, list: readonly T[], shown: number): Record<string, unknown> =>
     list.length <= shown ? { [name]: list } : { [name]: list.slice(0, shown), [`${name}_count`]: list.length };
@@ -1715,10 +1753,7 @@ export function mergeIntoFields(r: Extract<AgentBranchResult, { status: "merge_i
       ...cut("edits", r.edits, MERGE_INTO_IDS_SHOWN),
       ...cut("deletes", r.deletes, MERGE_INTO_IDS_SHOWN),
       ...cut("auto_merged_ids", r.autoMergedIds, MERGE_INTO_IDS_SHOWN),
-      conflicts: conflicts.map((c) => c.dependentIds && c.dependentIds.length > MERGE_INTO_IDS_SHOWN
-        ? { ...c, dependentIds: c.dependentIds.slice(0, MERGE_INTO_IDS_SHOWN), dependentIdCount: c.dependentIds.length }
-        : c),
-      ...(r.conflicts.length > conflicts.length ? { conflicts_count: r.conflicts.length } : {}),
+      ...mergeConflictFields(r.conflicts),
       // What each supplied resolution did: applied, not_applied (words say why) or unmatched (no such id in this merge).
       ...(r.resolutions && r.resolutions.length > 0 ? cut("resolutions", r.resolutions, MERGE_INTO_IDS_SHOWN) : {}),
       ...(truncated ? { ids_truncated: true, ids_hint: `Showing up to ${MERGE_INTO_IDS_SHOWN} ids per list and ${MERGE_INTO_CONFLICTS_SHOWN} conflicts. See <list>_count or dependentIdCount for totals. Read the rest with a script (branches.list, ctx.model) on the branch.` } : {}),
@@ -3471,6 +3506,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(renderNote ? { render_note: renderNote } : {}),
             ...(linkedNote ? { linked_note: linkedNote } : {}),
             ...(coverage ? { linked_slice_coverage: coverage } : {}),
+            ...(run.linkedRevisions ? { linked_revisions: run.linkedRevisions } : {}),
             ...exportedFileFields(exportedFiles),
             ...(plannedExports ? {
               export_manifest: { ...plannedExports, status: payload.apply_with ? "pending_approval" : "not_ready" },
@@ -3507,7 +3543,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const hasAnalysisWriteback = analysisRequests.some((r) => r.writeback === true);
         const effectiveSelection = pin?.element_ids ?? args.selection;
         // Library part types use their unmodified output hash for provenance.
-        const boundHash = got.output.kind === "part_types" ? got.hash : scriptPreviewHash(got.hash, pin, run.head.modelId);
+        const boundHash = got.output.kind === "part_types" ? got.hash : scriptPreviewHash(got.hash, pin, run.head.modelId, run.linkedRevisions);
+        // What the approved call carries back, so a changed registration is named instead of a bare hash mismatch.
+        const linkedArgs = run.linkedRevisions ? { linked_revisions: run.linkedRevisions } : {};
         // A branch name or a thread bookmark can change between preview and approval,
         // even when both models have the same revision. Pin both the kept preview
         // and the generated call to the copy the export manifest names.
@@ -3545,6 +3583,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                   ...(args.zone ? { zone: args.zone } : {}),
                   base_revision: run.slice.revision,
                   ...script,
+                  ...linkedArgs,
                   output_hash: boundHash,
                   label: got.output.label,
                   steps: 0,
@@ -3651,6 +3690,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 ...(landedBranch ? { branch: landedBranch } : {}),
                 base_revision: run.slice.revision,
                 ...script,
+                ...linkedArgs,
                 output_hash: boundHash,
                 label: got.output.label,
                 steps: 1,
@@ -3741,7 +3781,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           const script = byId && reviewRecord ? { script: { id: reviewRecord.id } } : { script: scriptEcho(resolved.script), values, ...(effectiveSelection ? { selection: effectiveSelection } : {}) };
           return withImages({
             ...body,
-            apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: previewModelId, ...(previewBranch ? { branch: previewBranch } : {}), ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, ...(pin ? { selection_context: pin } : {}), output_hash: boundHash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval, ...(receipt ? { action_receipt_id: receipt.id } : {}) } },
+            apply_with: { tool: SCRIPT_APPLY_TOOL, args: { project_id: args.project_id, model_id: previewModelId, ...(previewBranch ? { branch: previewBranch } : {}), ...(args.level ? { level: args.level } : {}), ...(args.zone ? { zone: args.zone } : {}), base_revision: run.slice.revision, ...script, ...(pin ? { selection_context: pin } : {}), ...linkedArgs, output_hash: boundHash, label: got.output.label, steps: got.output.steps, changes: body.changes, approval, ...(receipt ? { action_receipt_id: receipt.id } : {}) } },
             next: plannedExports
               ? "Show the person the proposed model changes and export manifest. Send apply_with.args unchanged. If approved, the files are exported from the revision that was actually saved."
               : "Show the person what it does. To land it call bim_apply_output with apply_with.args unchanged; nothing changes until they click Approve, and one Undo removes it.",
@@ -3801,6 +3841,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         selection_context: selectionContextArg,
         output_hash: hashArg,
         action_receipt_id: hashArg.optional(),
+        linked_revisions: z.array(z.string().max(160)).max(MAX_SLICE_LINKED_SOURCES).optional(),
         label: z.string().min(1).max(160),
         steps: z.number().int().min(0),
         changes: z.object({ creates: z.number().int().min(0), edits: z.number().int().min(0), deletes: z.number().int().min(0) }),
@@ -4077,7 +4118,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               branch_head: branchResult.branchHead,
               main_head: branchResult.mainHead,
               auto_merged_ids: branchResult.autoMergedIds,
-              conflicts: branchResult.conflicts,
+              ...mergeConflictFields(branchResult.conflicts),
               message: branchResult.message,
               nothing_changed: true,
             });
@@ -4299,6 +4340,16 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...unattempted,
             });
           }
+        }
+        // The person may take a while to approve. A copy's linked read is only as good as
+        // Main's registration and the caller's access at the moment the edit saves.
+        if (run.verifyLinks && !await run.verifyLinks()) {
+          return json({
+            status: "stale_preview", code: "stale_linked_revisions",
+            message: "IFC access or registration changed while this waited for approval. Nothing was saved.",
+            next: "Run bim_run_script again and show the person the new preview.",
+            nothing_changed: true, ...unattempted,
+          });
         }
         let activeRun = run;
         let activeBatch = batch;
@@ -5067,7 +5118,7 @@ function differingFields(args: { label: string; steps: number; changes: { create
  * (label, steps, changes, approval) is refused and named: send apply_with.args
  * unchanged.
  */
-function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number; selection_context?: AssistantSelectionContext | undefined; action_receipt_id?: string | undefined }, got: Checked, run: RunOnModel, strictRevisionOverride = false, reads?: ScriptReads): { status: "stale_preview" | "refused"; code?: "stale_base"; expected_revision?: number; current_revision?: number; message: string; next: string; conflicting_element_ids?: readonly string[] } | null {
+function mismatch(args: { output_hash: string; label: string; steps: number; changes: { creates: number; edits: number; deletes: number }; approval: string; base_revision: number; selection_context?: AssistantSelectionContext | undefined; action_receipt_id?: string | undefined; linked_revisions?: readonly string[] | undefined }, got: Checked, run: RunOnModel, strictRevisionOverride = false, reads?: ScriptReads): { status: "stale_preview" | "refused"; code?: "stale_base" | "stale_linked_revisions"; expected_revision?: number; current_revision?: number; current_linked_revisions?: readonly string[]; message: string; next: string; conflicting_element_ids?: readonly string[] } | null {
   const rerun = "Run bim_run_script again and show the person the new preview.";
   const strictRevision = strictRevisionOverride || args.selection_context !== undefined || args.action_receipt_id !== undefined;
   if (run.slice.revision < args.base_revision || (strictRevision && run.slice.revision !== args.base_revision)) {
@@ -5081,7 +5132,19 @@ function mismatch(args: { output_hash: string; label: string; steps: number; cha
     };
   }
   const advanced = run.slice.revision > args.base_revision;
-  if (scriptPreviewHash(got.hash, args.selection_context, run.head.modelId) !== args.output_hash) {
+  const linkedNow = run.linkedRevisions ?? [];
+  if (args.linked_revisions !== undefined && canonicalJson(args.linked_revisions) !== canonicalJson(linkedNow)) {
+    return {
+      status: "stale_preview",
+      code: "stale_linked_revisions",
+      current_linked_revisions: linkedNow,
+      message: linkedNow.length
+        ? `The linked models changed since the preview: it read ${revisionWords(args.linked_revisions)}, and Main now registers ${revisionWords(linkedNow)}.`
+        : `The preview read linked ${revisionWords(args.linked_revisions)}, which this copy can no longer read. Check the linked models and your access on Main.`,
+      next: rerun,
+    };
+  }
+  if (scriptPreviewHash(got.hash, args.selection_context, run.head.modelId, run.linkedRevisions) !== args.output_hash) {
     return {
       status: "stale_preview",
       message: advanced

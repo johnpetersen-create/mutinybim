@@ -23,7 +23,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Built-in part types | 109 |
 | Calculations | 11 |
 | Catalog record types | 5 |
-| Commands | 1 |
+| Commands | 2 |
 | Connection fields | 3 |
 | Demand rule sets | 12 |
 | Derived-zone rules | 1 |
@@ -139,7 +139,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
 | Pack reads | 3 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
 | Schematic role glyphs | 32 |
@@ -211,13 +211,14 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Field providers | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 5 |
+| Lint rules | 6 |
 | Materials | 6 |
 | Measure rules | 5 |
 | Network adapters | 1 |
 | Parameter sets | 1 |
 | Parametric detail components | 13 |
 | Plan graphics by class | 7 |
+| Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |

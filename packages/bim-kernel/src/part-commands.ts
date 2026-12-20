@@ -74,6 +74,10 @@ import { hostedIds } from "./qto/hosted";
 import { partTypeFor, retypeParts } from "./part-retype";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
+import { parseContentDigest } from "./authorship/canonical";
+import { copyWallFacePartCommandSchema, planWallFacePartCopy, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
+import { elementClass } from "./categories/element";
+
 const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
@@ -133,6 +137,7 @@ export const partCommandSchemas = [
     newIds: z.array(idSchema).min(1).max(200),
     delta: vec2Schema,
   }),
+  copyWallFacePartCommandSchema,
   z.object({
     type: z.literal("delete_elements"),
     ids: z.array(idSchema).min(1).max(500),
@@ -664,6 +669,35 @@ function rotateElements(model: ModelState, command: Extract<PartCommand, { type:
   return finish(reader, working, ids, authored, fieldIntents(authored));
 }
 
+function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { type: "copy_wall_face_part_to_storey" }>): ExecuteResult {
+  if (model.modelId !== command.expected.modelId || model.revision !== command.expected.revision) {
+    return { ok: false, error: { code: "stale_base", message: "The saved model or revision changed. Review the mounted-part copy again.", elementIds: [] } };
+  }
+  const plan = planWallFacePartCopy(model, command.selection, { algorithm: parseContentDigest(command.reviewDigest)?.alg });
+  if (!plan.ok) return plan;
+  if (plan.reviewDigest !== command.reviewDigest) return { ok: false, error: { code: "conflict",
+    message: "The selected part, destination or copy ID no longer matches the reviewed remap.", elementIds: [] } };
+  return placeWallFacePartCopy(model, plan);
+}
+
+/** Place a planned wall-face copy and check it landed as one isolated part. An add-on that copies more with it runs this as its first step. */
+export function placeWallFacePartCopy(model: ModelState, plan: WallFacePartCopyPlan): ExecuteResult {
+  const placed = placePart(model, plan.place);
+  if (!placed.ok) return placed;
+  const { copyId, sourcePartId, sharedTypeId, targetLevelId } = plan.basis.remap;
+  const created = placed.model.elements[copyId], source = model.elements[sourcePartId];
+  if (placed.changedIds.length !== 1 || placed.changedIds[0] !== copyId || placed.removedIds.length ||
+    placed.addedConnections.length || placed.removedConnections.length || created?.kind !== "part" || source?.kind !== "part" ||
+    created.typeId !== sharedTypeId || created.levelId !== targetLevelId || created.mark || Object.keys(created.values).length ||
+    created.groupId || created.phaseCreated || created.phaseDemolished || created.links || created.served || created.feeds ||
+    canonicalJson(created.host) !== canonicalJson(plan.place.host) || canonicalJson(created.position) !== canonicalJson(plan.basis.position) ||
+    created.rotationDeg !== plan.basis.rotationDeg || created.offsetMm !== plan.basis.offsetMm ||
+    elementClass(placed.model.elements, created) !== elementClass(model.elements, source)) {
+    refuse("unsupported_geometry", "The copy would not land as one isolated, exact mounted part. Nothing was copied.");
+  }
+  return placed;
+}
+
 /** A copy is connected to nothing and on no circuit, so it also drops the typed text that stands in for those links. */
 export function unlinkedCopyValues(values: PartInstance["values"]): PartInstance["values"] {
   const { circuit: _circuit, fed_from: _fedFrom, ...rest } = values;
@@ -682,7 +716,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts`, [id]);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
     if (reader.find(newId) || ids.includes(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
-    const { links: _connected, served: _served, feeds: _feeds, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     working[newId] = {
       ...unconnected,
@@ -1451,6 +1485,8 @@ export function executePartCommand(model: ModelState, command: PartCommand, cont
       return rotateElements(model, command);
     case "copy_elements":
       return copyElements(model, command);
+    case "copy_wall_face_part_to_storey":
+      return copyWallFacePart(model, command);
     case "delete_elements":
       return deleteElements(model, command);
     case "set_parameters":

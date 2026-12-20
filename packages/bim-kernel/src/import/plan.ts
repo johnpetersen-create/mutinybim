@@ -21,6 +21,7 @@ import { importElementId, importedAngledWalls, importedPartPortId, importedUncla
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -414,6 +415,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const note = (text: string) => {
     if (notes.size < 200) notes.add(text);
   };
+  // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
+  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units: unitSystemOf(opts.model) });
   const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
@@ -576,15 +579,18 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, result.reason);
       continue;
     }
-    const made = namedClass(result.records, cls.id, product, registry, planned);
+    const named = namedClass(result.records, cls.id, product, registry, planned);
     // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
-    const clash = takenId(made.records);
+    const clash = takenId(named.records);
     if (clash) {
       const reason = clashReason(clash);
       stay(cls.id, cls.id, cls.label, reason);
       linkedEvidence(product, reason);
       continue;
     }
+    // Its build-up, on its own record (the last); the layer set and materials it names are planned ahead of it.
+    const layered = layerPlanner.attach(product, named.records[named.records.length - 1]);
+    const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const own = made.records[made.records.length - 1];
     // Keep the rule's exact part identities on a single converted whole. When a rule
@@ -741,7 +747,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes],
+    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
     summary,
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {
