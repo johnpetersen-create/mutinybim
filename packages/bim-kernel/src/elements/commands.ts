@@ -21,7 +21,7 @@ import "./class-refresh";
 import "../routing/pipe/materials";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
-import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
+import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
@@ -64,7 +64,7 @@ const MAX_POINTS = PLACEMENT_MAX_POINTS;
 
 const lateral = z.enum(["left", "center", "right"]);
 const vertical = z.enum(["top", "center", "bottom"]);
-const offset = z.number().finite().min(-1_000_000).max(1_000_000);
+const offset = z.number().finite().min(-PLACEMENT_MAX_OFFSET_MM).max(PLACEMENT_MAX_OFFSET_MM);
 
 export const geometricPlacementSchema = z.discriminatedUnion("kind", [
   z

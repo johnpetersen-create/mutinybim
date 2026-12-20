@@ -127,7 +127,7 @@ export function showcaseIfcRoomsSheet(model: ModelState, notes: readonly string[
       type: "create_text_note", itemId: "note-g916-ifc-rooms", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "ROOMS FROM AN IFC FILE KEEP THEIR HEIGHT AND THEIR FLOOR'S OFFSET FROM THE STOREY.", bold: true }] },
-        { runs: [{ text: "Both come from the space's body: its extrusion depth, and where it sits relative to its storey. A stated height in its quantity set that disagrees by more than 10 mm or 2 % is noted; the body wins. A room drawn with more corners than a room keeps (2,000) comes in cut to fewer when every corner stays within 10 mm and its area within 2 %, else it stays linked and says so." }] },
+        { runs: [{ text: "The body sets the height and floor. A stated height differing by more than both 10 mm and 2 % gets a note, except for a lower finish ceiling. Above 2,000 corners per ring, import simplifies the outline only within 10 mm and 2 % of net area. Otherwise the room stays linked." }] },
         ...notes.map((n) => ({ runs: [{ text: `IMPORT NOTE: ${n}` }] })),
       ],
     },

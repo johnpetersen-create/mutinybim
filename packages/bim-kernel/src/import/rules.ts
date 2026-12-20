@@ -31,6 +31,7 @@ import { catalogueSectionOf } from "../elements/member-catalogue";
 import { elementSolid } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, type OpeningCutSide } from "../hosting/rows";
+import { PLACEMENT_MAX_OFFSET_MM } from "../placement/geometric";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
@@ -630,6 +631,9 @@ const room: ImportRuleDef = {
     const tall = bodyHeightProblem(heightMm);
     if (tall) return fail(tall);
     const floorOffsetMm = steady(prism.bottom - level.elevationMm);
+    if (!Number.isFinite(floorOffsetMm) || Math.abs(floorOffsetMm) > PLACEMENT_MAX_OFFSET_MM) {
+      return fail(`its floor offset must be within ${lengthText(PLACEMENT_MAX_OFFSET_MM)} of its level for a room placement`);
+    }
     // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
     const rings = roomRings(prism.outline.map(roundPlan), prism.holes.map((h) => h.map(roundPlan)));
     if (!rings.ok) {

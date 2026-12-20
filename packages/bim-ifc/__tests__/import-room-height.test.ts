@@ -89,6 +89,14 @@ describe("an imported room keeps its height and its floor's offset from the stor
     expect(room.placement).toMatchObject({ kind: "area", levelId: "L1", offsetMm: 450, vertical: "bottom" });
   });
 
+  it.each([-1, 1])("keeps only editable floor offsets in direction %i", (sign) => {
+    const z = sign * 1_000_000;
+    expect(roomBody(only(importIfc(file({ z }), opts()))).floorOffsetMm).toBe(z);
+    const beyond = importIfc(file({ z: z + sign }), opts());
+    expect(rooms(beyond)).toEqual([]);
+    expect(reasons(beyond)).toEqual([expect.stringMatching(/floor.*offset/i)]);
+  });
+
   it("keeps a floor below its storey (a sunken room)", () => {
     expect(roomBody(only(importIfc(file({ z: -400, height: 3200 }), opts())))).toEqual({ floorOffsetMm: -400, heightMm: 3200 });
   });
