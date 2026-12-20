@@ -113,6 +113,7 @@ const COMPONENT_CATEGORY: Readonly<Record<string, { readonly entity: string; rea
   curtain_panel: { entity: "IfcPlate", predefinedType: "CURTAIN_PANEL" },
   mullion: { entity: "IfcMember", predefinedType: "MULLION" },
   footing: { entity: "IfcFooting" },
+  pile: { entity: "IfcPile" },
 };
 
 function field(el: BimElement, key: string): string | null {

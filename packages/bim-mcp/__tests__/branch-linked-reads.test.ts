@@ -283,6 +283,20 @@ describe("linked models on a working copy through the core MCP tools", () => {
     expect(unlinked.message).toMatch(/registers no linked model now/);
   }, 120_000);
 
+  it("allows a saved sheet set under the same verified IFC pins as a single sheet", async () => {
+    const sheets = await preview(script(
+      'ctx.edit({ type: "create_sheet", sheetId: "review-1", number: "R-1", name: "First" }); ctx.edit({ type: "create_sheet", sheetId: "review-2", number: "R-2", name: "Second" });',
+      { all: true }), direct);
+    expect(sheets.status).toBe("previewed");
+    expect((await applyOf(sheets)).status).toBe("saved");
+    const print = script('documents.exportModel(ctx, { format: "pdf", scope: { sheets: ["R-2", "R-1"] } });',
+      { all: true, linked: true, linkedRevisions: [REV_A] });
+    const proof = await preview(print, direct);
+    expect(proof).toMatchObject({ exported_files: [{ mime: "application/pdf", scope: { kind: "sheets", sheetIds: ["review-2", "review-1"] } }] });
+    registration = [REV_B];
+    expect(await preview(print, direct)).toMatchObject({ status: "refused", code: "stale_linked_revisions" });
+  }, 120_000);
+
   it("a pinned read still keeps other exports apart from the report and the edit", async () => {
     const readsOf = { all: true, linked: true, linkedRevisions: [REV_A] };
     const glb = await preview(script('documents.exportModel(ctx, { format: "glb", scope: "model" });', readsOf), direct);

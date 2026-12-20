@@ -41,11 +41,11 @@ export const POST_ON_BEAM_FOOTING_MARKS = ["TF-1", "TF-2", "TF-3", "TF-4"] as co
 export const POST_ON_BEAM_SHEET = "sheet-s508-post-on-beam";
 export const POST_ON_BEAM_PLAN_VIEW = "view-s508-plan";
 export const POST_ON_BEAM_SECTION_VIEW = "view-s508-section";
-const GROUP = "group-s508-post-on-beam";
+export const POST_ON_BEAM_GROUP = "group-s508-post-on-beam";
 
 export function showcasePostOnBeam(): readonly Command[] {
   const ids = POST_ON_BEAM_IDS;
-  const show = { [GROUP]: "show" as const };
+  const show = { [POST_ON_BEAM_GROUP]: "show" as const };
   const corners: readonly (readonly [number, number])[] = [[0, 0], [BAY_FT, 0], [BAY_FT, BAY_FT], [0, BAY_FT]];
   const square = { widthMm: POST_IN * IN, depthMm: POST_IN * IN };
   const tag = (view: string, elementId: string, x: number, y: number): Command => ({
@@ -56,7 +56,7 @@ export function showcasePostOnBeam(): readonly Command[] {
   const cutTag = (elementId: string, x: number, z: number) => tag(POST_ON_BEAM_SECTION_VIEW, elementId, (x + 3) * FT, z * FT);
   const upper = [...corners, [BAY_FT / 2, 0] as const];
   return [
-    { type: "create_group", groupId: GROUP, name: "S-508 Posts on Beams", description: "A timber frame with one post standing on a beam, shown only on S-508.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: POST_ON_BEAM_GROUP, name: "S-508 Posts on Beams", description: "A timber frame with one post standing on a beam, shown only on S-508.", defaultVisibility: "hide" },
     ...corners.flatMap(([x, y], i): Command[] => {
       const [x2, y2] = corners[(i + 1) % corners.length]!;
       return [
@@ -78,7 +78,7 @@ export function showcasePostOnBeam(): readonly Command[] {
       type: "create_element", elementId: ids.upperPosts[i]!, levelId: "L2", kind: "column", material: "timber",
       placement: { kind: "point", position: at(x, y) }, size: { ...square, heightMm: Math.round(8 * FT) }, values: { mark: `TP-${i + 5}` },
     })),
-    { type: "assign_elements_to_group", groupId: GROUP, ids: [...ids.footings, ...ids.groundPosts, ...ids.beams, ...ids.upperPosts] },
+    { type: "assign_elements_to_group", groupId: POST_ON_BEAM_GROUP, ids: [...ids.footings, ...ids.groundPosts, ...ids.beams, ...ids.upperPosts] },
     {
       type: "create_view", viewId: POST_ON_BEAM_PLAN_VIEW, name: "Posts On Beams Plan", viewType: "floor_plan",
       crop: { min: at(-3, -3), max: at(BAY_FT + 3, BAY_FT + 3) },

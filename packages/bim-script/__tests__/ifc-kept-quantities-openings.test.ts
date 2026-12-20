@@ -74,6 +74,24 @@ function written(model: ModelState) {
 }
 
 describe("an opening cut into an imported wall: its kept net quantities, read by a script and by the IFC writer", () => {
+  it("refuses to report an empty wall when its openings were omitted from the read", async () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.wall("Level 1", "Wall", [0, 0], 4000, 200, 3000);
+    const log = new Log(landImport(opts.model, importIfc(f.text(), opts).records).model);
+    const hostId = Object.values(log.head.elements).find((e) => e.kind === "wall")!.id;
+    log.ok({ type: "create_hosted", elementId: "opening-1", kind: "opening", openingType: "window", hostId, s: 2000, side: 1, size: { widthMm: 1000, heightMm: 1200 } });
+    const read = (kinds: string[]) => {
+      const script = defineScript({
+        kind: "layout", reads: { kinds }, parameters: {},
+        run(ctx) { ctx.report("holes", ifc.holes(ctx, hostId).holes.length); },
+      });
+      return runScript(script, { slice: sliceModel(log.head, script.manifest.reads), values: {}, scriptHash: "sha256:wall-holes" });
+    };
+    await expect(read(["wall"])).rejects.toThrow(/opening.*reads.kinds/);
+    expect((await read(["wall", "opening"])).report).toEqual([{ label: "holes", value: 1 }]);
+  });
+
   it("as landed, both walls' net quantities are current to both readers", async () => {
     const { log, cut, control } = landed();
     for (const id of [cut, control]) {

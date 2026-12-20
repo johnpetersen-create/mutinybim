@@ -42,6 +42,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { compareDrainFall } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -1323,6 +1324,43 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 }
 
 // ------------------------------------------------------------------ public API
+
+/** Fall per horizontal run. The source identifies the design detail or the adopted criterion. */
+export interface FallBasis {
+  readonly drop: Measure;
+  readonly per: Measure;
+  readonly source: string;
+}
+export interface DrainFallSpec {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly design?: FallBasis;
+  readonly minimum?: FallBasis;
+}
+export interface DrainFallReport {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly planMm: number;
+  readonly modelledDropMm: number;
+  readonly modelledRatio: number | null;
+  readonly design: { readonly ratio: number; readonly source: string } | null;
+  readonly minimum: { readonly ratio: number; readonly source: string } | null;
+  readonly designAgainstMinimum: "meets" | "short" | "unknown";
+  readonly modelAgainstDesign: "meets" | "short" | "unknown";
+}
+
+function readFallBasis(basis: FallBasis | undefined, field: string) {
+  if (basis === undefined) return null;
+  if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
+      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
+      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
+      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+    throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
+  }
+  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+}
 
 export const plumbing = {
   /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
@@ -2752,6 +2790,25 @@ export const plumbing = {
       exhaust,
       ...(intake ? { intake } : {}),
     };
+  },
+
+  /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */
+  drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport {
+    if (!spec || typeof spec.segment !== "string" || !spec.segment.trim() ||
+        !((spec.upstream === "start" && spec.downstream === "end") || (spec.upstream === "end" && spec.downstream === "start"))) {
+      throw new ScriptRunError("plumbing.drainFall needs a pipe segment and opposite upstream and downstream endpoints (start and end).");
+    }
+    const design = readFallBasis(spec.design, "design");
+    const minimum = readFallBasis(spec.minimum, "minimum");
+    return onWorking(ctx, "plumbing.drainFall", (model): DrainFallReport => {
+      const pipe = model.elements[spec.segment];
+      if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe") {
+        throw new ScriptRunError(`Read a pipe segment for plumbing.drainFall. Check ${spec.segment} and include run_segment in reads.kinds.`);
+      }
+      const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
+      if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
+    });
   },
 
   /**

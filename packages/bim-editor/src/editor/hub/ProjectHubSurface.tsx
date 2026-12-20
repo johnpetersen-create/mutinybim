@@ -287,7 +287,7 @@ function ProjectRecords({
               Privacy View:
             </span>
             <Select value={privacyParty} onValueChange={setPrivacyParty}>
-              <SelectTrigger className="h-7 w-52 text-xs" data-testid="hub-privacy-perspective-select">
+              <SelectTrigger className="h-7 w-52 text-xs" aria-label="Privacy view" data-testid="hub-privacy-perspective-select">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
