@@ -4,6 +4,7 @@ import { to } from "@permitzip/bim-units";
 import { sectionNameOf, STRUCT_KEYS } from "./frame";
 import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
+import { BLOCKOUTS_KEY, blockedOutSweep, readBlockouts, type Blockout } from "./blockouts";
 import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfilePoint } from "./sections-precast";
 
 /**
@@ -19,6 +20,9 @@ import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfileP
  *   triangle mesh, so 3D views shade it and sections cut its real outline.
  *   The mesh carries the same profile as convex pieces (`convex`), so clash
  *   checks test a double tee's flange and stems and leave its troughs open.
+ *   A beam's blockouts (`struct.blockouts`, `blockouts.ts`) are cut out of
+ *   both: a column through the joint between two blocked-out tees meets no
+ *   concrete in 3D, in sections, in the clash checks or in the takeoff.
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
@@ -226,6 +230,18 @@ export function precastSectionOf(elements: Elements, el: BimElement): PrecastSec
   return sec ? withFlangeWidth(sec, elementTypeValue(elements, el, STRUCT_KEYS.flangeWidth)) : null;
 }
 
+/**
+ * A precast beam's own blockouts (`struct.blockouts`, never its type's: a
+ * blockout is where it is), rechecked against its section and plan length;
+ * null when it has none or its list no longer fits it (it is then whole).
+ */
+export function precastBlockoutsOf(el: BimElement, sec: PrecastSection): readonly Blockout[] | null {
+  if (el.kind !== "beam" || sec.member !== "beam" || memberSectionOutline(el)) return null;
+  const value = (el as { readonly values?: Readonly<Record<string, unknown>> }).values?.[BLOCKOUTS_KEY];
+  if (value === undefined) return null;
+  return readBlockouts(value, sec, Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y));
+}
+
 /** The kernel's section sweep, under the name this pack has always exported it by. */
 export const extrudeProfile = extrudeSection;
 
@@ -254,6 +270,13 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
     const sec = precastSectionOf(ctx.elements, el);
     if (!sec || sec.member !== "beam") return null;
     const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
+    const blockouts = precastBlockoutsOf(el, sec);
+    if (blockouts) {
+      // Blocked out: the same sweep with each blockout cut from the mesh and from its convex pieces alike.
+      const cut = blockedOutSweep(sec.profile, convexSections(sec.profile), blockouts, el.start, el.end, z.start, z.end);
+      if (!cut) return null;
+      return [{ shape: { form: "mesh", positionsMm: cut.positionsMm, indices: cut.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex: cut.convex, category: "structure", role: "architecture" } }];
+    }
     const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
     if (!mesh) return null;
     // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.

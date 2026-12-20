@@ -2,8 +2,8 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
-import { angleBetween, connectorRunFit, dist3, isPlumbLeg, partConnector, segmentAxis, segmentLength3 } from "./geometry";
-import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
+import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, partConnector, segmentAxis, segmentLength3 } from "./geometry";
+import { segmentWidthAxis, straightPiece, transitionSeat } from "./fittings/geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
 import { sizeWidth, sizeHeight, branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
@@ -361,6 +361,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
       if (sameSize(a.size, b.size)) issues.push({ code: "profile_incompatible", message: `${el.label} would join two runs of the same size; delete it instead`, elementIds: [el.id] });
       const why = transitionReason(a.size, b.size);
       if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
+      const unseated = transitionSeatIssue(elements, el, settings);
+      if (unseated) issues.push({ code: "disconnected", message: unseated, elementIds: [el.id] });
       return;
     }
     case "cap":
@@ -408,6 +410,26 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     }
   }
   issues.push({ code: "invalid_value", message: `${el.label} has the wrong number of openings`, elementIds: [el.id] });
+}
+
+/**
+ * Why a transition's far end is not where its type puts it, or null when
+ * it is. An eccentric transition keeps one side flat, so the run beyond it
+ * sits off the near centreline by the centre shift (`transitionSeat`); a
+ * concentric one keeps both ends on one centreline. `swap_fitting`, a route
+ * and a resize put the run there; this names one that is not (a model saved
+ * before they did, or an edit that left it behind).
+ */
+export function transitionSeatIssue(elements: Elements, el: RunFitting, settings: ModelSettings): string | null {
+  const seat = transitionSeat(elements, el);
+  if (!seat) return null;
+  const off = len3(seat.offBy);
+  if (off <= settings.connectorToleranceMm) return null;
+  const units = unitSystemOf(settings);
+  const name = runLabel(elements, el);
+  const small = sizeLabel(seat.far.size);
+  if (!seat.flat) return `${name} has both ends on one centreline, but its ${small} end is ${fineLengthText(off, units)} off it. Swap it to the same type again to bring the run beyond it back in line`;
+  return `${name} keeps its ${seat.flat} side flat, so its ${small} end sits ${fineLengthText(len3(seat.shift), units)} off the ${sizeLabel(seat.near.size)} centreline, but the run joined there is ${fineLengthText(off, units)} away from that. Swap it to the same type again to move the run onto it, or make it concentric`;
 }
 
 function partLinkIssues(elements: Elements, el: PartInstance, settings: ModelSettings, issues: RunIssue[]): void {

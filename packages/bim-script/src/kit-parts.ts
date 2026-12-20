@@ -1579,6 +1579,7 @@ export class PartBuilder {
    * the first box, cylinder or transition; `of: "body"`: the box around
    * everything built so far. Accepts `role` (`"source" | "load" | "passthrough"`)
    * and `openAsDesigned` (`true` for ports intentionally open to atmosphere/space).
+   * Up to 96 physical ports per type. Assign a unique id and offset to each entry.
    */
   connector(face: Face, c: ConnectorOnFace, of: "envelope" | "body" = "envelope"): this {
     assertKnownOptions(c, PART_CONNECTOR_ON_FACE_OPTIONS, "PartBuilder.connector");

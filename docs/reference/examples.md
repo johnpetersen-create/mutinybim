@@ -4,6 +4,70 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Unit terminal flow
+
+Read the supply and return shortfalls on Showcase RTU-1 (M-101), or build a heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.
+
+Run it: `npm run example -- unit-terminal-flow`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/unit-terminal-flow.ts`](../../packages/bim-script/examples/unit-terminal-flow.ts).
+
+```ts
+/**
+ * Unit terminal flow: a heat pump's supply checked against its schedule.
+ *
+ * The script builds a heat pump part whose supply outlet carries its
+ * scheduled 2,000 CFM, runs a supply trunk out of it and joins four
+ * 500 CFM diffusers to the trunk. Then `mechanical.unitFlows` walks the
+ * joined runs out from the outlet, adds up the diffusers' flows and prints
+ * the sum beside the scheduled flow. A diffuser with no flow set would be
+ * listed as unknown, never counted as zero.
+ *
+ * On Showcase this reads RTU-1 on M-101 without changing the model.
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- unit-terminal-flow`.
+ */
+import { defineScript, units, routes, parts, building, equipment, mechanical } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** The unit's scheduled supply airflow, CFM (a synthetic schedule row). */
+const SCHEDULED_CFM = 2000;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find("rtu-1")?.kind === "part") {
+      const report = mechanical.unitFlows(ctx, { units: ["rtu-1"] });
+      for (const row of report.units) ctx.report(row.systemKind, row);
+      return;
+    }
+    ctx.note({ publicNote: "Demonstrate a unit's terminal flow summed beside its scheduled flow on a synthetic heat pump." });
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // The heat pump: a box with its supply outlet on one end, rated at the scheduled flow.
+    const hp = parts.part("Heat pump", { type: "2,000 CFM", category: "mechanical_equipment" });
+    hp.box({ length: units.in(48), width: units.in(30), height: units.in(24) });
+    hp.connector("front", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(16), height: units.in(12), role: "source", flow: SCHEDULED_CFM });
+    ctx.edit({ type: "save_part_types", label: "Heat pump, 2,000 CFM", types: [{ typeId: "example.hp.2000", definition: hp.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.hp.2000", at: at(2, 10), height: ft(10), mark: "HP-1" });
+
+    // A supply trunk out of the outlet, and four diffusers below it.
+    const trunk = routes.along(ctx, { level, domain: "duct", size: routes.rect(units.in(16), units.in(12)), system: { id: "sa-hp1", kind: "supply_air", name: "HP-1 supply" }, from: unit.connector("supply"), points: [at(44, 10)] });
+    const diffusers = [12, 20, 28, 36].map((x, i) =>
+      equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(x, 10), height: ft(9), mark: `SD-${i + 1}` }),
+    );
+    mechanical.connectDiffusers(ctx, { from: diffusers.map((part) => ({ part, cfm: 500 })), into: trunk.segment(1) });
+
+    // The diffusers' flows summed over the joins, beside the unit's scheduled flow.
+    const flows = mechanical.unitFlows(ctx, { units: ["HP-1"] });
+    for (const row of flows.units) ctx.report(row.unitName, { connected: row.connectedFlow, scheduled: row.scheduledFlow, from: row.scheduledFrom, state: row.state, line: row.line });
+    ctx.label(flows.units[0]?.line ?? flows.summary);
+  },
+});
+```
+
 ## Inspect successive decisions
 
 Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.
@@ -905,6 +969,105 @@ export default defineScript({
 });
 ```
 
+## Supply trunk stepping down flat on top
+
+A 30x16 supply trunk that steps down to 24x14, 18x12 and 12x10 with the top of duct held at 10'-8": three eccentric reducers, flat on top, asked for three ways (fittings.transition on routes.along, swap_fitting on a reducer drawn concentric, transition on routes.resize), with a 10x6 tap on one side of each of the first three sizes. The duct beyond each reducer sits on its shifted centreline, and a swap moves what is beyond it. Checks the top of duct and each joint.
+
+Run it: `npm run example -- flat-top-reducers`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/flat-top-reducers.ts`](../../packages/bim-script/examples/flat-top-reducers.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A supply trunk that steps down three sizes with the top of duct held level,
+ * the way it runs tight under structure: every reducer is eccentric, flat on
+ * top, and the smaller duct beyond each one sits on the reducer's shifted
+ * centreline. Shows the three ways to ask for one:
+ *
+ * 1. `fittings: { transition }` on `routes.along` when the trunk continues at a new size;
+ * 2. `swap_fitting` on a reducer already drawn concentric (what is beyond it moves with it);
+ * 3. `transition` on `routes.resize` when a stretch of a piece takes a new size.
+ *
+ * `flat` is read looking from the duct that stays to the duct that moves:
+ * `top` / `bottom` keep that face level, `left` / `right` keep that side straight.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const FLAT_TOP = { family: "duct.transition.eccentric", params: { flat: "top" } } as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Synthetic flat-top trunk. Sizes, taps and pressure losses are for illustration; confirm them for a real system." });
+    const { ft, in: inch } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const at = (x: number, y: number) => ({ x: ft(x + 1500), y: ft(y + 900) });
+    const run = { level, domain: "duct", system: { id: "ftop-sa", kind: "supply_air", name: "Flat-top supply trunk" } } as const;
+    const tap = (id: string, trunk: string, x: number) =>
+      routes.branch(ctx, { ...run, id, trunk, size: routes.rect(inch(10), inch(6)), points: [at(x, 0), at(x, 5)] });
+
+    // 30x16 with its centreline at 10 ft: the top of duct is at 10'-8" and stays there.
+    const a = routes.along(ctx, { ...run, id: "ftop-a", size: routes.rect(inch(30), inch(16)), height: ft(10), points: [at(0, 0), at(20, 0)] });
+    tap("ftop-t1", a.segment(1), 12);
+
+    // 1. Continue at 24x14 and ask for the reducer: the new run goes 1 in. up, onto the reducer's small end.
+    const b = routes.along(ctx, { ...run, id: "ftop-b", size: routes.rect(inch(24), inch(14)), from: routes.atRunEnd(a.segment(1), "end"), fittings: { transition: FLAT_TOP }, points: [at(20, 0), at(40, 0)] });
+    tap("ftop-t2", b.segment(1), 32);
+
+    // 2. Continue at 18x12 with the system's own (concentric) reducer, tap it, then swap the reducer:
+    //    the 18x12 run and its tap rise 1 in. with the reducer's small end.
+    const c = routes.along(ctx, { ...run, id: "ftop-c", size: routes.rect(inch(18), inch(12)), from: routes.atRunEnd(b.segment(1), "end"), points: [at(40, 0), at(70, 0)] });
+    tap("ftop-t3", c.segment(1), 50);
+    // The kit declares model fields as unknown. Read just the coordinates and links this example uses.
+    type Point = { y: number; z: number };
+    type Port = { position: Point; link?: { elementId: string } };
+    const reducers = () => ctx.model.ofKind("run_fitting")
+      .filter((f) => f.systemId === "ftop-sa" && f.fittingType === "transition")
+      .map((f) => ({ id: f.id, ports: f.ports as readonly Port[], flat: (f.params as { flat?: string } | undefined)?.flat }));
+    const drawnConcentric = reducers().find((f) => f.ports.some((p) => p.link?.elementId === c.segment(1)));
+    if (!drawnConcentric) throw new Error("Expected a reducer where the 18x12 run starts.");
+    ctx.edit({ type: "swap_fitting", fittingId: drawnConcentric.id, ...FLAT_TOP });
+
+    // 3. The last 12 ft of that piece drops to 12x10, flat on top again.
+    routes.resize(ctx, { segments: [c.segment(1)], from: ft(18), size: routes.rect(inch(12), inch(10)), transition: FLAT_TOP });
+
+    // The top of duct never moves: every trunk piece's centreline height plus half its depth is 10'-8".
+    const trunk = ctx.model.ofKind("run_segment")
+      .filter((s) => s.systemId === "ftop-sa" && Math.abs((s.start as Point).y - (s.end as Point).y) < 0.5)
+      .map((s) => {
+        const size = s.size;
+        if (!size || typeof size !== "object" || !("shape" in size) || size.shape !== "rect" ||
+            !("width" in size) || typeof size.width !== "number" || !("height" in size) || typeof size.height !== "number") {
+          throw new Error(`Expected a rectangular trunk at ${s.id}.`);
+        }
+        return { id: s.id, start: s.start as Point, width: size.width, height: size.height };
+      });
+    const tops = trunk.map((s) => s.start.z + s.height / 2);
+    const sizes = [...new Set(trunk.map((s) => `${Math.round(s.width / 25.4)}x${Math.round(s.height / 25.4)}`))];
+    if (sizes.length !== 4) throw new Error(`Expected four trunk sizes, found ${sizes.join(", ")}.`);
+    if (tops.some((z) => Math.abs(z - tops[0]!) > 0.5)) throw new Error(`The top of duct moved: ${tops.map((z) => Math.round(z)).join(", ")} mm.`);
+
+    // Each joint is closed: both ends of every reducer are joined, and each end sits on the centreline of the duct joined there.
+    const made = reducers();
+    if (made.length !== 3) throw new Error(`Expected three reducers, found ${made.length}.`);
+    for (const f of made) {
+      for (const port of f.ports) {
+        const piece = trunk.find((s) => s.id === port.link?.elementId);
+        if (!piece) throw new Error(`${f.id} has an end joined to no duct.`);
+        const off = Math.hypot(port.position.y - piece.start.y, port.position.z - piece.start.z);
+        if (off > 0.5) throw new Error(`${f.id} sits ${off.toFixed(1)} mm off the ${piece.id} centreline.`);
+      }
+    }
+    // Only the trunk's two ends and the three tap stubs are left open.
+    const open = checks.openEnds(ctx, { ids: ctx.model.ofKind("run_segment").filter((s) => s.systemId === "ftop-sa").map((s) => s.id) }).runEnds;
+    if (open.length !== 5) throw new Error(`Expected five open ends (the trunk's two and three tap stubs), found ${open.length}.`);
+    ctx.report("Flat-top trunk", { sizes, topOfDuctMm: Math.round(tops[0]!), reducers: made.map((f) => ({ id: f.id, flat: f.flat })), openEnds: open.length });
+    ctx.label("Supply trunk stepping down three sizes, flat on top, taps on one side");
+  },
+});
+```
+
 ## Duct riser with opposed branches
 
 Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.
@@ -1655,7 +1818,7 @@ import { defineScript, equipment, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, linked: true, kinds: ["part_type"] },
+  reads: { levels: true, linked: true, kinds: ["part", "part_type"] },
   parameters: {},
   run(ctx) {
     const level = ctx.model.ofKind("level")[0];
@@ -1667,13 +1830,14 @@ export default defineScript({
     // The Showcase partition already has a receptacle at its midpoint.
     const at = { x: wall.start.x + (wall.end.x - wall.start.x) / 4, y: wall.start.y + (wall.end.y - wall.start.y) / 4 };
     const toward = { x: at.x + wall.normalLeft.x * 500, y: at.y + wall.normalLeft.y * 500 };
-    const snap = ctx.model.snapToLinkedWall(at, { levelId: level.id, modelId: wall.linkedModelId, preferRoomSidePoint: toward });
-    if (!snap) throw new Error("No finish face within reach.");
-    ctx.note({ publicNote: "Place a wall-mounted duplex on the first linked partition." });
+    ctx.note({ publicNote: "Seat the duplex on the room side of a linked partition." });
     const part = equipment.place(ctx, { level: level.id, type: "builtin:duplex-receptacle@1",
-      at: { x: units.mm(snap.pointOnFace.x), y: units.mm(snap.pointOnFace.y) }, height: units.in(18) });
-    ctx.edit({ type: "set_part_host", ids: [part.id], host: snap.host });
-    ctx.report("Linked wall", { partId: part.id, globalId: snap.host.globalId, stationMm: snap.stationMm });
+      at: { x: units.mm(at.x), y: units.mm(at.y) }, height: units.in(18) });
+    const seats = equipment.hostOnLinkedWall(ctx, part.id, {
+      linkedModelId: wall.linkedModelId, globalId: wall.globalId,
+      toward: { x: units.mm(toward.x), y: units.mm(toward.y) }, maxDistance: units.mm(500),
+    });
+    ctx.report("Linked wall", seats);
   },
 });
 ```
@@ -8562,6 +8726,53 @@ export default defineScript({
 });
 ```
 
+## Egress lighting at designated exits
+
+A corridor with two exterior doors and one emergency light: egress lighting sampled at every exterior door, then only at the door designated as an exit.
+
+Run it: `npm run example -- egress-designated-exits`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/egress-designated-exits.ts`](../../packages/bim-script/examples/egress-designated-exits.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Egress lighting sampled only at the doors designated as exits. Creates a synthetic corridor in a new model for review.
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening"], calc: ["electrical.photometrics_egress"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Model a synthetic corridor to compare egress lighting sampled at every exterior door and at the designated exit only." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Put the example clear of the Showcase building so its rooms cannot mask the outdoor side of either door.
+    const at = (x: number, y: number) => ({ x: units.ft(730 + x), y: units.ft(730 + y) });
+    const outline = [at(0, 0), at(40, 0), at(40, 8), at(0, 8)];
+    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: units.in(6), height: units.ft(10) });
+    building.room(ctx, { level, number: "EX-68", name: "Main Corridor", outline });
+    // Two exterior doors in the south wall: D1 is the designated exit, D2 is an ordinary door.
+    const exit = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36), mark: "D1" });
+    building.door(ctx, { wall: walls.element(1), along: units.ft(30), width: units.in(36), mark: "D2" });
+    const em = equipment.place(ctx, { level, type: "builtin:troffer-2x4-led-em@1", at: at(8, 4), height: units.ft(9), mark: "EM1" });
+    electrical.setLuminaireIes(ctx, em, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });
+
+    // On a model with the Openings add-on, exitDoors: "designated" picks the doors whose Designated exit is Yes.
+    type Detail = { paths: { name: string; kind: string }[]; coverage: { exitDoors: unknown; uncheckedRoutes: unknown } };
+    const check = (exitDoors?: string[]) => {
+      const result = electrical.runEgressLightingCheck<{ ok: true; run: { detail: Detail } } | { ok: false; reason: string }>(
+        ctx, { gridSpacing: units.ft(2), ...(exitDoors ? { exitDoors } : {}) },
+      );
+      if (!result.ok) throw new Error(result.reason);
+      return result.run.detail;
+    };
+    const pads = (r: Detail) => r.paths.filter((p) => p.kind === "exit_discharge").map((p) => p.name);
+    const all = check();
+    const designated = check([exit]);
+    ctx.report("Exit discharge sampled at every exterior door", pads(all));
+    ctx.report("Exit discharge sampled at the designated exit only", { pads: pads(designated), exitDoors: designated.coverage.exitDoors, unchecked: designated.coverage.uncheckedRoutes });
+  },
+});
+```
+
 ## Tags clear of a panel's working space; no framing sizes on MEP plans
 
 Models an electrical room under two W16x26 beams with a panel on its north wall (its NEC 110.26 working space drawn in front). documents.autoTag tags the panel on a 1/8" power plan with leaders always: the tag keeps off the working space's name and the plan's other words, moving off on its leader. A mechanical plan of the room draws the beams halftone without their sizes; the framing plan prints them. Puts the three plans on sheet E-901.
@@ -8845,6 +9056,31 @@ export default defineScript({
 });
 ```
 
+## School lighting minimum
+
+Checks a school or university general lighting minimum from 1,000 ft² using NEC 2020 Table 220.12. Reports 3,000 VA including continuous loading, separately from panel demand.
+
+Run it: `npm run example -- school-lighting`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/school-lighting.ts`](../../packages/bim-script/examples/school-lighting.ts).
+
+```ts
+/**
+ * Independent school lighting minimum at 3 VA/ft², NEC 2020 Table 220.12.
+ * Select only floor area served by this supply and subject to this row.
+ * Compare to the lighting subtotal used in sizing. Do not add both loads.
+ */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const area = units.of("area", 1000, "ft2");
+    ctx.report("School general lighting", electrical.schoolLightingMinimum2020(area));
+  },
+});
+```
+
 ## Demand profile
 
 One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.
@@ -8978,6 +9214,43 @@ export default defineScript({
     const row = (r: Loads) => ({ rules: r.rules.label, connectedVa: Math.round(r.connectedVa), demandVa: Math.round(r.demand.demandVa), lines: r.demand.lines.map((l) => `${l.key}: ${Math.round(l.demandVa)} VA (${l.basis}) [${l.cite[0] ?? "no citation"}]`), notes: r.demand.notes });
     ctx.report("Panel LP-1 under three demand profiles", { standard: row(standard), derived: row(derived), byArea: row(byArea), savedByName: row(saved), setOnPanel: row(onPanel), loadClasses: classes.map((c) => `${c.id}: ${c.label}`) });
     ctx.label(`LP-1 ${Math.round(standard.connectedVa)} VA connected: ${Math.round(standard.demand.demandVa)} VA standard, ${Math.round(derived.demand.demandVa)} VA lab benches, ${Math.round(byArea.demand.demandVa)} VA by area`);
+  },
+});
+```
+
+## High-density cabinet entries
+
+Three rows of conduit entries on a pull box. The 36 physical connectors have distinct IDs and offsets. The limit per type is 96 with updated peers, 24 otherwise.
+
+Run it: `npm run example -- cabinet-entries`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cabinet-entries.ts`](../../packages/bim-script/examples/cabinet-entries.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Model spare entries on a pull box. Each entry is a separate route end.
+ * In Showcase, inspect the two rows on panel HP-1 on sheet E-101.
+ * This example uses synthetic dimensions. Check actual enclosure and hub spacing.
+ */
+import { defineScript, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const box = parts.part("Pull box", { type: "Three rows of twelve", category: "electrical_equipment" });
+    box.box({ length: mm(600), width: mm(200), height: mm(300) });
+    for (let i = 0; i < 36; i++) {
+      const x = mm((i % 12 - 5.5) * 45);
+      const y = mm((Math.floor(i / 12) - 1) * 55);
+      box.cylinder({ diameter: mm(32), height: mm(12) }, { x, y, base: mm(300) });
+      box.connector("top", {
+        id: "entry" + (i + 1), label: "Spare entry " + (i + 1),
+        domain: "electrical", systemKind: "power", role: "passthrough", openAsDesigned: true,
+        shape: "round", diameter: units.in(0.75), offset: [x, y],
+      }, "body");
+    }
+    ctx.parts.define("demo.pull_box_36", box.build());
   },
 });
 ```
@@ -9209,6 +9482,88 @@ export default defineScript({
 });
 ```
 
+## Structural load path and beam deflection
+
+A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read("struct.load_path") and reports each beam's end reactions and deflection and each footing's load.
+
+Run it: `npm run example -- structural-load-path`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-load-path.ts`](../../packages/bim-script/examples/structural-load-path.ts).
+
+```ts
+/**
+ * Structural load path: a two-beam frame, read back from the script.
+ *
+ * The script builds two W16x26 beams spanning 20 ft on four W10x33 columns
+ * and 5 ft pad footings, under a 14 x 20 ft office floor deck that spans
+ * between the beams. Then it reads the Structural add-on's gravity load path
+ * with ctx.read("struct.load_path") and reports each beam's end reactions
+ * and deflection and each footing's load, the same numbers the beam, column
+ * and footing fields show. One service-level case (dead + live + equipment,
+ * unfactored): a licensed engineer checks it before anyone relies on it.
+ *
+ * Set `showcase` to true to read the Showcase frame instead (sheet S-301's
+ * Beam Schedule shows the same deflections); it changes nothing.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- structural-load-path`.
+ */
+import { defineScript, units, building, type ScriptContext } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+interface Loads { readonly total: number }
+interface LoadPath {
+  readonly beams: readonly { readonly id: string; readonly label: string; readonly startReaction: Loads; readonly endReaction: Loads; readonly maxDeflection?: number }[];
+  readonly footings: readonly { readonly id: string; readonly label: string; readonly load: Loads | null }[];
+  readonly unsupportedBeamEnds: readonly unknown[];
+  readonly problems: readonly string[];
+  readonly basis: string;
+}
+
+/** Newtons to kips, for the report (the read gives forces in newtons and lengths in metres). */
+const kips = (n: number) => Math.round((n / 4448.2216) * 100) / 100;
+
+export default defineScript({
+  kind: "layout",
+  // The load path reads every level, member, deck, footing (a component) and equipment part, and the types
+  // (element_type, part_type) members take their section, E and weight from.
+  reads: { levels: true, kinds: ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type"] },
+  parameters: { showcase: { type: "boolean", label: "Read the Showcase frame (S-301) instead of building a bay", default: false } },
+  run(ctx, { showcase }) {
+    if (!showcase) buildBay(ctx);
+
+    // The gravity load path of the working model: the Showcase as saved, or the bay the script just built.
+    const lp = ctx.read<LoadPath>("struct.load_path");
+    ctx.report("Beam reactions (kips)", lp.beams.map((b) => ({ beam: b.label, id: b.id, start: kips(b.startReaction.total), end: kips(b.endReaction.total), maxDeflectionIn: b.maxDeflection === undefined ? null : Math.round((b.maxDeflection / 0.0254) * 1000) / 1000 })));
+    ctx.report("Footing loads (kips)", lp.footings.map((f) => f.load === null
+      ? { footing: f.label, id: f.id, total: null, reason: "No bearing column" }
+      : { footing: f.label, id: f.id, total: kips(f.load.total) }));
+    ctx.report("Load path notes", { unsupportedBeamEnds: lp.unsupportedBeamEnds.length, problems: lp.problems, basis: lp.basis });
+    if (showcase) return;
+
+    const reactions = lp.beams.map((b) => kips(b.startReaction.total + b.endReaction.total));
+    ctx.label(`two-beam frame: ${lp.beams.length} beams carrying ${reactions.join(" and ")} kips onto ${lp.footings.length} footings, ${lp.unsupportedBeamEnds.length} unsupported ends`);
+  },
+});
+
+/** Two beams on four columns and pad footings, under an office floor deck. */
+function buildBay(ctx: ScriptContext): void {
+  const ground = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+  const floor = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+
+  // Four columns on pad footings at the corners of a 20 x 14 ft bay.
+  for (const [mark, x, y] of [["A1", 0, 0], ["B1", 20, 0], ["A2", 0, 14], ["B2", 20, 14]] as const) {
+    building.footing(ctx, { level: ground, at: at(x, y), width: ft(5), thickness: units.in(18), mark: `F-${mark}` });
+    building.column(ctx, { level: ground, at: at(x, y), topLevel: floor, section: "W10x33", mark: `C-${mark}` });
+  }
+  // Two beams on lines 1 and 2, and the floor deck spanning between them (90°: along y).
+  const stiffness = units.of("stress", 29000, "ksi");
+  building.beam(ctx, { level: floor, from: at(0, 0), to: at(20, 0), section: "W16x26", elasticModulus: stiffness, mark: "B-1" });
+  building.beam(ctx, { level: floor, from: at(0, 14), to: at(20, 14), section: "W16x26", elasticModulus: stiffness, mark: "B-2" });
+  building.floor(ctx, { level: floor, points: [at(0, 0), at(20, 0), at(20, 14), at(0, 14)], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space" });
+}
+```
+
 ## Swap terminal neck size
 
 A kitchen exhaust grille E2 with a 4"x4" inlet on a 4"x4" branch, swapped for the 50 CFM grille whose inlet is 6"x4". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.
@@ -9277,6 +9632,28 @@ export default defineScript({
     const swapped = ctx.model.find(e2.id);
     ctx.report("swap", { part: e2.id, type: swapped?.kind === "part" ? swapped.typeId : null, segments });
     ctx.label("E2 swapped for the 50 CFM 6\"x4\" grille; its branch is 6\"x4\" with no transition");
+  },
+});
+```
+
+## Measure a conductor path
+
+Trace the centerline of duct bank DB-1 Way 1 on E-104, including its 45° bend and open ends.
+
+Run it: `npm run example -- conductor-path --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/conductor-path.ts`](../../packages/bim-script/examples/conductor-path.ts).
+
+```ts
+/** On Showcase E-104, measure one duct bank way and check its ends. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report", reads: { kinds: ["run_segment", "run_fitting", "part", "mep_system"] }, parameters: {},
+  run(ctx) {
+    const trace = routes.tracePath(ctx, ["db-1-r1c1-s1", "db-1-r1c1-s2"]);
+    ctx.report("Way 1 centerline, excluding conductor tails", {
+      status: trace.status, issues: trace.issues, lengthMm: trace.lengthMm, levelId: trace.levelId,
+      bends: trace.pieces.filter(piece => piece.radiusMm !== undefined),
+    });
   },
 });
 ```
@@ -14706,6 +15083,49 @@ export default defineScript({
 });
 ```
 
+## Wall symbol below an overhead duct
+
+Two hidden-line plans of Showcase R-01 with the same wall symbol. Only the second includes the overhead duct in its view range.
+
+Run it: `npm run example -- wall-symbol-under-run --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/wall-symbol-under-run.ts`](../../packages/bim-script/examples/wall-symbol-under-run.ts).
+
+```ts
+/** Preview on disposable Showcase. Compare the same duplex in both plans. */
+import { defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    if (device?.kind !== "part" || device.host?.kind !== "wall_face") {
+      ctx.report("Wall symbol", "Open Showcase with the R-01 wall device.");
+      return;
+    }
+    const mm = units.mm, level = device.levelId;
+    const p = (x: number, y: number) => ({ x: mm(device.position.x + x), y: mm(device.position.y + y) });
+    ctx.note({ publicNote: "Compare the paper symbol for R-01 below a temporary overhead duct on Showcase." });
+    routes.along(ctx, {
+      level, domain: "duct", size: routes.rect(mm(300), mm(175)), height: mm(2500),
+      system: { id: "symbol-test", kind: "supply_air", name: "Symbol test" },
+      points: [p(210, -550), p(210, 550)],
+    });
+    const sheet = documents.sheet(ctx, { number: "E-901", name: "Wall symbol review", discipline: "electrical" });
+    for (const high of [false, true]) {
+      const view = documents.planView(ctx, {
+        level, name: high ? "R-01 with overhead duct" : "R-01 below duct range", scale: 48,
+        viewTop: mm(high ? 2700 : 2000), detailLevel: "medium", visualStyle: "hidden_line",
+        crop: { from: p(-1800, -850), to: p(1800, 1450) },
+        hide: ["tags", "dimensions", "grids", "rooms", "space_labels", "run_labels", "opening_tags"],
+      });
+      documents.place(ctx, sheet, view, { x: mm(high ? 520 : 280), y: mm(255) }, 48);
+    }
+    ctx.report("Wall symbol", { id: device.id, mark: device.mark, sheet });
+  },
+});
+```
+
 ## Ducts through wall openings
 
 A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.
@@ -15748,6 +16168,51 @@ export default defineScript({
 });
 ```
 
+## Flush outlet in a one-sided wall recess
+
+A wall-face electrical device with a recessed back box and a larger proud plate. Three type lengths describe the recess for clash checks without cutting a hole through the wall.
+
+Run it: `npm run example -- wall-recess`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-recess.ts`](../../packages/bim-script/examples/wall-recess.ts).
+
+```ts
+/**
+ * Flush device with a one-sided back box. Run with npm run example -- wall-recess.
+ * Positive length type values centre the pocket on the wall station and
+ * mounting height. Local -Y is into the wall. Only proud trim can overhang.
+ * Coordination still checks the opposite face, other equipment and openings.
+ * This records fit intent only. It cuts no wall and approves no construction.
+ */
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Check a synthetic flush device and its one-sided wall recess." });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const wall = building.wall(ctx, {
+      level, from: { x: mm(820000), y: mm(0) }, to: { x: mm(824000), y: mm(0) },
+      thickness: mm(120), height: mm(2800),
+    });
+    const p = parts.part("Flush outlet", { type: "Single", category: "electrical_device", hosting: "wall_face" });
+    p.param("wall_recess_width", { label: "Recess width", value: mm(60) });
+    p.param("wall_recess_height", { label: "Recess height", value: mm(100) });
+    p.param("wall_recess_depth", { label: "Recess depth", value: mm(50) });
+    p.box({ length: mm(60), width: mm(50), height: mm(100) }, { x: mm(0), y: mm(-25), base: mm(-50) });
+    p.box({ length: mm(78), width: mm(4), height: mm(120) }, { x: mm(0), y: mm(2), base: mm(-60) });
+    const type = "example.flush-outlet";
+    ctx.edit({ type: "save_part_types", label: "Flush outlet", types: [{ typeId: type, definition: p.build() }] });
+    const onWall = { wall, along: mm(1000), toward: { x: mm(821000), y: mm(500) } };
+    const outlet = equipment.place(ctx, { type, level, onWall, height: mm(450), mark: "R1" });
+    // Reducing the declared depth to 40 mm here leaves a hard clash with the wall.
+    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id], involving: true, types: ["hard"] }));
+    ctx.label("Check recessed outlet fit");
+  },
+});
+```
+
 ## Window trim on a facade's outside face
 
 A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.
@@ -15982,6 +16447,39 @@ export default defineScript({
       min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
     });
     ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
+  },
+});
+```
+
+## Review working and service clearances against linked slopes
+
+Lists clearance-intrusion findings and flags absent links. Closed roof and slab faces can rule out a false overlap with a static zone. Check remaining linked bounds in section.
+
+Run it: `npm run example -- linked-clearance`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-clearance.ts`](../../packages/bim-script/examples/linked-clearance.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Review static working and service spaces in section, including Showcase M-201.
+// A remaining linked depth is a bounds overlap, not measured material thickness.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const links = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    const report = checks.clashReport(ctx, {
+      scope: "all", onlyRules: ["clearance-intrusion"], includeLinked: true, detail: "compact", maxFindings: 12,
+    });
+    ctx.report("Clearance review", {
+      scope: links.length
+        ? "Check linked bounds in section. Only closed roof and slab faces can rule out static zone overlaps."
+        : "No linked geometry loaded. Linked clearances remain unverified.",
+      total: report.total, shown: report.shown, findings: report.findings,
+      notChecked: report.not_checked, turnedOff: report.turned_off, warning: report.warning,
+      partial: report.shown < report.total,
+    });
   },
 });
 ```
@@ -16547,6 +17045,104 @@ export default defineScript({
       clear: fans.filter((id) => !found.some((f) => f.elementIds.includes(id))).map(name),
     });
     ctx.label(`Double tee troughs: ${hard.length} hard clash(es) among 4 jet fans`);
+  },
+});
+```
+
+## A column through a double tee joint: flange blockouts
+
+Draws two 12DT34 double tees side by side and a continuous 18 in. precast column on a footing that rises through the joint between them to the level above. The structure check reports the column against each whole tee as a member clash; building.setBeamBlockouts blocks out each tee's flange round the column (20 in. long, 10 in. deep: DT-A's right side, DT-B's left), and the same check reports nothing, since the blocked-out solids no longer overlap. Reads the blockouts back, reports the 0.93 ft3 of precast concrete they took out of the takeoff, and shows a blockout deep enough to cut a stem away refused in words.
+
+Run it: `npm run example -- double-tee-column-blockout`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/double-tee-column-blockout.ts`](../../packages/bim-script/examples/double-tee-column-blockout.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A continuous column up through the joint between two double tees, each
+ * tee's flange blocked out round it.
+ *
+ * In a precast parking deck a column added between girder lines (one that
+ * carries a pool over a garage, say) rises through the joint between two
+ * tees. The precaster blocks out each tee's flange round it. Drawn as one
+ * continuous column through two whole tees, the structure check reports it
+ * as a clash with each tee; stopping the column under the 4 in. flange and
+ * starting it again on top misdraws it. `building.setBeamBlockouts` (or
+ * `blockouts` on `building.beam`) cuts each blockout out of the tee's body:
+ * the 3D view, sections, plan, the takeoff, IFC export and the clash checks
+ * all leave it out, so the same column through the blocked-out tees is no
+ * clash. Nothing is special-cased by name: the solids no longer overlap.
+ *
+ * Two 12DT34 tees (4 in. flange, stems 6 ft apart; typical PCI Design
+ * Handbook proportions, to confirm against the precaster's shop drawings)
+ * span 40 ft, 12 ft on centre, their tops on Level 2. An 18 in. square
+ * precast column stands on a pad footing at the joint between them, 30 ft
+ * along, and runs on up to Level 3. The script reports the structure check
+ * against the column before (DT-A and DT-B each clash with it), blocks out
+ * each tee's flange 20 in. long and 10 in. deep (1 in. clear of the column
+ * all round: DT-A's right side looking along it, DT-B's left), checks again
+ * (nothing), reads the blockouts back and reports the precast concrete the
+ * two blockouts took out of the takeoff: 2 x 4 x 10 x 20 = 1,600 in3, 0.93 ft3.
+ * A blockout deep enough to cut a stem away is refused in words.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- double-tee-column-blockout`.
+ */
+import { building, checks, cost, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other precast examples.
+const X0 = 1240;
+const Y0 = 1100;
+const at = (xIn: number, yFt: number) => ({ x: inch(X0 * 12 + xIn), y: ft(Y0 + yFt) });
+const SPAN = 40;
+/** The column's centre along the tees, ft, and its size, in. */
+const COLUMN_AT = 30;
+const COLUMN = 18;
+/** Clear space round the column inside each blockout, in. */
+const CLEAR = 1;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "component"] },
+  parameters: {},
+  notes: { publicNote: "A continuous precast column up through the joint between two double tees, each tee's flange blocked out round it." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "DT Blockout Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "DT Blockout Level 2", elevation: ft(11) });
+    const l3 = building.level(ctx, { name: "DT Blockout Level 3", elevation: ft(22) });
+
+    // Two tees side by side, 12 ft on centre, running north: the joint between them is 72 in. east of DT-A's line.
+    const dtA = building.beam(ctx, { level: l2, from: at(0, 0), to: at(0, SPAN), section: "12DT34", mark: "DT-A" });
+    const dtB = building.beam(ctx, { level: l2, from: at(144, 0), to: at(144, SPAN), section: "12DT34", mark: "DT-B" });
+    // One column from its footing on Level 1 straight up through the deck to Level 3.
+    building.footing(ctx, { level: l1, at: at(72, COLUMN_AT), width: ft(5), thickness: inch(18), mark: "F-5" });
+    const column = building.column(ctx, { level: l1, topLevel: l3, at: at(72, COLUMN_AT), section: "PC18X18", mark: "PC-5" });
+
+    const structure = () => checks.clashReport(ctx, { ids: [column], involving: true, types: ["structure"], detail: "full", maxFindings: 20 });
+    const concrete = () => cost.takeoff(ctx).filter((t) => t.classId === "struct.beam_precast" && t.measure.key === "qto.volume").reduce((s, t) => s + t.value, 0);
+    ctx.report("Before: the column through two whole tees", structure());
+    const before = concrete();
+
+    // Each tee's flange blocked out round the column: looking north along the tees, the joint is DT-A's right and DT-B's left.
+    const blockout = (side: "left" | "right") => ({ along: ft(COLUMN_AT), side, length: inch(COLUMN + 2 * CLEAR), depth: inch(COLUMN / 2 + CLEAR) });
+    building.setBeamBlockouts(ctx, dtA, [blockout("right")]);
+    building.setBeamBlockouts(ctx, dtB, [blockout("left")]);
+    ctx.report("After: the column through the blocked-out tees", structure());
+    ctx.report("DT-A's blockouts", building.beamBlockouts(ctx, dtA));
+
+    // 1 m3 = 35.3147 ft3.
+    ctx.report("Precast concrete the blockouts took out", { ft3: Math.round((before - concrete()) * 35.3147 * 100) / 100 });
+
+    // A blockout 41 in. in from DT-B's left flange edge would cut its left stem away entirely.
+    let refused = "";
+    try {
+      building.setBeamBlockouts(ctx, dtB, [{ ...blockout("left"), depth: inch(41) }]);
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+    }
+    ctx.report("Refused", refused);
+    ctx.label("Block out two double tees' flanges round a column at their joint");
   },
 });
 ```

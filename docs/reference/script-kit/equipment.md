@@ -12,6 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`equipment.reviewSubsystem`](#equipmentreviewsubsystem): Reviews exact type, zone, mount, world connector pose and opening profile.
 - [`equipment.place`](#equipmentplace): Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`).
 - [`equipment.hostOnWall`](#equipmenthostonwall): Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
+- [`equipment.hostOnLinkedWall`](#equipmenthostonlinkedwall): Snap existing parts to the nearest wall face in a specific linked IFC instance.
 - [`equipment.changeType`](#equipmentchangetype): Points placed equipment at another type.
 - [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
 - [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
@@ -487,13 +488,13 @@ export default defineScript({
 
 ## equipment.hostOnWall
 
-Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
+Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth centred at the insertion point. The pocket must fit on one face, clear of openings. See example wall-recess.
 
 ```ts
 hostOnWall(ctx: ScriptContext, partIds: string | readonly string[], onWall?: WallMountSpec | "nearest", opts?: { maxDistance?: Measure }): readonly { partId: string; wallId: string; side: 1 | -1; stationMm: number }[]
 ```
 
-Topics: wall host, wall face, rehost, hostOnWall, receptacle, switch, flush on wall, mount on wall
+Topics: wall host, wall face, rehost, hostOnWall, receptacle, switch, flush on wall, mount on wall, wall recess, recessed box, flush outlet, recessed device, wall pocket, back box, flush receptacle, wall_recess_depth
 
 <details><summary>Example script</summary>
 
@@ -507,6 +508,39 @@ export default defineScript({
     const w = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) } });
     const r = equipment.place(ctx, { level: "L1", type: "builtin:duplex-receptacle@1", at: { x: units.ft(6), y: units.ft(0.5) }, height: units.in(18), mark: "R-1" });
     equipment.hostOnWall(ctx, r.id, { wall: w, toward: { x: units.ft(6), y: units.ft(4) } });
+  },
+});
+```
+
+</details>
+
+## equipment.hostOnLinkedWall
+
+Snap existing parts to the nearest wall face in a specific linked IFC instance. Use linkedModelId from ctx.model.linkedWalls(), optional wall globalId, toward for room side, and maxDistance (default 1500 mm). Keeps each ID and height. Stores a linked_wall_face snapshot. Review and rehost after a link update. Check openings and field clearances separately.
+
+```ts
+hostOnLinkedWall(ctx: ScriptContext, partIds: string | readonly string[], opts: { linkedModelId: string; globalId?: string; toward?: PlanPoint; maxDistance?: Measure }): readonly { partId: string; linkedModelId: string; globalId: string; side: 1 | -1; stationMm: number; distanceMm: number }[]
+```
+
+Topics: linked wall, IFC wall, snap outlet, rehost, linked wall face, receptacle, switch, mount existing parts, linked_wall_face, hostOnLinkedWall
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, linked: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.ofKind("part").find(p => p.mark === "R-IFC");
+    if (!device || !ctx.model.linkedWalls({ modelId: "showcase-architecture" }).length) {
+      ctx.report("IFC seat", "Open Showcase with the linked studio IFC.");
+      return;
+    }
+    ctx.report("IFC seat", equipment.hostOnLinkedWall(ctx, device.id, {
+      linkedModelId: "showcase-architecture", maxDistance: units.in(6),
+    }));
   },
 });
 ```

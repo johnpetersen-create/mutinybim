@@ -237,6 +237,32 @@ describe("bim-script linked-IFC clash detection", () => {
     for (const f of findings) expect(f.message).toMatch(/linked bounds/i);
   });
 
+  it("keeps only the uphill panel clearance against a closed sloping slab in both script reports", async () => {
+    // At the slab top, z = 1000 - (x + y)/5. Both zones overlap the index bounds.
+    const a = [0, 0, -1000], b = [10000, 0, -1000], c = [0, 10000, -1000], d = [0, 0, 1000];
+    const linkedSources: LinkedSurfaceSource[] = [{ modelId: "structure", label: "Structure", elements: [{
+      globalId: "deck", name: "Slope", kind: "slab", ifcClass: "IfcSlab",
+      box: [0, 0, -1000, 10000, 10000, 1000], trianglesMm: [a,c,b, a,b,d, b,c,d, c,a,d].flat(),
+    }] }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        for (const [id, x] of [["uphill", 2000], ["downhill", 7500]] as const) {
+          equipment.place(ctx, { id, type: "builtin:panelboard-225-480@3", mark: id,
+            level: "L1", at: { x: units.mm(x), y: units.mm(1000) } });
+        }
+        const options = { onlyRules: ["clearance-intrusion"], scope: "all" } as const;
+        ctx.report("full", checks.clashes(ctx, options).map(f => f.elementIds));
+        ctx.report("compact", checks.clashReport(ctx, { ...options, detail: "compact" }).findings?.map(f => f.elementIds));
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources }));
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-zone" });
+    expect(result.kind).toBe("edits");
+    if (result.kind !== "edits") return;
+    for (const label of ["full", "compact"]) expect(result.report?.find(r => r.label === label)?.value).toEqual([["uphill"]]);
+  });
+
   it("uses the linked slab height at a seat and still detects local movement in a script slice", async () => {
     const linkedSources: LinkedSurfaceSource[] = [{ modelId: "structure", label: "Structure", elements: [{
       globalId: "deck", name: "Slope", kind: "slab", ifcClass: "IfcSlab",

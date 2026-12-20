@@ -1,4 +1,5 @@
 import type { PackClass, PackParameterSet, ServiceRow } from "@permitzip/bim-pack/runtime";
+import { BLOCKOUTS_MAX_LENGTH } from "./blockouts";
 import { WIDE_FLANGE_SECTIONS } from "./sections";
 import { PRECAST_SECTIONS } from "./sections-precast";
 
@@ -51,6 +52,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
   parameters: [
     { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
     { key: "struct.flange_width", label: "Flange width", classes: ["struct.beam_precast"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "A double tee's flange width where it is cut down or cast wider than its section's nominal width; the stems stay where they are.", ifc: { pset: "MutinyBIM_Structural", property: "FlangeWidth" } },
+    { key: "struct.blockouts", label: "Blockouts", classes: ["struct.beam_precast"], valueType: "text", maxLength: BLOCKOUTS_MAX_LENGTH, group: "Structural", description: "Rectangular cuts down through a precast beam from one side face (a double tee's flange blocked out round a column at a tee joint), as compact JSON in mm: along (start to centre), side (left or right looking from start to end), length and depth. Set with building.beam blockouts or building.setBeamBlockouts.", ifc: { pset: "MutinyBIM_Structural", property: "Blockouts" } },
     { key: "struct.grade", label: "Steel grade", classes: MEMBERS, valueType: "choice", choices: ["A992", "A36", "A572 Gr. 50"], group: "Structural", ifc: { pset: "MutinyBIM_Structural", property: "Grade" } },
     { key: "struct.elastic_modulus", label: "Elastic modulus (E)", classes: MEMBERS, valueType: "quantity", kind: "stress", unit: "ksi", group: "Structural", description: "Modulus of elasticity E for elastic bending deflection (e.g. 29,000 ksi for ASTM A992 steel per AISC 360).", ifc: { pset: "MutinyBIM_Structural", property: "ElasticModulus" } },
     { key: "struct.section_behavior", label: "Section behavior", classes: SECTIONED, valueType: "choice", choices: ["Non-composite", "Composite"], group: "Structural design", description: "Records whether the member is treated as composite. Selecting Composite records intent only; it does not enable composite design calculations.", ifc: { pset: "MutinyBIM_Structural", property: "SectionBehavior" } },

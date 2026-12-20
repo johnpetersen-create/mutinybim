@@ -733,7 +733,7 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
             const ao = areaOf(ductAirway(outlet.size, f.insulation));
             const shape = transitionShape(pa.size, pb.size, rf);
             const small = ai <= ao ? inlet.size : outlet.size;
-            return { q: query(rf, "body", { areaRatio: Math.min(ai, ao) / Math.max(ai, ao, 1e-12), expanding: ao > ai, includedAngleDeg: 2 * shape.wallAngleDeg }), size: small };
+            return { q: query(rf, "body", { areaRatio: Math.min(ai, ao) / Math.max(ai, ao, 1e-12), expanding: ao > ai, includedAngleDeg: shape.includedAngleDeg }), size: small };
           }
           case "cap":
             return { q: query(rf, "body", {}), size: pa.size };

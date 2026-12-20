@@ -25,7 +25,7 @@ import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
-import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
+import { PART_CATEGORIES, PART_CONNECTOR_LIMIT, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
 import { elementSolid } from "../drawing/solids";
@@ -2160,8 +2160,6 @@ function connectorsKey(connectors: readonly PartConnector[]): string {
   return connectors.map((c) => JSON.stringify(c)).sort().join("|");
 }
 
-/** The most connectors a part type holds (`partTypeDefinitionSchema`). */
-const CONNECTORS_MAX = 24;
 /** The system kind a connector takes when nothing says what it carries (the registry's own row). */
 const UNKNOWN_SYSTEM_KIND = "other";
 /** Which way the file says a port's system flows through it, seen from the part. */
@@ -2338,8 +2336,8 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
   const unsure = new Map<string, { kinds: string[]; labels: string[] }>();
   let facedBySide = 0;
   for (const { port, kind, at } of read) {
-    if (connectors.length >= CONNECTORS_MAX) {
-      leave(`a part here takes ${CONNECTORS_MAX} at most`);
+    if (connectors.length >= PART_CONNECTOR_LIMIT) {
+      leave(`a part here takes ${PART_CONNECTOR_LIMIT} at most`);
       continue;
     }
     const stated = seatDirection(seat, port.direction);

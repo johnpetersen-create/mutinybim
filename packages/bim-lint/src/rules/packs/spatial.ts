@@ -1,7 +1,7 @@
 import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
-import { linkedTopAt } from "../../geometry/linked-faces";
+import { linkedClearanceMiss, linkedTopAt } from "../../geometry/linked-faces";
 import type { BodyRecord } from "../../index-state";
 import { convexHull2, sweepWitnessPieces } from "../../shapes";
 import type { LinkedElement, LinkedKind } from "../../types";
@@ -221,7 +221,7 @@ function checkSweptClearance(ctx: RuleContext, part: PartInstance, def: PartType
 export const clearanceRules: readonly RuleDef[] = [
   {
     id: "clearance-intrusion",
-    version: 1,
+    version: 2,
     pack: "clearance",
     severity: "error",
     title: "Something inside a part's service, combustible, economizer or NEC 110.26 working clearance",
@@ -262,6 +262,8 @@ export const clearanceRules: readonly RuleDef[] = [
           if (relation === "same") continue;
           const m = measurePair([solid.convex], body.pieces(), 0);
           if (m.kind !== "overlap") continue;
+          if (body.linkedKind && LINKED_SHEETS.has(body.linkedKind) && body.trianglesMm &&
+              linkedClearanceMiss(solid.convex, body.box, body.trianglesMm)) continue;
           reported.add(body.key);
           const other = body.linked ? `${body.linked.name} (linked)` : ctx.name(body.elementId ?? "");
           const hard = clearancePurpose(zone.purpose)?.severity === "error" && relation !== "surrounds";

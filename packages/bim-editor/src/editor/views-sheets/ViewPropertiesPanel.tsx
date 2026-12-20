@@ -804,7 +804,7 @@ function BackgroundStatus({ background, onUndo, choice }: { background: Backgrou
   if (background.state === 'error') {
     return (
       <FieldDescription className="text-xs text-danger-600" data-testid="view-background-status" role="alert">
-        The linked models couldn&apos;t be cut for this drawing ({background.message}). It prints without them; reopen the view to try again.
+        The linked models couldn&apos;t be cut for this drawing ({background.message}). Reopen this view to retry. Print PDF also retries before creating the file.
       </FieldDescription>
     )
   }

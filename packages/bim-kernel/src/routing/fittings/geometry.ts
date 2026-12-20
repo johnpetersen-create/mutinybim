@@ -379,6 +379,31 @@ export interface TransitionShape {
   /** Where the far ring's centre sits off the near ring's, along (width, height). */
   readonly shiftW: number;
   readonly shiftH: number;
+  /** The side that stays flat (an eccentric transition), else null. */
+  readonly flat: TransitionFlat | null;
+  /**
+   * Largest angle between two opposite walls, degrees: twice the wall angle
+   * where both walls slope, the wall angle alone where one of them is the
+   * flat side. What a loss coefficient is looked up by.
+   */
+  readonly includedAngleDeg: number;
+}
+
+export const TRANSITION_FLATS = ["top", "bottom", "left", "right"] as const;
+export type TransitionFlat = (typeof TRANSITION_FLATS)[number];
+
+/**
+ * The side a transition keeps flat: a transition family with a `flat` choice
+ * (an eccentric transition), else null. Read looking along the fitting from
+ * its near end to its far end, the way its body grows (`transitionSides`):
+ * `left` and `right` are the sides across the width, `top` and `bottom` the
+ * sides across the height. On a level run that is up and down; on a riser the
+ * four are the faces of the riser's own section (`riserWidthAxis`).
+ */
+export function transitionFlat(rf: ResolvedFitting): TransitionFlat | null {
+  if (rf.family.geometry !== "transition" || !rf.family.params.some((p) => p.key === "flat")) return null;
+  const flat = String(rf.params.flat ?? "top");
+  return (TRANSITION_FLATS as readonly string[]).includes(flat) ? (flat as TransitionFlat) : "top";
 }
 
 /** Length and centre shift of a transition from `from` to `to`: largest side change over tan(wall angle). */
@@ -386,7 +411,7 @@ export function transitionShape(from: RunSize, to: RunSize, rf: ResolvedFitting)
   const a = dims(from);
   const b = dims(to);
   const wall = Math.max(5, Math.min(45, num(rf.params, "wall_angle_deg", 30)));
-  const flat = rf.family.id === "duct.transition.eccentric" ? String(rf.params.flat ?? "top") : null;
+  const flat = transitionFlat(rf);
   const dW = (a.w - b.w) / 2;
   const dH = (a.h - b.h) / 2;
   let shiftW = 0;
@@ -402,7 +427,24 @@ export function transitionShape(from: RunSize, to: RunSize, rf: ResolvedFitting)
   }
   const change = Math.max(sideW, sideH);
   const lengthMm = change < 0.5 ? 0 : Math.max(50, change / Math.tan(rad(wall)));
-  return { lengthMm: Math.round(lengthMm * 10) / 10, wallAngleDeg: wall, shiftW, shiftH };
+  // Across the flat pair one wall takes the whole change and the other none; across the other pair both walls slope alike.
+  // The minimum body length can make the actual slope shallower than the requested angle.
+  const slopeDeg = (side: number): number => (Math.atan2(side, lengthMm) * 180) / Math.PI;
+  const includedAngleDeg =
+    flat === null || change < 0.5
+      ? 2 * wall
+      : Math.max(flat === "left" || flat === "right" ? slopeDeg(sideW) : 2 * slopeDeg(sideW), flat === "top" || flat === "bottom" ? slopeDeg(sideH) : 2 * slopeDeg(sideH));
+  return { lengthMm: Math.round(lengthMm * 10) / 10, wallAngleDeg: wall, shiftW, shiftH, flat, includedAngleDeg: Math.round(includedAngleDeg * 1000) / 1000 };
+}
+
+/**
+ * A transition's centre shift as a model vector: how far the far end's
+ * centreline sits off the near end's, for travel `t` (near to far) and width
+ * axis `w`. Square to `t`; zero for a concentric transition.
+ */
+export function transitionShiftVector(shape: Pick<TransitionShape, "shiftW" | "shiftH">, t: RunPoint, w: RunPoint): RunPoint {
+  const h = unit3(cross3(t, w));
+  return add3(scale3(unit3(w), shape.shiftW), scale3(h, shape.shiftH));
 }
 
 /** Which port of a transition its body grows from (the anchor side) and which it grows towards (the run). */
@@ -437,20 +479,58 @@ function transitionReach(elements: Elements, link: PortRef | undefined): number 
   return reach;
 }
 
+/** The travel and width axes of a transition: along it from its near end to its far end, and across its width. */
+function transitionFrame(elements: Elements, f: RunFitting, sides: { near: RunFitting["ports"][number]; far: RunFitting["ports"][number] }): { t: RunPoint; w: RunPoint } {
+  const t = unit3(sides.far.direction);
+  const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, sides.far) ?? linkedWidthAxisOf(elements, f, sides.near) ?? RISER_DEFAULT_WIDTH_AXIS);
+  return { t, w };
+}
+
+/** Where a transition's far end belongs, and how far off it sits. */
+export interface TransitionSeat {
+  /** The end the body grows from, and the end it grows towards (the one the centre shift moves). */
+  readonly near: RunFitting["ports"][number];
+  readonly far: RunFitting["ports"][number];
+  readonly flat: TransitionFlat | null;
+  /** Where the far end's centreline belongs off the near end's (square to the run; zero when concentric). */
+  readonly shift: RunPoint;
+  /** What would put the far end there from where it is now (square to the run; zero when it is on its centre). */
+  readonly offBy: RunPoint;
+}
+
+/**
+ * The seat of a transition: the centre shift its type asks for (an
+ * eccentric transition keeps one side flat, so its far end sits off the near
+ * end's centreline) against where its far port is. Null for anything that is
+ * not an in-line transition with a lofted body (a pipe reducer, a takeoff).
+ */
+export function transitionSeat(elements: Elements, f: RunFitting): TransitionSeat | null {
+  if (f.fittingType !== "transition" || f.host || f.ports.length !== 2) return null;
+  const rf = resolveFitting(systemOf(elements, f), f);
+  if (!rf || rf.family.geometry !== "transition") return null;
+  const sides = transitionSides(elements, f);
+  if (!sides) return null;
+  const { t, w } = transitionFrame(elements, f, sides);
+  const shape = transitionShape(sides.near.size, sides.far.size, rf);
+  const shift = transitionShiftVector(shape, t, w);
+  const apart = sub3(sides.far.position, sides.near.position);
+  const across = sub3(apart, scale3(t, dot3(apart, t)));
+  return { near: sides.near, far: sides.far, flat: shape.flat, shift, offBy: sub3(shift, across) };
+}
+
 function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const sides = transitionSides(elements, f);
   if (!sides) return emptyBody(f, rf.family);
   const { near, far } = sides;
   const shape = transitionShape(near.size, far.size, rf);
-  const t = unit3(far.direction);
-  const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, far) ?? linkedWidthAxisOf(elements, f, near) ?? RISER_DEFAULT_WIDTH_AXIS);
-  const h = unit3(cross3(t, w));
+  const { t, w } = transitionFrame(elements, f, sides);
   // What it joins may reach past the shared node: an elbow's take-off does. The body starts at
   // that face, so neither body is drawn inside the other, and the far side carries the reach so
   // the piece behind the transition is cut back by both.
   const reach = transitionReach(elements, near.link);
   const start = reach > 0 ? add3(near.position, scale3(t, reach)) : near.position;
-  const end = add3(add3(add3(start, scale3(t, shape.lengthMm)), scale3(w, shape.shiftW)), scale3(h, shape.shiftH));
+  // An eccentric transition's far end sits off the near centreline by its shift; the run beyond it is routed there (`transitionSeat`).
+  const end = add3(add3(start, scale3(t, shape.lengthMm)), transitionShiftVector(shape, t, w));
   const rings = [ring(start, t, w, near.size), ring(end, t, w, far.size)];
   return {
     family: rf.family,

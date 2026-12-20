@@ -52,6 +52,11 @@ function unit(a: P3): P3 | null {
   return l > 1e-9 ? scale(a, 1 / l) : null;
 }
 
+/** Oriented unit normal, or null for a numerically degenerate triangle. */
+export function triangleNormal(a: P3, b: P3, c: P3): P3 | null {
+  return unit(cross(sub(b, a), sub(c, a)));
+}
+
 /** Adds a direction unless it (or its opposite) is already there. */
 function addDirection(list: P3[], d: P3 | null): void {
   if (!d) return;
@@ -113,7 +118,7 @@ export function hullConvex(points: readonly P3[], indices: ArrayLike<number>): C
     const b = points[ib];
     const c = points[ic];
     if (!a || !b || !c) continue;
-    const n = unit(cross(sub(b, a), sub(c, a)));
+    const n = triangleNormal(a, b, c);
     const ti = triNormal.length;
     triNormal.push(n);
     near(normals, n);
