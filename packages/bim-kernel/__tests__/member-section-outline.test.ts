@@ -114,6 +114,32 @@ describe("a member's own section outline", () => {
     expect(volume(m, "plain")).toBeCloseTo((200 * 300 * LEN) / 1e9, 9);
   });
 
+  it("keeps the box in sync when switching types and clearing an overriding section", () => {
+    const m = members();
+    const elementIds = ["b", "c"];
+    for (const section of ["W14X22", "W8X31"]) {
+      m.ok({ type: "create_element_type", typeId: "zz." + section, name: "Framing " + section, forKinds: ["beam", "column"], values: { "struct.section": section } });
+    }
+    const check = (width: number, depth: number) => {
+      expect(beam(m)).toMatchObject({ widthMm: width, depthMm: depth });
+      expect(column(m).size).toEqual({ x: width, y: depth });
+      expect(beam(m).sectionOutline).toBeUndefined();
+      expect(column(m).sectionOutline).toBeUndefined();
+    };
+    m.ok({ type: "set_element_type", elementIds, typeId: "zz.W14X22" });
+    check(127, 348);
+    m.ok({ type: "set_element_values", elementIds, values: { "struct.section": "W12X26" } });
+    m.ok({ type: "set_element_type", elementIds, typeId: "zz.W8X31" });
+    check(164.8, 309.9);
+    const clear = m.ok({ type: "set_element_values", elementIds, values: { "struct.section": null } });
+    check(203.2, 203.2);
+    m.ok({ type: "undo", revision: clear.revision });
+    check(164.8, 309.9);
+    // Clearing both sections in the same batch should not revive the type's former box.
+    m.ok({ type: "set_element_values", elementIds: [...elementIds, "zz.W8X31"], values: { "struct.section": null } });
+    check(164.8, 309.9);
+  });
+
   it("draws the box once the member is resized, and undo brings the outline back", () => {
     const m = members();
     m.ok({ type: "create_element_type", typeId: "zz.type.rect", name: "Rect 300x500", forKinds: ["beam"], size: { widthMm: 300, depthMm: 500 } });

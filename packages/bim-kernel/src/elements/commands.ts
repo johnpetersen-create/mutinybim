@@ -942,13 +942,17 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             continue;
           }
           const applied = applyElementType(base, asElementId(command.typeId), newType, drawnSize, working, model);
-          if (applied.resized) {
+          // A type can name a profile without declaring a rectangular size. The
+          // effective section (including an instance override) sets the stored box.
+          const typed = applied.next;
+          const next = base.typeId !== command.typeId && (typed.kind === "beam" || typed.kind === "column") ? applyCatalogueBox(typed, working) : typed;
+          if (applied.resized || next !== typed) {
             if (applied.wallThicknessMm !== undefined) {
               resizedWalls++;
               wallThicknessMm = applied.wallThicknessMm;
             } else resizedOther++;
           }
-          write(el, applied.next);
+          write(el, next);
         }
         const totalResized = resizedWalls + resizedOther;
         const resizedWords =
@@ -1074,7 +1078,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             // A member that names its own section keeps it: the type's choice isn't its.
             if (!edit || (member.kind === "beam" && !member.sectionOutline && member.widthMm === undefined && member.depthMm === undefined)) continue;
             const inherited = memberSectionFields(member).filter((field) => member.values?.[field] === undefined);
-            if (inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
+            if (member.sectionOutline && inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
             if (!inherited.some((key) => typeof edit[key] === "string")) continue;
             const next = applyCatalogueBox(member, working);
             if (next === member) continue;
@@ -1087,9 +1091,18 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         // after the whole batch so clearing the type in the same edit works.
         for (const id of clearedSections) {
           const member = working[id];
-          if ((member?.kind !== "beam" && member?.kind !== "column") || !member.sectionOutline) continue;
+          if (member?.kind !== "beam" && member?.kind !== "column") continue;
           reader.find(id);
           if (member.typeId) reader.find(member.typeId);
+          if (!member.sectionOutline) {
+            // A cleared instance override takes its box from the final type,
+            // unless that section was also cleared in this batch.
+            const type = member.typeId ? working[member.typeId] : undefined;
+            if (type?.kind === "element_type" && memberSectionFields(member).some((key) => member.values?.[key] === undefined && typeof type.values?.[key] === "string")) {
+              working[id] = applyCatalogueBox(member, working);
+            }
+            continue;
+          }
           const wrong = incompatibleSection(member, working);
           if (wrong) refuse("invalid_value", `Clearing the section would give this outline the incompatible section ${wrong.name}. Choose that section explicitly to replace the outline.`, [id]);
         }
