@@ -1,5 +1,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import example from "../examples/conductor-path";
 import { Building, referenceDistribution, TRANSFORMER } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { defineScript, routes, runScript, sliceModel, type ScriptContext } from "../src";
 
@@ -31,7 +33,7 @@ async function exercise(assert: (ctx: ScriptContext) => void, partial = false) {
 
 function checkTrace(b: Building, assert: (ctx: ScriptContext) => void, partial = false) {
   const def = defineScript({
-    kind: "report", reads: partial ? { kinds: ["wall"] } : { all: true }, parameters: {},
+    kind: "route", reads: partial ? { kinds: ["wall"] } : { all: true }, parameters: {},
     run(ctx) { assert(ctx); ctx.report("checked", true); },
   });
   return runScript(def, { slice: sliceModel(b.head, def.manifest.reads), values: {}, scriptHash: "sha256:trace" });
@@ -99,3 +101,17 @@ test("two ports of one terminal part do not reverse the first leg of a linked be
     expect(reverse.pieces.flatMap(p => p.pointsMm)).toEqual(forward.pieces.flatMap(p => p.pointsMm).reverse());
   });
 });
+
+test("the published route example reports the open E-104 conduit bend without editing Showcase", async () => {
+  expect(example.manifest.kind).toBe("route");
+  const model = createShowcaseDemoModel("conductor-path");
+  const out = await runScript(example, {
+    slice: sliceModel(model, example.manifest.reads), values: {}, scriptHash: "sha256:conductor-path",
+  });
+  if (out.kind !== "edits") throw new Error("Expected a read-only report");
+  expect(out.batches).toHaveLength(0);
+  expect(out.report).toMatchObject([{
+    label: "Way 1 centerline, excluding conductor tails",
+    value: { status: "open", levelId: "L1", lengthMm: expect.any(Number), bends: [{ id: "db-1-r1c1-f1", turnDeg: expect.closeTo(45, 2) }] },
+  }]);
+}, 120_000);
