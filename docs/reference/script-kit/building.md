@@ -3083,7 +3083,7 @@ export default defineScript({
   parameters: {},
   notes: { publicNote: "Read the material layers imported walls and slabs kept from their IFC file." },
   run(ctx) {
-    // Every wall and slab that names a layer set: on Showcase, G-913's came in from an IFC file (their ids start `imp.`).
+    // Every wall and slab that names a layer set: on Showcase, G-917's came in from an IFC file (their ids start `imp.`).
     const rows = [...ctx.model.ofKind("wall"), ...ctx.model.ofKind("slab")].flatMap((el) => {
       const layers = building.layers(ctx, el.id);
       if (!layers || !el.id.startsWith("imp.")) return [];

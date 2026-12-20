@@ -2,7 +2,7 @@
 import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type ImportMaterialLayer, type ImportProduct, type ImportSource, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
- * G-913: walls and a slab keep the material layers their IFC file gives them.
+ * G-917: walls and a slab keep the material layers their IFC file gives them.
  *
  * A small synthetic linked model comes in through the kernel's own import path (`planIfcImport` → `landImport`),
  * as the IFC reader would give it: each product's layers (`IfcMaterialLayerSetUsage` over an
@@ -14,22 +14,22 @@ import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type I
  * - W-3: a wall whose file gives layers 40 mm thinner than its body. It converts as before, without them, and the
  *   import says why.
  *
- * Sheet G-913 holds a plan and a table of each element's layers, read from the landed model with the same
- * functions `building.layers` uses. Synthetic, in its own group, shown only on G-913.
+ * Sheet G-917 holds a plan and a table of each element's layers, read from the landed model with the same
+ * functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
  */
 
 // Far east of the other sheets: S-1 is a floor, and the equipment-outside-the-footprint check measures parts against
 // any floor within 200 ft (61 m). The nearest other element is over 80 m away.
-export const IFC_LAYERS_X0 = 620_000;
+export const IFC_LAYERS_X0 = 760_000;
 export const IFC_LAYERS_Y0 = 330_000;
 const X0 = IFC_LAYERS_X0;
 const Y0 = IFC_LAYERS_Y0;
 
-export const IFC_LAYERS_GROUP = "group-g913-ifc-layers";
-export const IFC_LAYERS_SHEET = "sheet-g913";
-export const IFC_LAYERS_PLAN_VIEW = "view-g913-plan";
-/** The import's key: every element it lands is `imp.g913.<GlobalId>`. */
-export const IFC_LAYERS_SOURCE_KEY = "g913";
+export const IFC_LAYERS_GROUP = "group-g917-ifc-layers";
+export const IFC_LAYERS_SHEET = "sheet-g917";
+export const IFC_LAYERS_PLAN_VIEW = "view-g917-plan";
+/** The import's key: every element it lands is `imp.g917.<GlobalId>`. */
+export const IFC_LAYERS_SOURCE_KEY = "g917";
 
 const HEIGHT = 3000;
 
@@ -48,7 +48,7 @@ function product(sourceId: string, entity: string, name: string, predefinedType:
   const [x1, y1, z1] = max;
   const base = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y0, z: z0 }, { x: x1, y: y1, z: z0 }, { x: x0, y: y1, z: z0 }];
   return {
-    sourceId, entity, predefinedType, objectType: null, name, longName: null, tag: null, storeyId: "g913-storey",
+    sourceId, entity, predefinedType, objectType: null, name, longName: null, tag: null, storeyId: "g917-storey",
     // The type name many Showcase walls already have, so A-103's wall type schedule gains no row.
     typeId: null, typeName: entity === "IfcWall" ? "Wall" : name, hostId: null, groupIds: [],
     geometry: { extrusions: [{ base, along: { x: 0, y: 0, z: z1 - z0 } }], bounds: { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } }, unread: null },
@@ -72,19 +72,19 @@ function wall(sourceId: string, name: string, y: number, thickness: number, laye
 export function ifcLayersSource(): ImportSource {
   const slabLayers = [layer("Concrete C30/37", 200, { category: "LoadBearing" }), layer("Sand-cement screed", 50)];
   return {
-    id: "g913-source",
-    label: "G-913 layered walls (synthetic IFC)",
+    id: "g917-source",
+    label: "G-917 layered walls (synthetic IFC)",
     disciplines: ["architecture"],
-    storeys: [{ sourceId: "g913-storey", name: "Level 1", elevationMm: 0 }],
+    storeys: [{ sourceId: "g917-storey", name: "Level 1", elevationMm: 0 }],
     groups: [],
     unreadable: [],
     products: [
-      wall("g913-w1", "W-1", 0, 300, CAVITY),
-      wall("g913-w2", "W-2", 3000, 300, CAVITY, true),
+      wall("g917-w1", "W-1", 0, 300, CAVITY),
+      wall("g917-w2", "W-2", 3000, 300, CAVITY, true),
       // Its body is 200 thick; its layers add up to 160.
-      wall("g913-w3", "W-3", 6000, 200, [layer("Facing brick", 102.5), layer("Mineral wool batt", 57.5)]),
+      wall("g917-w3", "W-3", 6000, 200, [layer("Facing brick", 102.5), layer("Mineral wool batt", 57.5)]),
       // Its top at Level 1, built up from its underside: concrete first, then screed.
-      product("g913-s1", "IfcSlab", "S-1", "FLOOR", [X0 + 7000, Y0, -250], [X0 + 11000, Y0 + 4000, 0], {
+      product("g917-s1", "IfcSlab", "S-1", "FLOOR", [X0 + 7000, Y0, -250], [X0 + 11000, Y0 + 4000, 0], {
         name: "Concrete floor with screed", from: "occurrence", layers: slabLayers,
         usage: { direction: "AXIS3", sense: 1, offsetMm: 0, towards: { x: 0, y: 0, z: 1 }, startMm: -250, body: { lo: -250, hi: 0 } },
       }),
@@ -94,9 +94,9 @@ export function ifcLayersSource(): ImportSource {
 
 /** The import landed on `model`, and what it said. */
 export function landIfcLayers(model: ModelState): { readonly model: ModelState; readonly notes: readonly string[] } {
-  const plan = planIfcImport(ifcLayersSource(), { model, referenceId: "g913-linked", sourceKey: IFC_LAYERS_SOURCE_KEY });
+  const plan = planIfcImport(ifcLayersSource(), { model, referenceId: "g917-linked", sourceKey: IFC_LAYERS_SOURCE_KEY });
   const landed = landImport(model, plan.records);
-  if (landed.dropped.length > 0 || landed.dependents.length > 0) throw new Error(`G-913: the import set records aside: ${JSON.stringify([...landed.dropped, ...landed.dependents])}`);
+  if (landed.dropped.length > 0 || landed.dependents.length > 0) throw new Error(`G-917: the import set records aside: ${JSON.stringify([...landed.dropped, ...landed.dependents])}`);
   return { model: landed.model, notes: plan.report.notes };
 }
 
@@ -108,7 +108,7 @@ function layerLines(model: ModelState): string[] {
     const el = model.elements[id];
     if (!el) return "";
     const values = (el as { readonly values?: Readonly<Record<string, ParamValue>> }).values;
-    const mark = typeof values?.mark === "string" ? values.mark : el.id.slice(`imp.${IFC_LAYERS_SOURCE_KEY}.g913-`.length).toUpperCase().replace(/^([A-Z])(\d)/, "$1-$2");
+    const mark = typeof values?.mark === "string" ? values.mark : el.id.slice(`imp.${IFC_LAYERS_SOURCE_KEY}.g917-`.length).toUpperCase().replace(/^([A-Z])(\d)/, "$1-$2");
     const set = layerSetOf(model.elements, el);
     if (!set) return `${mark}: NO LAYERS (SEE NOTE 3)`;
     const side = values?.["material.exterior_side"];
@@ -118,12 +118,12 @@ function layerLines(model: ModelState): string[] {
   });
 }
 
-/** The plan and sheet G-913. Run after `landIfcLayers`. */
+/** The plan and sheet G-917. Run after `landIfcLayers`. */
 export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string[]): readonly Command[] {
   const show = { [IFC_LAYERS_GROUP]: "show" as const };
   const leftOff = notes.filter((n) => n.startsWith("Material layers left off"));
   return [
-    { type: "create_group", groupId: IFC_LAYERS_GROUP, name: "G-913 IFC material layers", description: "Walls and a slab from a synthetic IFC file, with the material layers they kept; shown only on G-913.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: IFC_LAYERS_GROUP, name: "G-917 IFC material layers", description: "Walls and a slab from a synthetic IFC file, with the material layers they kept; shown only on G-917.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids: ids(model).filter((id) => model.elements[id]?.kind === "wall" || model.elements[id]?.kind === "slab"), groupId: IFC_LAYERS_GROUP },
     {
       type: "create_view",
@@ -133,11 +133,11 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       crop: { min: { x: X0 - 1000, y: Y0 - 1000 }, max: { x: X0 + 12_000, y: Y0 + 7000 } },
       props: { level: "Level 1", scale: 48, discipline: "architecture", groupDisplay: show },
     },
-    { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-913", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 913 },
-    { type: "place_viewport", viewportId: "vp-g913-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
+    { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-917", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 917 },
+    { type: "place_viewport", viewportId: "vp-g917-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
     {
       type: "create_text_note",
-      itemId: "note-g913-layers",
+      itemId: "note-g917-layers",
       ownerId: IFC_LAYERS_SHEET,
       at: { x: 165, y: 150 },
       width: 560,
@@ -149,7 +149,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
     },
     {
       type: "create_text_note",
-      itemId: "note-g913-basis",
+      itemId: "note-g917-basis",
       ownerId: IFC_LAYERS_SHEET,
       at: { x: 165, y: 80 },
       width: 560,

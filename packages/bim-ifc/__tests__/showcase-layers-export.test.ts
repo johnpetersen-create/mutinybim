@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * A plain Showcase (`npm run demo`) export writes its walls' and slabs' layer sets without a new warning: the
- * model's own walls with a layer set and no exterior side write the set alone, and G-913's walls and slab, which
+ * model's own walls with a layer set and no exterior side write the set alone, and G-917's walls and slab, which
  * came in from an IFC file, write theirs with a usage and read back with their layers.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
@@ -12,7 +12,7 @@ import { exportIfc, importIfc } from "../src";
 const PROJECT = { id: "4d2e8a61-9b3c-4f17-a5d0-6c1b7e3f2a94", name: "Synthetic showcase layers" };
 const empty = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 
-it("adds no layer warning to a Showcase export, and G-913's layers come back", () => {
+it("adds no layer warning to a Showcase export, and G-917's layers come back", () => {
   const model = createShowcaseDemoModel("showcase-layers-export");
   const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-18T00:00:00" });
   expect(out.report.warnings.filter((w) => w.includes("Material layers"))).toEqual([]);
