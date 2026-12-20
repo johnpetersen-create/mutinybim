@@ -27,6 +27,13 @@ export const SHOWCASE_STOREFRONT_WALL = "wall-g708-storefront";
 /** The facade branch's new canopy wall: it lands when the storefront wall is kept with ours. */
 export const SHOWCASE_CANOPY_WALL = "wall-g708-canopy";
 
+/** Re-parent on merge (G-708 step 11): a branch the demo server merges into Main while a branch started from it is still open. */
+export const SHOWCASE_MERGED_PARENT_BRANCH = "Ceiling grid (merged into Main)";
+/** The open branch started from SHOWCASE_MERGED_PARENT_BRANCH before it merged: its work now goes to Main. */
+export const SHOWCASE_MERGED_CHILD_BRANCH = "Ceiling heights (parent merged)";
+/** The level the merged parent created; its open child raised it (a 10'-0" ceiling callout). */
+export const SHOWCASE_CEILING_LEVEL = "lvl-g708-ceiling";
+
 export function branchMergeIntoShowcaseCommands(): readonly Command[] {
   const sheetId = "sheet-g708-branch-merge-into";
   const paragraph = (text: string, bold = false) => ({ runs: [{ text, bold }] });
@@ -64,6 +71,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph(`8. Merge "${SHOWCASE_FACADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}": the unified set pinned the storefront wall the facade thickens. The preview names it as locked_on_target with who pinned it, since landing it would be refused. Unlock it there (building.unlock), or keep the unified set's copy with { elementId: "${SHOWCASE_STOREFRONT_WALL}", choose: "ours" }; the canopy wall still lands, and the answer reports which resolutions applied.`),
         paragraph(`9. Merge the other way, "${SHOWCASE_UNIFIED_BRANCH}" into "${SHOWCASE_LEVELS_BRANCH}": the unified set's mezzanine wall uses the level the levels branch removed. The conflict names "${SHOWCASE_LEVELS_BRANCH}" as the branch that removed it, never Main, and says to resolve it with ours, theirs or custom, then preview the merge again.`),
         paragraph("10. Branch approvals. Agent work asks for approval by default. On Main the owner can allow unattended edits, deletes, merges and rebases on verified development branches with branches.setApprovals. The preview says lands_without_approval. Main, sign-offs, exports and closing a branch still ask."),
+        paragraph(`11. A branch whose parent merged into Main goes to Main. "${SHOWCASE_MERGED_CHILD_BRANCH}" was started from "${SHOWCASE_MERGED_PARENT_BRANCH}", which has since merged into Main. On it, step "onto-main" rebases it onto Main from where it started, so its raised ceiling level is kept and only a Main change to the same field would conflict; branches.proposeMerge proposes it into Main, before or after the rebase. A parent closed without merging keeps its children on it.`),
       ],
     },
   ];

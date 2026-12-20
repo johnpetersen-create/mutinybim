@@ -8,7 +8,7 @@
  * drill (RTU on the linked roof with service clearance → a second unit moved
  * into it → the deck it stood on removed) shows in the per-edit lint block.
  */
-import { builtinPartType, type ClearanceZone, type Slab } from "@permitzip/bim-kernel";
+import { ANALYTICAL_STAND_IN_KEY, builtinPartType, withUpgradePolicy, type ClearanceZone, type Slab } from "@permitzip/bim-kernel";
 import { LintEngine, lintEdit, type LintBlock } from "../src";
 import { config, engineFor, FT, IN, linkedBuilding, Model, ROOF_ELEVATION, rulesFired, SUPPLY } from "./fixtures";
 
@@ -48,7 +48,9 @@ describe("clearance-intrusion on linked slopes", () => {
     placePanel(m, { x: 10 * FT, y: 10 * FT });
     expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([]);
     m.ok({ type: "move_elements", ids: ["mdp-1"], delta: { x: 0, y: 20 * FT } });
-    expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([expect.stringContaining("working space")]);
+    // Near the uphill panel the surface is lower than the high end used by the bounds.
+    const hits = fired(m, "clearance-intrusion", ramp(faces));
+    expect(hits).toEqual([expect.stringMatching(/^Linked bounds overlap .*working space.* by .*Verify in section/)]);
   });
 
   it("retains the bounds finding for absent, open, invalid, duplicate or mismatched geometry", () => {
@@ -56,7 +58,7 @@ describe("clearance-intrusion on linked slopes", () => {
     placePanel(m, { x: 10 * FT, y: 10 * FT });
     for (const link of [ramp(), ramp(faces.slice(9)), ramp([NaN, ...faces.slice(1)]),
       ramp([...faces, ...faces]), ramp(faces, 0, 3 * FT)]) {
-      expect(fired(m, "clearance-intrusion", link)).toEqual([expect.stringContaining("working space")]);
+      expect(fired(m, "clearance-intrusion", link)).toEqual([expect.stringMatching(/^Linked bounds overlap .*working space.*Verify in section/)]);
     }
   });
 
@@ -74,12 +76,35 @@ describe("clearance-intrusion on linked slopes", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 20 * FT, y: 10 * FT });
     withServiceZone(m);
-    expect(fired(m, "clearance-intrusion", ramp(undefined, ROOF_ELEVATION))).toHaveLength(1);
+    expect(fired(m, "clearance-intrusion", ramp(undefined, ROOF_ELEVATION))).toEqual([expect.stringMatching(/^Linked bounds overlap .*service access/)]);
     expect(fired(m, "clearance-intrusion", ramp(faces, ROOF_ELEVATION))).toEqual([]);
   });
 });
 
 describe("clearance-intrusion", () => {
+  it("counts the linked wall once at a panel, even with an analytical copy, and still checks real walls", () => {
+    const x = 12 * FT;
+    const linked = [{ ...linkedBuilding(), elements: [{
+      globalId: "wall-1", name: "Architect's wall", ifcClass: "IFCWALL", kind: "wall" as const, storey: "Level 1",
+      box: [x - 4 * IN, 0, 0, x + 4 * IN, 30 * FT, 12 * FT] as const,
+    }] }];
+    const panel = (standIn: boolean) => withUpgradePolicy(() => true, () => {
+      const m = new Model();
+      placePanel(m, { x: 10 * FT, y: 10 * FT });
+      m.ok({
+        type: "create_element", elementId: "wall", kind: "wall", levelId: "lvl-1",
+        size: { thicknessMm: 8 * IN, heightMm: 12 * FT },
+        placement: { kind: "line", start: { x, y: 0 }, end: { x, y: 30 * FT } },
+        ...(standIn ? { values: { [ANALYTICAL_STAND_IN_KEY]: true } } : {}),
+      });
+      return m;
+    });
+    const shell = panel(true);
+    expect(fired(shell, "clearance-intrusion", linked)).toEqual([expect.stringContaining("Architect's wall (linked)")]);
+    expect(fired(shell, "clearance-intrusion", [])).toEqual([]);
+    expect(fired(panel(false), "clearance-intrusion", [])).toEqual([expect.stringContaining("working space")]);
+  });
+
   it("a second rooftop unit inside the first one's service access is flagged, by name and depth", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 20 * FT, y: 20 * FT });

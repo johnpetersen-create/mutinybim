@@ -66,7 +66,8 @@ export interface ScriptExportRequest {
     | { readonly kind: "level"; readonly levelId: string }
     | { readonly kind: "elements"; readonly ids: readonly string[] }
     | { readonly kind: "view"; readonly viewId: string }
-    | { readonly kind: "sheet"; readonly sheetId: string };
+    | { readonly kind: "sheet"; readonly sheetId: string }
+    | { readonly kind: "sheets"; readonly sheetIds: readonly string[] };
   readonly label: string;
   readonly fileName?: string;
   /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
@@ -101,6 +102,25 @@ export const MAX_SCRIPT_RENDERS = 6;
 export const MAX_MARKUP_CROP_IDS = 5000;
 /** At most this many file exports requested per run. */
 export const MAX_SCRIPT_EXPORTS = 6;
+/** Bound the combined page work across all PDF files in a run. */
+export const MAX_SCRIPT_PDF_SHEETS = 32;
+
+export function pdfExportIssue(requests: readonly Pick<ScriptExportRequest, "target" | "scope">[]): string | null {
+  let total = 0;
+  for (const { target, scope } of requests) {
+    if (scope.kind === "sheets") {
+      if (target !== "pdf") return "A sheet set requires PDF format.";
+      const ids = scope.sheetIds;
+      if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !id.trim())) {
+        return "Choose at least one sheet and remove blank sheet references.";
+      }
+      if (new Set(ids).size !== ids.length) return "Choose each sheet only once in a PDF set.";
+      total += ids.length;
+    } else if (target === "pdf" && scope.kind === "sheet") total++;
+  }
+  return total > MAX_SCRIPT_PDF_SHEETS ? `Print at most ${MAX_SCRIPT_PDF_SHEETS} PDF sheets per run. Split the set across runs.` : null;
+}
+
 /** At most this many host-executed external simulation / analysis requests in one script output. */
 export const MAX_SCRIPT_ANALYSES = 8;
 
@@ -239,6 +259,7 @@ const renderRequestSchema = z
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
   z.object({ kind: z.literal("model") }).strict(),
   z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),
@@ -262,6 +283,8 @@ const exportRequestSchema = z
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).superRefine((requests, ctx) => {
+  const issue = pdfExportIssue(requests);
+  if (issue) ctx.addIssue({ code: "custom", message: issue });
   let count = 0;
   requests.forEach((request, index) => {
     const message = renderExportIssue(request, count);

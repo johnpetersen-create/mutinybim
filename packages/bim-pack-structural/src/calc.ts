@@ -96,7 +96,7 @@ export function runSimpleBeam(i: z.output<typeof simpleBeamCalcInputSchema>): Ou
     { label: "Reactions", detail: "R start = wL/2 + Σ P(L − a)/L; R end = wL/2 + Σ P·a/L", cite },
     { label: "Largest moment", detail: "Checked at both ends, at each point load and where the shear crosses zero", cite },
   ];
-  const issues: Output["issues"][number][] = [{ severity: "info", message: "One service-level load case (dead + live + equipment, unfactored). Load combinations are not applied.", cite: [] }];
+  const issues: Output["issues"][number][] = [{ severity: "info", message: "One supplied service-level load case, unfactored. Load combinations are not applied.", cite: [] }];
   if (sectionCitation) issues.push({
     severity: "info",
     message: "The catalogue supplies review evidence for Ix. Reviewer identity is unconfirmed. Check the selected section and bending axis for this load case.",

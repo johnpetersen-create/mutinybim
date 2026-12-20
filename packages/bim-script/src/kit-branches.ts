@@ -71,7 +71,10 @@ export interface BranchCreateSpec {
 }
 
 export interface BranchRebaseSpec {
-  /** `"parent"` (default): the branch it was started from. `"main"`: only for a branch started from Main. */
+  /**
+   * `"parent"` (default): the branch it was started from. `"main"`: for a branch started from Main, or one whose
+   * parent already merged into Main (it re-parents onto Main). Once the parent merged, `"parent"` goes there too.
+   */
   readonly onto?: "parent" | "main";
   readonly summary?: string;
   /** Conflict resolutions (`ours` = the line rebased onto, `theirs` = this branch, `custom` = `value`). */
@@ -266,7 +269,9 @@ export const branches = {
   },
 
   /**
-   * Requests a merge proposal into the parent branch or Main. The person approves each apply; it never applies the merge.
+   * Requests a merge proposal into the parent branch or Main. Once the parent branch has merged into its own parent
+   * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
+   * The person approves each apply; it never applies the merge.
    * Read available checks on the branch proposal in `branches.list`. The target branch can require complete checks with no errors on the latest revision.
    */
   proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void {
@@ -282,7 +287,9 @@ export const branches = {
 
   /**
    * Requests pulling the parent's latest changes into the current open branch (#1339): its parent branch, or Main
-   * for a branch started from Main. `onto: "main"` is only for a branch started from Main. The branch approval rule applies.
+   * for a branch started from Main. Once the parent has merged into Main, the rebase goes onto Main and the branch
+   * then starts from Main (re-parent on merge). `onto: "main"` is for a branch started from Main or one whose parent
+   * already merged into Main. The branch approval rule applies.
    */
   rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void {
     const onto = spec?.onto;

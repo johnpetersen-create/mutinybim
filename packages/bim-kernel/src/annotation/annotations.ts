@@ -3,7 +3,8 @@ import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { emForCapHeight, textWidth } from "./text-layout";
+import { paperTextWidth } from "./text-layout";
+export { paperTextWidth } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
@@ -29,7 +30,7 @@ import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOn
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
-import { ceilingForm, ceilingHeightAtPoint, ceilingRole } from "../ceilings/read";
+import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
@@ -676,10 +677,6 @@ const unit = (a: Vec2): Vec2 => {
   const l = len(a) || 1;
   return { x: a.x / l, y: a.y / l };
 };
-/** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
-export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
-  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;
-}
 
 function textBox(itemId: string, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end"): AnnotationBox {
   const w = paperTextWidth(text, size);
@@ -1351,14 +1348,14 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
         return [mark || typeName || "?"];
       case "mark":
         if (el.kind === "ceiling") {
-          const form = ceilingForm(el);
+          if (isOpenToStructure(el)) return ["OPEN TO STRUCTURE"];
           const role = ceilingRole(el);
           const mid = outlineCentroid(el.outline);
           const mm = mid ? ceilingHeightAtPoint(el, mid) : el.heightMm;
           // Metric: whole millimetres (2 743 mm). Otherwise feet and inches to the inch, as before (9'-0").
           const units = unitSystemOf(model);
           const ftIn = units === "metric" ? lengthText(mm, units) : tagLengthText(mm, "ft_in");
-          return [form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
+          return [`${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
         }
         return [mark || "?"];
       case "fields":

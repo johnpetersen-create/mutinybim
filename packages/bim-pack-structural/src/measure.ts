@@ -1,7 +1,7 @@
 import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingThicknessMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { footingThicknessMm, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { blockedOutVolumeMm3 } from "./blockouts";
 import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
 import { sectionById } from "./sections";
@@ -161,6 +161,32 @@ export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
+/** A draft pile still has a plan symbol, but no billable quantity until its shaft is defined. */
+const PILE_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.pile",
+  label: "Round piles",
+  classes: ["struct.pile"],
+  measures: [
+    { ...COUNT, primary: true },
+    { key: "qto.length", kind: "length", unit: "m", from: "shaft length", label: "Length" },
+    { key: "qto.area", kind: "area", unit: "m2", from: "circular footprint", label: "Footprint" },
+    { ...VOLUME_SECTION, from: "circular footprint × shaft length" },
+    { ...MASS_SECTION, from: "specified unit weight or weight per metre × shaft length" },
+  ],
+  measure(el, elements) {
+    if (el.kind !== "component" || !Number.isFinite(el.size.x) || el.size.x <= 0) return {};
+    const mm = pileLengthMm(elements, el);
+    if (mm === null) return {};
+    const length = mm / MM_PER_M;
+    const area = Math.PI * (el.size.x / (2 * MM_PER_M)) ** 2;
+    const out: Record<string, number> = { "qto.count": 1, "qto.length": length, "qto.area": area, "qto.volume": area * length };
+    const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
+    if (unit !== null) out["qto.mass"] = unit;
+    else withMass(out, elements, el, length, null);
+    return out;
+  },
+};
+
 /** Every other footing: its volume from a stated thickness only, as its body (`FOOTING_BODY`). */
 export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.footing",
@@ -183,4 +209,4 @@ export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE];
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE];

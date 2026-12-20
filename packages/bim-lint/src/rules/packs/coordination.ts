@@ -1,4 +1,4 @@
-import { wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
@@ -6,6 +6,7 @@ import type { BodyRecord } from "../../index-state";
 import { clashSize, boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
+import { linkedDrawingRules } from "./linked-drawings";
 import { bearsOnThisWall } from "./footprint";
 
 /**
@@ -22,6 +23,9 @@ import { bearsOnThisWall } from "./footprint";
  * or segment) are never a clash, nor are elements whose phases never overlap
  * (one demolished before the other is built: `phasesCoexist`). Placement checks how a unit sits.
  * A body can also intersect a linked roof or slab away from its base.
+ * An analytical stand-in (`analytical.stand_in`, the kernel's
+ * `isAnalyticalStandIn`) repeats a linked model's element so loads can read
+ * it: it is in no pair, on either side. The linked element is the solid.
  *
  * - penetration: a straight run passes through a wall inside an opening that
  *   nothing fills (a wall opening, not a door or window), or ends inside one
@@ -385,6 +389,8 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
   const out: PairResult[] = [];
   byEl.set(el.id, out);
   if (ctx.pairsFrom !== null && !ctx.pairsFrom.has(el.id)) return out;
+  // A stand-in repeats a linked model's element for analysis. The linked one is the solid that is built.
+  if (isAnalyticalStandIn(el)) return out;
   // A structural component or floor can duplicate or cut into a linked
   // floor. Keep native bearing pairs out of this bounds-only review.
   const checkDeck = el.kind === "component" || el.kind === "slab";
@@ -402,6 +408,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId) {
       if (!OUR_OBSTACLES.has(other.kind)) continue;
+      if (isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
       if (ctx.joined(el.id, other.elementId)) continue;
       // Demolished before the other is built (or built after it is gone): they never meet.
       if (!ctx.coexists(el.id, other.elementId)) continue;
@@ -750,7 +757,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const body = ctx.body(el.id);
       if (!body?.plumb) return;
       for (const other of ctx.obstaclesNear(body.box)) {
-        if (!other.elementId || ctx.model.elements[other.elementId]?.kind !== "slab") continue;
+        if (!other.elementId || ctx.model.elements[other.elementId]?.kind !== "slab" || isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
         if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
         if (pairsOf(ctx, el).some((pair) => pair.clipsHole && pair.other.key === other.key)) continue;
         if ((ctx.measured(body.key, other.key, 1) ?? measureNeighbor(ctx, body, other, 1)).kind !== "overlap") continue;
@@ -813,4 +820,6 @@ export const coordinationRules: readonly RuleDef[] = [
       }
     },
   },
+  // Against linked discipline drawings (DWG, DXF, vector PDF) rather than solids.
+  ...linkedDrawingRules,
 ];

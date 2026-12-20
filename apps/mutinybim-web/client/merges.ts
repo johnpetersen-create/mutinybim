@@ -8,7 +8,7 @@ import { jsonAnswer } from '@permitzip/bim-editor/host/local'
 const digests = z.array(z.object({ deltaDigest: z.string() })).transform(parts => parts.map(part => part.deltaDigest))
 const proposal = z.object({
   branchId: z.string(), branchName: z.string(), baseRevision: z.number(),
-  branchHead: z.number(), mainHead: z.number(), parts: digests,
+  branchHead: z.number(), mainHead: z.number(), targetId: z.string().optional(), parts: digests,
 })
 const receipt = z.object({ allLanded: z.boolean(), landed: digests })
 

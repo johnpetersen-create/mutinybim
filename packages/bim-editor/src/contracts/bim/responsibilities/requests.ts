@@ -90,8 +90,9 @@ export function suggestedScopeFields(p: { readonly suggestedScope?: { readonly l
   return { suggestedScope: { ...(s.levels ? { levels: [...s.levels] } : {}), ...(s.systems ? { systems: [...s.systems] } : {}) }, suggestedScopeWords: p.suggestedScopeWords }
 }
 
-/** A merge preview from the model server, saved as a proposal (or refreshing the open one). */
-export const proposeSchema = z
+/** A model-server comparison across a merged parent. Its fork revision belongs
+ * to the source line and can be higher than the target's revision. */
+export const forkProposalSchema = z
   .object({
     branchId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "That branch id isn't one the model server makes."),
     branchName: z.string().trim().min(1).max(200),
@@ -102,7 +103,11 @@ export const proposeSchema = z
     conflicts: z.array(z.object({ elementId: z.string().min(1).max(200), words: z.string().min(1).max(MERGE_CONFLICT_WORDS_MAX) })).max(5000),
   })
   .strict()
-  .refine((v) => v.branchHead >= v.baseRevision && v.mainHead >= v.baseRevision, { message: "The branch and Main must be at or after the version the branch started from." })
+  .refine((v) => v.branchHead >= v.baseRevision, { message: "The branch must be at or after the version it started from." })
+
+/** A direct fork shares its base revision with the target. */
+export const proposeSchema = forkProposalSchema
+  .refine((v) => v.mainHead >= v.baseRevision, { message: "The branch and Main must be at or after the version the branch started from." })
 
 export const landedSchema = z
   .object({

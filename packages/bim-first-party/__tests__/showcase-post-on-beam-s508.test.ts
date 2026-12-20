@@ -60,6 +60,6 @@ it("draws and tags the frame on S-508 with no crowded label, and stays off S-101
   for (const text of ["TP-5", "TP-9", "TB-1", "SECTION ALONG TB-1 UNDER TP-9"]) expect(page).toContain(text);
   expect(sheetProof(model, POST_ON_BEAM_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   const campus = sceneToSvg(buildSheetSceneFor(model, "sheet-s101", { projectName: "Showcase" }));
-  expect(campus).toContain("PAD FOOTING SCHEDULE");
+  expect(campus).toContain("FOOTING AND PILE CAP SCHEDULE");
   for (const mark of POST_ON_BEAM_FOOTING_MARKS) expect(campus).not.toContain(`>${mark}<`);
 });

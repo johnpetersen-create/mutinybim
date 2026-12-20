@@ -1,11 +1,12 @@
 import { relativeLuminance } from "./materials/luminance";
+import { isOpenToStructure } from "./ceilings/read";
 import type { Ceiling } from "./ceilings/types";
 import { elementTypeOf } from "./elements/types";
 import { findLevelByName } from "./levels";
 import { parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
-import { openingSillMm } from "./hosting/rows";
+import { openingSillMm, PLAIN_OPENING_TYPES } from "./hosting/rows";
 import type { BimElement, Column, Level, ModelState, Opening, Slab, Vec2, Wall } from "./types";
 
 /**
@@ -465,7 +466,7 @@ function wallVisibleTransmittance(model: Pick<ModelState, "elements">, wall: Wal
 
 function openingVisibleTransmittance(model: Pick<ModelState, "elements">, opening: Opening): number {
   const t = String(opening.openingType).toLowerCase();
-  if (t === "cased_opening" || t === "opening") return 1.0;
+  if (PLAIN_OPENING_TYPES.includes(t)) return 1.0;
   if (t === "window" || t === "skylight") {
     const mat = resolveElementMaterial(model, opening);
     const mt = materialVisibleTransmittance(mat);
@@ -689,7 +690,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     slabs.push({ id: slab.id, zBottom, zTop, minX, maxX, minY, maxY, outline: slab.outline, holes });
   }
   for (const ceil of elementsOfKind(elements, "ceiling") as Iterable<Ceiling>) {
-    if (ceil.outline.length < 3 || ceil.role === "open_to_structure" || ceil.form === "open_to_structure") continue;
+    if (ceil.outline.length < 3 || isOpenToStructure(ceil)) continue;
     const baseZ = levels.get(ceil.levelId) ?? 0;
     const zBottom = baseZ + ceil.heightMm;
     const zTop = zBottom + 40;

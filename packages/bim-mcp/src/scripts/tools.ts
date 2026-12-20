@@ -93,6 +93,7 @@ import {
   mergeIntoBranchSession,
   resolveMergeIntoTargets,
   REBASE_ONTO_MAIN_NESTED_WORDS,
+  parentLineMergedIntoMain,
   type AgentBranchResult,
   type BranchProposalPlan,
   type BranchProposalPlanResult,
@@ -948,7 +949,7 @@ async function scriptReadSlice(
 const MAX_SLICE_LINKED_SOURCES = 32;
 const MAX_SLICE_LINKED_ELEMENTS = 20_000;
 // A render option such as { linkedModels: false } does not read ctx.model.linkedModels().
-const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt)\b|\bchecks\s*\.\s*(?:clashes|clashReport|doorClearance)\b/;
+const LINKED_SCRIPT_USAGE_RE = /\b(?:linkedModels(?!\s*:)|linkedWalls|linkedOpenings|linkedSpaces|linkedElements|snapToLinkedWall|surfacesAt|thermalShellFromLink)\b|\bchecks\s*\.\s*(?:clashes|clashReport|doorClearance)\b/;
 const NO_LINKED_GEOMETRY = "This host does not provide linked geometry to scripts. Linked obstacles were not checked. Verify references in the editor.";
 /** A script that reads `branches.list` / `branches.current` (or a `proposal`) sees each branch's open merge proposal and its checks. */
 const PROPOSALS_SCRIPT_USAGE_RE = /\b(?:branches|proposal)\b/;
@@ -1237,7 +1238,7 @@ async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: 
       const edits = output.kind === "edits" && (output.steps > 0 || output.batches.length > 0);
       if (output.kind !== "edits" || output.analyses?.length || output.reviewActions ||
           output.renders?.some(r => r.kind !== "sheet") ||
-          output.exports?.some(r => edits || r.target !== "pdf" || r.scope.kind !== "sheet")) {
+          output.exports?.some(r => edits || r.target !== "pdf" || (r.scope.kind !== "sheet" && r.scope.kind !== "sheets"))) {
         throw new ScriptToolRefusal("reads.linkedRevisions supports model edits and reports, including sheet proofs and sheet PDFs. Run other exports, analyses and review actions separately, and export after the edit is saved.");
       }
     }
@@ -1636,7 +1637,7 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     if (!current) return "Main has no parent to rebase onto. Create or switch to an open hosted branch first.";
     if (!branchAcceptsEdits(current.state)) return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`;
     const listed = known.find((b) => b.branchId === current.branchId) ?? current;
-    if (action.onto === "main" && listed.parentBranchId !== undefined) return REBASE_ONTO_MAIN_NESTED_WORDS;
+    if (action.onto === "main" && !parentLineMergedIntoMain(listed, known)) return REBASE_ONTO_MAIN_NESTED_WORDS;
     return null;
   }
   if (action.action === "rebase_from_main") {

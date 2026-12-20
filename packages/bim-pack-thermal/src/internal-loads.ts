@@ -234,6 +234,16 @@ export const BUILTIN_SPACE_USE_THERMAL_DEFAULTS: readonly SpaceUseThermalDefault
     plugLoadWPerFt2: 0.6,
     plugLoadCite: ashraePlugLoad("COMNET Classroom"),
   },
+  // The same ASHRAE 90.1 space type and plug-load basis as the row above: no new value is introduced here.
+  ...["classroom_5_8", "lecture_classroom", "lecture_hall"].map(
+    (useId): SpaceUseThermalDefault => ({
+      useId,
+      lpdWPerFt2: 0.71,
+      lpdCite: ashrae901Lpd("Classroom/Lecture/Training"),
+      plugLoadWPerFt2: 0.6,
+      plugLoadCite: ashraePlugLoad("COMNET Classroom"),
+    }),
+  ),
   {
     useId: "corridor",
     lpdWPerFt2: 0.41,

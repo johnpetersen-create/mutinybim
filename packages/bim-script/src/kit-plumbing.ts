@@ -1,3 +1,5 @@
+import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
+export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
   add3,
   asElementId,
@@ -40,6 +42,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { compareDrainFall } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -47,7 +50,7 @@ import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./ki
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
@@ -1321,6 +1324,43 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 }
 
 // ------------------------------------------------------------------ public API
+
+/** Fall per horizontal run. The source identifies the design detail or the adopted criterion. */
+export interface FallBasis {
+  readonly drop: Measure;
+  readonly per: Measure;
+  readonly source: string;
+}
+export interface DrainFallSpec {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly design?: FallBasis;
+  readonly minimum?: FallBasis;
+}
+export interface DrainFallReport {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly planMm: number;
+  readonly modelledDropMm: number;
+  readonly modelledRatio: number | null;
+  readonly design: { readonly ratio: number; readonly source: string } | null;
+  readonly minimum: { readonly ratio: number; readonly source: string } | null;
+  readonly designAgainstMinimum: "meets" | "short" | "unknown";
+  readonly modelAgainstDesign: "meets" | "short" | "unknown";
+}
+
+function readFallBasis(basis: FallBasis | undefined, field: string) {
+  if (basis === undefined) return null;
+  if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
+      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
+      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
+      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+    throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
+  }
+  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+}
 
 export const plumbing = {
   /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
@@ -2752,6 +2792,41 @@ export const plumbing = {
     };
   },
 
+  /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */
+  drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport {
+    if (!spec || typeof spec.segment !== "string" || !spec.segment.trim() ||
+        !((spec.upstream === "start" && spec.downstream === "end") || (spec.upstream === "end" && spec.downstream === "start"))) {
+      throw new ScriptRunError("plumbing.drainFall needs a pipe segment and opposite upstream and downstream endpoints (start and end).");
+    }
+    const design = readFallBasis(spec.design, "design");
+    const minimum = readFallBasis(spec.minimum, "minimum");
+    return onWorking(ctx, "plumbing.drainFall", (model): DrainFallReport => {
+      const pipe = model.elements[spec.segment];
+      if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe") {
+        throw new ScriptRunError(`Read a pipe segment for plumbing.drainFall. Check ${spec.segment} and include run_segment in reads.kinds.`);
+      }
+      const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
+      if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
+    });
+  },
+
+  /**
+   * Required plumbing fixtures from an occupant load, against the fixture table the person supplies, compared with
+   * the fixtures modelled (idea 52). The kit ships no code table: `table` carries its rows and where they come from,
+   * and the result repeats that source. A group no connection type is mapped to is unknown, never zero; a load that
+   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`. Needs a licensed reviewer before it is relied on.
+   */
+  requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult {
+    return onCompleteWorking(ctx, "plumbing.requiredFixtures", (m) => {
+      try {
+        return requiredFixturesOf(m, spec);
+      } catch (error) {
+        if (error instanceof RangeError) throw new ScriptRunError(error.message);
+        throw error;
+      }
+    }, "plumbing.requiredFixtures counts fixtures and spaces in the active phase, so it needs reads: { all: true }.");
+  },
   /**
    * Domestic water and sewer demand for a utility service-availability letter
    * (`plumbing.service_demand`): a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the

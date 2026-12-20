@@ -122,6 +122,8 @@ describe("kit reference declarations and examples", () => {
     );
     // The editor must accept the same trial ACH as the runtime compiler.
     files.set("/ex/thermal-design-day-receipt.ts", kit.KIT_EXAMPLE_SOURCES["thermal-design-day-receipt"]!);
+    // Read a saved door's rating through the editor's generic element declaration.
+    files.set("/ex/fire-rating-durations.ts", kit.KIT_EXAMPLE_SOURCES["fire-rating-durations"]!);
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
     // The stored script schema requires labeled options, unlike a part parameter.

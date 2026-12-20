@@ -204,3 +204,26 @@ it('reports absent visible links on the sheet and print path, even without a cut
   }) }) }
   expect((await sheetPrintBackgrounds(empty, model.modelId, model, sheet, context)).plan).toHaveLength(1)
 })
+
+it.each(['missing', 'skipped'])('retries a %s plan on print and clears the open sheet warning after recovery', async (kind) => {
+  const { model, sheet, view } = printablePlan()
+  const skipped = kind === 'skipped' ? [{ referenceId: 'arch', label: 'Architect', reason: 'Unavailable' }] : []
+  const cut = jest.fn().mockResolvedValueOnce({
+    ...answer('arch'), json: async () => ({ backgrounds: [], skipped }),
+  }).mockResolvedValue(answer('arch'))
+  const port = { cut }
+  const context = { projectReferenceIds: ['arch'], referenceRevision: '1' }
+  const views = [view]
+  const levels = modelLevels(model)
+  const { result } = renderHook(() => useViewBackgroundsFrom(port, model.modelId, views, levels, context))
+  const notice = () => sheetBackgroundNotice(views, result.current.states)
+  await waitFor(() => expect(notice()).toMatch(/Plan.*(did not return|Unavailable)/))
+  await act(async () => {
+    const printed = await sheetPrintBackgrounds(port, model.modelId, model, sheet, context)
+    expect(printed.plan?.[0]?.plan.id).toBe('arch')
+  })
+  expect(notice()).toBeUndefined()
+  expect(result.current.backgrounds.plan?.[0]?.plan.id).toBe('arch')
+  await sheetPrintBackgrounds(port, model.modelId, model, sheet, context)
+  expect(cut).toHaveBeenCalledTimes(2)
+})

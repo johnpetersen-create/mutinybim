@@ -867,9 +867,9 @@ function appendElementGeometry(
   }
 
   if (hasClassSolids()) {
-    const byClass = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry());
-    if (byClass && byClass.length > 0) {
-      appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
+    const byClass = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), "check");
+    if (byClass) {
+      if (byClass.length > 0) appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
       return "handled";
     }
   }

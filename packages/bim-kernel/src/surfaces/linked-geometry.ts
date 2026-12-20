@@ -43,6 +43,8 @@ export interface LinkedWallSegment {
 export type { LinkedOpeningKind } from "./linked-models";
 
 export interface LinkedOpening {
+  /** Placement when distinct from the source model id, for matching this row to linked walls. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
@@ -79,6 +81,8 @@ export type LinkedFootprintSource = "mesh" | "profile" | "boundary" | "outline" 
 export interface LinkedSpace {
   /** Source of polygon, holes and areaM2. */
   readonly footprintSource: LinkedFootprintSource;
+  /** Placement when distinct from the source model id, for matching this row to linked walls. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelId: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
@@ -406,6 +410,7 @@ export function extractLinkedOpenings(
       const found = el.hostGlobalId ? undefined : (hostAt ??= wallHostIndex(source.elements))(center, z0, z1);
       out.push({
         linkedModelId: source.modelId,
+        ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,
@@ -556,6 +561,7 @@ export function extractLinkedSpaces(
       if (!footprint || footprint.areaM2 <= 0) continue;
       out.push({
         linkedModelId: source.modelId,
+        ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
         linkedModelLabel: source.label,
         globalId: el.globalId,
         name: el.name || el.ifcClass,

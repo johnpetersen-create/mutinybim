@@ -20,7 +20,7 @@ import path from "node:path";
 import type { Db } from "./db";
 import { HostedMerges, type MergeRecords } from "./hosted-merges";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
-import { lineageChain, lineageRole } from "@permitzip/bim-kernel/lineages";
+import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
@@ -409,11 +409,16 @@ export class ModelStore {
   async mergeScopes(baseModelId: string) {
     const opened = await this.served(baseModelId);
     const rows = new Map((await opened.host.registry.rows(baseModelId)).map(row => [row.lineage.id, row]));
+    const merged = (lineage: Lineage) => opened.host.registry.stateOf(lineageModelId(baseModelId, lineage)) === "merged";
     return (branchId: string, userId: string) => {
       if (!rows.has(branchId)) return null;
-      const chain = lineageChain(id => rows.get(id)?.lineage, branchId).map(({ lineage }) => rows.get(lineage.id)!);
+      const links = lineageChain(id => rows.get(id)?.lineage, branchId);
+      const chain = links.map(({ lineage }) => rows.get(lineage.id)!);
       const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
-      return { source: chain[0]?.lineage, parent: chain[1]?.lineage, rights };
+      const source = chain[0]?.lineage;
+      // An open branch whose parent already merged goes where the parent went (re-parent on merge).
+      const target = source?.state === "open" ? mergeTarget(links, merged)?.lineage : chain[1]?.lineage;
+      return { source, parent: chain[1]?.lineage, target: target ?? chain[1]?.lineage, ancestors: chain.slice(1).map(row => row.lineage), rights };
     };
   }
 

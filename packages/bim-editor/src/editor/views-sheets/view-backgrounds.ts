@@ -103,6 +103,8 @@ interface CachedCut {
   answer?: Answer
 }
 const cache = new Map<string, CachedCut>()
+/** Only mounted views with failed cuts listen for a successful retry from the print path. */
+const recoveries = new Set<(key: string, answer: Answer) => void>()
 
 // A new host may have different access to the same project, or no cut port.
 // Scope the tab cache and mounted fallback together without retaining hosts.
@@ -123,7 +125,13 @@ function cacheKey(port: ViewBackgroundsPort, projectId: string, key: string): st
 }
 
 /** The answer for one cut: from this tab when held or on its way, otherwise asked once. A failure is forgotten so the next look asks again. */
-export function backgroundForFrom(port: ViewBackgroundsPort, projectId: string, req: ViewBackgroundCut, key = JSON.stringify(req)): Promise<Answer> {
+export function backgroundForFrom(
+  port: ViewBackgroundsPort,
+  projectId: string,
+  req: ViewBackgroundCut,
+  key = JSON.stringify(req),
+  projectReferenceIds?: readonly string[],
+): Promise<Answer> {
   const k = cacheKey(port, projectId, key)
   const held = cache.get(k)
   if (held) {
@@ -137,7 +145,14 @@ export function backgroundForFrom(port: ViewBackgroundsPort, projectId: string, 
     keepKey: `${projectId}|${key}`,
     pending: fetchBackgrounds(port, projectId, req).then(
       (answer) => {
-        entry.answer = answer
+        if (cache.get(k) !== entry) return answer
+        // A partial HTTP 200 can still explain a failed cut on the canvas.
+        // Release it just like an HTTP error so reopening or printing can retry.
+        if (answer.notes.length || missingPlan(req, projectReferenceIds, answer)) cache.delete(k)
+        else {
+          entry.answer = answer
+          for (const recover of recoveries) recover(k, answer)
+        }
         return answer
       },
       (err: unknown) => {
@@ -179,9 +194,10 @@ function cutKey(req: ViewBackgroundCut, revision?: string) {
 /** A returned plan can legitimately have zero lines. A missing plan is different. */
 function missingPlan(req: ViewBackgroundCut, ids: readonly string[] | undefined, answer: Answer): string | undefined {
   if (req.kind !== 'plan' || !ids?.length) return undefined
-  const missing = ids.some(id => !req.excludeReferenceIds?.includes(id)
-    && !answer.references.some(ref => ref.plan.id === id)
-    && !answer.notes.some(note => note.referenceId === id))
+  const accounted = new Set(req.excludeReferenceIds)
+  for (const ref of answer.references) accounted.add(ref.plan.id)
+  for (const note of answer.notes) accounted.add(note.referenceId)
+  const missing = ids.some(id => !accounted.has(id))
   return missing ? 'A visible linked model did not return a plan. Reload and check the linked models.' : undefined
 }
 
@@ -217,7 +233,7 @@ export async function sheetPrintBackgrounds(
     const req = backgroundCutFor(view, levels, [], { ...context, elements: model.elements })
     if (!req) continue
     try {
-      const answer = await backgroundForFrom(port, projectId, req, cutKey(req, context.referenceRevision))
+      const answer = await backgroundForFrom(port, projectId, req, cutKey(req, context.referenceRevision), context.projectReferenceIds)
       const skipped = answer.notes[0]
       if (skipped) throw new Error(`${skipped.label} — ${skipped.reason}`)
       const missing = missingPlan(req, context.projectReferenceIds, answer)
@@ -301,7 +317,7 @@ export function useViewBackgroundsFrom(
     let live = true
     for (const { req, key, cut } of keyed) {
       if (slots[key] || cache.get(key)?.answer) continue
-      backgroundForFrom(port, projectId, req, cut)
+      backgroundForFrom(port, projectId, req, cut, projectReferenceIds)
         .then((answer) => {
           if (live) setSlots((prev) => (prev[key]?.kind === 'ready' ? prev : { ...prev, [key]: { kind: 'ready', answer } }))
         })
@@ -313,7 +329,21 @@ export function useViewBackgroundsFrom(
     return () => {
       live = false
     }
-  }, [keyed, port, projectId, slots])
+  }, [keyed, port, projectId, slots, projectReferenceIds])
+
+  useEffect(() => {
+    const failed = new Set<string>()
+    for (const { key, req } of keyed) {
+      const slot = slots[key]
+      if (slot && (slot.kind === 'error' || slot.answer.notes.length || missingPlan(req, projectReferenceIds, slot.answer))) failed.add(key)
+    }
+    if (!failed.size) return
+    const recover = (key: string, answer: Answer) => {
+      if (failed.has(key)) setSlots(prev => ({ ...prev, [key]: { kind: 'ready', answer } }))
+    }
+    recoveries.add(recover)
+    return () => { recoveries.delete(recover) }
+  }, [keyed, slots, projectReferenceIds])
 
   const result = useMemo(() => {
     const backgrounds: Record<string, readonly SheetReference[]> = {}
@@ -403,7 +433,7 @@ export function useWarmViewBackgroundsFrom(
         if (warming.has(k) || cache.has(k)) continue
         warming.add(k)
         try {
-          await backgroundForFrom(port, projectId, req, key)
+          await backgroundForFrom(port, projectId, req, key, projectReferenceIds)
         } catch (err) {
           console.error('[useWarmViewBackgrounds] warming a linked-model background failed (it is cut again when the view opens)', { projectId, req, err })
         } finally {
@@ -421,5 +451,5 @@ export function useWarmViewBackgroundsFrom(
       if (idle !== null) window.cancelIdleCallback(idle)
       if (timer !== null) clearTimeout(timer)
     }
-  }, [enabled, pending, port, projectId])
+  }, [enabled, pending, port, projectId, projectReferenceIds])
 }
