@@ -1,4 +1,4 @@
-import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import { linkedClearanceMiss, linkedTopAt } from "../../geometry/linked-faces";
@@ -54,6 +54,8 @@ function intruders(ctx: RuleContext, part: PartInstance, box: Aabb): BodyRecord[
     if (b.linked) return ctx.config.include_linked && !(b.linkedKind && NOT_SOLID.has(b.linkedKind));
     if (b.elementId === null) return false;
     const el = ctx.model.elements[b.elementId];
+    // The linked wall is the physical obstacle. Its analytical copy only bounds rooms for loads.
+    if (isAnalyticalStandIn(el)) return false;
     // A run connected to this part meets it by design; a slab or room is what the zone stands on, not in it.
     return el !== undefined && el.kind !== "slab" && el.kind !== "room" && !ctx.joined(part.id, b.elementId);
   });
@@ -275,9 +277,12 @@ export const clearanceRules: readonly RuleDef[] = [
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is ${lengthText(m.depthMm, units)} into ${owner}'s ${zone.name.toLowerCase()} (${lengthText(depthOf(zone), units)} ${zone.face})`),
+            // The mesh check can reject an overlap, but m still measures the indexed bounds.
+            message: body.linked
+              ? clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}Linked bounds overlap ${owner}'s ${zone.name.toLowerCase()} by ${lengthText(m.depthMm, units)}. Verify in section. ${other}`)
+              : clip(`${other} is ${lengthText(m.depthMm, units)} into ${owner}'s ${zone.name.toLowerCase()} (${lengthText(depthOf(zone), units)} ${zone.face})`),
             fix: body.linked
-              ? { tool: "bim_move_elements", hint: clip(`move ${owner} so its ${zone.name.toLowerCase()} is clear of ${other}`, 120) }
+              ? { tool: "bim_move_elements", hint: clip(`Check the actual surface in section before moving ${owner} to clear ${other}`, 120) }
               : { tool: "bim_move_elements", hint: clip(`move ${other} out of ${owner}'s ${zone.name.toLowerCase()}, or move ${owner}`, 120) },
           });
         }

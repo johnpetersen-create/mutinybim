@@ -142,7 +142,7 @@ export function showcaseDataHall(): readonly Command[] {
     })),
   ];
 
-  // 24 Steel Columns + 24 Reinforced Concrete Pad Footings
+  // 24 Steel Columns + 23 Pad Footings and a Pile Cap
   const structCmds: Command[] = [];
   const shellStageIds: string[] = [
     "slab-dh-l1",
@@ -185,11 +185,19 @@ export function showcaseDataHall(): readonly Command[] {
     "w-dh-yard-e",
   ];
 
+  // The S-151 note and its geometry use the same stored millimetres.
+  const pileDiameterMm = Math.round(16 * IN);
+  const pileLengthMm = Math.round(40 * FT);
+  const matThicknessMm = Math.round(10 * IN);
+  const yardThicknessMm = Math.round(12 * IN);
   for (const gx of gxDefs) {
     for (const gy of gyDefs) {
       const colId = `col-dh-${gx.key}-${gy.key}`;
       const ftgId = `ftg-dh-${gx.key}-${gy.key}`;
       const isCornerOrEdge = gx.key === "D1" || gx.key === "D6" || gy.key === "DA" || gy.key === "DD";
+      // Column D3-DC stands on a pile cap over four 16" piles, 40'-0" long (idea bank #78); the rest on pad footings.
+      const onPiles = gx.key === "D3" && gy.key === "DC";
+      const footingTopMm = -Math.round(1.5 * FT);
       shellStageIds.push(colId, ftgId);
       structCmds.push(
         {
@@ -202,7 +210,7 @@ export function showcaseDataHall(): readonly Command[] {
           label: "W10x33",
           placement: { kind: "point", position: pt(gx.x, gy.y) },
           size: { widthMm: 254, depthMm: 254 },
-          baseOffsetMm: 0,
+          baseOffsetMm: onPiles ? footingTopMm : 0,
           topLevelId: "L2",
           topOffsetMm: -Math.round(4 * IN),
           values: { mark: `CD-${gx.key}${gy.key}` },
@@ -213,15 +221,35 @@ export function showcaseDataHall(): readonly Command[] {
           levelId: "L1",
           kind: "component",
           category: "footing",
-          classId: "struct.footing_pad",
-          typeId: isCornerOrEdge ? "type-ftg-5x5" : "type-ftg-6x6",
-          label: isCornerOrEdge ? "5'-0\" x 5'-0\" x 1'-6\" Footing" : "6'-0\" x 6'-0\" x 1'-6\" Footing",
+          classId: onPiles ? "struct.pile_cap" : "struct.footing_pad",
+          typeId: onPiles ? "type-pile-cap-6x6" : isCornerOrEdge ? "type-ftg-5x5" : "type-ftg-6x6",
+          label: onPiles ? "6'-0\" x 6'-0\" Pile Cap" : isCornerOrEdge ? "5'-0\" x 5'-0\" x 1'-6\" Footing" : "6'-0\" x 6'-0\" x 1'-6\" Footing",
           placement: { kind: "point", position: pt(gx.x, gy.y) },
-          size: { widthMm: Math.round((isCornerOrEdge ? 5 : 6) * FT), depthMm: Math.round((isCornerOrEdge ? 5 : 6) * FT), heightMm: Math.round(1.5 * FT) },
-          baseOffsetMm: -Math.round(1.5 * FT),
+          size: { widthMm: Math.round((isCornerOrEdge ? 5 : 6) * FT), depthMm: Math.round((isCornerOrEdge ? 5 : 6) * FT), heightMm: onPiles ? Math.round(20 * IN) : Math.round(1.5 * FT) },
+          baseOffsetMm: footingTopMm,
           values: { mark: `FD-${gx.key}${gy.key}` },
         },
       );
+      if (onPiles) {
+        // Each pile's top 6" into the cap: the cap's top is 1'-6" down and its type makes it 20" deep.
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy], i) => {
+          const pileId = `pile-dh-${gx.key}-${gy.key}-${i + 1}`;
+          shellStageIds.push(pileId);
+          structCmds.push({
+            type: "create_element",
+            elementId: pileId,
+            levelId: "L1",
+            kind: "component",
+            category: "pile",
+            classId: "struct.pile",
+            label: "16\" Pile",
+            placement: { kind: "point", position: pt(gx.x + (sx ?? 0) * 21 * IN, gy.y + (sy ?? 0) * 21 * IN) },
+            size: { widthMm: pileDiameterMm, depthMm: pileDiameterMm },
+            baseOffsetMm: -Math.round(32 * IN),
+            values: { mark: `PD-${gx.key}${gy.key}-${i + 1}`, "struct.pile_length_mm": pileLengthMm },
+          });
+        });
+      }
     }
   }
 
@@ -790,7 +818,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-dc-sog",
       placement: { kind: "area", outline: [pt(DC_X0 - HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y1 + HALF_EXT), pt(DC_X0 - HALF_EXT, DC_Y1 + HALF_EXT)] },
-      size: { thicknessMm: Math.round(10 * IN) },
+      size: { thicknessMm: matThicknessMm },
     },
     {
       type: "create_element",
@@ -820,7 +848,7 @@ export function showcaseDataHall(): readonly Command[] {
       typeId: "type-slab-concrete",
       baseOffsetMm: -80,
       placement: { kind: "area", outline: [pt(DC_X0, DC_Y1 + HALF_EXT), pt(DC_X1, DC_Y1 + HALF_EXT), pt(DC_X1, 93 * FT), pt(DC_X0, 93 * FT)] },
-      size: { thicknessMm: Math.round(12 * IN) },
+      size: { thicknessMm: yardThicknessMm },
     },
     {
       type: "create_element",
@@ -856,7 +884,7 @@ export function showcaseDataHall(): readonly Command[] {
       },
     } as unknown as Command,
 
-    // Grids, Columns, Pad Footings & Structural Steel Framing
+    // Grids, Columns, Foundations & Structural Steel Framing
     ...gridCmds,
     ...structCmds,
 
@@ -1096,7 +1124,7 @@ export function showcaseDataHall(): readonly Command[] {
       ],
     },
 
-    // Sheet S-151: Building B Structural Steel Framing & Pad Footing Plan
+    // Sheet S-151: Building B Structural Steel Framing and Foundation Notes
     {
       type: "create_view",
       viewId: "view-struct-dh",
@@ -1114,8 +1142,8 @@ export function showcaseDataHall(): readonly Command[] {
       at: { x: 41, y: 58 },
       width: 680,
       paragraphs: [
-        { runs: [{ text: "BUILDING B — STRUCTURAL STEEL FRAMING (6×4 GRID: 24× W10×49 COLUMNS, W18×35 GIRDERS, W14×22 INFILL)", bold: true }] },
-        { runs: [{ text: "All 24 steel columns bear on 5'-0\" / 6'-0\" reinforced concrete pad footings; 10\" heavy-duty data hall mat slab & 12\" exterior generator/chiller yard pad." }] },
+        { runs: [{ text: "BUILDING B — STRUCTURAL STEEL FRAMING (6×4 GRID: 24× W10×33 COLUMNS, W18×35 GIRDERS, W14×22 INFILL)", bold: true }] },
+        { runs: [{ text: `D3-DC bears on pile cap FD-D3DC over four ${pileDiameterMm} mm diameter piles, each ${pileLengthMm / 1000} m long. The other 23 columns bear on concrete pads. See S-101 for foundation sizes. Data hall mat ${matThicknessMm} mm, yard pad ${yardThicknessMm} mm.` }] },
       ],
     },
 

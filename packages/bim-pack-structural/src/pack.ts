@@ -28,10 +28,10 @@ import {
   FIELD_PROVIDER_POINT,
   type RuleDef,
 } from "@permitzip/bim-pack/runtime";
-import { MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
+import { CATALOG_ENTRY_POINT, MEASURE_RULE_POINT } from "@permitzip/bim-kernel";
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
-import { STRUCTURAL_BODIES } from "./bodies";
+import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { FOOTING_BLOCK_DEPENDENCY, SPREAD_FOOTING_SHEET } from "./footing-sheet";
@@ -59,9 +59,33 @@ import { STRUCTURAL_MATERIALS } from "./materials";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
 import { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 import { TRIBUTARY_PURPOSE, TRIBUTARY_RULE } from "./tributary-zone";
+import { STRUCTURAL_CATALOG_ENTRY_ROWS } from "./catalog/entry-rows";
+import { STRUCTURAL_LOAD_CRITERIA_READ } from "./load-criteria-read";
 
 export const STRUCT_PACK_ID = STRUCTURAL_MANIFEST.id;
 export const STRUCT_PACK_VERSION = STRUCTURAL_MANIFEST.version;
+
+const PILE_LENGTH_RULE: RuleDef = {
+  id: "struct.pile_length_required",
+  version: 1,
+  pack: STRUCT_PACK_ID,
+  severity: "error",
+  title: "Pile with no valid length",
+  scope: "element",
+  kinds: ["component"],
+  reads: ["element_type"],
+  run(ctx, el) {
+    if (el.kind !== "component" || (el.category !== "pile" && el.classId !== "struct.pile")) return;
+    if (pileLengthMm(ctx.model.elements, el) !== null) return;
+    ctx.emit({
+      rule: "struct.pile_length_required",
+      severity: "error",
+      elementIds: [el.id],
+      at: { level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 },
+      message: "Set a positive length on this pile or its type. The pile is excluded from takeoff and blocks IFC export.",
+    });
+  },
+};
 
 /** A script that brought columns without what is under them would get an answer from part of the model. */
 const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (_model, scope) => {
@@ -117,6 +141,8 @@ export const BEAM_END_UNSUPPORTED_RULE: RuleDef = beamEndUnsupportedRule(STRUCT_
  */
 export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(CLASS_POINT, [...STRUCTURAL_CLASSES, ...STRUCT_CLASSES]),
+  contribute(CATALOG_ENTRY_POINT, STRUCTURAL_CATALOG_ENTRY_ROWS),
+  contribute(PACK_READ_POINT, [STRUCTURAL_LOAD_CRITERIA_READ]),
   contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }]),
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),
   contribute(SERVICE_POINT, [GRAVITY_LOAD_SERVICE]),
@@ -129,7 +155,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW]),
   contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),

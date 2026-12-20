@@ -30,6 +30,19 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   load case (dead, live, equipment). Beams expose separate live-load and
   combined service-load elastic deflections and calculated span-to-deflection
   ratios when explicit E and catalogue strong-axis Ix are available.
+- **Project Structural Load Criteria (#79)**: one catalog-backed `Project`
+  record stores explicit floor/roof classification and superimposed dead,
+  floor live, roof live, snow, and equipment-allowance criteria by stable
+  model level ID. Values are validated nonnegative psf with optional source
+  and unset-versus-zero semantics. The Structural ribbon opens the project
+  settings dialog, and scripts read it through the existing pack-read
+  mechanism alongside the generic model Code of Record reader for the
+  recorded ASCE 7 basis. A script may explicitly pass one applicable saved
+  criterion, a caller-supplied tributary width and support assertion into the
+  existing `struct.simple_beam` calc; this narrow adapter does not assign
+  loads, combine cases, include self-weight or mutate the model. Edit the
+  Structural Code of Record in Model Settings → Codes. See
+  [`docs/STRUCTURAL-LOAD-CRITERIA.md`](../../docs/STRUCTURAL-LOAD-CRITERIA.md).
 - **Two lint rules on what a column bears on**: `struct.footing_unsupported`
   is an error for a column with no footing, column or beam below it.
   `struct.column_on_beam` is a warning for one that stands on a beam, and

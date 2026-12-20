@@ -1,5 +1,5 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
+import { add3, dir3, dot3, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, sub3, unit3, worldConnector } from "../geometry";
 import { isBranchTakeoff } from "../topology";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
@@ -99,11 +99,14 @@ const isPlumb = (t: RunPoint): boolean => Math.abs(unit3(t).z) >= 0.999;
 export const RISER_DEFAULT_WIDTH_AXIS: RunPoint = p3(0, 1, 0);
 
 /**
- * Width axis of a routed segment. Level and sloped duct carry the width level
- * and square to travel. A riser has no level of its own: it takes the width
- * that what joins its start leaves it with (the elbow turning up into it, the
- * riser it continues), else what joins its end, so it lines up with the
- * fittings at both ends. Null when nothing it joins decides.
+ * Width axis of a routed segment, from the runs and fittings it joins. Level
+ * and sloped duct carry the width level and square to travel. A riser has no
+ * level of its own: it takes the width that what joins its start leaves it
+ * with (the elbow turning up into it, the riser it continues), else what joins
+ * its end, so it lines up with the fittings at both ends. Null when no run or
+ * fitting it joins decides: `segmentWidthAxis` then asks the part openings it
+ * reaches. The route planner and the elbows read this one, because an elbow
+ * out of a riser nothing routed has turned decides the riser's width itself.
  */
 export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<string> = new Set()): RunPoint | null {
   const u = unit3(sub3(seg.end, seg.start));
@@ -124,9 +127,101 @@ export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<st
   return null;
 }
 
-/** Width axis of a routed segment (see `riserWidthAxis`); a riser joined to nothing that decides takes `RISER_DEFAULT_WIDTH_AXIS`. */
+/**
+ * Width axis of a routed segment: what the runs and fittings it joins leave it
+ * (`riserWidthAxis`); else, for a riser, the width of the part opening it
+ * reaches (a drop straight out of a unit into the piece below it takes the
+ * openings' width); else `RISER_DEFAULT_WIDTH_AXIS`. Every drawing of a run
+ * (3D and clash solids, plan, exports) reads this one.
+ */
 export function segmentWidthAxis(elements: Elements, seg: RunSegment): RunPoint {
-  return riserWidthAxis(elements, seg) ?? RISER_DEFAULT_WIDTH_AXIS;
+  return joinedWidthAxis(elements, seg) ?? RISER_DEFAULT_WIDTH_AXIS;
+}
+
+/** `segmentWidthAxis` before its default: null when neither a run, a fitting nor a part opening decides. */
+function joinedWidthAxis(elements: Elements, seg: RunSegment): RunPoint | null {
+  return riserWidthAxis(elements, seg) ?? openingWidthAxis(elements, seg, new Set());
+}
+
+/** Fittings that carry a run's width straight through, from one port to the other. */
+const carriesWidth = (f: RunFitting): boolean => f.fittingType === "transition" || f.fittingType === "offset" || f.fittingType === "accessory";
+
+/** Two sizes that read as the same dimension (the tolerance `connectorAccepts` uses). */
+const sameDim = (a: number | undefined, b: number): boolean => a !== undefined && Math.abs(a - b) < 0.5;
+
+/**
+ * The level direction a part's rectangular opening leaves the width of a run
+ * of `size` joined to it: the opening's declared width direction as the part
+ * is mounted and turned in plan. A run sized the other way round (its width is
+ * the opening's height) lies a quarter turn from that, so its section still
+ * covers the opening. Null for an opening that is not rectangular, declares no
+ * width direction, or whose width stands plumb.
+ */
+function connectorWidthAxis(elements: Elements, ref: PortRef, size: RunSize): RunPoint | null {
+  const part = elements[ref.elementId];
+  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+  if (part?.kind !== "part" || type?.kind !== "part_type") return null;
+  const declared = type.definition.connectors.find((c) => c.id === ref.port)?.widthAxis;
+  const world = declared ? partConnector(part, type, ref.port) : null;
+  if (!declared || !world || world.connector.shape !== "rect") return null;
+  const across = worldConnector(part, { ...world.connector, direction: declared }).direction;
+  const level = Math.hypot(across.x, across.y);
+  if (level < 1e-6) return null;
+  const w = p3(across.x / level, across.y / level, 0);
+  const c = world.connector;
+  const otherWayRound = (size.shape === "rect" || size.shape === "oval") && sameDim(c.height, size.width) && sameDim(c.width, size.height) && !sameDim(c.width, size.width);
+  return dir3(otherWayRound ? cross3(Z, w) : w);
+}
+
+/**
+ * The width a part opening leaves a riser no run or fitting has turned: the
+ * opening at its start (straight on it, or through the transitions and plumb
+ * pieces between), else the one at its end. Null off plumb, or when it reaches
+ * no rectangular opening that declares its width.
+ */
+function openingWidthAxis(elements: Elements, seg: RunSegment, seen: Set<string>): RunPoint | null {
+  if (seen.has(seg.id) || !isPlumb(sub3(seg.end, seg.start))) return null;
+  seen.add(seg.id);
+  for (const port of ["start", "end"] as const) {
+    const link = seg.links[port];
+    const w = link ? openingWidthVia(elements, link, seg.size, seen) : null;
+    if (w) return w;
+  }
+  return null;
+}
+
+/** `openingWidthAxis` across one joint: `link` is what a port of `size` meets. */
+function openingWidthVia(elements: Elements, link: PortRef, size: RunSize, seen: Set<string>): RunPoint | null {
+  if (seen.has(link.elementId)) return null;
+  const other = elements[link.elementId];
+  if (other?.kind === "part") return connectorWidthAxis(elements, link, size);
+  if (other?.kind === "run_segment") return openingWidthAxis(elements, other, seen);
+  if (other?.kind !== "run_fitting") return null;
+  seen.add(other.id);
+  if (!carriesWidth(other)) return null;
+  for (const p of other.ports) {
+    const w = p.id !== link.port && p.link ? openingWidthVia(elements, p.link, p.size, seen) : null;
+    if (w) return w;
+  }
+  return null;
+}
+
+/**
+ * For a fitting's plumb port that no run or fitting has turned: the width the
+ * riser it joins is drawn with, so the two share one section; with no riser,
+ * the width of the part opening the fitting sits on.
+ */
+function unturnedWidthAxisOf(elements: Elements, f: Pick<RunFitting, "id" | "ports">): RunPoint | null {
+  for (const p of f.ports) {
+    const el = p.link ? elements[p.link.elementId] : undefined;
+    const w = el?.kind === "run_segment" && isPlumb(sub3(el.end, el.start)) ? joinedWidthAxis(elements, el) : null;
+    if (w) return w;
+  }
+  for (const p of f.ports) {
+    const w = p.link ? openingWidthVia(elements, p.link, p.size, new Set([f.id])) : null;
+    if (w) return w;
+  }
+  return null;
 }
 
 /** The width axis a fitting leaves at one of its ports, from its other side. An elbow from a level or sloped leg into a riser keeps the level leg's width. */
@@ -137,7 +232,7 @@ function fittingWidthAt(elements: Elements, f: RunFitting, portId: string, seen:
     const other = others[0];
     return other && !isPlumb(other.direction) ? unit3(cross3(Z, unit3(other.direction))) : null;
   }
-  if (f.fittingType !== "transition" && f.fittingType !== "offset" && f.fittingType !== "accessory") return null;
+  if (!carriesWidth(f)) return null;
   for (const p of others) {
     if (!p.link || seen.has(p.link.elementId)) continue;
     const el = elements[p.link.elementId];
@@ -147,7 +242,7 @@ function fittingWidthAt(elements: Elements, f: RunFitting, portId: string, seen:
   return null;
 }
 
-/** Width axis of the duct at a run's port (a segment end or a fitting's port); null when nothing decides, or for a part. */
+/** Width axis the runs and fittings leave the duct at a run's port (a segment end or a fitting's port); null when none decides, or for a part. */
 export function portWidthAxis(elements: Elements, ref: { readonly elementId: string; readonly port: string }): RunPoint | null {
   const el = elements[ref.elementId];
   if (el?.kind === "run_segment") return riserWidthAxis(elements, el);
@@ -171,7 +266,9 @@ export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring
   if (join.kind === "run_end") {
     const info = portInfo(elements, { elementId: asElementId(join.elementId), port: join.port });
     if (!info?.size) return null;
-    const w = widthAxisFor(info.direction, portWidthAxis(elements, join) ?? RISER_DEFAULT_WIDTH_AXIS);
+    const el = elements[join.elementId];
+    const unturned = el?.kind === "run_segment" ? openingWidthAxis(elements, el, new Set()) : el?.kind === "run_fitting" && carriesWidth(el) ? unturnedWidthAxisOf(elements, el) : null;
+    const w = widthAxisFor(info.direction, portWidthAxis(elements, join) ?? unturned ?? RISER_DEFAULT_WIDTH_AXIS);
     return { ring: ring(info.position, info.direction, w, info.size), normal: unit3(info.direction) };
   }
   const host = elements[join.segmentId];
@@ -482,7 +579,7 @@ function transitionReach(elements: Elements, link: PortRef | undefined): number 
 /** The travel and width axes of a transition: along it from its near end to its far end, and across its width. */
 function transitionFrame(elements: Elements, f: RunFitting, sides: { near: RunFitting["ports"][number]; far: RunFitting["ports"][number] }): { t: RunPoint; w: RunPoint } {
   const t = unit3(sides.far.direction);
-  const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, sides.far) ?? linkedWidthAxisOf(elements, f, sides.near) ?? RISER_DEFAULT_WIDTH_AXIS);
+  const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, sides.far) ?? linkedWidthAxisOf(elements, f, sides.near) ?? unturnedWidthAxisOf(elements, f) ?? RISER_DEFAULT_WIDTH_AXIS);
   return { t, w };
 }
 
@@ -818,7 +915,7 @@ function capBody(elements: Elements, f: RunFitting, rf: ResolvedFitting | null):
   const port = f.ports[0];
   if (!port) return emptyBody(f, rf?.family ?? null);
   const into = unit3(port.direction);
-  const w = widthAxisFor(into, linkedWidthAxisOf(elements, f, port) ?? RISER_DEFAULT_WIDTH_AXIS);
+  const w = widthAxisFor(into, linkedWidthAxisOf(elements, f, port) ?? unturnedWidthAxisOf(elements, f) ?? RISER_DEFAULT_WIDTH_AXIS);
   const sleeve = 25.4;
   const face = ring(f.position, into, w, port.size, 1.02, 1.02);
   return {

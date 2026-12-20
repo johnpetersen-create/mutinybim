@@ -46,6 +46,19 @@ describe("c7c ceiling plans draw ceilings", () => {
     expect(dashed.length).toBeGreaterThanOrEqual(4);
   });
 
+  it("uses the same dashed outline and label for an open role or form, ignoring a retained grid", () => {
+    const sceneFor = (mode: "form" | "role") => {
+      const open = commit(m, { type: "edit_ceiling", ceilingId: "c1", [mode]: "open_to_structure", grid: { spacingXMm: 609.6, spacingYMm: 609.6 } });
+      const { scene, frame } = buildViewScene(open, "rcp-1");
+      const view = open.elements[asElementId("rcp-1")];
+      if (view?.kind !== "view") throw new Error("Missing the ceiling plan");
+      expect(planAutoPartMarks(open, view, frame).find((h) => h.partId === "c1")?.text).toBe("OPEN TO STRUCTURE");
+      expect(texts(scene.primitives)).toContain("OPEN TO STRUCTURE");
+      return scene.primitives;
+    };
+    expect(sceneFor("role")).toEqual(sceneFor("form"));
+  });
+
   it("prints and picks the height in the model's units", () => {
     const metric = commit(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
     const { scene, frame } = buildViewScene(metric, "rcp-1");

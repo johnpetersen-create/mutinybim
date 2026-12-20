@@ -520,7 +520,7 @@ function Comparison({
                 <div className="flex items-center gap-1.5">
                   <span className="w-14 shrink-0 text-[11px] text-muted-foreground">Base</span>
                   <Select value={activeBase?.value ?? ''} onValueChange={handleSelectBase}>
-                    <SelectTrigger className="h-7 flex-1 text-xs" data-testid="visual-branch-diff-base">
+                    <SelectTrigger className="h-7 flex-1 text-xs" aria-label="Base" data-testid="visual-branch-diff-base">
                       <SelectValue placeholder="Choose base" />
                     </SelectTrigger>
                     <SelectContent>
@@ -547,7 +547,7 @@ function Comparison({
                 <div className="flex items-center gap-1.5">
                   <span className="w-14 shrink-0 text-[11px] text-muted-foreground">Compare</span>
                   <Select value={activeOption?.value ?? ''} onValueChange={handleSelectOption}>
-                    <SelectTrigger className="h-7 flex-1 text-xs" data-testid="visual-branch-diff-select">
+                    <SelectTrigger className="h-7 flex-1 text-xs" aria-label="Compare" data-testid="visual-branch-diff-select">
                       <SelectValue placeholder="Choose branch" />
                     </SelectTrigger>
                     <SelectContent>

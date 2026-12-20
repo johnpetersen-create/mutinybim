@@ -88,7 +88,7 @@ export * from "./table-graphics";
 export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { drawScheduleView } from "../schedules/view";
-import { paperTextWidth, defaultTagStyleFor, drawDimension, drawTag, tagColumns, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
+import { paperTextWidth, defaultTagStyleFor, drawDimension, drawTag, tagColumns, tagItemBox, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
 import { PATTERN_DASH, categoryOf, drawDetailItem } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
@@ -121,7 +121,7 @@ import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
 import { renderFieldBlock } from "../blocks/render";
 import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
-import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
+import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, isOpenToStructure, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
 import { openingSillMm } from "../hosting/rows";
 
 /**
@@ -357,6 +357,18 @@ function circleIn(p: Painter, center: Vec2, radius: number, pen: Pen, tone: Tone
   p.prims.push({ kind: "circle", at: p.toPaper(center), r: radius / p.scale, pen, ...(tone !== "ink" ? { tone } : {}), ...(dash ? { dash } : {}) });
 }
 
+/** Use the same clipped bubble geometry for drawing a grid and reserving its labels. */
+function planGridBubbles(p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
+  if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) return null;
+  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper);
+}
+
+/** The annotation margin can hold a mark, but it must not pull an off-sheet part into the plan. */
+function partAnchorVisible(p: Painter, at: Vec2): boolean {
+  return at.x >= p.min.x && at.x <= p.max.x && at.y >= p.min.y && at.y <= p.max.y &&
+    (!p.clipPoly || pointInPolygon(at, p.clipPoly, 1e-3));
+}
+
 function inside(p: Painter, at: Vec2): boolean {
   if (at.x < p.noteMin.x || at.x > p.noteMax.x || at.y < p.noteMin.y || at.y > p.noteMax.y) return false;
   if (p.clipPoly && !pointInPolygon(at, p.clipPoly, p.annotationCropReach > 0 ? p.annotationCropReach : 1e-3)) return false;
@@ -364,8 +376,8 @@ function inside(p: Painter, at: Vec2): boolean {
 }
 
 /** The whole printed text (not just where it starts) lies where notes may sit, so nothing prints past the crop. */
-function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end"): boolean {
-  const w = text.length * size * TEXT_WIDTH_PER_CHAR * p.scale;
+function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end", measuredWidth = 0): boolean {
+  const w = Math.max(measuredWidth, text.length * size * TEXT_WIDTH_PER_CHAR * p.scale);
   const x0 = anchor === "start" ? at.x : anchor === "middle" ? at.x - w / 2 : at.x - w;
   if (x0 < p.noteMin.x || x0 + w > p.noteMax.x || at.y < p.noteMin.y || at.y + size * p.scale > p.noteMax.y) return false;
   if (p.clipPoly) {
@@ -1049,9 +1061,33 @@ function seedPartLabelObstacles(
   const wallPad = 0.6 * frame.scale;
   const partPad = 0.45 * frame.scale;
   const roomsVisible = categoryLook(view, "rooms").visible;
+  const seededSpaces = new Set<string>();
+  const ceilingLabels = generatedTagsShown(view);
+  const viewTags = (documentIndex(model).itemsByOwner.get(view.id) ?? []).filter((i) => i.tag && !i.deleted && i.points[0]);
+  const taggedHere = new Set(viewTags.map((i) => i.tag!.elementId));
+  const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
+    seededSpaces.add(el.id);
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el) || hidden(model, view, el) || !shownAs(el).visible) return;
+    const c = spaceLabelAnchorInView(model, view, el);
+    if (!c || !inside(p, c)) return;
+    // One box per printed line: the name and the number stack.
+    for (const { text, at, sizeMm } of spaceLabelLines(model, el, c, frame.scale)) {
+      const halfW = (paperTextWidth(text, sizeMm) / 2 + 0.5) * frame.scale;
+      takenPartBoxes.add({ min: { x: at.x - halfW, y: at.y - 0.5 * frame.scale }, max: { x: at.x + halfW, y: at.y + (sizeMm + 0.5) * frame.scale }, words: true });
+    }
+  };
   for (const el of candidates) {
     if (!nearWindow(p, el) || leftOutOfDisciplineView(view, el)) continue;
-    if (el.kind === "wall") {
+    if (el.kind === "grid") {
+      if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
+      const geo = planGridBubbles(p, el);
+      if (!geo) continue;
+      const r = geo.radius * frame.scale;
+      for (const bubble of geo.hasBubbleB ? [geo.bubbleA, geo.bubbleB] : [geo.bubbleA]) {
+        const c = paperToModel(frame, bubble);
+        takenPartBoxes.add({ min: { x: c.x - r, y: c.y - r }, max: { x: c.x + r, y: c.y + r }, words: true });
+      }
+    } else if (el.kind === "wall") {
       const half = el.thickness / 2 + wallPad;
       takenPartBoxes.add({
         min: { x: Math.min(el.start.x, el.end.x) - half, y: Math.min(el.start.y, el.end.y) - half },
@@ -1087,17 +1123,30 @@ function seedPartLabelObstacles(
       const halfW = (label.length * sizeMm * 0.34 + 1.0) * frame.scale;
       const halfH = (sizeMm * 0.72 + 0.8) * frame.scale;
       const c = centroidOf(el.outline);
-      takenPartBoxes.add({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH } });
+      takenPartBoxes.add({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH }, words: true });
     } else if (el.kind === "space" && roomsVisible) {
-      if (leftOutOfDisciplineView(view, el) || !shownAs(el).visible) continue;
-      const c = spaceLabelAnchorInView(model, view, el);
-      if (!c || !inside(p, c)) continue;
-      // One box per printed line: the name and the number stack.
-      for (const { text, at, sizeMm } of spaceLabelLines(model, el, c, frame.scale)) {
-        const halfW = (paperTextWidth(text, sizeMm) / 2 + 0.5) * frame.scale;
-        takenPartBoxes.add({ min: { x: at.x - halfW, y: at.y - 0.5 * frame.scale }, max: { x: at.x + halfW, y: at.y + (sizeMm + 0.5) * frame.scale } });
-      }
+      seedSpace(el);
+    } else if (el.kind === "ceiling" && view.viewType === "ceiling_plan" && ceilingLabels && !taggedHere.has(el.id) && el.outline.length >= 3 && shownAs(el).visible) {
+      // A reflected ceiling plan prints each ceiling's height at its middle, on the baseline, masked.
+      const at = centroidOf(el.outline);
+      if (!inside(p, at)) continue;
+      const halfW = (paperTextWidth(ceilingPlanLabel(el, at, unitSystemOf(model)), 2.5) / 2 + 0.5) * frame.scale;
+      takenPartBoxes.add({ min: { x: at.x - halfW, y: at.y - 0.5 * frame.scale }, max: { x: at.x + halfW, y: at.y + 3 * frame.scale }, words: true });
     }
+  }
+  // A space belongs to every level by its partition ("*"), so the level's elements leave it out: take the
+  // level's own spaces from the space index, as the plan does when it prints their names and numbers.
+  const level = roomsVisible && automaticSpaceLabelsShown(view) ? viewModelLevel(model, view.props?.level, view.props?.levelElevationMm) : null;
+  if (level) for (const space of spacesOnLevel(model.elements, level.id)) if (!seededSpaces.has(space.id) && nearWindow(p, space)) seedSpace(space);
+  // The view's placed tags print too: an automatic mark keeps off them as it keeps off another mark. A terminal
+  // tagged by auto-tag keeps its tag while the in-line part up its run keeps its automatic mark.
+  for (const item of viewTags) {
+    const box = tagItemBox(model, view, item, p.toPaper);
+    if (!box) continue;
+    const corners = [box.min, { x: box.max.x, y: box.min.y }, box.max, { x: box.min.x, y: box.max.y }].map((q) => paperToModel(frame, q));
+    const xs = corners.map((q) => q.x);
+    const ys = corners.map((q) => q.y);
+    takenPartBoxes.add({ min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) }, words: true });
   }
 }
 
@@ -1324,7 +1373,7 @@ function drawPlan(
         textIn(p, at, text, size, anchor ?? "middle", dp.tone, style);
       const partType = model.elements[dp.el.typeId];
       const isRepetitiveDevice = partType?.kind === "part_type" && isRepetitiveDevicePartCategory(partType.definition.category);
-      const showPartMark = marksShown && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice);
+      const showPartMark = marksShown && partAnchorVisible(p, dp.el.position) && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice);
       drawPartSymbol(
         model,
         dp.el,
@@ -1337,6 +1386,7 @@ function drawPlan(
           symbolScale: symScale,
           resolvedPlan: dp.resolved,
           showMark: showPartMark,
+          markFits: (at, text, size, width) => textFits(p, at, text, size, "middle", width),
           fill: (pts, grey) => {
             for (const piece of clipFillToPainter(p, pts)) {
               p.prims.push({ kind: "fill", points: piece.map(p.toPaper), grey, ...(dp.tone !== "ink" ? { tone: dp.tone } : {}) });
@@ -1522,8 +1572,7 @@ function drawPlan(
       }
       case "grid": {
         // Revit/AIA structural grid: chain-dash line extending past the crop box into the annotation margin with circular white-masked grid bubble.
-        if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) break;
-        const geo = gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper);
+        const geo = planGridBubbles(p, el);
         if (!geo) break;
         const pushGrid = (prim: Primitive) => {
           p.prims.push(prim);
@@ -2053,7 +2102,7 @@ function drawPlanConnections(
  */
 function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?: ModelState, showLabel = true): void {
   if (c.outline.length < 3) return;
-  const form = ceilingForm(c);
+  const form = isOpenToStructure(c) ? "open_to_structure" : ceilingForm(c);
   const dash = form === "cloud" || form === "open_to_structure" ? [3, 1.5] : undefined;
   polygonIn(p, c.outline, pen, tone, dash ?? p.dash);
   for (const hole of c.holes ?? []) if (hole.length >= 3) polygonIn(p, hole, "thin", tone);
@@ -2234,7 +2283,7 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
 
 /** A ceiling's words on a ceiling plan, its height in the model's units. The drawing and its pick target must agree. */
 function ceilingPlanLabel(c: Ceiling, at: Vec2, units: UnitSystem): string {
-  if (ceilingForm(c) === "open_to_structure") return "OPEN TO STRUCTURE";
+  if (isOpenToStructure(c)) return "OPEN TO STRUCTURE";
   const role = ceilingRole(c);
   const height = ceilingHeightAtPoint(c, at);
   return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${units === "metric" ? lengthText(height, units) : ftInPlan(height)}`;
@@ -4900,7 +4949,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   const p = painter([], [], [], frame, view, viewCropAndWindow(model, view).crop, []);
   const markParts: { readonly el: PartInstance; readonly planSymbol: boolean | null; readonly detail: DetailLevel }[] = [];
   seedPartLabelObstacles(model, view, p, frame, display, shownAs, candidates, taken, symScale, (el, look) => {
-    if (!marksShown) return;
+    if (!marksShown || !partAnchorVisible(p, el.position)) return;
     const pt = model.elements[el.typeId];
     const displayMark = el.mark || (pt?.kind === "part_type" ? (pt.definition.typeMark ?? "") : "");
     if (!displayMark || taggedHere.has(el.id)) return;
@@ -4981,6 +5030,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       symbolScale: symScale,
       showMark: true,
       takenBoxes: taken,
+      markFits: (at, text, size, width) => textFits(p, at, text, size, "middle", width),
       ...(coveringRuns ? { coveringRuns } : {}),
       onMarkPlaced: (m) => {
         const at = toPaper(m.at);

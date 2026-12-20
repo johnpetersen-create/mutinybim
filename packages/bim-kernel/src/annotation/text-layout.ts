@@ -445,3 +445,8 @@ export function pieceCharX(piece: GlyphPiece): number[] {
   }
   return xs;
 }
+
+/** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
+export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
+  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;
+}

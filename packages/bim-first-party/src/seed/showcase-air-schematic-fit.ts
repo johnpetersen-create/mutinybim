@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { roundDamperType } from "@permitzip/bim-library";
-import { insertPartOnRun, type Command, type DiagramHints, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
+import { insertPartOnRun, planAutoTags, type Command, type DiagramHints, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -123,8 +123,14 @@ export function showcaseAirSchematicFitRuns(): readonly Command[] {
   return out;
 }
 
+/** How far up its branch from the diffuser each volume damper sits, mm (1'-6"): close, as on a real job, so its mark and the diffuser's crowd the same spots. */
+export const AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM = Math.round(18 * IN);
+/** The diffusers the M-217 plan tags with placed tags (as Tag all does); the rest keep their automatic marks. */
+export const AIR_SCHEMATIC_FIT_TAGGED: readonly string[] = [1, 3, 5].map(diffuserId);
+
 /**
- * A volume damper cut into the level leg of step `k`'s diffuser branch: one part on the line, with its own mark.
+ * A volume damper cut into the level leg of step `k`'s diffuser branch, 1'-6" up the branch from the diffuser:
+ * one part on the line, with its own mark.
  * Planned on the model as it stands, so run it once per step (1 to `AIR_SCHEMATIC_FIT_STEPS`), applying each in turn.
  */
 export function showcaseAirSchematicFitDamper(model: ModelState, k: number): readonly Command[] {
@@ -132,7 +138,7 @@ export function showcaseAirSchematicFitDamper(model: ModelState, k: number): rea
   const leg = Object.values(model.elements).find((el) => el.kind === "run_segment" && el.id.startsWith(prefix) && Math.abs(el.start.z - el.end.z) < 1 && Math.abs(el.end.y - el.start.y) > 3 * FT);
   if (leg?.kind !== "run_segment") throw new Error(`Route the M-217 branches before cutting in damper ${k}.`);
   const damper = roundDamperType("volume", 8 * IN, "supply_air", 0);
-  const plan = insertPartOnRun(model, { runId: leg.id, atMm: Math.abs(leg.end.y - leg.start.y) / 2, partDefinitionId: damper.typeId, partType: damper.definition, idPrefix: `m217-vd${k}`, mark: `P-VD${k}` });
+  const plan = insertPartOnRun(model, { runId: leg.id, atMm: Math.abs(leg.end.y - leg.start.y) - AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM, partDefinitionId: damper.typeId, partType: damper.definition, idPrefix: `m217-vd${k}`, mark: `P-VD${k}` });
   if ("refused" in plan) throw new Error(plan.refused);
   return plan;
 }
@@ -199,8 +205,19 @@ export function showcaseAirSchematicFitSheet(model: ModelState): readonly Comman
         { runs: [{ text: "SHOWCASE: AN AIR SCHEMATIC THAT FITS ITS SHEET (SCHEMATICS LEFT AND TOP RIGHT, THE SYSTEM AS MODELED BOTTOM RIGHT)", bold: true }] },
         { runs: [{ text: `Left: the whole system with maxWidthMm: ${AIR_SCHEMATIC_FIT_WIDTH_MM}. Stations tighten first (size over airflow); still too wide, the line wraps onto rows joined by lettered marks. title prints over it and notes under it as a numbered block. Right: the same system with sheetCount: 2, sheetIndex: 2; the marks name the sheet each line comes from.` }] },
         { runs: [{ text: "The two-outlet fitting P-Y and each volume damper P-VD is one station with one mark, under the line. A capped end is a bar across the line with no airflow and is never the critical end. The west trunk is 13 7/8\" wide: the sheet font has no 7/8 glyph, so it prints 13-7/8\"." }] },
+        { runs: [{ text: "Bottom right, the plan: each volume damper sits 1'-6\" up its branch from its diffuser. P-SD1, P-SD3 and P-SD5 carry placed tags (Tag all); the rest print automatic marks. No mark prints on a tag, a duct size or another mark: one with no clear spot beside its part moves further off on a leader." }] },
         { runs: [{ text: `Script: documents.diagram(ctx, { kind: "air_schematic", maxWidthMm: ${AIR_SCHEMATIC_FIT_WIDTH_MM}, hints: { title: "Supply air schematic", notes: ["..."], highlightCriticalPath: true, systemKinds: ["supply_air"], roots: ["<unit id>"] } }); roots draws only the units named, so a system added later stays off; documents.printedSize reports the fitted size (the drawing plus an 8 mm margin each side). The air-schematic-fit example runs it.` }] },
       ],
     },
   ];
+}
+
+/**
+ * The M-217 plan's placed tags: P-SD1, P-SD3 and P-SD5 tagged as Tag all (documents.autoTag) places them. Each
+ * volume damper 1'-6" up its branch keeps its automatic mark, which prints clear of the tag. Run after the sheet.
+ */
+export function showcaseAirSchematicFitPlanTags(model: ModelState): readonly Command[] {
+  const plan = planAutoTags(model, AIR_SCHEMATIC_FIT_PLAN, { categories: ["air_terminal"], idPrefix: "tag-m217", onlyElementIds: new Set(AIR_SCHEMATIC_FIT_TAGGED), leader: "when_away" });
+  if (plan.items.length !== AIR_SCHEMATIC_FIT_TAGGED.length) throw new Error(`showcase: M-217 diffusers left untagged: ${plan.skipped.map((s) => `${s.elementId} (${s.reason})`).join("; ")}`);
+  return [{ type: "batch_documents", label: "Tag M-217 diffusers", commands: plan.items.map((item) => ({ type: "add_drawing_item", itemId: item.itemId, ownerId: AIR_SCHEMATIC_FIT_PLAN, shape: "tag", points: [item.at], tag: item.tag })) }];
 }

@@ -252,15 +252,17 @@ describe("bim-script linked-IFC clash detection", () => {
             level: "L1", at: { x: units.mm(x), y: units.mm(1000) } });
         }
         const options = { onlyRules: ["clearance-intrusion"], scope: "all" } as const;
-        ctx.report("full", checks.clashes(ctx, options).map(f => f.elementIds));
-        ctx.report("compact", checks.clashReport(ctx, { ...options, detail: "compact" }).findings?.map(f => f.elementIds));
+        ctx.report("full", checks.clashes(ctx, options).map(f => [f.elementIds, f.message]));
+        ctx.report("compact", checks.clashReport(ctx, { ...options, detail: "compact" }).findings?.map(f => [f.elementIds, f.message]));
       },
     });
     const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources }));
     const result = await runScript(script, { slice, values: {}, scriptHash: "linked-zone" });
     expect(result.kind).toBe("edits");
     if (result.kind !== "edits") return;
-    for (const label of ["full", "compact"]) expect(result.report?.find(r => r.label === label)?.value).toEqual([["uphill"]]);
+    for (const label of ["full", "compact"]) expect(result.report?.find(r => r.label === label)?.value).toEqual([
+      [["uphill"], expect.stringMatching(/^Linked bounds overlap .*Verify in section.*Slope/)],
+    ]);
   });
 
   it("uses the linked slab height at a seat and still detects local movement in a script slice", async () => {

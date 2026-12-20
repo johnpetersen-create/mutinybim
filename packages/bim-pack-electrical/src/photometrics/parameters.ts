@@ -326,6 +326,12 @@ export function indexPhotometricCatalog(model: ModelState): ReadonlyMap<string, 
 
 const LIGHTING_INVERTER_TYPE = /\b(?:emergency[- ]+lighting|lighting|emergency)[- ]+inverter\b/gi;
 
+/** A grid-tied PV inverter, for example, does not establish an emergency supply. */
+export function isLightingInverterType(definition: PartTypeDefinition): boolean {
+  return definition.category === "electrical_equipment" &&
+    `${definition.familyName} ${definition.typeName}`.search(LIGHTING_INVERTER_TYPE) !== -1;
+}
+
 /**
  * Only a direct electrical branch from a lighting inverter can identify the
  * source of an already emergency-backed fixture. A mark such as INV-1 or a
@@ -346,9 +352,7 @@ export function hasLightingInverterSupply(
     if (source?.kind !== "part") continue;
     const pt = elements[source.typeId];
     if (!pt) onMissing?.(source.typeId);
-    if (pt?.kind !== "part_type" || pt.definition.category !== "electrical_equipment") continue;
-    const label = `${pt.definition.familyName} ${pt.definition.typeName}`;
-    if (label.search(LIGHTING_INVERTER_TYPE) !== -1) return true;
+    if (pt?.kind === "part_type" && isLightingInverterType(pt.definition)) return true;
   }
   return false;
 }

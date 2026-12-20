@@ -4527,7 +4527,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                           return next
                         })
                       }}
-                      aria-label="Review queue" title="Review queue" className="gap-1.5 px-1.5 text-xs"
+                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
                       data-testid="agent-proposal-queue-toggle"
                     >
                       <Inbox className="size-4" aria-hidden />
@@ -4571,6 +4571,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </div>
       )
 
+  // A host page has its own main region, and each hub page has its own heading.
+  const Workspace = hosted ? 'div' : 'main'
+  const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
+
   return (
     <WorkspaceProvider enabled={!!studio}>
     <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
@@ -4588,9 +4592,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {hosted || studio ? null : (
         <RibbonTrailing targetId={ribbonTrailingId}>
           <div className="flex min-w-0 items-center">
-            <span className="sr-only" data-testid="open-title">
+            <OpenTitle className="sr-only" data-testid="open-title">
               {openTitle}
-            </span>
+            </OpenTitle>
             {headerStatus}
           </div>
         </RibbonTrailing>
@@ -4599,13 +4603,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
       <WorkspaceBand>
         {studio ? (
-          <ProjectBar status={hosted ? null : <><span className="sr-only" data-testid="open-title">{openTitle}</span>{headerStatus}</>} actions={workspaceActions}>
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
             {documents}
           </ProjectBar>
         ) : documents}
       </WorkspaceBand>
 
-      <div className="relative flex min-h-0 flex-1">
+      <Workspace className="relative flex min-h-0 flex-1">
         {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
@@ -5985,7 +5989,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         {studio && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
         </div>
         </div>
-      </div>
+      </Workspace>
       <div className={libraryOpen ? 'hidden' : 'contents'} inert={libraryOpen}>
       <WorkspaceBand settings>
       <div className="flex h-8 shrink-0 items-center border-t bg-(--mutiny-field) px-2 text-xs">
