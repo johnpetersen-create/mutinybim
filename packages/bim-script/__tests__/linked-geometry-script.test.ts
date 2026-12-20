@@ -200,6 +200,68 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     ] }] });
   });
 
+  it("carries what the linked file states through a serialized slice, and still reads an index without it", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, linked: true },
+      parameters: {},
+      run(ctx) {
+        ctx.report("rooms", ctx.model.linkedSpaces({ levelId: "L1" }).map(({ globalId, number, name, storey, occupancyType, occupants, footprintSource, areaM2, polygon, holes }) => ({
+          globalId, number: number ?? null, name, storey: storey ?? null, occupancyType: occupancyType ?? null, occupants: occupants ?? null,
+          footprintSource, areaM2, corners: polygon.length, holes: holes?.length ?? 0,
+        })));
+        ctx.report("walls", ctx.model.linkedWalls({ levelId: "L1" }).map(({ globalId, name, typeName, isExternal, uValueWPerM2K }) => ({
+          globalId, name, typeName: typeName ?? null, isExternal: isExternal ?? null, uValueWPerM2K: uValueWPerM2K ?? null,
+        })));
+        ctx.report("openings", ctx.model.linkedOpenings({ levelId: "L1" }).map(({ globalId, typeName, isExternal, uValueWPerM2K, shgc, hostGlobalId, hostSource }) => ({
+          globalId, typeName: typeName ?? null, isExternal: isExternal ?? null, uValueWPerM2K: uValueWPerM2K ?? null, shgc: shgc ?? null,
+          hostGlobalId: hostGlobalId ?? null, hostSource: hostSource ?? null,
+        })));
+        ctx.report("elements", ctx.model.linkedElements({ kind: "window" }).map(({ globalId, name, typeName, hostGlobalId }) => ({ globalId, name, typeName: typeName ?? null, hostGlobalId: hostGlobalId ?? null })));
+      },
+    });
+    const stated: LinkedSurfaceSource = { modelId: "arch-stated", label: "Stated.ifc", elements: [
+      { globalId: "w-ext", name: "Basic Wall:Exterior:1", ifcClass: "IFCWALL", kind: "wall", box: [0, -200, 0, 6000, 0, 3000], typeName: "Exterior", isExternal: true, uValueWPerM2K: 0.35 },
+      { globalId: "win", name: "Fixed:1", ifcClass: "IFCWINDOW", kind: "window", box: [1000, -150, 900, 2200, -50, 2400], typeName: "Fixed", isExternal: true, uValueWPerM2K: 1.8, shgc: 0.4, hostGlobalId: "w-ext" },
+      // No stated wall: the one whose plan box holds its centre is offered, marked as a reading from geometry.
+      { globalId: "door", name: "IFCDOOR", ifcClass: "IFCDOOR", kind: "door", box: [3000, -150, 0, 3900, -50, 2100] },
+      {
+        globalId: "room", name: "Classroom", number: "101", ifcClass: "IFCSPACE", kind: "space", box: [0, 0, 0, 6000, 6000, 3000], storey: "Level 1",
+        occupancyType: "Education", occupants: 24, footprintSource: "mesh",
+        footprint: [0, 0, 6000, 0, 6000, 3000, 3000, 3000, 3000, 6000, 0, 6000], footprintHoles: [[1000, 1000, 1000, 2000, 2000, 2000, 2000, 1000]],
+      },
+    ] };
+    const run = async (source: LinkedSurfaceSource) => {
+      const slice = sliceModel(baseModel(), script.manifest.reads, [], [], {}, { linkedSources: [source] });
+      const output = await runScript(script, { slice: modelSliceSchema.parse(JSON.parse(JSON.stringify(slice))), values: {}, scriptHash: "linked-stated" });
+      if (output.kind !== "edits") throw new Error("expected a report");
+      return Object.fromEntries((output.report ?? []).map((entry) => [entry.label, entry.value]));
+    };
+    expect(await run(stated)).toEqual({
+      rooms: [{ globalId: "room", number: "101", name: "Classroom", storey: "Level 1", occupancyType: "Education", occupants: 24, footprintSource: "mesh", areaM2: 26, corners: 6, holes: 1 }],
+      walls: [{ globalId: "w-ext", name: "Basic Wall:Exterior:1", typeName: "Exterior", isExternal: true, uValueWPerM2K: 0.35 }],
+      openings: [
+        { globalId: "win", typeName: "Fixed", isExternal: true, uValueWPerM2K: 1.8, shgc: 0.4, hostGlobalId: "w-ext", hostSource: "ifc" },
+        { globalId: "door", typeName: null, isExternal: null, uValueWPerM2K: null, shgc: null, hostGlobalId: "w-ext", hostSource: "geometry" },
+      ],
+      elements: [{ globalId: "win", name: "Fixed:1", typeName: "Fixed", hostGlobalId: "w-ext" }],
+    });
+    // The same link as an older host indexed it: the class for a name and a box, nothing else.
+    const older: LinkedSurfaceSource = { ...stated, elements: stated.elements.map(({ globalId, ifcClass, kind, box }) => ({ globalId, ifcClass, kind, box, name: ifcClass })) };
+    expect(await run(older)).toEqual({
+      rooms: [{ globalId: "room", number: null, name: "IFCSPACE", storey: null, occupancyType: null, occupants: null, footprintSource: "bounding_box", areaM2: 36, corners: 4, holes: 0 }],
+      walls: [{ globalId: "w-ext", name: "IFCWALL", typeName: null, isExternal: null, uValueWPerM2K: null }],
+      openings: [
+        { globalId: "win", typeName: null, isExternal: null, uValueWPerM2K: null, shgc: null, hostGlobalId: "w-ext", hostSource: "geometry" },
+        { globalId: "door", typeName: null, isExternal: null, uValueWPerM2K: null, shgc: null, hostGlobalId: "w-ext", hostSource: "geometry" },
+      ],
+      elements: [{ globalId: "win", name: "IFCWINDOW", typeName: null, hostGlobalId: null }],
+    });
+    // A footprint the slice cannot hold is refused at the boundary, never trimmed to something else.
+    const tooLong = { ...stated.elements[3]!, footprint: Array.from({ length: 130 }, (_, i) => i) };
+    expect(modelSliceSchema.shape.linkedSources.safeParse([{ ...stated, elements: [tooLong] }]).success).toBe(false);
+  });
+
   it("commits the linked duplex example with a stable wall identity and exact cut placement", async () => {
     installFirstPartyAddOns();
     let model = baseModel();
@@ -236,7 +298,14 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
 
     const dts = kitDeclarations();
     expect(dts).toContain("linkedPointSamples(): readonly LinkedPointSample[]");
-    expect(dts).toContain('readonly footprintSource: "hull" | "bounding_box"');
+    // The fallbacks stay named; a room's own outline ("mesh" and its kin) is named ahead of them, and the list is open.
+    expect(dts).toContain('readonly footprintSource: "mesh" | "profile" | "boundary" | "outline" | "hull" | "bounding_box" | (string & {})');
+    expect(dts).toContain("readonly number?: string;");
+    expect(dts).toContain("readonly hostGlobalId?: string;");
+    expect(dts).toContain('readonly hostSource?: "ifc" | "geometry";');
+    expect(searchReference("room number and name from the architect's IFC", 3).map((hit) => hit.name)).toContain("ctx.model.linkedSpaces");
+    expect(searchReference("is the linked wall external", 3).map((hit) => hit.name)).toContain("ctx.model.linkedWalls");
+    expect(searchReference("which wall hosts a linked window", 3).map((hit) => hit.name)).toContain("ctx.model.linkedOpenings");
     expect(dts).toContain("linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[]");
     expect(dts).toContain("linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]");
     expect(dts).toContain("snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null");

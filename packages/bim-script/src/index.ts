@@ -10,6 +10,7 @@ export {
   RECENT_UNDO_CHANGESETS,
   modelAddOns,
   modelSliceSchema,
+  MAX_LINKED_FOOTPRINT_POINTS,
   ScriptReadError,
   globMatch,
   sliceModel,

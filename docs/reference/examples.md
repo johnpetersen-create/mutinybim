@@ -171,6 +171,56 @@ export default defineScript({
 });
 ```
 
+## Rectangular duct transition with flat sides
+
+Builds a duct transition from an 800 x 100 mm inlet to a 350 x 250 mm outlet set 150 mm to one side, 600 mm long, with a connector on each opening. Sections with the same number of corners are joined corner to corner, so the part has four flat sides, eight corners and twelve edges; its plan picture is one trapezoid. Showcase sheet G-909 shows the same transition as TR-1.
+
+Run it: `npm run example -- rect-duct-transition`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/rect-duct-transition.ts`](../../packages/bim-script/examples/rect-duct-transition.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A rectangular duct transition between openings of different proportions.
+ *
+ * The inlet is wide and shallow (800 x 100 mm), the outlet narrower and deeper
+ * (350 x 250 mm) and 150 mm to one side, 600 mm apart. `transition` lofts one
+ * rectangle to the other. Sections with the same number of corners are joined
+ * corner to corner, so the part is four flat sides and two openings: eight
+ * corners, twelve edges, no crease across a side. Its plan picture is one
+ * trapezoid.
+ *
+ * A `loft` of two rectangles (or any two outlines with the same number of
+ * corners) is joined the same way. Sections with different numbers of corners,
+ * a rectangle to a round, are still matched by distance round each outline.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- rect-duct-transition`. The
+ * preview draws the part; saving it puts the type in the library. Showcase
+ * sheet G-909 has the same transition, TR-1.
+ */
+import { defineScript, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const inlet = { width: mm(800), height: mm(100) };
+    const outlet = { width: mm(350), height: mm(250) };
+    // The outlet's centre, sideways and up from the inlet's.
+    const offset = [mm(150), mm(0)] as const;
+
+    const b = parts.part("Rectangular transition", { type: "800x100-350x250", category: "duct_accessory" });
+    b.transition({ length: mm(600), fromWidth: inlet.width, fromHeight: inlet.height, toWidth: outlet.width, toHeight: outlet.height, offset });
+    b.connector("back", { id: "in", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "rect", ...inlet, flowDirection: "in" });
+    b.connector("front", { id: "out", label: "Outlet", domain: "duct", systemKind: "supply_air", shape: "rect", ...outlet, offset, flowDirection: "out" });
+    ctx.parts.define("example.rect-duct-transition", b.build());
+  },
+});
+```
+
 ## Check the Showcase hinge door
 
 Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.
@@ -1147,6 +1197,87 @@ export default defineScript({
 });
 ```
 
+## Room schedule from the architect's IFC
+
+Lists the linked IFC's rooms by number and name with the area of each room's own outline (flagging any measured from a hull or box), then its exterior walls with their stated U-values and its windows with U-value, solar heat gain and the wall each sits in. Read only.
+
+Run it: `npm run example -- linked-room-schedule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-room-schedule.ts`](../../packages/bim-script/examples/linked-room-schedule.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A room schedule and an envelope takeoff from the architect's linked IFC,
+ * before any room of our own is drawn. Read only.
+ *
+ * Each linked room comes with the number and name the file gives it and the
+ * area of its own outline. `footprintSource` says where that outline came
+ * from: "mesh" is the room's body projected to plan (an L-shaped room is its
+ * six corners), while "hull" and "bounding_box" are fallbacks that can count
+ * floor outside the room, so those rows are flagged for a check.
+ *
+ * Walls, windows and doors carry what the file states: IsExternal, the thermal
+ * transmittance in W/(m2.K) and a window's solar heat gain. A value the file
+ * does not state is absent; it is never read as "interior" or as zero. A
+ * window names the wall it sits in, and says whether the file related the two
+ * ("ifc") or the wall was found round it in plan ("geometry").
+ */
+import { defineScript } from "@permitzip/bim-script";
+
+const M2_TO_FT2 = 10.7639104;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, linked: true },
+  parameters: {
+    level: { type: "text", label: "Level name or id (blank: every level)", default: "" },
+  },
+  run(ctx, values) {
+    const filter = values.level.trim() ? { levelId: values.level.trim() } : {};
+    const rooms = ctx.model.linkedSpaces(filter);
+    if (!rooms.length) {
+      ctx.report("Linked room schedule", "No linked rooms here. Link the architect's IFC with its rooms (IfcSpace) exported, then run again.");
+      return;
+    }
+    const byNumber = [...rooms].sort((a, b) => (a.number ?? a.name).localeCompare(b.number ?? b.name, undefined, { numeric: true }));
+    ctx.report("Linked room schedule", byNumber.map((room) => ({
+      number: room.number ?? null,
+      name: room.name,
+      storey: room.storey ?? null,
+      areaM2: room.areaM2,
+      areaFt2: Math.round(room.areaM2 * M2_TO_FT2 * 10) / 10,
+      occupancyType: room.occupancyType ?? null,
+      occupants: room.occupants ?? null,
+      outlineFrom: room.footprintSource,
+      // A hull or a box can count floor outside the room.
+      checkArea: room.footprintSource === "hull" || room.footprintSource === "bounding_box",
+      globalId: room.globalId,
+    })));
+
+    const walls = ctx.model.linkedWalls(filter);
+    const wallName = new Map(walls.map((wall) => [wall.globalId, wall.typeName ?? wall.name]));
+    ctx.report("Linked exterior walls", walls.filter((wall) => wall.isExternal === true).map((wall) => ({
+      wall: wall.typeName ?? wall.name,
+      lengthMm: wall.lengthMm,
+      heightMm: wall.topMm - wall.baseMm,
+      uValueWPerM2K: wall.uValueWPerM2K ?? null,
+      globalId: wall.globalId,
+    })));
+    ctx.report("Linked windows", ctx.model.linkedOpenings({ ...filter, kind: "window" }).map((opening) => ({
+      window: opening.typeName ?? opening.name,
+      widthMm: opening.widthMm,
+      heightMm: opening.topMm - opening.baseMm,
+      isExternal: opening.isExternal ?? null,
+      uValueWPerM2K: opening.uValueWPerM2K ?? null,
+      shgc: opening.shgc ?? null,
+      wall: opening.hostGlobalId ? wallName.get(opening.hostGlobalId) ?? opening.hostGlobalId : null,
+      wallFrom: opening.hostSource ?? null,
+      globalId: opening.globalId,
+    })));
+    ctx.report("Linked walls that do not say inside or outside", walls.filter((wall) => wall.isExternal === undefined).length);
+  },
+});
+```
+
 ## Linked wall receptacle
 
 Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
@@ -1944,6 +2075,114 @@ export default defineScript({
 });
 ```
 
+## Steel members with their own section
+
+Draws an L4x3x3/8 angle hung from its heel, a W12X26 drawn from its real section that also names its catalogue section, and an H column turned 30°, each with its own section outline (outline on building.beam and building.column), then schedules length, steel volume, weight and what each was measured from. Each is drawn, cut, measured and exported as its outline; only the named W12X26 has a weight.
+
+Run it: `npm run example -- steel-section-outline`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/steel-section-outline.ts`](../../packages/bim-script/examples/steel-section-outline.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Steel members drawn with their own cross-section.
+ *
+ * A beam or column can carry its own section: one closed outline with no
+ * holes (`outline`), the shape an IFC file gives a rolled angle, a channel or
+ * an I. It is drawn in 3D, cut in plans and sections, measured and exported as
+ * that outline, and stays where it is drawn relative to the member's line or
+ * point, so a section hung off-centre stays off-centre. Its outer box is the
+ * member's width and depth for anything that only knows a box. This script
+ * draws:
+ *
+ * - OS-L1: an L4x3x3/8 angle 12 ft long, hung from its heel on the line (its
+ *   4 in. leg down, its 3 in. leg to the left), as a ledger is drawn.
+ * - OS-B1: a W12X26 drawn from its real section (12.2 x 6.49 in., web 0.23,
+ *   flanges 0.38) that also names its catalogue section, 20 ft long.
+ * - OS-C1: an H column 10 x 10 in. (web 0.5, flanges 0.75) turned 30°, 10 ft.
+ *
+ * It schedules them (length, steel volume, weight, and what the takeoff
+ * measured each from) and reports each section's area: the angle's 2.48 in2,
+ * the W12X26's 7.56 in2 drawn from its corners without fillets (the catalogue
+ * says 7.65 with them), the H's 19.25 in2. Only the W12X26 has a weight: it
+ * names a catalogue section; the angle and the H don't, so theirs is blank. Moving or lengthening a member keeps its outline. Giving
+ * it a type, or choosing a catalogue section for it, gives it that section
+ * instead (undo brings the outline back).
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- steel-section-outline`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other structural examples.
+const X0 = 900;
+const Y0 = 760;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+/** A point of a section, in inches. */
+const p = (x: number, y: number) => ({ x: inch(x), y: inch(y) });
+const SCHEDULE = "Own Section Steel Takeoff";
+
+/** An L4x3x3/8 angle across its line: x to its left, y up, its heel on the line at the top. */
+const ANGLE = [p(0, 0), p(3, 0), p(3, -0.375), p(0.375, -0.375), p(0.375, -4), p(0, -4)];
+
+/** An I section `b` wide and `d` deep, web `tw`, flanges `tf`, centred across its line, its top at 0. */
+function iSection(b: number, d: number, tw: number, tf: number) {
+  return [
+    p(-b / 2, 0), p(-b / 2, -tf), p(-tw / 2, -tf), p(-tw / 2, -d + tf), p(-b / 2, -d + tf), p(-b / 2, -d),
+    p(b / 2, -d), p(b / 2, -d + tf), p(tw / 2, -d + tf), p(tw / 2, -tf), p(b / 2, -tf), p(b / 2, 0),
+  ];
+}
+
+/** An H in plan around a column's point, `b` across x and `d` across y. */
+function hPlan(b: number, d: number, tw: number, tf: number) {
+  return [
+    p(-b / 2, -d / 2), p(b / 2, -d / 2), p(b / 2, -d / 2 + tf), p(tw / 2, -d / 2 + tf), p(tw / 2, d / 2 - tf), p(b / 2, d / 2 - tf),
+    p(b / 2, d / 2), p(-b / 2, d / 2), p(-b / 2, d / 2 - tf), p(-tw / 2, d / 2 - tf), p(-tw / 2, -d / 2 + tf), p(-b / 2, -d / 2 + tf),
+  ];
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "view", "element_type", "opening", "room"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    building.beam(ctx, { level: l1, from: at(0, 0), to: at(12, 0), baseOffset: ft(10), outline: ANGLE, label: "L4X3X3/8", classId: "struct.beam_steel", mark: "OS-L1" });
+    building.beam(ctx, { level: l1, from: at(0, 6), to: at(20, 6), baseOffset: ft(10), outline: iSection(6.49, 12.2, 0.23, 0.38), section: "W12X26", mark: "OS-B1" });
+    building.column(ctx, { level: l1, at: at(24, 0), height: ft(10), rotationDeg: 30, outline: hPlan(10, 10, 0.5, 0.75), classId: "struct.column_steel", mark: "OS-C1" });
+
+    documents.schedule(ctx, {
+      name: SCHEDULE,
+      classes: ["struct.beam", "struct.column"],
+      columns: [
+        "mark",
+        { id: "qto.length", kind: "field", path: "qto.length", heading: "LENGTH", unit: "ft" },
+        { id: "qto.volume", kind: "field", path: "qto.volume", heading: "STEEL", unit: "ft3", total: true },
+        { id: "qto.mass", kind: "field", path: "qto.mass", heading: "WEIGHT", unit: "lb" },
+        { id: "qto.measured_from", kind: "field", path: "qto.measured_from", heading: "MEASURED FROM" },
+      ],
+      filters: [{ path: "mark", op: "contains", value: "OS-" }],
+      sort: ["mark"],
+      totals: true,
+    });
+    const read = documents.scheduleRows(ctx, SCHEDULE);
+    const in3 = (m3: unknown, m: unknown) => (typeof m3 === "number" && typeof m === "number" && m > 0 ? Math.round((m3 / m / 0.00064516) * 100) / 100 : null);
+    const rows = read.rows.map((r) => ({
+      mark: r.cells["mark"],
+      // Volume over length: the section's area, in square inches.
+      sectionAreaIn2: in3(r.cells["qto.volume"], r.cells["qto.length"]),
+      weightLb: typeof r.cells["qto.mass"] === "number" ? Math.round(r.cells["qto.mass"] / 0.45359237) : null,
+      measuredFrom: r.cells["qto.measured_from"],
+    }));
+    ctx.report("Steel members with their own section", { rows });
+    ctx.note({ publicNote: "Draw steel beams and a column with their own cross-section outline and read their section areas." });
+    ctx.label("Own-section steel: an angle on its heel, a W12X26 from its real section, a turned H column");
+  },
+});
+```
+
 ## Floor area net of holes
 
 Draws a 60 x 40 ft floor with a stairwell drawn with it and a shaft cut later with building.floorOpening, and a mezzanine with no holes, then totals floor area with building.planArea: 3,000 SF gross, 224 SF of holes, 2,776 SF net. A slab keeps its holes in placement.holes, not beside outline, so a total from outline alone counts them as floor.
@@ -2135,6 +2374,68 @@ export default defineScript({
     ctx.report("Curved railings", { guard: railing(guard), rail: railing(rail) });
     ctx.note({ publicNote: "A glass guard along a half-round balcony and a picket rail round a round basin, each one railing." });
     ctx.label("Curved railings: a half-round balcony guard and a basin rail");
+  },
+});
+```
+
+## Check every part of an edited type
+
+On G-911, saves the pergola frame type with its beam 300 mm lower. checks.clashes with scope "touched" reads both placed frames, not only the type, and finds PG-1's beam in cornice CR-1.
+
+Run it: `npm run example -- type-edit-touches-instances --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/type-edit-touches-instances.ts`](../../packages/bim-script/examples/type-edit-touches-instances.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Lower a part type's beam and check every part of that type.
+ *
+ * On Showcase G-911, PG-1 and PG-2 are two pergola frames of one type; a
+ * cornice, CR-1, is 100 mm under PG-1's beam end. Saving the type with its
+ * beam lower redraws both frames, though only the type record changes. A
+ * clash check scoped to what the script touched reads every placed part of
+ * an edited type, so `checks.clashes(ctx, { scope: "touched" })` finds PG-1's
+ * beam in the cornice and nothing on PG-2. `bim_run_script` with
+ * `clashes: { scope: "touched" }` reports the same, and applied, the save's
+ * verification counts it as introduced; run it again with `lower_mm: -300`
+ * and it counts it as resolved.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * with the Showcase model open ("run this script"), or
+ * `npm run example -- type-edit-touches-instances`.
+ */
+import { checks, defineScript } from "@permitzip/bim-script";
+
+const TYPE = "g911-pergola-type";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    lower_mm: { type: "number", label: "Lower the pergola beam by, mm (negative raises it)", default: 300 },
+  },
+  run(ctx, { lower_mm }) {
+    const type = ctx.model.find(TYPE);
+    if (type?.kind !== "part_type") {
+      ctx.report("Open Showcase", "Use Showcase sheet G-911: its pergola frames PG-1 and PG-2 share the type this edits.");
+      return;
+    }
+    // A box standing on the base (a post) gets shorter; one above it (the beam) moves down.
+    const geometry = type.definition.geometry.map((g) => {
+      if (g.kind !== "box") return g;
+      const [x, y, z] = g.center as [number, number, number];
+      const [w, d, h] = g.size as [number, number, number];
+      return z - h / 2 <= 0
+        ? { ...g, center: [x, y, (h - lower_mm) / 2] as [number, number, number], size: [w, d, h - lower_mm] as [number, number, number] }
+        : { ...g, center: [x, y, z - lower_mm] as [number, number, number] };
+    });
+    const move = `${lower_mm >= 0 ? "Lower" : "Raise"} the pergola frames' beam ${Math.abs(lower_mm)} mm`;
+    ctx.note({ publicNote: `${move}: the pergola frame type is saved, and every frame of the type redraws.` });
+    ctx.edit({ type: "save_part_types", label: move, types: [{ typeId: TYPE, definition: { ...type.definition, geometry } }] });
+
+    // The type is all the script edited; the touched scope still reads PG-1 and PG-2.
+    const found = checks.clashes(ctx, { scope: "touched", types: ["hard"] });
+    ctx.report("G-911 | touched-scope clashes", found.map((f) => [...f.elementIds].sort()));
+    ctx.label(move);
   },
 });
 ```
@@ -5014,6 +5315,27 @@ export default defineScript({
       ] });
     ctx.note({ publicNote: "This synthetic notes sheet shows a stable reserved slot and a value-free new workspace." });
     ctx.label("Preview two workspaces from one reusable structure, with no imported project data");
+  },
+});
+```
+
+## Check assistant selection IDs
+
+Report only selected IDs from the attached revision. A project switch needs a fresh attachment.
+
+Run it: `npm run example -- assistant-selection`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/assistant-selection.ts`](../../packages/bim-script/examples/assistant-selection.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Attach a saved selection_context to bim_run_script. Without a selection the list is empty.
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: "selection" },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Selected IDs", ctx.model.selection().map((element) => element.id));
   },
 });
 ```
@@ -8421,6 +8743,44 @@ export default defineScript({
     const swapped = ctx.model.find(e2.id);
     ctx.report("swap", { part: e2.id, type: swapped?.kind === "part" ? swapped.typeId : null, segments });
     ctx.label("E2 swapped for the 50 CFM 6\"x4\" grille; its branch is 6\"x4\" with no transition");
+  },
+});
+```
+
+## Conduit support contact
+
+Inspect the feeder saddle on E-104. Remove its support declaration to see the separation warning, then restore the named span.
+
+Run it: `npm run example -- run-support --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/run-support.ts`](../../packages/bim-script/examples/run-support.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On a disposable Showcase, inspect E-104 or preview removing and restoring one saddle assignment. */
+import { checks, defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: { type: "choice", label: "Saddle assignment", default: "inspect", choices: [
+      { value: "inspect", label: "Inspect" }, { value: "clear", label: "Detach" }, { value: "restore", label: "Restore" },
+    ] },
+  },
+  run(ctx, { step }) {
+    const support = "hp1-saddle";
+    if (!ctx.model.find(support)) {
+      if (step !== "inspect") throw new Error("Open a disposable Showcase to edit the saddle.");
+      ctx.report("Support", "Open E-104 in Showcase.");
+      return;
+    }
+    if (step !== "inspect") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the feeder saddle assignment to check the unassigned proximity warning."
+        : "Assign the feeder saddle to its span to identify the intentional bearing contact." });
+      routes.setSupport(ctx, support, step === "clear" ? null : "hp1-raceway-s1");
+    }
+    ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
+      findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
   },
 });
 ```
@@ -14619,6 +14979,40 @@ export default defineScript({
       min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
     });
     ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
+  },
+});
+```
+
+## Check equipment on a sloping linked roof
+
+Reads stated supports and floating equipment warnings. Checks the local deck height at each part when linked faces are available. Check bounds-only links in section.
+
+Run it: `npm run example -- linked-roof-seats`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-roof-seats.ts`](../../packages/bim-script/examples/linked-roof-seats.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Inspect stated supports, including the native unit on Showcase M-201.
+// A face at a seat checks the local top only. Inspect curb bearing separately.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const hosts = ctx.model.ofKind("part").map(p => ({ id: p.id, kind: (p.host as { kind?: string } | undefined)?.kind }))
+      .filter(p => p.kind === "linked" || p.kind === "slab");
+    const linked = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    ctx.report("Support review", {
+      scope: linked.length ? "Check bounds-only links in section." : "No linked geometry loaded. Linked seats remain unverified.",
+      hosts: hosts.slice(0, 20).map(p => [p.id, p.kind]),
+      totalHosts: hosts.length,
+    });
+    if (!hosts.length) return;
+    const findings = checks.clashes(ctx, {
+      onlyRules: ["floating-equipment"], ids: hosts.map(p => p.id), involving: true, includeLinked: true,
+    });
+    ctx.report("Seat warnings", { total: findings.length, first: findings.slice(0, 20).map(f => f.message) });
   },
 });
 ```

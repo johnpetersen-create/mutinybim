@@ -168,6 +168,16 @@ should return the same wall and station. Requesting 1300 mm should return
 `null`. This fixture supplies script geometry only. The editor's live link
 refresh requires a loaded reference.
 
+The launcher links a second synthetic file, `scripts/bim/rooms.ifc`, 60 m west
+and 60 m north of the origin. It is converted and read the way the hosted app
+reads a link, so a script gets what the file states. Find
+`linked-room-schedule` with `bim_script_reference`, check it and preview it.
+Expect four rooms on Level 1: 101 Classroom and 103 Art Room at 27 m² each,
+six corners, and 102 Storage and 104 Kiln Room at 9 m², all with
+`outlineFrom: "mesh"`. Expect two exterior walls at 0.35 W/(m²·K) and two
+windows at 1.8 W/(m²·K) with a solar heat gain of 0.4, each naming its wall
+with `wallFrom: "ifc"`. Showcase sheet G-913 lists the same rows.
+
 ### Approvals
 
 Every change asks you before it lands. The server asks through your

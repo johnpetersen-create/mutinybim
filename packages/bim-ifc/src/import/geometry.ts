@@ -410,6 +410,26 @@ export class GeometryReader {
     return placed;
   }
 
+  /** A single straight 3D axis, verified from the representation. Do not take an axis alongside a body. */
+  singleAxis(t: StepToken | undefined, frame: Frame): readonly [ImportPoint, ImportPoint] | null {
+    const reps = this.entity(t)?.args[2];
+    if (reps?.kind !== "list" || reps.items.length !== 1) return null;
+    const rep = this.entity(reps.items[0]);
+    const name = rep?.args[1], type = rep?.args[2], items = rep?.args[3];
+    if (rep?.type !== "IFCSHAPEREPRESENTATION" || name?.kind !== "string" || name.value !== "Axis" ||
+        type?.kind !== "string" || type.value !== "Curve3D" || items?.kind !== "list" || items.items.length !== 1) return null;
+    const line = this.entity(items.items[0]);
+    const ends = line?.args[0];
+    if (line?.type !== "IFCPOLYLINE" || ends?.kind !== "list" || ends.items.length !== 2) return null;
+    const [a, b] = ends.items.map((item) => {
+      const xyz = this.entity(item)?.args[0];
+      if (xyz?.kind !== "list" || xyz.items.length !== 3 || !xyz.items.every((v) => v.kind === "number" && Number.isFinite(v.value))) return null;
+      const point = this.point(item);
+      return point ? apply(frame, point) : null;
+    });
+    return a && b ? [a, b] : null;
+  }
+
   /** Whether a product's shape has a Body with something in it (not only an axis, a footprint or a box). */
   hasBody(t: StepToken | undefined): boolean {
     const reps = this.entity(t)?.args[2];
@@ -561,9 +581,11 @@ export class GeometryReader {
   /** Read a product's (or a type's) representation items under `frame`. */
   readShape(representation: StepToken | undefined, frame: Frame, opts: ReadShapeOptions = {}): ShapeReading {
     const out: ShapeReading = { extrusions: [], points: [], unread: null };
+    // An absent body can inherit its type. A failed read must leave evidence so it cannot.
+    if (!representation || representation.kind === "null") return out;
     const shape = this.entity(representation);
-    if (!shape) return out;
-    const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
+    const reps = shape?.args[2]?.kind === "list" ? shape.args[2].items : [];
+    if (reps.length === 0) out.unread = UNREADABLE_ITEM;
     for (const rep of this.bodyFirst(reps)) this.readRepresentation(rep, frame, out, opts);
     if (opts.footprints && out.extrusions.length === 0 && out.unread === "a box only") {
       const prism = this.footprintPrism(reps, frame);
@@ -626,7 +648,12 @@ export class GeometryReader {
   readRepresentation(rep: StepToken | undefined, frame: Frame, out: ShapeReading, opts: ReadShapeOptions = {}): void {
     const r = this.entity(rep);
     const items = r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    // A missing auxiliary Reference item does not invalidate a Body supplied by the type.
+    const label = r?.args[1];
+    const auxiliary = label?.kind === "string" && label.value.toLowerCase() === "reference";
+    if (!auxiliary && items.length === 0) out.unread ??= UNREADABLE_ITEM;
     for (const item of items) {
+      if (auxiliary && !this.entity(item)) continue;
       // One item that can't be read (one too big to walk, say) leaves its product linked; it never stops the import.
       try {
         this.item(item, frame, out, 0, opts);
@@ -705,7 +732,10 @@ export class GeometryReader {
 
   private item(t: StepToken, frame: Frame, out: ShapeReading, depth: number, opts: ReadShapeOptions): void {
     const e = this.entity(t);
-    if (!e || depth > 8) return;
+    if (!e || depth > 8) {
+      out.unread ??= UNREADABLE_ITEM;
+      return;
+    }
     switch (e.type) {
       case "IFCEXTRUDEDAREASOLID": {
         const local = compose(frame, this.axis2(e.args[1]));
@@ -736,6 +766,8 @@ export class GeometryReader {
           ...(rectangle ? { rectangle } : {}),
           ...(profile.holes ? { holes: profile.holes.map((hole) => hole.map((p) => apply(local, { x: p.x, y: p.y, z: 0 }))) } : {}),
           ...(profile.outerBound ? { outerBound: true as const } : {}),
+          // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
+          ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));

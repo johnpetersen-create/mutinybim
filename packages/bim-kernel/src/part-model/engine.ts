@@ -427,7 +427,9 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
 /**
  * A convex profile translated between two parallel planes stays a prism
  * even if its axis is oblique. Corresponding corners on the two sections
- * move by the same vector, so perimeter matching cannot twist a face.
+ * move by the same vector, and the solid engine joins sections with the
+ * same number of corners corner to corner by the nearest pairing, so its
+ * mesh is this prism (`part-loft-prism-agreement.test.ts`).
  * Do not fill the box beside it in hosts without the mesh provider.
  */
 function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null {

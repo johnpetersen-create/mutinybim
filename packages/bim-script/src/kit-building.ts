@@ -2116,11 +2116,17 @@ export const building = {
       readonly mark?: string;
       readonly columnMaterial?: string;
       readonly material?: string;
+      /**
+       * Its own plan section, one closed outline with no holes (an H or a cruciform), in its turned axes around `at`.
+       * Its box is its width and depth (leave those out). Drawn, cut, measured and exported as that outline.
+       */
+      readonly outline?: readonly PlanPoint[];
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
   ): string {
     const sec = spec.section !== undefined ? memberSection(spec.section, "column") : null;
+    if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.column: an outline sets the column's width and depth; leave width and depth out.");
     checkPrecastSize(ctx, sec, spec);
     const precast = isPrecastSection(sec) ? sec : null;
     const size = sizeMm({
@@ -2156,6 +2162,7 @@ export const building = {
       ...(spec.topLevel ? { topLevelId: levelOf(ctx, spec.topLevel, "The top level") } : {}),
       ...(spec.topOffset ? { topOffsetMm: mm(spec.topOffset, "Top offset") } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Base offset") } : {}),
+      ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Column outline corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
@@ -2170,7 +2177,7 @@ export const building = {
     } as unknown as Command);
     return id;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth`, AISC `section` or precast concrete `section` (`12DT30`, field-topped `12DT34+3`, `IT32/20`, `L32/20`, `RB36/24`, `SP72/8`; a double tee's `width` is its flange width), `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. An unknown section is refused. A sloped beam (a parking ramp's double tee): `startOffset` and `endOffset`, each end's top above the level (ends plumb, depth vertical, at most 45°). Its own section (an angle, a lintel, an I from a file): `outline`, across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth. */
   beam(
     ctx: ScriptContext,
     spec: {
@@ -2192,10 +2199,19 @@ export const building = {
       readonly typeId?: string;
       readonly classId?: string;
       readonly material?: string;
+      /**
+       * Its own section, one closed outline with no holes, across its line: `x` to its left looking from `from` to
+       * `to`, `y` up. Its top is placed on the line, at whatever height it was drawn (top at 0 is usual). Its box is its width and depth (leave those out).
+       * Drawn, cut, measured and exported as that outline.
+       */
+      readonly outline?: readonly PlanPoint[];
+      /** Its section's name as written (`L4X3X3/8`), shown in its tag and Properties when `section` names no catalogue row. */
+      readonly label?: string;
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
   ): string {
+    if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.beam: an outline sets the beam's width and depth; leave width and depth out.");
     if (spec.values?.["struct.flange_width"] !== undefined) throw new ScriptRunError("building.beam: set a double tee's flange width with width and section so its dimensions can be checked.");
     const sec = spec.section !== undefined ? memberSection(spec.section, "beam") : null;
     const precast = checkPrecastSize(ctx, sec, spec);
@@ -2237,10 +2253,11 @@ export const building = {
       placement: { kind: "line", start: planMm(spec.from, "Beam start"), end: planMm(spec.to, "Beam end") },
       ...(spec.classId ? { classId: spec.classId } : sec ? { classId: precast ? "struct.beam_precast" : "struct.beam_steel" } : {}),
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
-      ...(sec ? { label: sec.id } : {}),
+      ...(sec ? { label: sec.id } : spec.label ? { label: spec.label } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
-      ...(size ? { size } : {}),
+      ...(size && !spec.outline ? { size } : {}),
+      ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Beam outline corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);

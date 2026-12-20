@@ -10,6 +10,7 @@ export * from "./pack";
 export { MECHANICAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { MECHANICAL_LINKED_REFERENCE } from "./linked-reference";
 export * from "./kinds";
+export * from "./air-terminal-flow";
 export * from "./legacy-commands";
 export * from "./measure";
 export * from "./agent-tools";

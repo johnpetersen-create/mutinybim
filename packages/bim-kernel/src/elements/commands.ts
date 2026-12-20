@@ -7,6 +7,8 @@ import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { recognizes } from "../registry/recognition";
 import { kindRowOf } from "../kinds/rows";
+import { sectionOutlineBox } from "./member-section";
+import { catalogueSectionOf, incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
@@ -373,7 +375,7 @@ function current(el: CoreElement | ClassifiedElement): CoreElement | ClassifiedE
   return next.schemaVersion === at ? next : { ...next, schemaVersion: at };
 }
 
-type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance";
+type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline";
 
 function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreField): T {
   const out: Record<string, unknown> = { ...el };
@@ -557,6 +559,32 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   }
 }
 
+/** A beam or column without its own section outline; anything else as it is. */
+function withoutSectionOutline<T extends CoreElement>(el: T): T {
+  return (el.kind === "beam" || el.kind === "column") && el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+}
+
+/** Catalogue choices affect plain as well as classified members, even on a type. */
+function memberSectionFields(el: BimElement): readonly string[] {
+  if (el.kind !== "beam" && el.kind !== "column") return [];
+  return memberCatalogues().filter((c) => c.kind === el.kind).map((c) => c.field);
+}
+
+/** A selected profile replaces the previous outline and its stored box together.
+ * Keep an unsized, type-only beam dependent on its type rather than making it an override. */
+function applyCatalogueBox(el: Extract<CoreElement, { kind: "beam" | "column" }>, elements: ModelState["elements"]) {
+  const member = withoutSectionOutline(el);
+  const profile = catalogueSectionOf(member, elements);
+  if (!profile) return member;
+  const box = sectionOutlineBox(profile.outline);
+  const widthMm = roundDim(box.width);
+  const depthMm = roundDim(box.depth);
+  if (member.kind === "column") {
+    return member.size.x === widthMm && member.size.y === depthMm ? member : { ...member, size: { x: widthMm, y: depthMm } };
+  }
+  return member.widthMm === widthMm && member.depthMm === depthMm ? member : { ...member, widthMm, depthMm };
+}
+
 /** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
 function applyElementType(
   base: CoreElement,
@@ -582,7 +610,8 @@ function applyElementType(
       return { next: { ...typed, thickness: t }, resized: t !== typed.thickness };
     }
     case "beam": {
-      const named = label === null ? typed : { ...typed, sectionName: label };
+      // A new type is a new section: the member's own outline goes with the old one (undo brings it back).
+      const named = sameType ? typed : { ...withoutSectionOutline(typed), ...(label === null ? {} : { sectionName: label }) };
       if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
       const widthMm = size.widthMm !== undefined ? roundDim(size.widthMm) : named.widthMm;
       const depthMm = size.depthMm !== undefined ? roundDim(size.depthMm) : named.depthMm;
@@ -608,13 +637,15 @@ function applyElementType(
       return { next, resized: x !== named.size.x || y !== named.size.y || next.height !== named.height };
     }
     case "column": {
-      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
+      if (sameType) return { next: typed, resized: false };
+      const own = withoutSectionOutline(typed);
+      if (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined) return { next: own, resized: false };
       const x = size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.x;
       const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.y;
       const tiedTop = typed.placement?.kind === "point" && typed.placement.topLevelId !== undefined;
       const height = !tiedTop && size.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
       const resized = x !== typed.size.x || y !== typed.size.y || height !== typed.height;
-      return { next: { ...typed, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
+      return { next: { ...own, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
     }
     case "opening": {
       if (sameType) return { next: typed, resized: false };
@@ -911,13 +942,17 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             continue;
           }
           const applied = applyElementType(base, asElementId(command.typeId), newType, drawnSize, working, model);
-          if (applied.resized) {
+          // A type can name a profile without declaring a rectangular size. The
+          // effective section (including an instance override) sets the stored box.
+          const typed = applied.next;
+          const next = base.typeId !== command.typeId && (typed.kind === "beam" || typed.kind === "column") ? applyCatalogueBox(typed, working) : typed;
+          if (applied.resized || next !== typed) {
             if (applied.wallThicknessMm !== undefined) {
               resizedWalls++;
               wallThicknessMm = applied.wallThicknessMm;
             } else resizedOther++;
           }
-          write(el, applied.next);
+          write(el, next);
         }
         const totalResized = resizedWalls + resizedOther;
         const resizedWords =
@@ -958,6 +993,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const openingSillEdits = new Map<ElementId, Opening>();
         const openingCutEdits = new Map<ElementId, Opening>();
         const changedSillTypes = new Set<ElementId>();
+        const clearedSections = new Set<ElementId>();
+        const typeValueEdits = new Map<ElementId, Readonly<Record<string, ParamValue | null>>>();
         const changedShapeTypes = new Set<ElementId>();
         for (const el of targets) {
           if (el.kind === "part") {
@@ -1004,8 +1041,14 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (v === null) delete values[k];
             else values[k] = v;
           }
-          const next = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
+          const valued = Object.keys(values).length === 0 ? without(base, "values") : { ...base, values };
+          // Choosing a section from the catalogue replaces the member's own outline (undo brings it back).
+          const fields = memberSectionFields(valued);
+          const choose = fields.some((key) => typeof effValues[key] === "string");
+          const next = choose && (valued.kind === "beam" || valued.kind === "column") ? applyCatalogueBox(valued, working) : valued;
+          if (fields.some((key) => effValues[key] === null)) clearedSections.add(el.id);
           write(el, next);
+          if (next.kind === "element_type" && memberCatalogues().some((c) => effValues[c.field] !== undefined)) typeValueEdits.set(next.id, effValues);
           if (next.kind === "opening" && Object.values(OPENING_CUT_KEYS).some((k) => effValues[k] !== undefined)) {
             const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
@@ -1026,6 +1069,42 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           } else if (next.kind === "element_type" && sill !== undefined && next.values?.[OPENING_SILL_KEY] !== base.values?.[OPENING_SILL_KEY]) {
             changedSillTypes.add(next.id);
           }
+        }
+        // Choosing a section on a type chooses it for the members that take it from the type: it replaces their own
+        // outlines too, as the same edit on a member does (undo brings them back).
+        if (typeValueEdits.size > 0) {
+          for (const member of [...elementsOfKind(working, "beam"), ...elementsOfKind(working, "column")]) {
+            const edit = member.typeId === undefined ? undefined : typeValueEdits.get(member.typeId);
+            // A member that names its own section keeps it: the type's choice isn't its.
+            if (!edit || (member.kind === "beam" && !member.sectionOutline && member.widthMm === undefined && member.depthMm === undefined)) continue;
+            const inherited = memberSectionFields(member).filter((field) => member.values?.[field] === undefined);
+            if (member.sectionOutline && inherited.some((key) => edit[key] === null)) clearedSections.add(member.id);
+            if (!inherited.some((key) => typeof edit[key] === "string")) continue;
+            const next = applyCatalogueBox(member, working);
+            if (next === member) continue;
+            reader.find(member.id);
+            writable(member);
+            write(member, current(next));
+          }
+        }
+        // Removing an override may expose an incompatible inherited weight. Check
+        // after the whole batch so clearing the type in the same edit works.
+        for (const id of clearedSections) {
+          const member = working[id];
+          if (member?.kind !== "beam" && member?.kind !== "column") continue;
+          reader.find(id);
+          if (member.typeId) reader.find(member.typeId);
+          if (!member.sectionOutline) {
+            // A cleared instance override takes its box from the final type,
+            // unless that section was also cleared in this batch.
+            const type = member.typeId ? working[member.typeId] : undefined;
+            if (type?.kind === "element_type" && memberSectionFields(member).some((key) => member.values?.[key] === undefined && typeof type.values?.[key] === "string")) {
+              working[id] = applyCatalogueBox(member, working);
+            }
+            continue;
+          }
+          const wrong = incompatibleSection(member, working);
+          if (wrong) refuse("invalid_value", `Clearing the section would give this outline the incompatible section ${wrong.name}. Choose that section explicitly to replace the outline.`, [id]);
         }
         // A clear may inherit from a type also edited by this command. Check
         // wall fit against the complete draft before returning any writes.

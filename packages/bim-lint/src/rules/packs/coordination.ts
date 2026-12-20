@@ -1,9 +1,9 @@
-import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
-import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
+import { clashSize, boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 import { bearsOnThisWall } from "./footprint";
@@ -90,6 +90,24 @@ function isSurfaceKind(b: BodyRecord, ctx: RuleContext): boolean {
 function linkedContact(el: BimElement, other: BodyRecord): boolean {
   return other.linkedKind === "covering" || ((el.kind === "component" || el.kind === "slab") && other.linkedKind === "slab") ||
     (el.kind === "part" && (other.linkedKind === "roof" || other.linkedKind === "slab"));
+}
+
+/** A support can touch only its declared straight segment. The contact
+ * band (1 mm) allows rounding of the seat. Never waive an overlap, a
+ * neighbouring service, a missing product diameter or a clearance zone. */
+function supportContact(ctx: RuleContext, el: BimElement, pair: PairResult): boolean {
+  if (!pair.other.elementId || (pair.measure.kind === "gap"
+    ? pair.measure.gapMm > 1
+    : pair.measure.depthMm > SERVICE_OVERLAP_EPS_MM)) return false;
+  const other = ctx.model.elements[pair.other.elementId];
+  const part = el.kind === "part" ? el : other;
+  const run = el.kind === "run_segment" ? el : other;
+  if (part?.kind !== "part" || run?.kind !== "run_segment" || part.supportedRunId !== run.id ||
+      part.planned || run.flex || part.levelId !== run.levelId) return false;
+  const type = ctx.model.elements[part.typeId];
+  if (type?.kind !== "part_type" || type.definition.connectors.length) return false;
+  if ("tradeSizeMm" in run.size) return tradeSizeEnvelope(run.size)?.basis === "standard";
+  return run.size.shape !== "pipe" || !!pipeRow(run.size);
 }
 
 function linkedDeckRun(el: BimElement, other: BodyRecord): boolean {
@@ -568,7 +586,7 @@ function wallCrossing(model: ModelState, run: Extract<BimElement, { kind: "run_s
   const da = (a.x - wall.start.x) * n.x + (a.y - wall.start.y) * n.y;
   const db = (b.x - wall.start.x) * n.x + (b.y - wall.start.y) * n.y;
   if (da === db) return null;
-  const size = runOuterSize(run.size, run.insulation);
+  const size = clashSize(run.size, run.insulation);
   const hw = sizeWidth(size) / 2;
   const hh = sizeHeight(size) / 2;
   // A run may cross both faces, or end inside the wall (at a louver or a
@@ -720,6 +738,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
         if (p.linkedFace || linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
+        if (supportContact(ctx, el, p)) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);

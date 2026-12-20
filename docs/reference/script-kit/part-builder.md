@@ -265,13 +265,13 @@ export default defineScript({
 
 ## PartBuilder.transition
 
-A taper along x between two rectangular openings: width and height both change (fromHeight / toHeight), and offset moves the outlet. A loft underneath.
+A taper along x between two rectangular openings: width and height both change (fromHeight / toHeight), and offset moves the outlet. A loft underneath, joined corner to corner: four flat sides between the two openings, whatever their proportions and wherever the outlet sits (example `rect-duct-transition`).
 
 ```ts
 transition(spec: { length: Length; fromWidth: Length; toWidth: Length; height?: Length; fromHeight?: Length; toHeight?: Length; offset?: [Length, Length] } & BodyOptions): PartBuilder
 ```
 
-Topics: transition, reducer, taper, offset transition
+Topics: transition, reducer, taper, offset transition, rectangular transition, duct transition, flat sides, flat faces, creased faces, twisted faces
 
 <details><summary>Example script</summary>
 
@@ -496,13 +496,13 @@ export default defineScript({
 
 ## PartBuilder.loft
 
-A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs.
+A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs. Neighbouring sections with the same number of corners (two rectangles, two polygons, two rounds) are joined corner to corner, in order, by the pairing with the least sum of squared distances between corners, so a side between parallel edges is one flat face: a rectangle to a rectangle of other proportions has four flat sides. Sections with different numbers of corners (a rectangle to a round) are matched by distance round each outline. A section's starting corner and direction don't matter.
 
 ```ts
 loft(sections: { profile: Profile; on?: View; at: Length }[], opts?: BodyOptions): PartBuilder
 ```
 
-Topics: loft, square to round, transition, taper, wye, cone, offset loft, sloping bar
+Topics: loft, square to round, transition, taper, wye, cone, offset loft, sloping bar, rectangle to rectangle, flat faces, flat sides, creased faces, twisted faces, corner to corner
 
 <details><summary>Example script</summary>
 

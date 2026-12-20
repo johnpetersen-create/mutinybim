@@ -1,4 +1,4 @@
-import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
+import { columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { drawnFootingThicknessMm } from "./bodies";
@@ -126,13 +126,16 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
     { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
 
-    // Beam nominal depth & live structural forces
+    // A beam with its own section (from an IFC file) shows that outline's overall width; it is drawn by the outline.
+    mmLength("width", "Width", ["struct.beam"], (el) => (el.kind === "beam" && memberSectionOutline(el) ? (el.widthMm ?? null) : null), locked("Its own section outline sets it; choose a catalogue section to replace the outline.")),
+    // Beam nominal depth (its own outline's overall depth, when it has one) & live structural forces
     mmLength(
       "depth",
       "Depth",
       ["struct.beam"],
       (el, els) => {
         if (el.kind !== "beam") return null;
+        if (memberSectionOutline(el)) return el.depthMm ?? null;
         const name = sectionNameOf(els, el);
         const sec = name ? memberSectionById(name) : null;
         return sec ? to(sec.depth, "mm") : null;

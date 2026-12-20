@@ -203,7 +203,7 @@ import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rem
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
-import { captureAssistantSelection } from './connect-agent/selection-context'
+import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
 import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
@@ -1070,7 +1070,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
   const [pinnedComparison, setPinnedComparison] = useState<PinnedBranchComparison | null>(null)
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
-  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue))
+  const assistantScope = JSON.stringify([projectId, hostCapabilities.agentProjectId, authorityModelId, pageBranch, userId])
+  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue), assistantScope)
+  useLayoutEffect(() => {
+    setAssistantSelection(null)
+    setSelection(null)
+  }, [assistantScope])
   const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
   const lastAnnouncedApprovalCountRef = useRef(0)
   useEffect(() => {
@@ -1524,6 +1529,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return session?.syncChannel() === channel ? session.confirmedModel() : null
   }, [])
   const assistantProjectId = hostCapabilities.agentProjectId ?? projectId
+  const activeDraft = assistantSelection && sameAssistantTarget(assistantSelection, assistantProjectId, authorityModelId, open, selectedIds)
+  useLayoutEffect(() => {
+    if (assistantSelection && !activeDraft) setAssistantSelection(null)
+  }, [assistantSelection, activeDraft])
   const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
   const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
     ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
@@ -5721,6 +5730,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <AgentProposalQueueDrawer
+                      key={assistantScope}
                       docked
                       overlayHost={sheetDiffHost}
                       rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
@@ -6182,7 +6192,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </ModelFromStore>
       )}
       {connectAgentOpen && <ConnectAgentDialog open onOpenChange={setConnectAgentOpen} />}
-      {assistantSelection && (
+      {assistantSelection && activeDraft && (
         <AssistantSelectionDialog
           context={assistantSelection}
           blocked={() => assistantReceiptBlocked(assistantSelection)}

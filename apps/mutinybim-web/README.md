@@ -644,6 +644,20 @@ be read, inspect the linked model status before printing. Hosted cuts use at
 most eight links, 150 MiB of visible IFC files and two concurrent requests.
 Section drawings and fabrication clearance checks use separate paths.
 
+A script that reads linked geometry (`reads: { linked: true }`) gets what the
+link's current version states, read from its converted file on each run:
+a room's number (IfcSpace `Name`), name (`LongName`), storey, occupancy and
+own outline, and a wall's, door's or window's name, type, `IsExternal`,
+thermal transmittance and solar heat gain. Nothing is kept between runs, so a
+link made before these were read needs no action. One thing does come from
+the conversion: the wall a door or window is cut into. A link converted
+before openings were kept reports the wall found round the opening in plan
+(`hostSource: "geometry"`). Choose **Upload a new version…** with the same
+IFC to convert it again; after that the file's own relation is used
+(`hostSource: "ifc"`). A whole property set is never handed to a script, only
+those values. A thermal transmittance is read only when the file's unit for it
+is the SI one, W/(m²·K).
+
 With managed IFC references, a signed-in assistant can use the built-in
 Web script on `/mcp`. Get examples with
 `bim_script_reference({topic:"ifc-placement"})`. Use a native model on Main.

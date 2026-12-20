@@ -1,3 +1,4 @@
+import { relativeLuminance } from "./materials/luminance";
 import type { Ceiling } from "./ceilings/types";
 import { elementTypeOf } from "./elements/types";
 import { findLevelByName } from "./levels";
@@ -149,11 +150,6 @@ export interface SpatialOcclusionIndex {
 // Shared optical material & 2D/3D geometry primitives
 // ---------------------------------------------------------------------------
 
-function srgbChannelToLinear(c8: number): number {
-  const c = Math.max(0, Math.min(1, c8 / 255));
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
 /**
  * Convert a `#rrggbb` sRGB hex color to physical Light Reflectance Value (LRV)
  * in linear luminance space (`0.2126 R + 0.7152 G + 0.0722 B`), clamped to
@@ -163,10 +159,7 @@ export function hexColorToLrv(hex: string | undefined | null, fallback = 0.5): n
   if (!hex || typeof hex !== "string") return fallback;
   const rgb = parseHexColor(hex);
   if (rgb === null) return fallback;
-  const r = srgbChannelToLinear((rgb >> 16) & 0xff);
-  const g = srgbChannelToLinear((rgb >> 8) & 0xff);
-  const b = srgbChannelToLinear(rgb & 0xff);
-  const lrv = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const lrv = relativeLuminance(rgb);
   return Math.max(0.04, Math.min(0.92, Number(lrv.toFixed(4))));
 }
 

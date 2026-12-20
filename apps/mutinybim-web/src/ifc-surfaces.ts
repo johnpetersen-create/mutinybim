@@ -41,10 +41,11 @@ export function fragmentReader(files: Pick<ManagedFiles, "open">): Read {
             timeout: 30000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
           });
         // Keep the fragment worker independent of the full model runtime.
-        const raw = JSON.parse(stdout) as { elements: Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "trianglesMm">[]; skipped: number; columns?: Column[] };
+        const raw = JSON.parse(stdout) as { elements: (Omit<LinkedSurfaceElement, "name" | "kind"> & { name?: string })[]; skipped: number; columns?: Column[] };
         return {
           skipped: raw.skipped, ...(raw.columns ? { columns: raw.columns } : {}),
-          elements: raw.elements.map(el => ({ ...el, name: el.ifcClass, kind: linkedIfcKind(el.ifcClass) })),
+          // A file that names an occurrence keeps that name. The class stands in only where it gives none.
+          elements: raw.elements.map(el => ({ ...el, name: el.name || el.ifcClass, kind: linkedIfcKind(el.ifcClass) })),
         };
       } finally { await rm(folder, { recursive: true, force: true }); }
     } finally { active--; }
@@ -120,7 +121,7 @@ export function hostedSurfaces(list: (model: string) => Promise<readonly IfcRefe
       if (!await verify()) return unavailable;
       const guard = expected ? { verify } : {};
       if (faceCount) return { sources, ...guard, ...(samples ? { samples } : {}), note:
-        `Hosted IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for straight-run hard clashes. Other clash checks use bounds. Verify openings and partial samples.` };
+        `Hosted IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for straight-run hard clashes and stated host elevations. Other clash checks use bounds. Verify openings and partial samples.` };
       if (samples) return { sources, ...guard, samples, note: "Only linkedPointSamples reads mesh elevations. Linked clash checks and surfacesAt use bounds. Verify partial or ambiguous samples." };
       return { sources, ...guard, note: `Hosted IFC review uses viewer geometry bounds only. ${count} indexed, ${skipped} skipped. Check precise clearances separately.` };
     } catch { return unavailable; }

@@ -383,6 +383,19 @@ Read the concrete volume of beams drawn as plain beams (cast-in-place, or precas
 
 Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
 
+## Steel members with their own section
+
+Task: steel section outline
+
+Draw a beam or column with its own cross-section (an angle, a channel, an I or an H read from a file), one closed outline with no holes. It is drawn in 3D, cut in plans and sections, measured (volume = outline area × length), checked for clashes and exported to IFC as that outline, and keeps its place relative to the member's line or point, so a section hung off-centre stays off-centre. Its outer box is the member's width and depth for readers that only know a box. Moving or lengthening it keeps the outline; a new type or a catalogue section chosen for it replaces the outline (undo brings it back). A beam or column imported from IFC whose section is one closed outline comes in the same way.
+
+1. building.beam with outline: points across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); leave width and depth out, the outline sets them.
+2. building.column with outline: its plan section in its turned axes around `at` (rotationDeg turns it).
+3. Add section: "W12X26" (or values { "struct.section": … }) only when the outline is that section: the takeoff then has its weight. A member with an outline and no named section has a volume and no weight.
+4. documents.schedule over struct.beam and struct.column with qto.volume, qto.mass and qto.measured_from; documents.scheduleRows reads them back.
+
+Uses: `building.beam`, `building.column`, `documents.schedule`, `documents.scheduleRows`
+
 ## Footing concrete volume
 
 Task: footing concrete volume

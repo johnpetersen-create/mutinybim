@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
-import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, runNeighbours, sceneToSvg, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -227,6 +227,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     ] });
     expect(read.model).toEqual(model);
   }, 120_000);
+
+  it("type-edit-touches-instances checks both placed frames of the edited type, and the save's verification counts the clash both ways", async () => {
+    const source = KIT_EXAMPLE_SOURCES["type-edit-touches-instances"]!;
+    const clashes = { scope: "touched", types: ["hard"], detail: "compact" };
+    const pair = ["g911-cornice", "g911-pergola-1"];
+    const sorted = (ids: readonly string[]) => [...ids].sort();
+    const lowered = await runScriptThroughCoreTools(freshShowcase("type-edit-reach"), source, { repoRoot: REPO_ROOT, apply: true, clashes });
+    expect(lowered.preview).toMatchObject({ status: "previewed", clashes: { scope: "touched", total: 1, by_rule: { "clash-hard": 1 } } });
+    expect(lowered.preview?.report).toContainEqual({ label: "G-911 | touched-scope clashes", value: [pair] });
+    const shown = (lowered.preview?.clashes as ClashReport).findings ?? [];
+    expect(shown.map((f) => sorted("elements" in f ? f.elements : f.elementIds))).toEqual([pair]);
+    expect(lowered.applied).toMatchObject({ status: "saved", verification: { verdict: "verified with new findings", findings: { resolved: 0 } } });
+    const introduced = (lowered.applied?.verification as { findings: { introduced: { rule: string; element_ids: string[] }[] } }).findings.introduced;
+    expect(introduced.map((f) => [f.rule, sorted(f.element_ids)])).toEqual([["clash-hard", pair]]);
+
+    const raised = await runScriptThroughCoreTools(lowered.model, source, { repoRoot: REPO_ROOT, apply: true, clashes, values: { lower_mm: -300 } });
+    expect(raised.preview).toMatchObject({ status: "previewed", clashes: { total: 0 } });
+    expect(raised.applied).toMatchObject({ status: "saved", verification: { verdict: "verified", findings: { introduced: [], resolved: 1 } } });
+  }, 180_000);
 
   it("footing-clash previews strict Showcase trials separately from existing clashes", async () => {
     const model = freshShowcase("strict-footing");
@@ -502,6 +521,53 @@ describe("examples: every showcase script runs through the core tools", () => {
       .toEqual(["Beam Concrete Takeoff", "Precast Bay Beam Concrete Takeoff"]);
   }, 180_000);
 
+  it("steel-section-outline draws members with their own section, measured by its area, weighed only when named", async () => {
+    const result = await run("steel-section-outline");
+    const [report] = result.report as [{ label: string; value: { rows: { mark: string; sectionAreaIn2: number; weightLb: number | null; measuredFrom: string }[] } }];
+    expect(report.label).toBe("Steel members with their own section");
+    expect(report.value.rows.map((r) => [r.mark, r.sectionAreaIn2])).toEqual([
+      ["OS-B1", Math.round((2 * 6.49 * 0.38 + 0.23 * (12.2 - 0.76)) * 100) / 100],
+      ["OS-C1", 19.25],
+      ["OS-L1", Math.round((3 * 0.375 + 0.375 * 3.625) * 100) / 100],
+    ]);
+    // Only the W12X26 names a catalogue section: 26 lb/ft over 20 ft.
+    expect(report.value.rows.map((r) => r.weightLb)).toEqual([520, null, null]);
+    const own = [...ofKind(result.model, "beam"), ...ofKind(result.model, "column")].filter((e) => "sectionOutline" in e && e.sectionOutline);
+    expect(own).toHaveLength(3);
+    // The exact model sent through the script tools must keep both quantities through STEP.
+    const before = own.find((e) => e.kind === "beam" && e.values?.["struct.section"] === "W12X26")!;
+    const out = exportIfc({ model: result.model, project: { id: "steel", name: "Steel" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const target = starterModel("steel-readback");
+    const plan = importIfc(out.text, { model: target, referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Steel", disciplines: ["structure"] });
+    const back = landImport(target, plan.records).model;
+    const after = ofKind(back, "beam").find((e) => "provenance" in e && e.provenance?.ifcGlobalId === out.report.globalIds[before.id])!;
+    expect(after).toMatchObject({ values: { "struct.section": "W12X26" } });
+    const measured = measureElement(result.model.elements, before)!.values;
+    const readback = measureElement(back.elements, after)!.values;
+    expect(readback["qto.volume"]).toBeCloseTo(measured["qto.volume"]!, 8);
+    expect(readback["qto.mass"]).toBeCloseTo(measured["qto.mass"]!, 6);
+  }, 120_000);
+
+  it("steel-section-outline refuses a W12X26 name on a solid block of the same size", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "")
+      .replace("outline: iSection(6.49, 12.2, 0.23, 0.38)", "outline: [p(0, 0), p(6.49, 0), p(6.49, -12.2), p(0, -12.2)]");
+    expect(source).toContain("p(6.49, -12.2)");
+    await expect(runExample(source, { repoRoot: REPO_ROOT })).rejects.toThrow(/outline does not match W12X26/);
+  }, 120_000);
+
+  it("steel-section-outline runs on the Showcase beside S-506 and lists only its own members", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [report] = result.report as unknown as [{ value: { rows: { mark: string }[] } }];
+    expect(report.value.rows.map((r) => r.mark)).toEqual(["OS-B1", "OS-C1", "OS-L1"]);
+  }, 180_000);
+
+  it("a script's outline that touches itself is refused in words (a hole cut in through a slit)", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "")
+      .replace(/building\.beam\(ctx, \{ level: l1, from: at\(0, 0\)[^\n]*\n/, 'building.beam(ctx, { level: l1, from: at(0, 0), to: at(12, 0), outline: [p(0, 0), p(8, 0), p(8, -8), p(4, -8), p(4, -6), p(6, -6), p(6, -2), p(2, -2), p(2, -6), p(4, -6), p(4, -8), p(0, -8)], mark: "KEY" });\n');
+    expect(source).toContain('mark: "KEY"');
+    await expect(runExample(source, { repoRoot: REPO_ROOT })).rejects.toThrow(/section outline touches itself/);
+  }, 120_000);
+
   it("footing-concrete-volume schedules a pad's and a strip footing's concrete, and a blank for the strip footing with no thickness", async () => {
     const result = await run("footing-concrete-volume");
     expect(result.report).toEqual([{
@@ -539,6 +605,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     const result = await run("part-on-its-side");
     expect(result.report).toEqual([{ label: "L unit on its side", value: { "OS-1 in the open corner": 0, "OS-2 through the foot": 1 } }]);
     expect(ofKind(result.model, "part").map((p) => field<string>(p, "mount"))).toEqual(["on_side"]);
+  }, 120_000);
+
+  it("rect-duct-transition: the preview draws one trapezoid in plan, no crease across a side", async () => {
+    const result = await runScriptThroughCoreTools(starterModel("rect-duct-transition"), KIT_EXAMPLE_SOURCES["rect-duct-transition"] ?? "", { repoRoot: REPO_ROOT, apply: false });
+    expect(result.preview).toMatchObject({ types: [{ type_id: "example.rect-duct-transition", name: "Rectangular transition 800x100-350x250", connectors: ["Inlet (duct, rect)", "Outlet (duct, rect)"] }] });
+    const plan = field<string>((result.preview?.types as BimElement[] | undefined)?.[0], "plan_svg") ?? "";
+    // Every line of the picture, by its two ends. The top and bottom sides fall on each other in plan.
+    const lines = new Set([...plan.matchAll(/<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"/g)].map(([, x1, y1, x2, y2]) => [`${x1},${y1}`, `${x2},${y2}`].sort().join(" ")));
+    expect(lines.size).toBe(4);
+    // The inlet edge is 800 mm and the outlet edge 350 mm, 600 mm apart: the four lines' ends are the trapezoid's four corners.
+    expect(new Set([...lines].flatMap((line) => line.split(" "))).size).toBe(4);
+    const saved = await run("rect-duct-transition");
+    expect(saved.savedPartIds).toEqual(["example.rect-duct-transition"]);
+    expect(saved.model.elements).toEqual({});
   }, 120_000);
 
   it("railing-pieces: a pipe under a sloped stair rail is clear, one through the rail clashes", async () => {

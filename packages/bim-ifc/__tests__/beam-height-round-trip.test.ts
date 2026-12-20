@@ -129,12 +129,12 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
   });
 
   it("keeps a beam whose section this model's library doesn't know on the linked model, and says why", () => {
-    // A W12x26 (310 mm deep) named as a section no add-on here has: its body here would be the 400 mm fallback.
+    // Keep the actual W12x26 corners but change the catalogue label to a section no add-on has.
     const text = exported(model).replace(/IFCLABEL\('W12x26'\)/g, "IFCLABEL('X12x99')");
     const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
     const line = back.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
-    expect(line?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-0 3/16"`, count: 1 }]);
+    expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
   it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {
@@ -155,7 +155,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const plan = planIfcImport({ ...source, products: turned } satisfies ImportSource, { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
     const line = plan.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
-    expect(line?.linked).toEqual([{ reason: "its section is turned about its own length", count: 1 }]);
+    expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
   it("lands every showcase beam with its section, its top and its bottom where they were", () => {
@@ -167,9 +167,10 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     // S-601 adds two girder and two double-tee envelopes, each a plain rectangular sweep.
     const bay = originals.filter((e) => e.id.startsWith("pc-"));
     expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
-    expect(originals).toHaveLength(78);
+    // S-506 adds two steel beams with their own section outline, which go out and come back as that outline.
+    expect(originals).toHaveLength(80);
     const { back, after, of } = landed(showcase, exported(showcase));
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 15 }] });
     for (const before of originals) {
       const got = of(before.id);

@@ -1,6 +1,6 @@
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
-import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchor, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
+import { automaticSpaceLabelsShown, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, visibleViewLevelElements } from "../drawing/views";
 import { viewModelLevel } from "../levels";
 import { spacesOnLevel } from "../spaces/space-index";
 import { elementsOfKind } from "../store";
@@ -561,7 +561,7 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     const named: Array<{ id: string; lines: ReadonlyArray<{ text: string; at: Vec2; sizeMm: number }> }> = [];
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
-      const anchor = spaceLabelAnchor(model, space);
+      const anchor = spaceLabelAnchorInView(model, view, space);
       if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale) });
     }
     for (const el of levelEls) {

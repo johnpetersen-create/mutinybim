@@ -1,5 +1,7 @@
 import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
+import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
@@ -920,10 +922,17 @@ function appendElementGeometry(
       return "handled";
     }
     case "column": {
+      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+      // A column with its own section is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm) : null;
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
-      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
@@ -932,6 +941,12 @@ function appendElementGeometry(
       return "handled";
     }
     case "beam": {
+      // A beam with its own section is that outline swept along its line.
+      const own = beamSectionMesh(el, floorMm);
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (block) appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
       return "handled";

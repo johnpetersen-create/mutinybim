@@ -160,18 +160,40 @@ describe("a script on the script machine", () => {
   });
 
   it("refuses a run past a full machine, and one that waits too long for a turn, as busy", async () => {
-    let release: () => void = () => {};
-    const held = new Promise<void>((r) => (release = r));
-    const started = await machine({ maxRunning: 1, maxQueued: 1, maxQueueWaitMs: 300, box: { run: async () => (await held, { ok: true, output: NOTHING, bytes: 2, ms: 1 }) } });
+    const held = Promise.withResolvers<void>();
+    const running = Promise.withResolvers<void>();
+    const queued = Promise.withResolvers<void>();
+    const started = await machine({
+      maxRunning: 1, maxQueued: 1, maxQueueWaitMs: 300,
+      box: { run: async () => {
+        running.resolve();
+        await held.promise;
+        return { ok: true, output: NOTHING, bytes: 2, ms: 1 };
+      } },
+      log: () => {
+        const state = started.service.stats();
+        if (state.running === 1 && state.queued === 1) queued.resolve();
+      },
+    });
     const client = scriptMachineRunner({ url: started.url, secret: SECRET });
     const request = (n: number): ScriptRunRequest => ({ source: PART, scriptHash: `sha256:busy-${n}`, values: {}, slice: EMPTY });
     const first = client.run(request(1));
-    await new Promise((r) => setTimeout(r, 100));
-    const second = client.run(request(2));
-    await new Promise((r) => setTimeout(r, 100));
-    expect(await client.run(request(3))).toMatchObject({ ok: false, message: "The script machine is busy: 1 script running and 1 waiting, as many as it takes. Run the script again in a minute. Nothing was run." });
-    expect(await second).toMatchObject({ ok: false, message: expect.stringContaining("The script machine is busy") });
-    release();
+    await running.promise;
+    // Keep the HTTP requests real, but don't let scheduling consume the queue
+    // deadline before the third request reaches the full machine.
+    jest.useFakeTimers({ doNotFake: ["Date", "nextTick", "queueMicrotask", "setImmediate", "clearImmediate"] });
+    try {
+      const second = client.run(request(2));
+      await queued.promise;
+      expect(await client.run(request(3))).toMatchObject({ ok: false, message: "The script machine is busy: 1 script running and 1 waiting, as many as it takes. Run the script again in a minute. Nothing was run." });
+      jest.advanceTimersByTime(299);
+      expect(started.service.stats()).toMatchObject({ running: 1, queued: 1 });
+      jest.advanceTimersByTime(1);
+      expect(await second).toMatchObject({ ok: false, message: "The script machine is busy: 1 script running and 0 waiting, as many as it takes. Run the script again in a minute. Nothing was run." });
+    } finally {
+      jest.useRealTimers();
+      held.resolve();
+    }
     expect(await first).toMatchObject({ ok: true });
   }, 30_000);
 
