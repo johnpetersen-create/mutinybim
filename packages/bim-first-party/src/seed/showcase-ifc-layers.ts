@@ -139,7 +139,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       type: "create_text_note",
       itemId: "note-g913-layers",
       ownerId: IFC_LAYERS_SHEET,
-      at: { x: 330, y: 150 },
+      at: { x: 165, y: 150 },
       width: 560,
       textSize: 2.3,
       paragraphs: [
@@ -151,7 +151,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       type: "create_text_note",
       itemId: "note-g913-basis",
       ownerId: IFC_LAYERS_SHEET,
-      at: { x: 330, y: 80 },
+      at: { x: 165, y: 80 },
       width: 560,
       textSize: 2.3,
       paragraphs: [

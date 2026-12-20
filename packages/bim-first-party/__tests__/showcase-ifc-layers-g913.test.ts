@@ -6,7 +6,7 @@
  * to its body, comes in without them and the import says why. The sheet holds a plan and the layers read from the
  * model, with no lint finding and no overlap with the rest.
  */
-import { buildSheetSceneFor, layerSetOf, materialIn, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, layerSetOf, materialIn, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import { IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
@@ -43,7 +43,13 @@ it("brings S-1 in top layer first, and W-3 without the layers that don't fit it,
 });
 
 it("holds the plan and the layers read from the model on G-913, its labels clear", () => {
-  const scene = JSON.stringify(buildSheetSceneFor(model, IFC_LAYERS_SHEET, { projectName: "Showcase" }));
+  const drawn = buildSheetSceneFor(model, IFC_LAYERS_SHEET, { projectName: "Showcase" });
+  const sheet = model.elements[IFC_LAYERS_SHEET];
+  if (sheet?.kind !== "sheet") throw new Error("G-913 missing");
+  const notes = drawn.textBlocks?.filter((b) => b.itemId.startsWith("note-g913-")) ?? [];
+  expect(notes).toHaveLength(2);
+  for (const note of notes) expect(note.origin.x + note.layout.width).toBeLessThanOrEqual(sheetDrawingArea(sheet).max.x);
+  const scene = JSON.stringify(drawn);
   for (const text of ["G-913", "IFC MATERIAL LAYERS", "FACING BRICK 102.5 MM", "SAND-CEMENT SCREED 50 MM", "W-3: NO LAYERS"]) expect(scene).toContain(text);
   expect(sheetProof(model, IFC_LAYERS_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
 });
