@@ -168,6 +168,16 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
         mark: "CRAH-1R",
         values: { serves: "Data Hall 01 (relocation study)", chw_loop: "Primary CHW" },
       } as Command,
+      // Revise eight existing sheets on this copy. The overflow on M-711
+      // sorts after them, so the demo also exercises the second proof batch.
+      ...[
+        "sheet-g704-publication-review", "sheet-g706-action-review", "sheet-g707-branch-close",
+        "sheet-g708-branch-merge-into", "sheet-g709-branch-proposals", "sheet-g710-source-intake",
+        "sheet-g711-merge-checks", "sheet-g712-rebase-stored",
+      ].map((sheetId): Command => ({
+        type: "set_sheet_properties", sheetId,
+        revisionPatch: { upsert: [{ number: "R1", date: "2026-12-05", description: "Relocation review" }] },
+      })),
       {
         type: "create_sheet",
         sheetId: SHOWCASE_CHECKS_SHEET,

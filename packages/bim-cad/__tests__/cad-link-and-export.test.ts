@@ -241,6 +241,21 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(edited.elements["source-check"]).toHaveProperty("source.sourceFileDigest", sourceFileDigest);
   });
 
+  it.each(["2d", "3d"] as const)("preserves absolute survey coordinates in %s DXF and DWG", mode => {
+    const x = 400_000_000, y = 4_540_000_000;
+    const model = runAll(sampleBuilding(), [{
+      type: "create_element", elementId: "survey", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: { x, y }, end: { x: x + 2150, y } },
+      size: { thicknessMm: 200, heightMm: 3100 },
+    }]);
+    for (const [format, write] of [["dxf", exportDxf], ["dwg", exportDwg]] as const) {
+      const out = write(model, { kind: "elements", ids: [asElementId("survey")] }, { mode, unit: "mm", centerAtOrigin: false }, STAMP);
+      expect(parseCadFile(out.bytes, { format }).vectors.bounds).toMatchObject({
+        minX: x, maxX: x + 2150, minY: y - 100, maxY: y + 100,
+      });
+    }
+  });
+
   it("exports deterministic binary DWG (AC1015/AC1018/AC1032) and DXF across model, level, elements, view, and sheet scopes", () => {
     const model = sampleBuilding();
     const project = { id: model.modelId, name: "CAD Test Building" };

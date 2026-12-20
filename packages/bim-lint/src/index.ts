@@ -45,4 +45,4 @@ export { aabbOfPoints, aabbOverlap } from "./geometry/convex";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
-export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";
+export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, mergeProposalChecksAsync, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";

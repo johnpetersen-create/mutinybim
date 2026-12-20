@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { branchModelId, canonicalJson, projectModelForAudience, type PullRules, pullRuleFor, evaluateBranchProtection } from "@permitzip/bim-kernel";
-import { mergeProposalChecks } from "@permitzip/bim-lint";
+import { mergeProposalChecksAsync } from "@permitzip/bim-lint";
 import { returnPolicyAllows } from "@permitzip/bim-kernel/lineages";
 import {
   type PullPerson, type PullRequestAction, type PullRequestView, type PullRequestResult, type PullChecks,
@@ -311,7 +311,9 @@ export class HostedMerges {
       responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
     });
     const head = await this.sourceHead(preview);
-    const checks = mergeProposalChecks(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds));
+    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds));
+    // The checker can yield. Never attach checks to a superseded branch head.
+    await this.sourceHead(preview);
     return { preview, checks };
   }
 

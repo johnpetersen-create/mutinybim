@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
-import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecks, type MergeProposalChecks, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
+import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -791,7 +791,12 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
             (preview && (preview.branchId !== current.branchId || preview.branchHead !== revision))) {
           return { status: "refused", message: "The branch changed while preparing the proposal. Preview it again." };
         }
-        const checks = mergeProposalChecks(head, changed);
+        const checks = await mergeProposalChecksAsync(head, changed);
+        // A branch can advance while the checker yields between sheet batches.
+        const after = session.branch();
+        if (!after || after.modelId !== current.modelId || !branchAcceptsEdits(after.state) || session.revision() !== revision) {
+          return { status: "refused", message: "The branch changed while preparing the proposal. Preview it again." };
+        }
         const note = summary ? ` (${summary})` : "";
         const saved = proposals.record(proposalScope(session), {
           branchId: current.branchId,
