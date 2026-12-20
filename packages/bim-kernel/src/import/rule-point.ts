@@ -1,3 +1,4 @@
+import type { UnitSystem } from "../display-units";
 import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
@@ -22,6 +23,8 @@ import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResu
  * every product, so a group's rule can name the records its members became.
  */
 export interface ImportRuleContext {
+  /** The destination model's display units for human-readable report notes and reasons. */
+  readonly units?: UnitSystem;
   /** The class the product resolved to. */
   readonly cls: ObjectClass;
   /** Fields the class's recognition fixes (`openingType`, `domain`, `classId`…), to write on the record. */

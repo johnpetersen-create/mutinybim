@@ -24,6 +24,11 @@ const PROJECT = { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Synthetic r
 const LEVELS = [{ id: "L1", name: "Level 1", elevationMm: 3000 }, { id: "L2", name: "Level 2", elevationMm: 6000 }];
 const opts = (levels = LEVELS) => ({ model: hostModel(levels), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Rooms", disciplines: ["architecture"] });
 
+function optsIn(unitSystem: "metric" | "imperial") {
+  const options = opts();
+  return { ...options, model: { ...options.model, settings: { ...options.model.settings, unitSystem } } };
+}
+
 const RECT: P2[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
 const SHAFT: P2[] = [[500, 500], [1500, 500], [1500, 1500], [500, 1500]];
 
@@ -258,7 +263,7 @@ describe("a room over the point limit gets a true reason, or comes in cut to few
   });
 
   it.each([max + 1, 3000, 12_000])("cuts an outline of %i corners to at most the limit, within 10 mm and 2 %, with a note", (n) => {
-    const plan = importIfc(file({ outline: ngon(n), z: 100 }), opts());
+    const plan = importIfc(file({ outline: ngon(n), z: 100 }), optsIn("metric"));
     const room = only(plan);
     expect(room.outline.length).toBeLessThanOrEqual(max);
     expect(room.outline.length).toBeGreaterThan(8);
@@ -269,20 +274,21 @@ describe("a room over the point limit gets a true reason, or comes in cut to few
   });
 
   it("lands a cut room that its placement edit takes back unchanged", () => {
-    const plan = importIfc(file({ outline: ngon(3000) }), opts());
+    const plan = importIfc(file({ outline: ngon(3000) }), optsIn("imperial"));
+    expect(plan.report.notes).toContainEqual(expect.stringMatching(/every corner of the file's within [\d.]+" of it/));
     const room = only(plan);
     const log = new Log(landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, plan.records).model);
     log.ok({ type: "set_element_placement", elementId: room.id, placement: { kind: "area", levelId: "L1", outline: room.outline, offsetMm: 0, vertical: "bottom" } });
     expect((log.head.elements[room.id] as Room).outline).toEqual(room.outline);
   });
 
-  it("keeps a room linked when its corners can't be cut within 10 mm, naming the count and the limit", () => {
+  it.each([["metric", "10 mm"], ["imperial", '0.394"']] as const)("keeps an unsimplifiable room linked and names the count and limit in %s units", (units, limit) => {
     // A saw-tooth edge, 50 mm teeth: no corner is within 10 mm of a straighter line.
     const teeth = 2600;
     const saw: P2[] = [[0, -1000], ...Array.from({ length: teeth }, (_, i): P2 => [i * 10, i % 2 === 0 ? 0 : 50]), [teeth * 10, -1000]];
-    const plan = importIfc(file({ outline: saw }), opts());
+    const plan = importIfc(file({ outline: saw }), optsIn(units));
     expect(rooms(plan)).toEqual([]);
-    expect(reasons(plan)).toEqual([`its outline has ${(teeth + 2).toLocaleString("en-US")} corners, and a room here takes ${max.toLocaleString("en-US")} at most; it can't be cut to that while keeping every corner within 10 mm and its area within 2 %`]);
+    expect(reasons(plan)).toEqual([`its outline has ${(teeth + 2).toLocaleString("en-US")} corners, and a room here takes ${max.toLocaleString("en-US")} at most; it can't be cut to that while keeping every corner within ${limit} and its area within 2 %`]);
   });
 
   it("cuts a hole with too many corners the same way", () => {

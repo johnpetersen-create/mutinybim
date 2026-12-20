@@ -624,19 +624,19 @@ const room: ImportRuleDef = {
       // More faces than the reader searches for a prism: it may well be one, so say only what was too many.
       if (unread?.startsWith("a body of ")) return fail(`its shape is ${unread}`);
       const [only, ...rest] = p.geometry.extrusions;
-      if (!unread && only && rest.length === 0 && Math.hypot(only.along.x, only.along.y, only.along.z) === 0) return fail(bodyHeightProblem(0) ?? "");
+      if (!unread && only && rest.length === 0 && Math.hypot(only.along.x, only.along.y, only.along.z) === 0) return fail(bodyHeightProblem(0, ctx.units) ?? "");
       return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
     }
     // Its body's height and floor, from the file: never a default (`roomBody` reads them back).
     const heightMm = steady(prism.top - prism.bottom);
-    const tall = bodyHeightProblem(heightMm);
+    const tall = bodyHeightProblem(heightMm, ctx.units);
     if (tall) return fail(tall);
     const floorOffsetMm = steady(prism.bottom - level.elevationMm);
     if (!Number.isFinite(floorOffsetMm) || Math.abs(floorOffsetMm) > PLACEMENT_MAX_OFFSET_MM) {
-      return fail(`its floor offset must be within ${lengthText(PLACEMENT_MAX_OFFSET_MM)} of its level for a room placement`);
+      return fail(`its floor offset must be within ${lengthText(PLACEMENT_MAX_OFFSET_MM, ctx.units)} of its level for a room placement`);
     }
     // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
-    const rings = roomRings(prism.outline.map(roundPlan), prism.holes.map((h) => h.map(roundPlan)));
+    const rings = roomRings(prism.outline.map(roundPlan), prism.holes.map((h) => h.map(roundPlan)), ctx.units);
     if (!rings.ok) {
       if (rings.reason) return fail(rings.reason);
       const outline = prism.outline.map(roundPlan);
@@ -647,7 +647,7 @@ const room: ImportRuleDef = {
     if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
     if (rings.note) ctx.note(`${nameOf(p)}: ${rings.note}`);
-    for (const note of statedHeightNotes(p, heightMm)) ctx.note(`${nameOf(p)}: ${note}`);
+    for (const note of statedHeightNotes(p, heightMm, ctx.units)) ctx.note(`${nameOf(p)}: ${note}`);
     // IFC allows no negative depth; read as drawn, the body runs the other way. Say so rather than pass it silently.
     if (p.geometry.extrusions.some((x) => x.negativeDepth)) ctx.note(`${nameOf(p)}: its body is extruded by a negative depth, which IFC doesn't allow; it is read as drawn, running the other way from its profile`);
     const placed = holes.length > 0 || floorOffsetMm !== 0;
