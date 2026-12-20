@@ -7,7 +7,7 @@
  * A choice that doesn't fit a pipe, two choices for one word, or a stale choice keep it linked with a true reason.
  * The run says what was chosen in place of the file's word, and an IFC export → import → export keeps the product.
  */
-import { landImport, type ImportChoice, type RunSegment } from "@permitzip/bim-kernel";
+import { landImport, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { linkedReasons, material, READ, segment, start } from "./revit-mep-fixtures";
@@ -69,7 +69,7 @@ describe("pipes of a material this model doesn't know", () => {
       { shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" },
       { shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" },
     ]);
-    const choice: ImportChoice = { kind: "pipe_material", fileMaterial: "Plastic", productId: pvc.productId, product: "PVC DWV, schedule 40" };
+    const choice: ImportDecision = { kind: "pipe_material", fileMaterial: "Plastic", productId: pvc.productId, product: "PVC DWV, schedule 40" };
     expect(runs(p)[0]?.provenance?.importChoices).toEqual([choice]);
     expect(runs(p)[1]?.provenance?.importChoices).toEqual([{ ...choice, fileMaterial: "PLASTIC" }]);
     expect(linkedReasons(p)).toEqual(["it isn't drawn at a listed size of PVC DWV, schedule 40 chosen for its material"]);
@@ -113,9 +113,9 @@ describe("pipes of a material this model doesn't know", () => {
     expect(first.report.pipeMaterialReview?.groups.every((g) => g.material === "Plastic" || g.material === "Resin")).toBe(true);
     for (const g of offered(first, "Plastic")) expect(g.ofMaterial).toBe(1);
     const p = run(body, [pvc.id]);
-    expect(runs(p).map((r) => [r.name ?? null, r.size.shape === "pipe" ? r.size.material : null, r.provenance?.importChoices?.length ?? 0])).toEqual([
-      [null, "pvc", 1],
-      [null, "abs", 0],
+    expect(runs(p).map((r) => [r.provenance?.ifcGlobalId === undefined, r.size.shape === "pipe" ? r.size.material : null, r.provenance?.importChoices?.length ?? 0])).toEqual([
+      [false, "pvc", 1],
+      [false, "abs", 0],
     ]);
     expect(linkedReasons(p).sort()).toEqual([
       "its material labels disagree",
@@ -152,11 +152,54 @@ describe("pipes of a material this model doesn't know", () => {
     expect(linkedReasons(p)).toEqual(["it isn't drawn at a listed size of PVC DWV, schedule 40 chosen for its material"]);
   });
 
-  it("a word too long to key a choice is only reported", () => {
-    const long = "P".repeat(500);
-    const p = run(file([[0, OD_1_5, long]]));
-    expect(p.report.pipeMaterialReview).toBeUndefined();
-    expect(runs(p)).toEqual([]);
+  it("a word of 120 letters is offered; one of 121, too long to key a choice, is only reported", () => {
+    const at = run(file([[0, OD_1_5, "P".repeat(120)]]));
+    expect(offered(at, "P".repeat(120)).length).toBeGreaterThan(0);
+    const over = run(file([[0, OD_1_5, "P".repeat(121)]]));
+    expect(over.report.pipeMaterialReview).toBeUndefined();
+    expect(runs(over)).toEqual([]);
+  });
+
+  it("a word of no letters is its own group, never one with the pipes that name no material", () => {
+    const p = run(file([[0, OD_1_5, "--"], [1000, OD_1_5, null]]));
+    const dashes = groupFor(p, "--", "PVC DWV, schedule 40");
+    expect(groupFor(p, null, "PVC DWV, schedule 40").ofMaterial).toBe(1);
+    expect(dashes.ofMaterial).toBe(1);
+    const chosen = run(file([[0, OD_1_5, "--"], [1000, OD_1_5, null]]), [dashes.id]);
+    expect(runs(chosen).map((r) => r.provenance?.importChoices?.[0])).toEqual([expect.objectContaining({ fileMaterial: "--" })]);
+  });
+
+  it("offers a product only within 1 mm of its listed outside diameter", () => {
+    const p = run(file([[0, OD_1_5 - 0.99, "Plastic"], [1000, OD_1_5 + 1, "Plastic"]]));
+    const pvc = groupFor(p, "Plastic", "PVC DWV, schedule 40");
+    expect(pvc.count).toBe(1);
+    expect(pvc.examples).toHaveLength(1);
+  });
+
+  it("reads the word the same from an associated IFC material or the type's Revit set", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Associated", [0, 0, 3000], [3000, 0, 3000], { r: OD_1_5 / 2 });
+    t.pset("Mechanical", [a.id], SANITARY);
+    material(t, "Plastic", [a.id]);
+    const b = segment(t, "IFCPIPESEGMENT", "Typed", [0, 1000, 3000], [3000, 1000, 3000], { r: OD_1_5 / 2 });
+    t.pset("Mechanical", [b.id], SANITARY);
+    t.pset("PSet_Revit_Type_Mechanical", [b.id], { Material: "Plastic" });
+    const body = t.text();
+    const pvc = groupFor(run(body), "Plastic", "PVC DWV, schedule 40");
+    expect(pvc).toMatchObject({ count: 2, ofMaterial: 2 });
+    expect(runs(run(body, [pvc.id])).map((r) => r.size)).toEqual(Array(2).fill({ shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" }));
+  });
+
+  it("shows at most 32 products, chosen first, and counts every one", () => {
+    const words = ["Plastic", "Resin", "Polymer", "Composite", "Synthetic", "Thermoplastic"];
+    const body = file(words.map((w, i) => [i * 1000, OD_1_5, w] as const));
+    const first = run(body);
+    const review = first.report.pipeMaterialReview;
+    expect(review?.total).toBeGreaterThan(32);
+    expect(review?.groups).toHaveLength(32);
+    const last = review?.groups[31];
+    if (!last) throw new Error("no last group");
+    expect(run(body, [last.id]).report.pipeMaterialReview?.groups[0]).toMatchObject({ id: last.id, chosen: true, planned: 1 });
   });
 
   it("a size review and a material choice in one proposal each say what they decided", () => {

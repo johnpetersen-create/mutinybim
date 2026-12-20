@@ -27,9 +27,13 @@ export interface PipeMaterialOffer {
  */
 export type ChoosePipeMaterial = (fileMaterial: string | null, offers: readonly PipeMaterialOffer[]) => PipeMaterialOffer | string | null;
 
-/** A material word as one group: letters and digits, case ignored ("PLASTIC", "plastic " → "plastic"). */
+/**
+ * A material word as one group: letters and digits, case ignored ("PLASTIC", "plastic " → "plastic"). No material
+ * at all is the empty key; a word of no letters or digits ("--") keys as itself, never with no material.
+ */
 export function pipeMaterialWordKey(word: string | null): string {
-  return word === null ? "" : word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (word === null) return "";
+  return word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") || `#${word.trim().toLowerCase()}`;
 }
 
 /** Every product this pipe could be, by its drawn outside diameter and any size it states; none on a guess. */

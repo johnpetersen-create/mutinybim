@@ -79,7 +79,7 @@ it.each(['done', 'failed'])('a %s proposal offers one product a material, none p
 })
 
 it('going back to Keep linked takes the choice out', async () => {
-  const start = mount('done', { ...report, pipeSizeReview: undefined } as typeof report)
+  const start = mount('done', { ...report, pipeSizeReview: { total: 0, groups: [] } })
   fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
   const section = await screen.findByRole('region', { name: 'Pipe material choices' }, { timeout: 8000 })
   const plastic = within(section).getByRole('radiogroup', { name: 'Pipes the file says are “Plastic”' })

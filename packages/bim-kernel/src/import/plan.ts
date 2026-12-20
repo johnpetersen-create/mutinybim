@@ -10,7 +10,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
 import { GLOBAL_PARTITION } from "../partition";
-import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportChoice, Level, ModelState, ParamValue, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -586,8 +586,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       continue;
     }
     let selectedGroup: string | undefined;
-    let sizeChoice: ImportChoice | undefined;
-    let materialChoice: { readonly group: string; readonly choice: ImportChoice } | undefined;
+    let sizeChoice: ImportDecision | undefined;
+    let materialChoice: { readonly group: string; readonly choice: ImportDecision } | undefined;
     const ctx: ImportRuleContext = {
       choosePipeMaterial: (word, offers) => {
         const key = pipeMaterialWordKey(word);

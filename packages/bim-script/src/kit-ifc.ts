@@ -1,4 +1,4 @@
-import { keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
+import { keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue, type BimElement, type ImportDecision } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
@@ -31,7 +31,39 @@ function elementOf(ctx: ScriptContext, helper: string, elementId: string) {
   });
 }
 
+/** What a person chose for an imported element where its IFC file was unclear, as `ifc.importChoices` reads it. */
+export interface IfcImportChoicesRead {
+  readonly elementId: string;
+  /** The GlobalId it had in the file; null for an element that didn't come from one. */
+  readonly ifcGlobalId: string | null;
+  /**
+   * Each choice: `pipe_material` (the product chosen for a material word the model didn't know, `fileMaterial`
+   * null when the file named none) or `pipe_size` (a listed size reviewed for a pipe the file draws at its nominal
+   * size: `drawnMm` across in the file, `outsideMm` now). Empty when it came in as the file says.
+   */
+  readonly choices: readonly ImportDecision[];
+}
+
 export const ifc = {
+  /**
+   * What the person chose at import for an element where its IFC file was unclear; or, with no id, every element
+   * this script reads that came in by such a choice. Choosing happens in the app's import (Propose changes), never
+   * in a script. Reads the model only.
+   */
+  importChoices(ctx: ScriptContext, elementId?: string): readonly IfcImportChoicesRead[] {
+    const read = (el: BimElement): IfcImportChoicesRead => {
+      const provenance = "provenance" in el ? el.provenance : undefined;
+      const globalId = provenance?.ifcGlobalId;
+      return { elementId: el.id, ifcGlobalId: typeof globalId === "string" ? globalId : null, choices: provenance?.importChoices ?? [] };
+    };
+    if (elementId !== undefined) return [read(elementOf(ctx, "ifc.importChoices", elementId))];
+    return onWorking(ctx, "ifc.importChoices", (model) => Object.values(model.elements)
+      .filter((el) => !("deleted" in el && el.deleted))
+      .map(read)
+      .filter((row) => row.choices.length > 0)
+      .sort((a, b) => a.elementId.localeCompare(b.elementId)));
+  },
+
   /** Every property and quantity set the element kept from its IFC file; none for an element drawn here. Reads the model only. */
   keptSets(ctx: ScriptContext, elementId: string): IfcKeptSetsRead {
     const el = elementOf(ctx, "ifc.keptSets", elementId);
