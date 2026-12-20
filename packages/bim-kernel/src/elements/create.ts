@@ -20,7 +20,7 @@ import { kindRowOf } from "../kinds/rows";
 import { kindCreateValueMax, type KindCreateInput } from "../registry/kind-row-faces";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { elementsOfKind } from "../store";
-import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type SectionPoint, type Slab, type Vec2, type Wall } from "../types";
 import { ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE } from "./create-feature";
 import { PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX } from "../text-limits";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
@@ -28,6 +28,8 @@ import { elementTypeSize, starterElementType, starterTypeRecord } from "./starte
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
+import { incompatibleSection } from "./member-catalogue";
+import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
 
 /**
  * The create family (contract 1.11.0, feature `elements:create`): draw a
@@ -143,6 +145,12 @@ const common = {
   baseOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
   /** A sloped beam: its end's offset above the level, mm, when it differs from the start's (`baseOffsetMm`). Beams drawn one at a time only. */
   endOffsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
+  /**
+   * Beams and columns: the member's own cross-section, one closed outline with no holes, mm (`elements/member-section.ts`).
+   * A beam's is across its line (x to its left, y up, top at 0); a column's is its plan around its point. Its box is the
+   * member's width and depth, so `size` may be left out; one given must match it.
+   */
+  sectionOutline: z.array(vec2Schema).min(3).max(SECTION_OUTLINE_MAX_POINTS).optional(),
 };
 
 export const createCommandSchemas = [
@@ -191,7 +199,7 @@ export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 export const CREATE_COMMAND_TYPES: readonly string[] = ["create_element", "create_elements", "create_hosted"];
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -458,6 +466,7 @@ function checkedFloorSlope(slope: { readonly directionDeg: number; readonly rise
 /** One drawn record, built and written. `start`/`end` for line kinds, the placement otherwise. */
 function draw(d: Draft, id: string, level: Level, input: Common, placement: DrawPlacement): BimElement {
   const eid = fresh(d, id);
+  if (input.sectionOutline !== undefined && input.kind !== "beam" && input.kind !== "column") refuse("invalid_value", `Only a beam or a column takes a section outline; leave sectionOutline out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
   const type = typeFor(d, input.typeId, input.kind);
   if (input.classId !== undefined) checkClassId(input.classId, input.kind);
   const base = { id: eid, version: 0, authoredRev: {} };
@@ -517,6 +526,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         break;
       }
       case "beam": {
+        const outline = checkedSectionOutline(d, input, size, eid);
         const beam: Beam = {
           ...base,
           ...core,
@@ -524,8 +534,9 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
           sectionName: type?.name ?? input.label ?? "Beam",
           start,
           end,
-          ...(size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
-          ...(size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
+          ...(outline ? { widthMm: outline.widthMm, depthMm: outline.depthMm, sectionOutline: outline.points } : {}),
+          ...(!outline && size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
+          ...(!outline && size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
           placement: p,
         };
         el = finished(beam, level);
@@ -599,21 +610,46 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     };
     const tiedHeight = top ? tiedHeightMm({ ...p, topLevelId: top.level.id, ...(top.offsetMm ? { topOffsetMm: top.offsetMm } : {}) }, (lid) => (lid === level.id ? level.elevationMm : lid === top.level.id ? top.level.elevationMm : null)) : null;
     const resolvedHeight = tiedHeight ?? (size.heightMm !== undefined ? Math.round(size.heightMm * 10) / 10 : undefined);
+    const outline = checkedSectionOutline(d, input, size, eid);
     const column: Column = {
       ...base,
       ...core,
       kind: "column",
       material: input.material ?? DEFAULTS.columnMaterial,
       position,
-      size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
+      size: outline ? { x: outline.widthMm, y: outline.depthMm } : { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
+      ...(outline ? { sectionOutline: outline.points } : {}),
       ...(resolvedHeight !== undefined ? { height: resolvedHeight } : {}),
       placement: p,
     };
     el = finished(column, level);
   }
+  if ((el.kind === "beam" || el.kind === "column") && el.sectionOutline) {
+    const wrong = incompatibleSection(el, d.working);
+    if (wrong) refuse("invalid_value", `The section outline does not match ${wrong.name}. Use its catalogue profile or omit the section name to draw a custom shape.`, [eid]);
+  }
   d.working[eid] = el;
   d.touched.push(eid);
   return el;
+}
+
+/**
+ * A beam's or column's own section outline as it will be stored (counterclockwise, rounded to 0.01 mm) with its box,
+ * or null when none is given. Refused on any other kind, when it isn't one simple outline, or when a stated width or
+ * depth isn't its box.
+ */
+function checkedSectionOutline(d: Draft, input: Common, size: { readonly widthMm?: number; readonly depthMm?: number }, eid: ElementId): { readonly points: readonly SectionPoint[]; readonly widthMm: number; readonly depthMm: number } | null {
+  if (input.sectionOutline === undefined) return null;
+  const points = counterClockwise(input.sectionOutline.map((q) => ({ x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 })));
+  const problem = sectionOutlineProblem(points);
+  if (problem) refuse("invalid_value", `${article(words(input.kind))}'s ${problem.replace(/^a /, "")}`, [eid]);
+  const box = sectionOutlineBox(points);
+  const widthMm = Math.round(box.width * 100) / 100;
+  const depthMm = Math.round(box.depth * 100) / 100;
+  for (const [stated, own, what] of [[size.widthMm, widthMm, "width"], [size.depthMm, depthMm, "depth"]] as const) {
+    if (stated !== undefined && Math.abs(stated - own) > SECTION_BOX_MATCH_MM) refuse("invalid_value", `The section outline is ${lengthText(own, unitSystemOf(d.reader.model))} in ${what}, not the ${lengthText(stated, unitSystemOf(d.reader.model))} given; leave size out and the outline sets it`, [eid]);
+  }
+  return { points, widthMm, depthMm };
 }
 
 function createOne(d: Draft, c: CreateElement): string {

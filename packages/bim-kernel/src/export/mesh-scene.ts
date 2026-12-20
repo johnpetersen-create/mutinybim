@@ -1,5 +1,7 @@
 import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
+import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
@@ -34,6 +36,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
 import type { ExportScope } from "./target-point";
 
@@ -103,7 +106,7 @@ export interface ExportMeshNode {
   /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
   readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
-  readonly positions: Float32Array;
+  readonly positions: Float32Array | Float64Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
   readonly normals: Float32Array;
   /** Triangle vertex indices (counter-clockwise outward winding), length = triangleCount * 3. */
@@ -217,6 +220,10 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
+// Grouped and ungrouped positions must retain world precision until the
+// scene origin is known. The target decides whether to narrow them.
+type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
   readonly pos: number[] = [];
@@ -299,12 +306,12 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(material: (ref?: string) => number): Omit<ExportMeshNode, "id" | "name" | "kind"> | null {
+  build(material: (ref?: string) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
     if (!this.surfaces?.size) {
       if (this.idx.length < 3 || this.pos.length < 9) return null;
       return {
         materialIndex: material(),
-        positions: Float32Array.from(this.pos),
+        positions: this.pos,
         normals: Float32Array.from(this.nrm),
         indices: Uint32Array.from(this.idx),
       };
@@ -323,7 +330,7 @@ class MeshBuilder {
       totalIndices += part.idx.length;
     }
     if (!byMaterial.size) return null;
-    const positions = new Float32Array(positionCount);
+    const positions = new Float64Array(positionCount);
     const normals = new Float32Array(positionCount);
     const indices = new Uint32Array(totalIndices);
     let vertex = 0, index = 0;
@@ -915,10 +922,17 @@ function appendElementGeometry(
       return "handled";
     }
     case "column": {
+      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+      // A column with its own section is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm) : null;
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
-      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
@@ -927,6 +941,12 @@ function appendElementGeometry(
       return "handled";
     }
     case "beam": {
+      // A beam with its own section is that outline swept along its line.
+      const own = beamSectionMesh(el, floorMm);
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (block) appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
       return "handled";
@@ -1082,15 +1102,22 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+interface SceneOptions extends ExportMeshOptions {
+  readonly separatePartMaterials?: boolean;
+  readonly doublePrecision?: boolean;
+  /** Unit of the serialized positions when the writer performs a second float32 conversion. */
+  readonly float32Unit?: ExportUnit;
+}
+
 /**
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
 }
 
-function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1138,7 +1165,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     return idx;
   };
 
-  const nodes: ExportMeshNode[] = [];
+  const nodes: WorldMeshNode[] = [];
   const included = meshIdSample();
   let typeDefinitions = 0;
   let skippedPlanned = 0;
@@ -1216,7 +1243,6 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       ? options.centerAtOrigin
       : scope.kind === "elements" && (nodes.length === 1 || hasPartType);
 
-  let finalNodes = nodes;
   let boundsMm: ExportMeshScene["boundsMm"] =
     nodes.length > 0 && Number.isFinite(minX)
       ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
@@ -1228,20 +1254,32 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
     const cz = boundsMm.min[2];
     originMm = [cx, cy, cz];
-    finalNodes = nodes.map((node) => {
-      const shifted = new Float32Array(node.positions.length);
-      for (let i = 0; i < node.positions.length; i += 3) {
-        shifted[i] = (node.positions[i] ?? 0) - cx;
-        shifted[i + 1] = (node.positions[i + 1] ?? 0) - cy;
-        shifted[i + 2] = (node.positions[i + 2] ?? 0) - cz;
-      }
-      return { ...node, positions: shifted };
-    });
     boundsMm = {
       min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
       max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
     };
   }
+
+  // Float32 has 23 fraction bits. The first spacing greater than a millimetre
+  // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
+  const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
+  const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set centerAtOrigin and retain the mesh origin for placement.");
+  }
+  const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  const Positions = options.doublePrecision ? Float64Array : Float32Array;
+  const finalNodes: ExportMeshNode[] = nodes.map(node => {
+    const src = node.positions;
+    if (!shouldCenter) return { ...node, positions: new Positions(src) };
+    const positions = new Positions(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      positions[i] = src[i]! - ox;
+      positions[i + 1] = src[i + 1]! - oy;
+      positions[i + 2] = src[i + 2]! - oz;
+    }
+    return { ...node, positions };
+  });
 
   let triangleCount = 0;
   let vertexCount = 0;

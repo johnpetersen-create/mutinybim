@@ -8,6 +8,9 @@
  */
 import {
   beamDimensions,
+  beamSectionMesh,
+  columnSectionPlan,
+  uprightSectionMesh,
   componentBaseMm,
   componentHeightMm,
   rectangularBeamPrism,
@@ -991,6 +994,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
         }
       }
       const rotDeg = el.placement?.kind === "point" ? el.placement.rotationDeg : 0;
+      // A column with its own section (an imported I or H) is that outline over the same span; picked by its box.
+      const ownPlan = columnSectionPlan(el);
+      const ownMesh = ownPlan && uprightSectionMesh(ownPlan, baseZ, baseZ + colH);
+      const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
+      if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (el.size.x / 2) * MM, halfWidth: (el.size.y / 2) * MM, yaw: ((rotDeg ?? 0) * Math.PI) / 180 } }];
       return [
         {
           ...base,
@@ -1010,6 +1018,10 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const { widthMm: width, depthMm: depth } = beamDimensions(model?.elements ?? {}, el);
       const p = el.placement?.kind === "line" ? el.placement : null;
       const yaw = planAngleToSceneYaw(dx, dy);
+      // A beam with its own section (an imported I, L or angle) is that outline swept along its line; picked by its box.
+      const ownMesh = beamSectionMesh(el, floor);
+      const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
+      if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }];
       if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
         // Pitching a box would rotate the end faces and change the vertical depth.
         const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });

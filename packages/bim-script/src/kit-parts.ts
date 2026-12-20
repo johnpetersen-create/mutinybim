@@ -546,6 +546,28 @@ const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<InstanceParameter>({ ...PARA
 const TERMINAL_PARAM_OPTIONS = knownOptionKeys<{ readonly airflow?: number }>({ airflow: true });
 
 /**
+ * A part's air pressure drop (`PartBuilder.airPressureDrop`): the
+ * manufacturer's published value or the engineer's own entry. Give `inWc`
+ * (inches of water) with the airflow it is rated at (`atCfm`; leave it out
+ * when the drop is already at the part's design airflow), or a
+ * `lossCoefficient` C on the velocity pressure at the part's duct connector.
+ */
+export interface AirPressureDrop {
+  /** Pressure drop in inches of water (in. w.g.), 0 or more. */
+  readonly inWc?: number;
+  /** The airflow `inWc` is rated at, CFM. The duct pressure report scales the drop by the square of the flow ratio. */
+  readonly atCfm?: number;
+  /** Loss coefficient C, used when no `inWc` is given: loss = C x velocity pressure at the part's fan-side duct connector. */
+  readonly lossCoefficient?: number;
+}
+const AIR_PRESSURE_DROP_OPTIONS = knownOptionKeys<AirPressureDrop>({ inWc: true, atCfm: true, lossCoefficient: true });
+/** The type parameters the duct pressure report reads a part's drop from (bim-pack-mechanical routing/part-pressure.ts). */
+const AIR_PRESSURE_DROP_PARAMS = { drop: "pressure_drop", ratedAirflow: "pressure_drop_airflow", lossCoefficient: "loss_coefficient" } as const;
+/** No real product sits above these; a value beyond them is a typing slip (10 in. w.g. is 2.5 kPa). */
+const AIR_PRESSURE_DROP_MAX_IN_WC = 10;
+const AIR_LOSS_COEFFICIENT_MAX = 1000;
+
+/**
  * A unit's manufacturer ratings for the energy model (`PartBuilder.hvacRatings`).
  * `heating` is required: the export never guesses a packaged terminal unit's or
  * an air handler's heat. Capacities are AHRI net ratings.
@@ -934,6 +956,37 @@ export class PartBuilder {
   }
 
   /**
+   * What this part takes out of the air passing through it, on its type: a
+   * damper, sound attenuator, filter, coil or modeled fitting the air passes
+   * through, or the diffuser, grille, register or louver a duct path ends on.
+   * Declares `pressure_drop` (in. w.g.) with `pressure_drop_airflow` (CFM),
+   * or `loss_coefficient`. The duct pressure report
+   * (`mechanical.airBalance(ctx, { system })`) adds it to every path through
+   * the part and to the fan's external static pressure; a part without one
+   * adds nothing and is named in the report's warning. The value is the
+   * manufacturer's or the engineer's: nothing is built in. One placement can
+   * carry its own value instead (`mechanical.setPressureDrop`).
+   */
+  airPressureDrop(spec: AirPressureDrop): this {
+    assertKnownOptions(spec, AIR_PRESSURE_DROP_OPTIONS, "PartBuilder.airPressureDrop");
+    const { inWc, atCfm, lossCoefficient } = spec;
+    const bad = (v: unknown, max: number, zero: boolean) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || (!zero && v === 0) || v > max;
+    if (inWc === undefined && lossCoefficient === undefined) throw new PartBuildError("airPressureDrop: give inWc (pressure drop in inches of water, with atCfm for the airflow it is rated at) or lossCoefficient.");
+    if (inWc !== undefined && lossCoefficient !== undefined) throw new PartBuildError("airPressureDrop: give inWc or lossCoefficient, not both. The report would use the pressure drop and ignore the coefficient.");
+    if (inWc !== undefined && bad(inWc, AIR_PRESSURE_DROP_MAX_IN_WC, true)) throw new PartBuildError(`airPressureDrop: inWc is the pressure drop in inches of water, from 0 to ${AIR_PRESSURE_DROP_MAX_IN_WC} (got ${describeInvalidValue(inWc)}).`);
+    if (atCfm !== undefined && inWc === undefined) throw new PartBuildError("airPressureDrop: atCfm is the airflow a pressure drop is rated at; give inWc with it. A loss coefficient needs no airflow.");
+    if (atCfm !== undefined && bad(atCfm, 1_000_000, false)) throw new PartBuildError(`airPressureDrop: atCfm is the airflow the drop is rated at, in CFM, above 0 (got ${describeInvalidValue(atCfm)}).`);
+    if (lossCoefficient !== undefined && bad(lossCoefficient, AIR_LOSS_COEFFICIENT_MAX, true)) throw new PartBuildError(`airPressureDrop: lossCoefficient is a number from 0 to ${AIR_LOSS_COEFFICIENT_MAX} (got ${describeInvalidValue(lossCoefficient)}).`);
+    if (inWc !== undefined) {
+      this.param(AIR_PRESSURE_DROP_PARAMS.drop, { kind: "number", label: "Air pressure drop", unit: "in_wc", min: 0, max: AIR_PRESSURE_DROP_MAX_IN_WC, value: inWc });
+      if (atCfm !== undefined) this.param(AIR_PRESSURE_DROP_PARAMS.ratedAirflow, { kind: "number", label: "Pressure drop rated at", unit: "cfm", min: 0, value: atCfm });
+    } else if (lossCoefficient !== undefined) {
+      this.param(AIR_PRESSURE_DROP_PARAMS.lossCoefficient, { kind: "number", label: "Loss coefficient (C)", min: 0, max: AIR_LOSS_COEFFICIENT_MAX, value: lossCoefficient });
+    }
+    return this;
+  }
+
+  /**
    * The unit's manufacturer ratings as typed type parameters the energy export
    * reads (`thermal.compileEpJson`): `heating_type` (heat_pump,
    * electric_resistance, gas, hot_water, none) and, where given, rated
@@ -1260,7 +1313,13 @@ export class PartBuilder {
     return this;
   }
 
-  /** A solid through two or more sections (a rectangle-to-round transition, a hood, a cone): each section a profile on its own plane, in order. */
+  /**
+   * A solid through two or more sections (a rectangle-to-round transition, a
+   * hood, a cone): each section a profile on its own plane, in order.
+   * Neighbouring sections with the same number of corners are joined corner
+   * to corner, so a rectangle to a rectangle has four flat sides; others are
+   * matched by distance round each outline.
+   */
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
@@ -1335,7 +1394,7 @@ export class PartBuilder {
   /**
    * A taper along x between two rectangular openings (both width and height
    * change), centred on one axis unless `offset` moves the outlet (y, z): the
-   * body between two openings of different sizes.
+   * body between two openings of different sizes, its four sides flat.
    */
   transition(spec: { readonly length: Length; readonly fromWidth: Length; readonly toWidth: Length; readonly height?: Length; readonly fromHeight?: Length; readonly toHeight?: Length; readonly offset?: readonly [Length, Length] } & BodyOptions): this {
     assertKnownOptions(spec, PART_TRANSITION_OPTIONS, "PartBuilder.transition");

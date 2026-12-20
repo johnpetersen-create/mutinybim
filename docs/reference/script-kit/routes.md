@@ -16,6 +16,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.assignServiceRuns`](#routesassignserviceruns): Assign or replace the physical run segments of a service link, such as a feeder's conduit.
 - [`routes.catalogKey`](#routescatalogkey): Compare service catalog names and marks the way the model does.
 - [`routes.serviceDesign`](#routesservicedesign): Read a service link's current design for its active adapter.
+- [`routes.setSupport`](#routessetsupport): Attach a support declaration to one straight run on the same level.
+- [`routes.supportedRun`](#routessupportedrun): Read the declared segment id on a support part, or null.
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.reviewSelection`](#routesreviewselection): Review explicit native route pieces on a system using the kernel's existing connection checks.
 - [`routes.along`](#routesalong): A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it.
@@ -404,6 +406,98 @@ export default defineScript({
     // Change only the description. Keep both raceways and the sizing basis.
     ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
     ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.setSupport
+
+Attach a support declaration to one straight run on the same level. Use a placed part with no service connectors. The clash check recognizes contact within 1 mm on this pair only. Hard clashes, unknown product diameters, other runs and working clearances still count. This does not move the hardware, connect flow or verify anchorage. Pass null to detach. Read part, part_type and run_segment.
+
+```ts
+setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void
+```
+
+Topics: run support, set_run_support, support contact, hanger, conduit support, pipe hanger, duct trapeze, saddle, raceway clamp, strut rack, clash-soft, clear support
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On a disposable Showcase, inspect E-104 or preview removing and restoring one saddle assignment. */
+import { checks, defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: { type: "choice", label: "Saddle assignment", default: "inspect", choices: [
+      { value: "inspect", label: "Inspect" }, { value: "clear", label: "Detach" }, { value: "restore", label: "Restore" },
+    ] },
+  },
+  run(ctx, { step }) {
+    const support = "hp1-saddle";
+    if (!ctx.model.find(support)) {
+      if (step !== "inspect") throw new Error("Open a disposable Showcase to edit the saddle.");
+      ctx.report("Support", "Open E-104 in Showcase.");
+      return;
+    }
+    if (step !== "inspect") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the feeder saddle assignment to check the unassigned proximity warning."
+        : "Assign the feeder saddle to its span to identify the intentional bearing contact." });
+      routes.setSupport(ctx, support, step === "clear" ? null : "hp1-raceway-s1");
+    }
+    ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
+      findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
+  },
+});
+```
+
+</details>
+
+## routes.supportedRun
+
+Read the declared segment id on a support part, or null. Read the referenced segment separately to verify that it still exists.
+
+```ts
+supportedRun(ctx: ScriptContext, partId: string): string | null
+```
+
+Topics: supported run, support host, support contact, hanger, saddle
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On a disposable Showcase, inspect E-104 or preview removing and restoring one saddle assignment. */
+import { checks, defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: { type: "choice", label: "Saddle assignment", default: "inspect", choices: [
+      { value: "inspect", label: "Inspect" }, { value: "clear", label: "Detach" }, { value: "restore", label: "Restore" },
+    ] },
+  },
+  run(ctx, { step }) {
+    const support = "hp1-saddle";
+    if (!ctx.model.find(support)) {
+      if (step !== "inspect") throw new Error("Open a disposable Showcase to edit the saddle.");
+      ctx.report("Support", "Open E-104 in Showcase.");
+      return;
+    }
+    if (step !== "inspect") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the feeder saddle assignment to check the unassigned proximity warning."
+        : "Assign the feeder saddle to its span to identify the intentional bearing contact." });
+      routes.setSupport(ctx, support, step === "clear" ? null : "hp1-raceway-s1");
+    }
+    ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
+      findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
   },
 });
 ```

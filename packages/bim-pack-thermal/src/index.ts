@@ -12,6 +12,8 @@ export * from "./epjson/schema-check";
 export * from "./envelope-summary";
 export * from "./solver/types";
 export * from "./solver/wasm-worker";
+export * from "./solver/ideal-loads-eso";
+export * from "./epjson/ideal-loads-report";
 export * from "./solver/http-worker";
 export * from "./solver/native-design-day";
 export * from "./solver/analytical-design-day";

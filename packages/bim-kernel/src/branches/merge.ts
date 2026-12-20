@@ -30,6 +30,7 @@ import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Conn
 import type { ElementCoverage } from "../responsibility/types";
 import { danglingReferenceConflicts, mergeElementName } from "./merge-refs";
 export { mergeElementName } from "./merge-refs";
+import { identifyMergeConflicts } from "./merge-conflict-summary";
 import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 
 const IGNORED_MERGE_KEYS = new Set(["version", "authoredRev"]);
@@ -751,7 +752,7 @@ export function threeWayMerge(
     removeConnections: merged.remove,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts: conflicts.map(boundedConflict),
+    conflicts: identifyMergeConflicts(conflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 
@@ -940,7 +941,7 @@ export function resolveMergeConflicts(
     removeConnections: initial.removeConnections,
     alreadyOnMain,
     ...(autoMerged.length > 0 ? { autoMerged } : {}),
-    conflicts: remainingConflicts.map(boundedConflict),
+    conflicts: identifyMergeConflicts(remainingConflicts.map(boundedConflict), (id) => branch(id) ?? main(id) ?? base(id)),
   };
 }
 

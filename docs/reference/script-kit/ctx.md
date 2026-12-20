@@ -7,12 +7,13 @@ What a script's `run(ctx)` gets: reading the model slice it declared, sending ed
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`ctx.model`](#ctxmodel): The model as far as the script's reads go.
+- [`ctx.model.selection`](#ctxmodelselection): Review assistant selection IDs with the assistant-selection example.
 - [`ctx.model.linkedModels`](#ctxmodellinkedmodels): Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`).
 - [`ctx.model.linkedPointSamples`](#ctxmodellinkedpointsamples): Vertical intersections with linked roof, slab and covering meshes in reads.linkedPoints order (1–32 world XY points in mm).
 - [`ctx.model.linkedWalls`](#ctxmodellinkedwalls): Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
-- [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists linked rooms with usable plan geometry. `footprintSource` identifies the basis of `polygon` and `areaM2` (m²).
-- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+- [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists linked rooms: `number` (IfcSpace Name), `name` (LongName, else Name), `storey`, stated `occupancyType` and `occupants`, and plan geometry. `footprintSource` identifies the basis of `polygon`, `holes` and `areaM2` (m²): `mesh` is the room's own outline, read from its body (an L-shaped room is its six corners), simplified to 64 corners a ring; `hull` and `bounding_box` are fallbacks that can overstate room area, so check `footprintSource` before using an area for loads.
+- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none).
 - [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
@@ -28,7 +29,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.calc`](#ctxcalc): Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't.
 - [`ctx.editSteps`](#ctxeditsteps): Sends a plan's edit as an add-on read or proposer returned it (one edit, or a batch such as a room template's circuits or a rebalance's moves), step by step.
 - [`ctx.reads`](#ctxreads): The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
-- [`ctx.read`](#ctxread): Runs an add-on read on the script's current model.
+- [`ctx.read`](#ctxread): Reads the current model through an add-on.
 - [`ctx.proposers`](#ctxproposers): The proposers the model's add-ons offer: devices placed by a code's spacing or coverage (electrical.receptacles, plumbing.cleanouts…), each with what it places on.
 - [`ctx.propose`](#ctxpropose): Runs a proposer on rooms: ghost placements, each with the requirement it meets and the code clause, and a summary that says whether the rooms pass.
 - [`ctx.acceptGhosts`](#ctxacceptghosts): Places the ghosts kept (all, or a filtered list) as one edit on their level, each type pinned from the starter library when the model lacks it.
@@ -70,15 +71,41 @@ export default defineScript({
 
 </details>
 
+## ctx.model.selection
+
+Review assistant selection IDs with the assistant-selection example. Pass the original selection_context to bim_run_script for the saved project, model, branch, revision and view checks. The draft carries IDs. The script can read selected records within existing access. Attach again after switching projects.
+
+```ts
+model.selection(): BimElement[]
+```
+
+Topics: assistant selection, selection_context, attached IDs, selection draft, project switch, assistant context, selected records, selection receipt
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: "selection" },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Selected IDs", ctx.model.selection().map((e) => e.id));
+  },
+});
+```
+
+</details>
+
 ## ctx.model.linkedModels
 
-Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. For read-only reports, documents.renderSheet proofs or sheet PDF exports on a direct open proposal in MutinyBIM Web, first collect every host revision on Main, then supply that complete array in reads.linkedRevisions on the copy. Requires edit access to the copy and current Main access. A changed link, version or placement requires new revisions. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
+Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. documents.renderSheet proofs and sheet PDF exports on a copy need those pins. Run other exports separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
 
 ```ts
 model.linkedModels(): readonly LinkedModelSummary[]
 ```
 
-Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels, linkedRevisions, branch IFC, branch sheet, branch IFC PDF, pinned sheet background
+Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels, linkedRevisions, linked_revisions, branch IFC, branch linked edit, branch of a branch, branch sheet, branch IFC PDF, pinned sheet background
 
 <details><summary>Example script</summary>
 
@@ -125,13 +152,13 @@ export default defineScript({
 
 ## ctx.model.linkedWalls
 
-Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
+Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Each wall carries what the file states: `name`, `typeName`, `isExternal` (Pset_WallCommon) and `uValueWPerM2K` (ThermalTransmittance, W/(m²·K)); a field the file does not state is absent, which is not "interior". Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]
 ```
 
-Topics: linked, linked walls, ifc, architecture, wall, wall segment, background, linkedWalls
+Topics: linked, linked walls, ifc, architecture, wall, wall segment, background, linkedWalls, exterior wall, isExternal, U-value, thermal transmittance, envelope, wall type
 
 <details><summary>Example script</summary>
 
@@ -143,7 +170,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const walls = ctx.model.linkedWalls({ levelId: "L1" });
-    ctx.report("Linked walls on L1", { count: walls.length, sample: walls.slice(0, 3).map((w) => ({ id: w.globalId, lengthMm: w.lengthMm, thicknessMm: w.thicknessMm })) });
+    ctx.report("Linked walls on L1", { count: walls.length, exterior: walls.filter((w) => w.isExternal === true).map((w) => ({ id: w.globalId, type: w.typeName ?? w.name, lengthMm: w.lengthMm, uValueWPerM2K: w.uValueWPerM2K ?? null })) });
   },
 });
 ```
@@ -152,13 +179,13 @@ export default defineScript({
 
 ## ctx.model.linkedOpenings
 
-Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run. Filter by `levelId`, `elevationMm`, `toleranceMm`, `kind` (`"door" | "window" | "opening"`), or `modelId`.
+Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run. Each carries what the file states: `name`, `typeName`, `isExternal`, `uValueWPerM2K` (W/(m²·K)) and `shgc`, absent when not stated. `hostGlobalId` is the linked wall it sits in: `hostSource` "ifc" when the file relates them, "geometry" when it is the wall whose plan box holds the opening (check it). Filter by `levelId`, `elevationMm`, `toleranceMm`, `kind` (`"door" | "window" | "opening"`), or `modelId`.
 
 ```ts
 model.linkedOpenings(filter?: LinkedOpeningsFilter): readonly LinkedOpening[]
 ```
 
-Topics: linked, linked openings, linked doors, linked windows, ifc, door, window, opening, linkedOpenings
+Topics: linked, linked openings, linked doors, linked windows, ifc, door, window, opening, linkedOpenings, host wall, window U-value, SHGC, solar heat gain, glazing, isExternal
 
 <details><summary>Example script</summary>
 
@@ -169,8 +196,8 @@ export default defineScript({
   reads: { levels: true, linked: true },
   parameters: {},
   run(ctx) {
-    const doors = ctx.model.linkedOpenings({ levelId: "L1", kind: "door" });
-    ctx.report("Linked doors on L1", { count: doors.length, widthsMm: doors.slice(0, 5).map((d) => d.widthMm) });
+    const windows = ctx.model.linkedOpenings({ levelId: "L1", kind: "window" });
+    ctx.report("Linked windows on L1", windows.slice(0, 5).map((w) => ({ name: w.name, widthMm: w.widthMm, wall: w.hostGlobalId ?? null, wallFrom: w.hostSource ?? null, uValueWPerM2K: w.uValueWPerM2K ?? null, shgc: w.shgc ?? null })));
   },
 });
 ```
@@ -179,13 +206,13 @@ export default defineScript({
 
 ## ctx.model.linkedSpaces
 
-Lists linked rooms with usable plan geometry. `footprintSource` identifies the basis of `polygon` and `areaM2` (m²). A valid linked outline uses `hull`. A missing, incomplete, crossed or collapsed outline uses `bounding_box`. Both can overstate room area. Verify the boundary before using it for loads. Filter by `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+Lists linked rooms: `number` (IfcSpace Name), `name` (LongName, else Name), `storey`, stated `occupancyType` and `occupants`, and plan geometry. `footprintSource` identifies the basis of `polygon`, `holes` and `areaM2` (m²): `mesh` is the room's own outline, read from its body (an L-shaped room is its six corners), simplified to 64 corners a ring; `hull` and `bounding_box` are fallbacks that can overstate room area, so check `footprintSource` before using an area for loads. A link indexed before names and outlines were read still answers with its IFC class and box. Filter by `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[]
 ```
 
-Topics: linked, linked spaces, linked rooms, ifc, space, room, area, polygon, linkedSpaces
+Topics: linked, linked spaces, linked rooms, ifc, space, room, area, polygon, linkedSpaces, room name, room number, room schedule, LongName, room outline, footprint, occupancy, architect's rooms
 
 <details><summary>Example script</summary>
 
@@ -197,7 +224,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const spaces = ctx.model.linkedSpaces({ levelId: "L1" });
-    ctx.report("Linked spaces on L1", spaces.map((s) => ({ name: s.name, areaM2: s.areaM2, source: s.footprintSource })));
+    ctx.report("Linked rooms on L1", spaces.map((s) => ({ number: s.number ?? null, name: s.name, areaM2: s.areaM2, source: s.footprintSource, checkArea: s.footprintSource === "hull" || s.footprintSource === "bounding_box" })));
   },
 });
 ```
@@ -206,7 +233,7 @@ export default defineScript({
 
 ## ctx.model.linkedElements
 
-Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
+Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). Walls, curtain walls, doors, windows, slabs, roofs and rooms also carry what the file states where the host read it: `typeName`, `storey`, `isExternal`, `uValueWPerM2K`, `shgc`, `hostGlobalId`.
 
 ```ts
 model.linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[]
@@ -557,13 +584,13 @@ export default defineScript({
 
 ## ctx.calc
 
-Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition; nec_edition, plumbing_edition and fuel_gas_edition, the names a refusal gives, work too). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
+Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition; nec_edition, plumbing_edition and fuel_gas_edition, the names a refusal gives, work too). With none named, an NEC calculation uses the model's `code_of_record.electrical`, then its `jurisdiction`. A local electrical title or CEC and a year require an explicit NEC basis or matching adoption record. CSA C22.1, I.S. 10101, BS 7671 and IEC 60364 cannot select NEC tables. A recorded UPC cannot select IPC tables. Verify the base code and local amendments before choosing an edition for comparison. Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
 
 ```ts
 calc(request: { calc: string; inputs: unknown; necEdition?: "2020" | "2023"; nec_edition?: "2020" | "2023"; plumbingEdition?: string; plumbing_edition?: string; fuelGasEdition?: string; fuel_gas_edition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }
 ```
 
-Topics: calculation, calculate, code edition, NEC edition, plumbing edition, fuel gas edition, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc
+Topics: calculation, calculate, code edition, NEC edition, plumbing edition, fuel gas edition, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc, code has no tables, Canadian Electrical Code
 
 <details><summary>Example script</summary>
 
@@ -622,7 +649,7 @@ export default defineScript({
 
 ## ctx.reads
 
-The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
+The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources). Without a verified NEC basis, totals default to connected loads. A panel profile with a recorded reason appears as an advisory comparison (see non-nec-code).
 
 ```ts
 reads(): readonly { id: string; label: string }[]
@@ -650,7 +677,7 @@ export default defineScript({
 
 ## ctx.read
 
-Runs an add-on read on the script's current model. A refusal stops the script with the add-on's reason. Send a plan's command with ctx.editSteps to keep it. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to use `code_of_record.electrical`, then `jurisdiction` adoption, else connected load only. An explicit edition differing from the model adds an override note. For incomplete loads use `electrical.load_inventory` with `{ panel }` for recorded VA and missing evidence only. `electrical.check` takes an optional `panel` (mark, panel name or id): that panel and everything it feeds, with `scope: { panel, nodes }` in the answer; loads on no circuit belong to no panel and are left out. Without `panel` it checks the whole model. Never size from a subtotal. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and remains unverified pending licensed review. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence and requires licensed review.
+Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and remains unverified pending licensed review. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence and requires licensed review.
 
 ```ts
 read<T = unknown>(id: string, input?: unknown): T

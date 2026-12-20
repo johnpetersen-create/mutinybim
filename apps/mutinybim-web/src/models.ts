@@ -418,7 +418,7 @@ export class ModelStore {
   }
 
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly directOpenProposal?: boolean } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -429,11 +429,14 @@ export class ModelStore {
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
     const branch = parseBranchModelId(modelId);
-    const root = chain[1]?.lineage;
-    const directOpenProposal = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
-      chain.length === 2 && root?.parent === null && root.state === "open" && here.lineage.parent?.lineageId === root.id &&
-      here.lineage.state === "open" && here.lineage.role === "proposal";
-    return mine.has("read") ? { ...(directOpenProposal ? { directOpenProposal } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
+    // Every copy from this one up to Main is an open proposal, each made from the next. A proposal
+    // of a proposal reaches Main's linked models the way a direct one does, never around a private or closed copy.
+    const root = chain[chain.length - 1]?.lineage;
+    const openProposalLine = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
+      chain.length >= 2 && root?.parent === null && root.state === "open" &&
+      chain.slice(0, -1).every(({ lineage }, i) => lineage.state === "open" && lineage.role === "proposal" &&
+        lineage.parent?.lineageId === chain[i + 1]?.lineage.id);
+    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */

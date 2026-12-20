@@ -234,7 +234,7 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     await apply(rename("lvl-c", "From mech"));
     await apply(rename("lvl-c", "From unified"), { branch: aId });
     const conflict = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 2" });') } });
-    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-c", fields: [expect.objectContaining({ path: "name", ours: "From unified", theirs: "From mech" })] })] } });
+    expect(conflict).toMatchObject({ status: "has_issues", merge_into: { status: "conflict", conflicts: [expect.objectContaining({ elementId: "lvl-c", elementKind: "level", elementName: "From mech", kind: "both_modified", fields: [{ path: "name", base: "Base", ours: "From unified", theirs: "From mech" }] })] } });
     expect(conflict.apply_with).toBeUndefined();
     const settled = await apply(script('branches.mergeInto(ctx, { target: "Unified 2", resolutions: [{ elementId: "lvl-c", field: "name", choose: "theirs" }] });'));
     expect(settled).toMatchObject({ status: "saved", branch_result: "merged" });

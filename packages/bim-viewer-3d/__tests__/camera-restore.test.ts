@@ -123,9 +123,9 @@ it("reveals an occluded solid without exposing hidden elements or changing selec
   viewer.setXrayOverlay("inner");
   const body = xrayRoot.children[0] as THREE.Mesh;
   expect(body.position.toArray()).toEqual(solid.center);
-  expect(body.material).toMatchObject({ transparent: true, depthTest: false, depthWrite: false });
-  expect(body.children[0]).toMatchObject({ material: { depthTest: false, depthWrite: false } });
-  expect(palette.selected.depthTest).toBe(true);
+  expect([body, ...body.children].slice(0, 4).map((o) => (o as THREE.Mesh).material)).toEqual([...palette.xray.passes]);
+  for (const pass of palette.xray.passes) expect(pass).toMatchObject({ transparent: true, depthTest: false, depthWrite: false });
+  expect(palette.selected.passes[2].depthTest).toBe(true);
   hiddenElements.add("inner");
   viewer.setXrayOverlay("inner");
   expect(xrayRoot.children).toHaveLength(0);

@@ -92,7 +92,7 @@ export interface AssistantToolsOptions {
   /** Retain work that may outlive the HTTP response until app shutdown drains it. */
   readonly track?: (work: Promise<unknown>) => void;
   /** Does the verified person hold edit rights on this exact copy? Null when they cannot read it. */
-  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly role: string; readonly name: string; readonly directOpenProposal?: boolean } | null>;
+  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null>;
   readonly keepCopyExportBasis?: (modelId: string, revision: number) => Promise<boolean>;
   readonly modelHead?: (modelId: string) => Promise<import("@permitzip/bim-kernel").ModelState | null>;
   /** Can this copy use the shared file destination? */
@@ -190,6 +190,7 @@ function hostedExportDestinationIssue(modelId: string | undefined): string | und
   if (modelId.includes("~") && !parseBranchModelId(modelId)) return "Give the exact copy to receive these hosted files.";
   return undefined;
 }
+const COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on an open proposal you can edit, with every copy up to Main an open proposal. Linked clashes on this copy are unverified.";
 const NOT_YOURS = "That model isn't in your account or shared with you. It may have been deleted, or its owner stopped sharing it.";
 const viewOnlyWords = (name: string) => `You can only view “${name}”: its owner shared it with you as view-only, so nothing was changed. Ask the owner for edit access.`;
 
@@ -790,7 +791,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return { status: "refused" as const, message: err.status === 404 || err.status === 401
         ? `No proposal was made. Proposing “${branchName}” needs edit access to it and to ${parentName ?? "its parent"}. Ask the model's owner for access.`
         : err.message === stale().message ? "No proposal was made: the branch or its parent changed after the preview. Preview the proposal again."
-        : `No proposal was made. ${err.message}` };
+        : `No proposal was made. ${err.message}` + (err.pullId
+          ? ` A script reads its blockers and conflicts with reads: { pullRequests: "${err.pullId}" } and pullRequests.conflicts(ctx).` : "") };
     };
     const sessionBranches = sessionBranchActions(activeBranches);
     const branchActions: BranchActions = async (extra, projectId) => {
@@ -909,15 +911,19 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       ...(options.ifcSurfaces && !cli ? {
         linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], pins?: readonly string[]) => {
           const branch = modelId && parseBranchModelId(modelId);
-          if (modelId && branch && pins && options.canEditCopy) {
-            return options.ifcSurfaces!(branch.baseModelId, async () => {
+          if (modelId && branch && options.canEditCopy) {
+            // The linked models are registered on Main. A proposal reads them through its line of
+            // open proposals: pinned to the revisions the script names, or as registered now.
+            let admitted = false;
+            const read = await options.ifcSurfaces!(branch.baseModelId, async () => {
               const main = await db.accessTo(person.id, branch.baseModelId);
               const copy = main && await options.canEditCopy?.(person.id, modelId, main.access);
-              return copy?.directOpenProposal === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
-            }, points, pins);
+              return admitted = copy?.openProposalLine === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
+            }, points, pins ?? "current");
+            return admitted ? read : { sources: [], note: COPY_LINKS_UNVERIFIED };
           }
           if (!modelId || branch || pins) {
-            return { sources: [], note: "Branch reports require reads.linkedRevisions from Main. Linked clashes on this copy are unverified." };
+            return { sources: [], note: COPY_LINKS_UNVERIFIED };
           }
           return options.ifcSurfaces!(modelId, async () =>
             !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId), points);

@@ -114,7 +114,7 @@ export interface CopyRejoined {
 /** A host or space reference a copy can't keep, because it names something on the source level. */
 export interface CopyDetached {
   readonly copyId: string;
-  readonly field: "host" | "planeId" | "spaceId";
+  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId";
   readonly was: string;
 }
 
@@ -286,7 +286,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       switch (src.kind) {
         case "part": {
           // Served by nothing and feeding nothing; the typed text that stands in for those links goes too.
-          const { links, served: _s, feeds: _f, host, planeId, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
+          const { links, served: _s, feeds: _f, host, planeId, supportedRunId, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
           const values = unlinkedCopyValues(src.values);
           const nextLinks: Record<string, PortRef> = {};
           for (const [connector, link] of Object.entries(links ?? {})) {
@@ -295,7 +295,9 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
           }
           if (host) detached.push({ copyId: newId, field: "host", was: ("elementId" in host && host.elementId) || ("globalId" in host && host.globalId) || host.kind });
           if (planeId) detached.push({ copyId: newId, field: "planeId", was: planeId });
-          records.push({ ...rest, ...fresh, values, mark: mark(src.mark), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
+          const supportedCopy = supportedRunId && map.get(supportedRunId);
+          if (supportedRunId && !supportedCopy) detached.push({ copyId: newId, field: "supportedRunId", was: supportedRunId });
+          records.push({ ...rest, ...fresh, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
           break;
         }
         case "run_segment": {

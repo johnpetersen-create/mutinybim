@@ -1,9 +1,10 @@
 import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
+import { linkedTopAt } from "../../geometry/linked-faces";
 import type { BodyRecord } from "../../index-state";
 import { convexHull2, sweepWitnessPieces } from "../../shapes";
-import type { LinkedKind } from "../../types";
+import type { LinkedElement, LinkedKind } from "../../types";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -395,6 +396,19 @@ function buildingAbove(ctx: RuleContext, zone: PlacedClearance, x: number, y: nu
   return { structureMm, suspendedCeilingMm };
 }
 
+// An index is immutable for one linked version and placement. Build this
+// lookup once, preserving ambiguity instead of letting file order pick a roof.
+const linkedHosts = new WeakMap<readonly LinkedElement[], Map<string, LinkedElement | null>>();
+function linkedHost(elements: readonly LinkedElement[], id: string): LinkedElement | null | undefined {
+  let byId = linkedHosts.get(elements);
+  if (!byId) {
+    byId = new Map();
+    for (const el of elements) byId.set(el.globalId, byId.has(el.globalId) ? null : el);
+    linkedHosts.set(elements, byId);
+  }
+  return byId.get(id);
+}
+
 /**
  * For a part that names its host: the floating-equipment finding (or none
  * when it sits on it), worded from the host. Undefined when the part names no
@@ -418,13 +432,29 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   }
   const host = el.host;
   if (host.kind === "linked" && ctx.config.include_linked) {
-    const model = ctx.linked.find((m) => m.modelId === host.referenceId);
-    const element = host.globalId ? model?.elements.find((e) => e.globalId === host.globalId) : undefined;
+    // One IFC version may be placed several times. A stable link names one
+    // placement. A legacy model ID can only identify a unique placement.
+    const stable = ctx.linked.filter(m => m.linkId === host.referenceId);
+    const matches = stable.length ? stable : ctx.linked.filter(m => m.modelId === host.referenceId);
+    if (matches.length > 1) {
+      return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at,
+        message: clip(`${name}'s host ${host.name} matches more than one linked placement. Choose the intended link before seating it again.`) };
+    }
+    const model = matches[0];
+    const element = model && host.globalId ? linkedHost(model.elements, host.globalId) : undefined;
+    if (model && element === null) {
+      return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at,
+        message: clip(`${name}'s host ${host.name} matches more than one element in ${model.label}. Check the linked IFC IDs before seating it again.`) };
+    }
     if (model && host.globalId && !element) {
       return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name}'s host ${host.name} is no longer in ${model.label}`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on the roof as the linked model has it now` } };
     }
     if (element) {
-      const top = element.box[5];
+      // A pitched deck's high edge is not its elevation under the part.
+      const local = element.trianglesMm && (element.kind === "slab" || element.kind === "roof")
+        ? linkedTopAt(element.trianglesMm, el.position.x, el.position.y)
+        : undefined;
+      const top = local ?? element.box[5];
       const moved = top - host.topMm;
       if (Math.abs(moved) > ctx.config.tolerance_in * MM_PER_IN) {
         return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], linked: [{ modelId: model?.modelId ?? host.referenceId, globalId: element.globalId, name: element.name, ifcClass: element.ifcClass }], at, message: clip(`${host.name} (linked) moved ${moved > 0 ? "up" : "down"} ${lengthText(Math.abs(moved), units)} since ${name} was stood on it`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on it again (top ${lengthText(top, units)})` } };

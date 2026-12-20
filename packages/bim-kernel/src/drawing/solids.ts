@@ -28,6 +28,7 @@ import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
+import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
 import { ceilingBody, slabBody, type LayerBody } from "./layer-bodies";
@@ -310,6 +311,14 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
     }
     case "column": {
+      // A column with its own section (an imported I or H) is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      if (plan) {
+        const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm);
+        const solid = mesh && solidOfShape(el.id, { form: "mesh", ...mesh, category: "structure", role: BUILDING_ROLE });
+        if (solid) return solid;
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
@@ -326,6 +335,10 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       };
     }
     case "beam": {
+      // A beam with its own section (an imported I, L or angle) is that outline swept along its line.
+      const swept = beamSectionMesh(el, floorMm);
+      const sweptSolid = swept && solidOfShape(el.id, { form: "mesh", ...swept, category: "structure", role: BUILDING_ROLE });
+      if (sweptSolid) return sweptSolid;
       if (purpose === "check" && !statedBeamDimensions(model.elements, el)) return null;
       const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
       if (!block) return null;

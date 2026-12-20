@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { convert } from "@permitzip/bim-units";
 import { compileModelToEpJson, type EpJsonOpeningFit, type EpJsonSplitRoom, type HvacSizingRow, type HvacSizingSource, type HvacTopologyEquipmentSummary, type HvacUnitSizing } from "@permitzip/bim-pack-thermal";
 
 /**
@@ -32,6 +33,8 @@ export interface ShowcaseHvacZones {
   readonly zoneCount: number;
   /** Rooms split into sub-rooms: held by their sub-rooms' zones, never a zone of their own. */
   readonly splitRooms: readonly EpJsonSplitRoom[];
+  /** Design outdoor air written per zone: how many zones take the governing ventilation result (Voz), and the sum. */
+  readonly outdoorAir: { readonly fromVentilationCalc: number; readonly totalCfm: number };
 }
 
 export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
@@ -44,7 +47,12 @@ export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
     roomOfZone.set(zoneName, sp ? `${sp.number} ${sp.name}`.trim() || spaceId : spaceId);
   }
   const infiltrationCount = Object.keys(compiled.epJson["ZoneInfiltration:DesignFlowRate"] ?? {}).length;
-  return { infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
+  const designOutdoorAir = [...compiled.designOutdoorAir.values()];
+  const outdoorAir = {
+    fromVentilationCalc: designOutdoorAir.filter((oa) => oa.source === "ventilation_calc").length,
+    totalCfm: Math.round(convert(designOutdoorAir.reduce((sum, oa) => sum + oa.m3PerS, 0), "m3/s", "cfm")),
+  };
+  return { outdoorAir, infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone, openingFits: compiled.openingFits, zoneCount: compiled.counts.zones, splitRooms: compiled.splitRooms };
 }
 
 const SOURCE_WORDS: Record<HvacSizingSource, string> = {
@@ -110,7 +118,7 @@ function joinWords(items: readonly string[]): string {
 
 /** The M-305 sheet and its note. Run on the finished model. */
 export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
-  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms } = showcaseHvacZones(model);
+  const { mapped, unmapped, roomOfZone, infiltrationCount, openingFits, zoneCount, splitRooms, outdoorAir } = showcaseHvacZones(model);
   const room = (z: string): string => roomOfZone.get(z) ?? z;
   const rooms = (zones: readonly string[]): string => {
     const named = zones.map(room);
@@ -155,6 +163,9 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
         ...(splitRooms.length === 0 ? [{ runs: [{ text: "None." }] }] : splitRooms.map((r) => ({ runs: [{ text: `${r.label}: zones of ${joinWords(r.zoneNames.map(room))}; not a zone of its own.` }] }))),
         { runs: [{ text: "Ratings come from each unit's part type (heating_type, cooling_capacity_btuh, supply_airflow_cfm, seer2, eer2, hspf2; PartBuilder.hvacRatings in a script). A unit whose heating is not stated is left out, never guessed. Run the hvac-zone-map example: a ducted split heat pump serving two rooms (one air loop, two terminals), a PTAC with electric heat and a heat-pump VPAK." }] },
         { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Compare a 0 ACH run with the thermal-design-day-receipt example. Outdoor ventilation remains in both cases.` }] },
+        { runs: [{ bold: true, text: "LOADS FROM A NATIVE ENERGYPLUS RUN" }] },
+        { runs: [{ text: `Outdoor air: ${outdoorAir.fromVentilationCalc} of ${zoneCount} zones take the governing ventilation result (Voz) from the ventilation calculation, ${outdoorAir.totalCfm.toLocaleString("en-US")} cfm in all, written per zone as DesignSpecification:OutdoorAir. The design-day load calculation uses the same figure. thermal.compileEpJson's summary.designOutdoorAir lists each zone's flow and its source.` }] },
+        { runs: [{ text: "A design-day run on ideal-loads systems (thermal.runEnergyPlus, hvacMode ideal_loads) returns coil loads with outdoor air: sensible, latent and outdoor-air flow read from EnergyPlus at the cooling peak, at 50 % indoor relative humidity (loadBasis coil_with_ventilation). A run that cannot report them returns the room's sensible load only (loadBasis zone): the latent load and total are unknown, never estimated, and the space's load record is not replaced. Run the energyplus-coil-loads example." }] },
         { runs: [{ text: "Verify systems, sizing and controls with a licensed professional before relying on the model." }] },
       ],
     },

@@ -1,9 +1,9 @@
-import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, pointsInBand, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
+import { pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
 import type { BodyRecord } from "../../index-state";
-import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
+import { clashSize, boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 import { bearsOnThisWall } from "./footprint";
@@ -56,7 +56,7 @@ interface PairResult {
   /** Point on a measured linked face, null for a miss, absent when only bounds can be used. */
   readonly linkedFace?: P3 | null;
   readonly clipsHole?: boolean;
-  readonly missed?: MissedOpening;
+  readonly missed?: MissedWallOpening;
   readonly crossing?: NonNullable<ReturnType<typeof openVoidCrossing>>;
 }
 
@@ -90,6 +90,24 @@ function isSurfaceKind(b: BodyRecord, ctx: RuleContext): boolean {
 function linkedContact(el: BimElement, other: BodyRecord): boolean {
   return other.linkedKind === "covering" || ((el.kind === "component" || el.kind === "slab") && other.linkedKind === "slab") ||
     (el.kind === "part" && (other.linkedKind === "roof" || other.linkedKind === "slab"));
+}
+
+/** A support can touch only its declared straight segment. The contact
+ * band (1 mm) allows rounding of the seat. Never waive an overlap, a
+ * neighbouring service, a missing product diameter or a clearance zone. */
+function supportContact(ctx: RuleContext, el: BimElement, pair: PairResult): boolean {
+  if (!pair.other.elementId || (pair.measure.kind === "gap"
+    ? pair.measure.gapMm > 1
+    : pair.measure.depthMm > SERVICE_OVERLAP_EPS_MM)) return false;
+  const other = ctx.model.elements[pair.other.elementId];
+  const part = el.kind === "part" ? el : other;
+  const run = el.kind === "run_segment" ? el : other;
+  if (part?.kind !== "part" || run?.kind !== "run_segment" || part.supportedRunId !== run.id ||
+      part.planned || run.flex || part.levelId !== run.levelId) return false;
+  const type = ctx.model.elements[part.typeId];
+  if (type?.kind !== "part_type" || type.definition.connectors.length) return false;
+  if ("tradeSizeMm" in run.size) return tradeSizeEnvelope(run.size)?.basis === "standard";
+  return run.size.shape !== "pipe" || !!pipeRow(run.size);
 }
 
 function linkedDeckRun(el: BimElement, other: BodyRecord): boolean {
@@ -137,13 +155,13 @@ interface WallFootprint {
   support(x: number, y: number): number;
 }
 
-type OpeningMatch = { readonly fit: OpenVoid } | { readonly missed: MissedOpening } | null;
+export type WallOpeningMatch = { readonly fit: OpenVoid } | { readonly missed: MissedWallOpening } | null;
 
 /** Test the same projected footprint for a part or a swept run. Only a cut
  * present throughout the shared lifetime can clear the clash. A
  * filled opening also needs the accessory mounted at that opening. */
-function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id), accessoryStationMm?: number): OpeningMatch {
-  let missed: MissedOpening | null = null;
+function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id), accessoryStationMm?: number): WallOpeningMatch {
+  let missed: MissedWallOpening | null = null;
   for (const v of voids) {
     if (v.profile.length < 3) continue;
     if (v.role !== "open") {
@@ -189,20 +207,23 @@ function wallMountStation(el: BimElement, wall: BimElement): number | undefined 
 }
 
 /**
- * A part's body inside a wall opening that nothing fills: a packaged unit's
+ * A solid inside a wall opening that nothing fills: a packaged unit's
  * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore,
- * a wall cap's sleeve. For an accessory mounted on this wall, a window's
+ * a wall cap's sleeve, a girder or column through a beam pocket (the
+ * Structural add-on's member clash reads it). `wallBox` is the wall's
+ * indexed box. For an accessory mounted on this wall, a window's
  * or door's rough opening too: a sill pan and the frame's anchors are the
  * opening's install, and the window or door cuts the same void. Its solid
- * clipped to both wall faces, projected on the wall face, must fit one
- * void's profile (give or take `OPENING_FIT_MM`); the void runs through the
+ * clipped to both wall faces and to the wall's height (what stands above the
+ * wall's top or below its base never meets it: a column through a pocket in
+ * a low wall), projected on the wall face, must fit one void's profile (give or take `OPENING_FIT_MM`); the void runs through the
  * whole wall, so such a part never meets the wall's material. Half-plane
  * tests are conservative for concave profiles. Any other part is never
  * cleared by a window or door: it hits the glass or the leaf. Otherwise,
  * the void its projection overlaps, if any, and whether that opening is too
  * small for it or off its centre.
  */
-export function partInOpening(model: ModelState, pieces: readonly Convex[], wall: Extract<BimElement, { kind: "wall" }>, base: number, part: BimElement): OpeningMatch {
+export function solidInWallOpening(model: ModelState, pieces: readonly Convex[], wall: Extract<BimElement, { kind: "wall" }>, wallBox: Aabb, part: BimElement): WallOpeningMatch {
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   if (!len) return null;
@@ -229,11 +250,11 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
       projection.push({ x: (x * dx + y * dy) / len, y: p.z });
     }
   }
-  const hull = convexHull2(projection);
+  const hull = clipToHeight(convexHull2(projection), wallBox.min.z, wallBox.max.z);
   if (hull.length < 3) return null;
   const bounds = voidBox({ profile: hull });
   const along = (bounds.x0 + bounds.x1) / 2, z = (bounds.y0 + bounds.y1) / 2;
-  return matchOpening(model, part, wall, base, len, {
+  return matchOpening(model, part, wall, wallBox.min.z, len, {
     along, z,
     support(x, y) {
       let far = -Infinity;
@@ -241,6 +262,24 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
       return far;
     },
   }, voids, accessoryStationMm);
+}
+
+/** A convex outline on the wall face cut to the band `lo <= y <= hi` (Sutherland-Hodgman, one horizontal edge at a time). */
+function clipToHeight(poly: readonly { x: number; y: number }[], lo: number, hi: number): { x: number; y: number }[] {
+  const cut = (pts: readonly { x: number; y: number }[], keep: (y: number) => number) => {
+    const out: { x: number; y: number }[] = [];
+    for (const [i, a] of pts.entries()) {
+      const b = pts[(i + 1) % pts.length]!;
+      const da = keep(a.y), db = keep(b.y);
+      if (da >= 0) out.push(a);
+      if ((da >= 0) !== (db >= 0)) {
+        const t = da / (da - db);
+        out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+      }
+    }
+    return out;
+  };
+  return cut(cut(poly, (y) => y - lo), (y) => hi - y);
 }
 
 /** Only after SAT proves a clear gap: a run threading the bore does not need
@@ -351,7 +390,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     // Cache the opening result with the measured pair so hard, soft and
     // penetration rules do one sweep and agree on the same cut.
     const inOpening = obstacle?.kind !== "wall" ? null : isPart
-      ? partInOpening(ctx.model, body.pieces(), obstacle, other.box.min.z, el)
+      ? solidInWallOpening(ctx.model, body.pieces(), obstacle, other.box, el)
       : matchRun(ctx.model, el, obstacle, other.box.min.z);
     if (inOpening && "fit" in inOpening) continue;
     // Mounted on a face of this wall: it meets the wall by design, so touching it or standing into it within the tolerance is no clash.
@@ -501,7 +540,7 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
 type OpenVoid = ReturnType<typeof hostVoidsOf>[number];
 
 /** An open void an element crosses a wall through but does not fit. */
-interface MissedOpening {
+export interface MissedWallOpening {
   readonly void: OpenVoid;
   readonly tooSmall: boolean;
   readonly profileMismatch: boolean;
@@ -547,7 +586,7 @@ function wallCrossing(model: ModelState, run: Extract<BimElement, { kind: "run_s
   const da = (a.x - wall.start.x) * n.x + (a.y - wall.start.y) * n.y;
   const db = (b.x - wall.start.x) * n.x + (b.y - wall.start.y) * n.y;
   if (da === db) return null;
-  const size = runOuterSize(run.size, run.insulation);
+  const size = clashSize(run.size, run.insulation);
   const hw = sizeWidth(size) / 2;
   const hh = sizeHeight(size) / 2;
   // A run may cross both faces, or end inside the wall (at a louver or a
@@ -699,6 +738,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
         if (p.linkedFace || linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
+        if (supportContact(ctx, el, p)) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);

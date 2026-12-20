@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`pullRequests.list`](#pullrequestslist): List visible hosted model pull request summaries with reads.pullRequests set to true.
 - [`pullRequests.get`](#pullrequestsget): Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits.
+- [`pullRequests.conflicts`](#pullrequestsconflicts): List what stops a hosted pull request merging cleanly: each element that conflicts with the target at the revisions pullRequests.get reports, with elementId, elementKind, elementName, the kind of conflict (both_modified, deleted_on_main, deleted_on_branch, both_added, connection, duplicate_document), words that say how to settle it, and fields with each conflicting path.
 - [`pullRequests.comment`](#pullrequestscomment): Start a discussion on one model pull request.
 - [`pullRequests.reply`](#pullrequestsreply): Reply as the assistant to one open thread in the model pull request named by reads.pullRequests.
 - [`pullRequests.finding`](#pullrequestsfinding): Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet.
@@ -44,7 +45,7 @@ export default defineScript({
 
 ## pullRequests.get
 
-Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When submitted is present, it identifies the revisions awaiting re-submission. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
+Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
 
 ```ts
 get(ctx: ScriptContext): ScriptPullRequest | null
@@ -65,6 +66,38 @@ export default defineScript({
   run(ctx) {
     const pr = pullRequests.get(ctx);
     ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");
+  },
+});
+```
+
+</details>
+
+## pullRequests.conflicts
+
+List what stops a hosted pull request merging cleanly: each element that conflicts with the target at the revisions pullRequests.get reports, with elementId, elementKind, elementName, the kind of conflict (both_modified, deleted_on_main, deleted_on_branch, both_added, connection, duplicate_document), words that say how to settle it, and fields with each conflicting path. A short value comes whole as base, ours (the target) and theirs (the branch). A long list, map or text comes as compact: its size on each side with added, removed and changed counts and up to 5 ids each, never three full copies. Private notes are named and withheld. Up to 25 conflicts; pullRequests.get(ctx).conflictsCount is the total when more. Empty when nothing conflicts; null on hosts without model reviews. Set reads.pullRequests to the request id. Fix a conflict with an ordinary edit on the branch (make the field match the target, or redo the change), then read again: once nothing conflicts, the author or the model owner submits the latest revisions for review.
+
+```ts
+conflicts(ctx: ScriptContext): readonly ScriptPullConflict[] | null
+```
+
+Topics: model PR, pull request, merge conflict, conflicts, blockers, both modified, branch
+
+Search phrases: which elements conflict in a pull request, list merge conflicts, resolve the merge conflicts on the branch, pull request blocked by conflicts, conflicting fields, why can't this branch merge
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, pullRequests } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { pullRequests: "00000000-0000-4000-8000-000000000001" },
+  parameters: {},
+  run(ctx) {
+    const conflicts = pullRequests.conflicts(ctx);
+    ctx.report("Conflicts", conflicts === null ? "Hosted reviews unavailable" : conflicts.map(c => ({
+      id: c.elementId, element: c.elementName ?? c.elementKind, kind: c.kind,
+      fields: c.fields?.map(f => f.compact ? { path: f.path, ours: f.compact.ours, theirs: f.compact.theirs } : f),
+    })));
   },
 });
 ```

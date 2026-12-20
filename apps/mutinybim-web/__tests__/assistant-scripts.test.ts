@@ -43,6 +43,8 @@ import { ApprovalNotices } from "../client/ApprovalNotices";
 import { createApp, type App } from "../src/app";
 import { approvalStanding, type ApprovalPlanEvidence } from "../src/approval-plan";
 import { createLocalWebStorage } from "../src/web-storage";
+import { hostedSurfaces } from "../src/ifc-surfaces";
+import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { localScripts, type HostedScripts } from "../src/script-sandbox";
@@ -2282,7 +2284,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     } }] };
   });
   const verify = jest.fn(async () => stable);
-  const surfaces = jest.fn(async (_model: string, allowed: () => Promise<boolean>, _points?: unknown, pins?: readonly string[]) => {
+  const surfaces = jest.fn(async (_model: string, allowed: () => Promise<boolean>, _points?: unknown, pins?: readonly string[] | "current") => {
     if (!await allowed()) throw new Error("Access denied.");
     return { sources: [{ modelId: "link", label: "Synthetic", revision, elements: [
       { kind: "beam" as const, ifcClass: "IfcBeam", globalId: "crossing", name: "Beam", box: [1300, -100, 50, 1700, 100, 500] as const },
@@ -2325,14 +2327,26 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
       documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(250) });`;
     await save(await run(duct + sheet, branch));
     const report = 'ctx.report("hits", checks.clashes(ctx, { scope: "all", includeLinked: true }).flatMap(f => (f.linked ?? []).map(l => l.globalId)));';
-    expect((await run(report, branch)).linked_note).toMatch(/unverified/);
-    expect(surfaces).not.toHaveBeenCalled();
+    // The edit above read the proposal with reads.all: its preview, its apply and the approved save each rechecked Main's registration.
+    expect(verify).toHaveBeenCalledTimes(3);
+    verify.mockClear();
+    // Without pins the proposal reads Main's registration as it stands, under the same recheck.
+    expect(await run(report, branch)).toMatchObject({ status: "reported", report: [{ label: "hits", value: ["crossing"] }], linked_revisions: [revision] });
+    expect(surfaces).toHaveBeenCalledWith(model_id, expect.any(Function), undefined, "current");
+    expect(verify).toHaveBeenCalledTimes(1);
+    verify.mockClear();
     const result = await run(report, branch, [revision]);
-    expect(result).toMatchObject({ status: "reported", report: [{ label: "hits", value: ["crossing"] }] });
+    expect(result).toMatchObject({ status: "reported", report: [{ label: "hits", value: ["crossing"] }], linked_revisions: [revision] });
     expect(surfaces).toHaveBeenCalledWith(model_id, expect.any(Function), undefined, [revision]);
     expect(verify).toHaveBeenCalledTimes(1);
     expect((await run(report, branch, ["e".repeat(64)])).message).toMatch(/Unable to verify/);
-    expect((await run(duct.replace("sample-duct", "second"), branch, [revision])).message).toMatch(/reports only/);
+    // An edit reads the same pinned registration. Its preview names the revisions and the apply checks them again.
+    const pinnedEdit = await run(duct.replace("sample-duct", "second"), branch, [revision]);
+    expect(pinnedEdit).toMatchObject({ status: "previewed", linked_revisions: [revision], apply_with: { args: { linked_revisions: [revision] } } });
+    verify.mockClear();
+    await save(pinnedEdit);
+    // After the apply's own run, and again once the person has approved.
+    expect(verify).toHaveBeenCalledTimes(2);
     const proof = 'documents.renderSheet(ctx, "M-101", { maxPx: 512 });';
     const pdf = 'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });';
     expect((await run(pdf, branch)).exported_files).toBeUndefined();
@@ -2353,7 +2367,8 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     expect(plans).toHaveBeenCalledTimes(2);
     expect(plans).toHaveBeenCalledWith(model_id, expect.anything(), expect.any(Function), [revision]);
     const glb = 'documents.exportModel(ctx, { format: "glb", scope: "model" });';
-    expect((await run(glb, branch, [revision])).message).toMatch(/reports only/);
+    expect((await run(glb, branch, [revision])).message).toMatch(/Run other exports/);
+    expect((await run(duct.replace("sample-duct", "third") + pdf, branch, [revision])).message).toMatch(/export after the edit is saved/);
     withdrawDuringCut = true;
     const withdrawn = await run(report + proof + pdf, branch, [revision]);
     expect(withdrawn.message).toMatch(/registration changed/);
@@ -2366,6 +2381,160 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     expect(stale.report).toBeUndefined();
   } finally { await client.close(); }
 }, 120000);
+
+test("a proposal and a proposal of a proposal read Main's linked IFC for edits, pinned or as registered, and a changed registration is named", async () => {
+  await app?.close();
+  const reference = (versionId: string): IfcReference => {
+    const version = (id: string) => ({
+      id, number: 1, bytes: 1, fragBytes: 2, fileId: "private", originalFileName: "private",
+      createdAt: "now", suppliedBy: { name: "private", organization: null },
+    });
+    return {
+      id: "architecture", label: "Synthetic architecture", currentVersionId: versionId, disciplines: ["architecture"], contributor: null,
+      adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 }, adjustedAt: null, versions: [version("v1"), version("v2")],
+    };
+  };
+  let refs = [reference("v1")];
+  // The second issue of the synthetic file raises the wall.
+  const read = jest.fn(async (version: string) => ({ skipped: 0, elements: [{
+    globalId: "partition", ifcClass: "IFCWALL", name: "IFCWALL", kind: "wall" as const,
+    box: [0, 1500, 0, 3000, 1650, version === "v1" ? 3000 : 3300] as const,
+  }] }));
+  app = createApp(config(port), {
+    editor: false, scripts, storage: context => ({
+      ...createLocalWebStorage(context),
+      ifc: { surfaces: hostedSurfaces(async () => refs, read), open: async () => null, reap: async () => {}, change: async () => null,
+        plans: async () => { throw new Error("Unexpected plan read"); },
+        isCurrentSource: async () => { throw new Error("Unexpected source download"); },
+        panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
+    }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  const model_id = await makeModel(owner, "Example");
+  const client = await connect(await signInAssistant(owner), () => "accept");
+  const run = (action: string, reads: Body, branch?: string, on = model_id) => {
+    const source = `import { defineScript, branches } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) { ${action} } });`;
+    return call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: on, ...(branch ? { branch } : {}), script: { source, reads } });
+  };
+  const apply = (preview: Body) => call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  const save = async (preview: Body) => {
+    expect(preview).toMatchObject({ status: "previewed" });
+    const saved = await apply(preview);
+    expect(saved).toMatchObject({ status: "saved" });
+    return saved;
+  };
+  // An edit only the linked wall can decide: a level at the top of the architect's wall.
+  const levelAtWallTop = (id: string) => `const wall = ctx.model.linkedElements({ kind: "wall" })[0];
+    if (!wall) throw new Error("No linked wall was read.");
+    ctx.edit({ type: "create_level", levelId: "${id}", name: "Top of ${id}", elevationMm: wall.box[5] });
+    ctx.label("Level at the linked wall top");`;
+  const walls = 'ctx.report("tops", ctx.model.linkedElements({ kind: "wall" }).map(w => w.box[5]));';
+  const levels = async (branch?: string) => {
+    const result = await run('ctx.report("levels", ctx.model.levels().map(l => [l.id, l.elevationMm]));', { levels: true }, branch);
+    return Object.fromEntries((result.report as [{ value: [string, number][] }])[0].value);
+  };
+  const mainRevisions = async () => {
+    const result = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id, script: { source: KIT_EXAMPLE_SOURCES["branch-ifc-revisions"] } });
+    expect(result).toMatchObject({ status: "reported", report: [{ label: "linkedRevisions" }] });
+    // Main reads its own registration unguarded, as before: nothing is bound to the preview.
+    expect(result.linked_revisions).toBeUndefined();
+    return (result.report as [{ value: string[] }])[0].value;
+  };
+  try {
+    const pins = await mainRevisions();
+    expect(pins).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/)]);
+    // Main: the same edit script lands as it always did, and carries no pinned revisions.
+    const onMain = await run(levelAtWallTop("main-top"), { levels: true, linked: true });
+    expect(onMain.linked_revisions).toBeUndefined();
+    expect((onMain.apply_with as { args: Body }).args.linked_revisions).toBeUndefined();
+    await save(onMain);
+    expect((await run(walls, { linked: true, linkedRevisions: pins })).message).toMatch(/only on a working copy/);
+
+    const direct = ((await save(await run('branches.create(ctx, { name: "Mechanical", from: "main" });', {}))).branch as { id: string }).id;
+    const stacked = ((await save(await run('branches.create(ctx, { name: "Mechanical rooms", from: "Mechanical" });', {}))).branch as { id: string }).id;
+
+    // A proposal made from Main: an edit reads the wall with no revisions copied by hand.
+    const inherited = await run(levelAtWallTop("direct-top"), { levels: true, linked: true }, direct);
+    expect(inherited).toMatchObject({ status: "previewed", linked_revisions: pins, apply_with: { args: { linked_revisions: pins } } });
+    await save(inherited);
+    await save(await run(levelAtWallTop("direct-pinned"), { levels: true, linked: true, linkedRevisions: pins }, direct));
+
+    // A proposal made from that proposal reaches Main's registration through its line.
+    for (const reads of [{ linked: true }, { linked: true, linkedRevisions: pins }]) {
+      expect(await run(walls, reads, stacked)).toMatchObject({ status: "reported", report: [{ label: "tops", value: [3000] }], linked_revisions: pins });
+    }
+    await save(await run(levelAtWallTop("stacked-top"), { levels: true, linked: true }, stacked));
+    await save(await run(levelAtWallTop("stacked-pinned"), { levels: true, linked: true, linkedRevisions: pins }, stacked));
+    expect(await levels(stacked)).toMatchObject({ "stacked-top": 3000, "stacked-pinned": 3000 });
+    expect(await levels(direct)).toMatchObject({ "direct-top": 3000, "direct-pinned": 3000 });
+    expect(await levels(direct)).not.toHaveProperty("stacked-top");
+    expect(Object.keys(await levels())).not.toEqual(expect.arrayContaining(["direct-top"]));
+
+    // The architect issues a new file after two previews were shown and before they were approved.
+    const waitingInherited = await run(levelAtWallTop("after-issue"), { levels: true, linked: true }, stacked);
+    const waitingPinned = await run(levelAtWallTop("after-issue-pinned"), { levels: true, linked: true, linkedRevisions: pins }, direct);
+    expect(waitingInherited).toMatchObject({ status: "previewed", linked_revisions: pins });
+    expect(waitingPinned).toMatchObject({ status: "previewed", linked_revisions: pins });
+    refs = [reference("v2")];
+    const [current] = await mainRevisions();
+    expect(current).not.toBe(pins[0]);
+    const staleInherited = await apply(waitingInherited);
+    expect(staleInherited).toMatchObject({ status: "stale_preview", code: "stale_linked_revisions", current_linked_revisions: [current], nothing_changed: true });
+    expect(staleInherited.message).toContain(current);
+    const stalePinned = await apply(waitingPinned);
+    expect(stalePinned).toMatchObject({ status: "refused", code: "stale_linked_revisions", nothing_changed: true });
+    expect(stalePinned.message).toContain(current);
+    for (const branch of [direct, stacked]) {
+      const stale = await run(walls, { linked: true, linkedRevisions: pins }, branch);
+      expect(stale).toMatchObject({ status: "refused", code: "stale_linked_revisions" });
+      expect(stale.message).toContain(current);
+      expect(stale.report).toBeUndefined();
+      expect(await levels(branch)).not.toHaveProperty("after-issue");
+      expect(await levels(branch)).not.toHaveProperty("after-issue-pinned");
+    }
+    // Previewed again, both read the new file: the level follows the raised wall.
+    await save(await run(levelAtWallTop("after-issue"), { levels: true, linked: true }, stacked));
+    await save(await run(levelAtWallTop("after-issue-pinned"), { levels: true, linked: true, linkedRevisions: [current!] }, direct));
+    expect(await levels(stacked)).toMatchObject({ "after-issue": 3300, "stacked-top": 3000 });
+    expect(await levels(direct)).toMatchObject({ "after-issue-pinned": 3300 });
+
+    // Another account that the model was never shared with reaches neither the copy nor Main's link.
+    const stranger = await connect(await signInAssistant(await signUp("other@example.com", "Other")), () => "accept");
+    try {
+      const denied = await call(stranger, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id, branch: stacked,
+        script: { source: `import { defineScript } from "@permitzip/bim-script";
+          export default defineScript({ kind: "layout", reads: { linked: true }, parameters: {}, run(ctx) { ${walls} } });`, reads: { linked: true } } });
+      expect(denied.report).toBeUndefined();
+      expect(JSON.stringify(denied)).not.toContain(current);
+    } finally { await stranger.close(); }
+
+    // A private working copy is not a proposal: the owner edits it, and it still reads no linked model.
+    const principal = (await app.db.userByEmail("owner@example.com"))!;
+    const main = await openMain(owner, model_id, principal);
+    const made = await main.lineageRequest({ type: "lineage_create", name: "Private study", role: "private_option" }).finally(() => main.close());
+    if (made.type !== "lineage_saved") throw new Error("No private copy");
+    const privateCopy = `${model_id}~${made.lineage.id}`;
+    const onPrivate = await run(walls, { linked: true }, undefined, privateCopy);
+    expect(onPrivate).toMatchObject({ status: "reported", report: [{ label: "tops", value: [] }] });
+    expect(onPrivate.linked_note).toMatch(/open proposal/);
+    expect(onPrivate.linked_revisions).toBeUndefined();
+    const pinnedOnPrivate = await run(walls, { linked: true, linkedRevisions: [current!] }, undefined, privateCopy);
+    expect(pinnedOnPrivate.message).toMatch(/Unable to verify/);
+    expect(pinnedOnPrivate.message).not.toContain(current);
+
+    // Once the proposal in the middle is closed, the one made from it no longer reaches Main's link.
+    await save(await run(`branches.close(ctx, { target: "${direct}", reason: "Superseded" });`, {}));
+    const cut = await run(walls, { linked: true }, stacked);
+    expect(cut).toMatchObject({ status: "reported", report: [{ label: "tops", value: [] }] });
+    expect(cut.linked_note).toMatch(/unverified/);
+    expect(cut.linked_revisions).toBeUndefined();
+    const cutPinned = await run(walls, { linked: true, linkedRevisions: [current!] }, stacked);
+    expect(cutPinned.message).toMatch(/Unable to verify/);
+    expect(cutPinned.message).not.toContain(current);
+  } finally { await client.close(); }
+}, 180000);
 
 test("model pull request scripts read a review and publish only an approved agent comment at that version", async () => {
   const email = "review-owner@example.test";
@@ -2435,4 +2604,102 @@ test("model pull request scripts read a review and publish only an approved agen
     expect((await app!.models.head(projectId))?.revision).toBe(0);
     expect((await app!.models.headFor(projectId, made.branch.modelId))?.revision).toBe(0);
   } finally { await fresh.close(); }
+}, 120_000);
+
+test("a script lists which elements and fields conflict on a model pull request, and reading changes nothing", async () => {
+  const email = "conflict-owner@example.test";
+  const owner = await signUp(email, "Robin");
+  const projectId = await makeModel(owner, "Workshop");
+  const principal = await app!.db.userByEmail(email);
+  if (!principal) throw new Error("No signed-in owner");
+  const main = await openMain(owner, projectId, principal);
+  let branch: Awaited<ReturnType<typeof openMain>> | undefined;
+  const client = await connect(await signInAssistant(owner));
+  try {
+    // Main and the branch both rename the same level, differently.
+    expect(await main.edit({ type: "create_level", levelId: "upper", name: "Upper floor", elevationMm: 4200 },
+      { idempotencyKey: "conflict-upper" })).toMatchObject({ status: "saved" });
+    const made = await main.request({ type: "branch_create", name: "Level names" });
+    if (made.type !== "branch_saved") throw new Error("No branch");
+    branch = await openMain(owner, made.branch.modelId, principal);
+    expect(await branch.edit({ type: "update_level", levelId: "upper", name: "Mezzanine" },
+      { idempotencyKey: "conflict-branch" })).toMatchObject({ status: "saved" });
+    expect(await main.edit({ type: "update_level", levelId: "upper", name: "Level 2" },
+      { idempotencyKey: "conflict-main" })).toMatchObject({ status: "saved" });
+    const mainHead = (await app!.models.head(projectId)).revision;
+    const branchHead = (await app!.models.headFor(projectId, made.branch.modelId))!.revision;
+    const response = await fetch(base + "/api/hosted/merges", {
+      method: "POST", headers: { cookie: owner, origin: base, "x-merge-user": principal.id, "content-type": "application/json" },
+      body: JSON.stringify({ projectId, request: { action: "pullCreate", branchId: made.branch.branchId, title: "Rename the levels", body: "",
+        draft: false, reviewerIds: [], branchHead, mainHead } }),
+    });
+    expect(response.status).toBe(200);
+    const pull = (await response.json() as { pull: { id: string; version: number; blockers: string[] } }).pull;
+    const blocker = "Resolve the merge conflicts on the branch: 1 element (upper).";
+    expect(pull.blockers).toContain(blocker);
+
+    const target = { project_id: HOSTED_PROJECT_ID, model_id: projectId };
+    const source = `import { defineScript, pullRequests } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { pullRequests: "${pull.id}" }, parameters: {}, run(ctx) {
+        ctx.report("Blockers", pullRequests.get(ctx)?.blockers);
+        ctx.report("Conflicts", pullRequests.conflicts(ctx));
+      } });`;
+    expect((await call(client, "bim_check_output", { script: { source } })).status).toBe("ok");
+    const read = await call(client, "bim_run_script", { ...target, script: { source } });
+    expect(read).toMatchObject({ status: "reported", report: [
+      { value: expect.arrayContaining([blocker]) },
+      { value: [{
+        elementId: "upper", elementKind: "level", elementName: "Mezzanine", kind: "both_modified",
+        fields: [{ path: "name", base: "Upper floor", ours: "Level 2", theirs: "Mezzanine" }],
+      }] },
+    ] });
+    expect(read.apply_with).toBeUndefined();
+
+    // The shipped example's "conflicts" step, pointed at this request, gives the same list with what to settle.
+    const example = await call(client, "bim_run_script", { ...target, values: { step: "conflicts" },
+      script: { source: KIT_EXAMPLE_SOURCES["model-pull-requests"]!.replace("reads: { pullRequests: true }", `reads: { pullRequests: "${pull.id}" }`) } });
+    expect(example).toMatchObject({ status: "reported", report: [{ value: {
+      title: "Rename the levels", branchHead, targetHead: mainHead, blockers: expect.arrayContaining([blocker]), total: 1,
+      conflicts: [{ id: "upper", element: "Mezzanine", kind: "both_modified", settle: expect.stringContaining("both changed Mezzanine"),
+        fields: [{ path: "name", base: "Upper floor", ours: "Level 2", theirs: "Mezzanine" }] }],
+    } }] });
+
+    // Reading neither refreshed, approved nor merged anything.
+    expect((await app!.models.head(projectId)).revision).toBe(mainHead);
+    expect((await app!.models.headFor(projectId, made.branch.modelId))!.revision).toBe(branchHead);
+
+    // Proposing the branch again is refused at the preview, before any approval is asked: the request
+    // exists, and submitting its latest revisions is its author's or the owner's click in the editor.
+    const onBranch = { project_id: HOSTED_PROJECT_ID, model_id: made.branch.modelId };
+    const propose = { source: `import { defineScript, branches } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.proposeMerge(ctx, { summary: "Again" }); } });` };
+    const refusedWhileConflicting = await call(client, "bim_run_script", { ...onBranch, script: propose });
+    expect(refusedWhileConflicting).toMatchObject({ status: "has_issues", nothing_changed: true });
+    expect(refusedWhileConflicting.apply_with).toBeUndefined();
+    expect(refusedWhileConflicting.message).toBe("No proposal was made. This branch already has pull request #1. " +
+      "Its author or the model owner updates it in the editor: open it under Pull requests and choose “Submit current revisions for review”. " +
+      `A script reads its blockers and conflicts with reads: { pullRequests: "${pull.id}" } and pullRequests.conflicts(ctx).`);
+
+    // The conflict is fixed with an ordinary edit on the branch. The live read then lists nothing in conflict and
+    // says what remains; proposing still names the person's step instead of submitting it.
+    expect(await branch.edit({ type: "update_level", levelId: "upper", name: "Level 2" },
+      { idempotencyKey: "conflict-fix" })).toMatchObject({ status: "saved" });
+    const fixedHead = (await app!.models.headFor(projectId, made.branch.modelId))!.revision;
+    const afterFix = await call(client, "bim_run_script", { ...target, script: { source } });
+    expect(afterFix).toMatchObject({ status: "reported", report: [
+      { value: ["The author or owner must submit the latest revisions for approval."] }, { value: [] },
+    ] });
+    const refusedAfterFix = await call(client, "bim_run_script", { ...onBranch, script: propose });
+    expect(refusedAfterFix).toMatchObject({ status: "has_issues", nothing_changed: true });
+    expect(refusedAfterFix.message).toContain("“Submit current revisions for review”");
+    expect(refusedAfterFix.apply_with).toBeUndefined();
+    // Nothing a script did submitted, approved or merged: the stored request still describes the first revisions.
+    const stored = await fetch(base + "/api/hosted/merges", {
+      method: "POST", headers: { cookie: owner, origin: base, "x-merge-user": principal.id, "content-type": "application/json" },
+      body: JSON.stringify({ projectId, request: { action: "pullGet", id: pull.id } }),
+    });
+    expect((await stored.json() as { pull: unknown }).pull).toMatchObject({ version: pull.version, branchHead, mainHead, outdated: true, canMerge: false });
+    expect((await app!.models.head(projectId)).revision).toBe(mainHead);
+    expect((await app!.models.headFor(projectId, made.branch.modelId))!.revision).toBe(fixedHead);
+  } finally { main.close(); branch?.close(); await client.close(); }
 }, 120_000);

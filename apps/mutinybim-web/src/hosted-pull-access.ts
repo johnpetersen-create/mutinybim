@@ -12,7 +12,8 @@ export interface AgentMergeLogin {
 }
 
 export class MergeRefusal extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  /** `pullId`: the pull request the refusal is about, for a caller that can read it. */
+  constructor(readonly status: number, message: string, readonly pullId?: string) { super(message); }
 }
 
 /** What an unexpected merge failure logs: its kind, its words and, for a

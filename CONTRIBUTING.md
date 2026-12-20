@@ -230,9 +230,13 @@ engineering reports, never to code, models or pull requests (see
    existing issue, comment `/claim` on it (see [Claiming an issue](#claiming-an-issue)).
 2. Keep pull requests small and focused. One idea per pull request.
 3. **Open pull request limit:** The default is **3 ready for review**, **3 drafts**
-   and **5 total** per contributor. Under the [extended limits](.github/pr-governance.json),
-   `5hyycjb77y` and `ReverseZoom2151` can each have **6 ready for review**, **6 drafts**
-   and **10 total**. Both sets of limits exclude drafts opened before 7 December
+   and **5 total** per contributor. **Founding Contributors** can have **12 ready
+   for review**, **12 drafts** and **20 total** each. Their eligible pull requests
+   appear first in the daily GitHub and Discord review lists, oldest first within
+   each group. Maintainers manage membership in `limits.extended.logins` in
+   [PR governance](.github/pr-governance.json). Adding someone there grants
+   queue capacity and review priority only.
+   Both sets of limits exclude drafts opened before 7 December
    2026 at 00:00 UTC while they remain drafts. Maintainers and bots are exempt.
    Queue limits do not change review or merge permissions. Keep speculative or
    stacked work-in-progress branches on your fork until earlier pull requests land.
