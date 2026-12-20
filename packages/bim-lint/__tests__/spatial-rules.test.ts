@@ -48,7 +48,9 @@ describe("clearance-intrusion on linked slopes", () => {
     placePanel(m, { x: 10 * FT, y: 10 * FT });
     expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([]);
     m.ok({ type: "move_elements", ids: ["mdp-1"], delta: { x: 0, y: 20 * FT } });
-    expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([expect.stringContaining("working space")]);
+    // Near the uphill panel the surface is lower than the high end used by the bounds.
+    const hits = fired(m, "clearance-intrusion", ramp(faces));
+    expect(hits).toEqual([expect.stringMatching(/^Linked bounds overlap .*working space.* by .*Verify in section/)]);
   });
 
   it("retains the bounds finding for absent, open, invalid, duplicate or mismatched geometry", () => {
@@ -56,7 +58,7 @@ describe("clearance-intrusion on linked slopes", () => {
     placePanel(m, { x: 10 * FT, y: 10 * FT });
     for (const link of [ramp(), ramp(faces.slice(9)), ramp([NaN, ...faces.slice(1)]),
       ramp([...faces, ...faces]), ramp(faces, 0, 3 * FT)]) {
-      expect(fired(m, "clearance-intrusion", link)).toEqual([expect.stringContaining("working space")]);
+      expect(fired(m, "clearance-intrusion", link)).toEqual([expect.stringMatching(/^Linked bounds overlap .*working space.*Verify in section/)]);
     }
   });
 
@@ -74,7 +76,7 @@ describe("clearance-intrusion on linked slopes", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 20 * FT, y: 10 * FT });
     withServiceZone(m);
-    expect(fired(m, "clearance-intrusion", ramp(undefined, ROOF_ELEVATION))).toHaveLength(1);
+    expect(fired(m, "clearance-intrusion", ramp(undefined, ROOF_ELEVATION))).toEqual([expect.stringMatching(/^Linked bounds overlap .*service access/)]);
     expect(fired(m, "clearance-intrusion", ramp(faces, ROOF_ELEVATION))).toEqual([]);
   });
 });

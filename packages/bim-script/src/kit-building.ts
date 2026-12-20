@@ -1102,7 +1102,7 @@ export interface CeilingSpec {
   readonly thickness?: Measure;
   /** The space it is in (its id); absent: in none (a canopy, an open area). */
   readonly space?: string;
-  /** Openings cut out of it, each an outline. */
+  /** Openings cut out of it, each an outline. Small holes can be below the room area minimum. */
   readonly holes?: readonly (readonly PlanPoint[])[];
   /** A sloped ceiling: the direction it rises toward (degrees counter-clockwise from east) and its rise over run (0.25 is 3 in 12). */
   readonly slope?: { readonly directionDeg: number; readonly pitch: number };

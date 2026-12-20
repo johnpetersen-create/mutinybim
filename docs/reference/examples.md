@@ -3558,6 +3558,48 @@ export default defineScript({
 });
 ```
 
+## Fixture count review
+
+One water closet and one lavatory against a synthetic fixture table for an occupant load of 20: the table needs two water closets, so one finding. The table and the load each carry their source.
+
+Run it: `npm run example -- fixture-count-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fixture-count-review.ts`](../../packages/bim-script/examples/fixture-count-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Compare the modelled plumbing fixtures with the counts a fixture table requires for an occupant load.
+// The table below is synthetic: replace its rows and source with the ones your code official accepts.
+// The kit ships no code table. Needs a licensed reviewer before a result is relied on.
+import { building, defineScript, equipment, plumbing, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo: a synthetic toilet room with one water closet and one lavatory.
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    equipment.place(ctx, { level, type: "builtin:plumbing-wc-flush-tank@1", at: at(700, 700), mark: "WC-DEMO-1" });
+    equipment.place(ctx, { level, type: "builtin:plumbing-lavatory@1", at: at(704, 700), mark: "L-DEMO-1" });
+
+    const check = plumbing.requiredFixtures(ctx, {
+      occupantLoad: 20,
+      occupantLoadSource: "Synthetic code analysis, sheet G-001 (example)",
+      table: {
+        source: "Synthetic example table, not a code table",
+        rows: [
+          { fromOccupants: 0, required: { wc: 1, lavatory: 1 } },
+          { fromOccupants: 16, required: { wc: 2, lavatory: 1 } },
+        ],
+      },
+    });
+    ctx.report("Required fixtures", { status: check.status, row: check.row, groups: check.groups, findings: check.findings, table: check.tableSource, load: check.occupantLoadSource });
+    ctx.note({ publicNote: "Demonstrate a fixture count check against a synthetic fixture table." });
+    ctx.label(`Fixture count: ${check.status}${check.findings.length ? `, ${check.findings.length} finding` : ""}`);
+  },
+});
+```
+
 ## Water closet on a closet bend
 
 Places a floor-mounted water closet and routes its 3 in. PVC waste down, level 16 in. and around a turn, with a closet bend under the outlet named by its slot (fittings.drain_turn_vh). Two default long sweeps don't fit that leg: set closet_bend off to read the refusal, which names the family whose take-out it used and the shorter family and slot that fit. Lists the fittings slots a sanitary run fills (routes.fittingSlots).
@@ -14818,8 +14860,42 @@ export default defineScript({
     const gypsum = building.ceiling(ctx, { level, outline: room(5000), height: units.mm(2700), material: "architecture.gypsum_partition" });
     // Make the gypsum ceiling two layers of board; its underside stays at 2,700 mm.
     building.setCeilingThickness(ctx, gypsum, units.mm(32));
+    // This room receives a dashed boundary on the reflected ceiling plan and no ceiling board in 3D.
+    building.ceiling(ctx, { level, outline: room(10_000), height: units.mm(3500), form: "open_to_structure" });
     ctx.note({ publicNote: "Draw an acoustic tile ceiling 52 mm thick, and give a gypsum ceiling its own 32 mm thickness with its underside kept in place." });
     ctx.label("Ceilings at their own thickness");
+  },
+});
+```
+
+## Small ceiling openings
+
+Cuts three openings of 40, 65 and 90 mm in a ceiling with building.ceiling and counts them with building.planArea.
+
+Run it: `npm run example -- small-ceiling-holes`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/small-ceiling-holes.ts`](../../packages/bim-script/examples/small-ceiling-holes.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["ceiling", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number, y: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000 + y) });
+    const holes = [40, 65, 90].map((diameter, n) => Array.from({ length: 24 }, (_, i) => {
+      const angle = i * Math.PI / 12;
+      return p(500 + n * 250 + diameter / 2 * Math.cos(angle), 500 + diameter / 2 * Math.sin(angle));
+    }));
+    const id = building.ceiling(ctx, {
+      level, holes, height: units.mm(2700),
+      outline: [p(0, 0), p(4000, 0), p(4000, 3000), p(0, 3000)],
+    });
+    ctx.report("Openings", building.planArea(ctx, id).holes.length);
+    ctx.note({ publicNote: "Keep the small openings in the ceiling so the material quantity excludes the cutouts." });
+    ctx.label("Three small openings in a ceiling");
   },
 });
 ```
@@ -16476,7 +16552,7 @@ export default defineScript({
     });
     ctx.report("Clearance review", {
       scope: links.length
-        ? "Check linked bounds in section. Only closed roof and slab faces can rule out static zone overlaps."
+        ? "Linked depths measure bounds overlap. Check actual surfaces in section. Only closed roof and slab faces can rule out static zone overlaps."
         : "No linked geometry loaded. Linked clearances remain unverified.",
       total: report.total, shown: report.shown, findings: report.findings,
       notChecked: report.not_checked, turnedOff: report.turned_off, warning: report.warning,

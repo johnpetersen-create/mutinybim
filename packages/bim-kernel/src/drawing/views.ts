@@ -121,7 +121,7 @@ import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
 import { renderFieldBlock } from "../blocks/render";
 import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
-import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
+import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, isOpenToStructure, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
 import { openingSillMm } from "../hosting/rows";
 
 /**
@@ -2053,7 +2053,7 @@ function drawPlanConnections(
  */
 function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?: ModelState, showLabel = true): void {
   if (c.outline.length < 3) return;
-  const form = ceilingForm(c);
+  const form = isOpenToStructure(c) ? "open_to_structure" : ceilingForm(c);
   const dash = form === "cloud" || form === "open_to_structure" ? [3, 1.5] : undefined;
   polygonIn(p, c.outline, pen, tone, dash ?? p.dash);
   for (const hole of c.holes ?? []) if (hole.length >= 3) polygonIn(p, hole, "thin", tone);
@@ -2234,7 +2234,7 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
 
 /** A ceiling's words on a ceiling plan, its height in the model's units. The drawing and its pick target must agree. */
 function ceilingPlanLabel(c: Ceiling, at: Vec2, units: UnitSystem): string {
-  if (ceilingForm(c) === "open_to_structure") return "OPEN TO STRUCTURE";
+  if (isOpenToStructure(c)) return "OPEN TO STRUCTURE";
   const role = ceilingRole(c);
   const height = ceilingHeightAtPoint(c, at);
   return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${units === "metric" ? lengthText(height, units) : ftInPlan(height)}`;
