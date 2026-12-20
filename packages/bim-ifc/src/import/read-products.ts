@@ -14,6 +14,7 @@ import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
+import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
 
 /** Read as "its shape is …": a faced box whose stated length names none of its edges, or more than one. */
@@ -696,9 +697,19 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
   }
   const materialOf = new Map<number, string>();
+  /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
+  const layersOf = new Map<number, number>();
+  /** Each object's associated material of any kind, so an occurrence's own material wins over its type's layers. */
+  const ownMaterial = new Set<number>();
   for (const r of all("IFCRELASSOCIATESMATERIAL")) {
-    const name = materialName(file, refs(r.args[5])[0] ?? -1);
-    if (name) for (const o of refs(r.args[4])) materialOf.set(o, name);
+    const id = refs(r.args[5])[0] ?? -1;
+    const name = materialName(file, id);
+    const layered = isLayerMaterial(file, id);
+    for (const o of refs(r.args[4])) {
+      if (name) materialOf.set(o, name);
+      ownMaterial.add(o);
+      if (layered && !layersOf.has(o)) layersOf.set(o, id);
+    }
   }
   // A port is on its product by nesting (IFC4 on) or by the older port-to-element relation; a file may say both.
   const portsOf = new Map<number, number[]>();
@@ -1601,6 +1612,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
       ...(revitMaterial?.material ? { material: revitMaterial.material, materialWords: revitMaterial.words } : {}),
     } : undefined;
+    // Its own layer set (or a usage of one), else its type's, unless it has a material of another kind of its own.
+    const ownLayers = layersOf.get(e.id);
+    const typeLayers = type && !ownMaterial.has(e.id) ? layersOf.get(type.id) : undefined;
+    const materialLayers = ownLayers !== undefined || typeLayers !== undefined
+      ? readMaterialLayers(file, ownLayers ?? (typeLayers as number), ownLayers !== undefined ? "occurrence" : "type", frame,
+        [...shape.extrusions.flatMap((x) => x.base.flatMap((q) => [q, { x: q.x + x.along.x, y: q.y + x.along.y, z: q.z + x.along.z }])), ...shape.points], scale) ?? undefined
+      : undefined;
     // Dedicated rules can place a whole from mesh or box points alone. Use the same
     // shape reading, including mapped fallback, even when no representation is named Body.
     if (hasShape && wholes.has(e.id) && isPhysicalEntity(entity)) drawnWholes.add(e.id);
@@ -1667,6 +1685,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       },
       material: fileMaterial ?? (revitMaterial && !revitMaterial.material ? revitMaterial.words : null),
       ...(typeof materialId === "string" && materialId.trim() ? { materialId: materialId.trim() } : {}),
+      ...(materialLayers ? { materialLayers } : {}),
       ...(runSizing ? { runSizing } : {}),
       ...(runLength !== undefined ? { runLength } : {}),
       ports,

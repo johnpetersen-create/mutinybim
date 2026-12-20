@@ -990,6 +990,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ceiling", "ceiling thickness", "underside", "acoustic tile", "gypsum ceiling", "ifc import"],
   },
   {
+    name: "ifc-layers",
+    title: "Layers kept from an IFC file",
+    builds: "Reads the material layers imported walls and slabs kept from their IFC file with building.layers: each layer's material, thickness and function, the face a wall's first layer is on, and whether the layers add up to the element's thickness.",
+    fixture: "showcase",
+    topics: ["ifc import", "material layers", "layer set", "IfcMaterialLayerSetUsage", "wall layers", "slab layers", "building.layers", "exterior side"],
+  },
+  {
     name: "raise-walls-to-slab",
     title: "Raise existing walls to the slab above",
     builds: "Draws four partitions 10 in under Level 2 under an 8 in slab (a 2 in gap), picks them by their top, raises three to 8 in under Level 2 and runs one to the structure above with building.setWallTop, then stands that one on the topping slab below with building.setWallBase; each keeps its ends, door and material.",

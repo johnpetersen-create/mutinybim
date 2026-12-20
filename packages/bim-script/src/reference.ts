@@ -2899,6 +2899,27 @@ export interface AssemblyThermalSummary {
   readonly missingThermalMaterials: readonly string[];
   readonly missingLayers: readonly AssemblyMissingLayer[];
 }
+export interface ElementLayers {
+  /** The layer set's id (\`project.…\` or an add-on's). */
+  readonly layerSet: string;
+  readonly name: string | null;
+  readonly layers: readonly {
+    readonly materialId: string;
+    /** The material's name; null when this model doesn't have it. */
+    readonly material: string | null;
+    readonly thicknessMm: number;
+    readonly function: string | null;
+  }[];
+  /** Which face of a wall its first layer is on, seen from its start to its end. Null: not set (the model finds it from the rooms). */
+  readonly exteriorSide: "left" | "right" | null;
+  readonly totalMm: number;
+  /** The element's own thickness. Null: it states none (a type). */
+  readonly thicknessMm: number | null;
+  /** How far the layers may be from its thickness: 10 mm, or 2 % of it when that is more. */
+  readonly toleranceMm: number | null;
+  /** The layers add up to its thickness within \`toleranceMm\`. Null: it states no thickness. */
+  readonly fits: boolean | null;
+}
 export interface AssemblyThermalInspection {
   readonly elementId: string;
   readonly kind: string;

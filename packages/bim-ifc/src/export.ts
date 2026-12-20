@@ -35,7 +35,10 @@ import {
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
+  materialIn,
   materialOf,
+  layerSetOf,
+  MATERIAL_EXTERIOR_SIDE_KEY,
   resolveElementMaterial,
   hostedPoints,
   localBounds,
@@ -108,6 +111,7 @@ import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttri
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
+import { MaterialLayerWriter, flatLayerPlace, wallLayerPlace, type LayerPlace } from "./material-layers";
 
 /**
  * Kernel model → IFC 4.3 ADD2 (KERNEL-FOUNDATION §4.3).
@@ -1075,6 +1079,16 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
   const materialMembers = new Map<string, StepRef[]>();
+  /** One IfcMaterial per name, shared by the plain associations and the layer sets. */
+  const materialRefs = new Map<string, StepRef>();
+  const materialRef = (name: string): StepRef => {
+    const known = materialRefs.get(name);
+    if (known) return known;
+    const ref = g.add("IFCMATERIAL", [str255(name), $, $]);
+    materialRefs.set(name, ref);
+    return ref;
+  };
+  const layerWriter = new MaterialLayerWriter(g, materialRef, (id) => materialIn(els, id)?.name ?? id);
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
     const c = contained.get(structureKey) ?? { structure, structureGuid, items: [] };
@@ -1251,6 +1265,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     let planned = false;
     /** Its insulation, tied to it by IfcRelCoversBldgElements, with its own material. */
     const coverings: Array<{ readonly ref: StepRef; readonly material: string | null }> = [];
+    /** Where its material layers lie in its placement, or why that can't be said (a wall, slab or roof). */
+    let layerPlace: LayerPlace | "side" | "shape" = "shape";
 
     if (el.kind === "part") {
       const type = partTypeOf(el);
@@ -1330,12 +1346,15 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ], el.thickness)
         : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
       product = writeElement(el, cls, el.wallType || null, null, placement, body);
+      layerPlace = wallLayerPlace(el.thickness, elementTypeValue(els, el, MATERIAL_EXTERIOR_SIDE_KEY)) ?? "side";
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {
       const plane = slabTop(el);
       const holes = el.placement?.kind === "area" ? el.placement.holes : undefined;
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: plane.topMm }));
       product = writeElement(el, cls, null, null, placement, geo.prism(el.outline, -el.thickness, el.thickness, holes, plane.tilt));
+      // Placed at its top face, its body below: a sloped one's layers don't run straight down.
+      if (!plane.tilt) layerPlace = flatLayerPlace(0);
     } else if (el.kind === "opening") {
       // Turned with its host and boxed through it, from its sill to its head, so a reader sees the door's own shape.
       const hostEl = els[el.hostId];
@@ -1631,7 +1650,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               shifted[i + 2] = (shape.positionsMm[i + 2] ?? 0) - floorMm;
             }
             body = geo.mesh(shifted, shape.indices, false);
-          } else if (shape) body = geo.blocks((shape.form === "prisms" ? shape.blocks : [shape]).map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
+          } else if (shape) {
+            const blocks = shape.form === "prisms" ? shape.blocks : [shape];
+            body = geo.blocks(blocks.map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
+            // One flat body (a flat roof): its layers are built down from its top face.
+            const [first] = blocks;
+            if (first && blocks.every((b) => Math.abs(b.z0 - first.z0) < 0.5 && Math.abs(b.z1 - first.z1) < 0.5)) layerPlace = flatLayerPlace(first.z1 - floorMm);
+          }
         } catch (err) {
           console.error("[bim-ifc] a kind's body did not resolve; exported without a body", { elementId: el.id, kind: el.kind, err });
         }
@@ -1689,6 +1714,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
     }
     attachSets(product.ref, product.guid, el.id, bag, cls.entity);
+    // Its material layers (a wall's, slab's or roof's): the IFC4 architecture profile writes no materials.
+    // A wall's or slab's thickness, or an add-on kind's stated one (a roof's).
+    const layerThickness = el.kind === "wall" || el.kind === "slab" ? el.thickness : el.kind === "ceiling" ? null : numberField(el, "thicknessMm");
+    const layers = layerThickness !== null && schema !== IFC4_ARCHITECTURE_SCHEMA ? layerSetOf(els, el) : null;
+    if (layers && layerThickness !== null) {
+      const fromIfc = "provenance" in el && typeof el.provenance?.ifcGlobalId === "string";
+      layerWriter.add(product.ref, layers, layerThickness, layerPlace, fromIfc);
+    }
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
@@ -1732,8 +1765,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   }
 
   for (const [name, members] of materialMembers) {
-    const material = g.add("IFCMATERIAL", [str255(name), $, $]);
-    g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), material]);
+    g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), materialRef(name)]);
+  }
+  layerWriter.finish((key) => guids.rel("IfcRelAssociatesMaterial", ["layers", key]));
+  const { side, shape: shaped, thickness: unequal } = layerWriter.unplaced;
+  if (side + shaped + unequal > 0) {
+    const why = [
+      side > 0 ? `${side} wall${side === 1 ? " has" : "s have"} no exterior side set` : null,
+      shaped > 0 ? `${shaped} ${shaped === 1 ? "is" : "are"} sloped or not one flat body` : null,
+      unequal > 0 ? `${unequal} ${unequal === 1 ? "has layers that don't" : "have layers that don't"} add up to ${unequal === 1 ? "its" : "their"} thickness` : null,
+    ].filter((w): w is string => w !== null);
+    warn(`Material layers of ${side + shaped + unequal} wall${side + shaped + unequal === 1 ? "" : "s"}, slabs or roofs from an IFC file are in this one without saying which face each layer is on (${why.join("; ")}), so they read back without their layers.`);
   }
 
   for (const [, t] of [...typeObjects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
