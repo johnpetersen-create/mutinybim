@@ -109,6 +109,16 @@ export function cappedPrism(geo: GeometryReader, shellRef: StepToken | undefined
     if (pts.length < 3 || pts.some((p) => !p)) return null;
     faces.push((pts as ImportPoint[]).map((p) => apply(frame, p)));
   }
+  return cappedPrismOf(faces, maxFaces);
+}
+
+/**
+ * `cappedPrism` read from faces in world space, each one loop: a shell's, or a face set's with the triangles in one
+ * plane put back together (`mergeCoplanar`). Null for anything else.
+ */
+export function cappedPrismOf(read: readonly (readonly ImportPoint[])[], maxFaces: number): ImportExtrusion | null {
+  if (read.length < 5 || read.length > maxFaces) return null;
+  const faces = read.map((loop) => [...loop]);
   // Every face there: read from the lying faces alone, a shell missing an upright face would pass for a prism.
   if (!closesRound(faces)) return null;
   const { min: { z: zMin }, max: { z: zMax } } = boxOf(faces.flat());
