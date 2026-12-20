@@ -29,7 +29,7 @@ import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOn
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
-import { ceilingForm, ceilingHeightAtPoint, ceilingRole } from "../ceilings/read";
+import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
@@ -1351,14 +1351,14 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
         return [mark || typeName || "?"];
       case "mark":
         if (el.kind === "ceiling") {
-          const form = ceilingForm(el);
+          if (isOpenToStructure(el)) return ["OPEN TO STRUCTURE"];
           const role = ceilingRole(el);
           const mid = outlineCentroid(el.outline);
           const mm = mid ? ceilingHeightAtPoint(el, mid) : el.heightMm;
           // Metric: whole millimetres (2 743 mm). Otherwise feet and inches to the inch, as before (9'-0").
           const units = unitSystemOf(model);
           const ftIn = units === "metric" ? lengthText(mm, units) : tagLengthText(mm, "ft_in");
-          return [form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
+          return [`${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
         }
         return [mark || "?"];
       case "fields":

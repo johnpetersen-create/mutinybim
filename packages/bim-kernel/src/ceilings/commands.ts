@@ -201,8 +201,10 @@ function cleanedOutline(points: readonly Vec2[], what: string): Vec2[] {
 function cleanedHoles(holes: readonly (readonly Vec2[])[] | null | undefined, around: readonly Vec2[]): Vec2[][] {
   const out: Vec2[][] = [];
   for (const h of holes ?? []) {
-    const hole = cleanedOutline(h, "hole");
-    if (checkCeilingHole(hole, around).fault === "outside") refuse("invalid_value", "A hole must sit inside the ceiling's outline. Draw the opening within it, or redraw the outline around it");
+    const { outline: hole, fault } = checkCeilingHole(h, around);
+    if (fault === "outside") refuse("invalid_value", "A hole must sit inside the ceiling's outline. Draw the opening within it, or redraw the outline around it");
+    if (fault === "too_small") refuse("invalid_value", "A ceiling hole must enclose at least one square millimetre");
+    if (fault) refuse("invalid_value", "A ceiling hole needs at least three distinct corners in order, without crossing itself");
     out.push(hole);
   }
   return out;

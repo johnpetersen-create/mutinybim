@@ -245,6 +245,13 @@ describe("createShowcaseDemoModel", () => {
     for (const el of [branch, piece, tee, model.elements["p001-takeoff-main-s1"]]) expect(el && "groupId" in el && el.groupId).toBe("group-p001-short-takeoff");
   });
 
+  it("prints the active-phase fixture check with its synthetic table on P-001", () => {
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-p001", { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("Synthetic fixture table A");
+    expect(svg).toMatch(/2 required, [0-9]+ modelled/);
+    expect(svg).toMatch(/1 required, [0-9]+ modelled/);
+  });
+
   it("shows on P-001 a 45° wye, a short stub and a drain resized with its branch fitting slid clear (#1116)", () => {
     const trunk = model.elements["p001-dwv-trunk-s1"];
     const arm = model.elements["p001-dwv-short-stub-s1"];

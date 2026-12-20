@@ -1,4 +1,4 @@
-import { ceilingReference, ceilingSlope, ceilingThicknessMm } from "../ceilings/read";
+import { ceilingReference, ceilingSlope, ceilingThicknessMm, isOpenToStructure } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
 import type { Tilt } from "../geometry";
 import { slabTop } from "../placement/slab-top";
@@ -37,10 +37,10 @@ export function slabBody(el: Slab, floorMm: number): LayerBody | null {
 /**
  * A ceiling's body: from its underside, `heightMm` above its level's floor
  * (`levelMm`), up its thickness, along its plane when it slopes. Null when it
- * has no outline.
+ * has no outline or marks an area open to structure.
  */
 export function ceilingBody(c: Ceiling, levelMm: number): LayerBody | null {
-  if (c.outline.length < 3) return null;
+  if (c.outline.length < 3 || isOpenToStructure(c)) return null;
   const z0 = levelMm + c.heightMm;
   const slope = ceilingSlope(c);
   const tilt: Tilt | undefined = slope

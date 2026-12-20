@@ -1,3 +1,5 @@
+import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
+export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
   add3,
   asElementId,
@@ -47,7 +49,7 @@ import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./ki
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
@@ -2752,6 +2754,22 @@ export const plumbing = {
     };
   },
 
+  /**
+   * Required plumbing fixtures from an occupant load, against the fixture table the person supplies, compared with
+   * the fixtures modelled (idea 52). The kit ships no code table: `table` carries its rows and where they come from,
+   * and the result repeats that source. A group no connection type is mapped to is unknown, never zero; a load that
+   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`. Needs a licensed reviewer before it is relied on.
+   */
+  requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult {
+    return onCompleteWorking(ctx, "plumbing.requiredFixtures", (m) => {
+      try {
+        return requiredFixturesOf(m, spec);
+      } catch (error) {
+        if (error instanceof RangeError) throw new ScriptRunError(error.message);
+        throw error;
+      }
+    }, "plumbing.requiredFixtures counts fixtures and spaces in the active phase, so it needs reads: { all: true }.");
+  },
   /**
    * Domestic water and sewer demand for a utility service-availability letter
    * (`plumbing.service_demand`): a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the
