@@ -10,6 +10,7 @@ import {
   type Room,
   type Space,
   type Vec2,
+  type Wall,
 } from "@permitzip/bim-kernel";
 import { DEG, sampleCandelaDirection, sampleTiltFactor } from "./ies-parser";
 import {
@@ -167,6 +168,12 @@ export interface EgressPhotometricsOptions {
   readonly egressPaths?: readonly ExplicitEgressPath[];
   /** When true and `egressPaths` is provided, skip auto-derived corridor/stair/exit-discharge zones. */
   readonly explicitOnly?: boolean;
+  /**
+   * The doors designated as exits. Given, exit discharge pads are made only at these doors; other exterior doors are
+   * left out. A listed door that isn't an exterior ground-floor door is reported in `coverage.uncheckedRoutes`, never
+   * dropped. Absent: every exterior ground-floor door gets a pad, as before.
+   */
+  readonly exitDoorIds?: readonly string[];
 }
 
 export interface SurfacePhotometricSummary {
@@ -300,7 +307,7 @@ type EgressPathEvidence =
       readonly unverifiedFixtures: readonly { readonly id: string; readonly missing: readonly EmergencyEvidenceGap[] }[] };
 export type UncheckedEgressRoute = {
   readonly pathId: string;
-  readonly reason: "invalid_outline" | "unresolved_level" | "duplicate_path_id" | "no_samples";
+  readonly reason: "invalid_outline" | "unresolved_level" | "duplicate_path_id" | "no_samples" | "exit_door_not_found" | "exit_door_not_exterior" | "exit_discharge_disabled";
 };
 
 export interface EgressPathSummary {
@@ -358,6 +365,8 @@ export interface PhotometricsEgressResult {
     readonly uncheckedRoutes: readonly UncheckedEgressRoute[];
     readonly checkedPaths: number;
     readonly uncheckedPaths: number;
+    /** Which doors got an exit discharge pad: the designated exits given (`exitDoorIds`), or every exterior ground-floor door. */
+    readonly exitDoors: { readonly source: "designated" | "exterior_doors"; readonly designated: readonly string[]; readonly sampled: readonly string[] };
   };
   readonly thresholds: typeof NFPA101_IBC_EGRESS_THRESHOLDS;
   readonly emergencyFixtureCount: number;
@@ -678,8 +687,18 @@ export function collectModelSpaces(
   return out;
 }
 
+/** Preserve the legacy automatic search, but never guess the floor of a requested exit. */
+function dischargeLevel(host: Wall, levels: ReturnType<typeof resolveLevels>, requested: boolean): Level | undefined {
+  if (host.placement && "levelId" in host.placement) {
+    const placed = levels.byId.get(host.placement.levelId);
+    if (placed || requested) return placed;
+  }
+  const named = host.partition?.level ? findLevelByName(levels.all, host.partition.level) : undefined;
+  return named ?? (requested ? undefined : levels.all[0]);
+}
+
 /** Auto-derive egress polygons: egress spaces (corridors, lobbies, stairs) + exterior exit discharge pads at exterior doors. */
-function collectAutoEgressZones(model: ModelState, levelFilter?: string): EvaluationPolygon[] {
+function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoors?: ReadonlySet<string>, padded?: Set<string>): EvaluationPolygon[] {
   const levels = resolveLevels(model);
   const allSpaces = collectModelSpaces(model, levelFilter);
   const out: EvaluationPolygon[] = [];
@@ -735,13 +754,11 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string): Evalua
 
     for (const op of elementsOfKind(model.elements, "opening") as Iterable<Opening>) {
       if (op.openingType !== "door") continue;
+      // Idea 68: with designated exits given, only those doors get a discharge pad.
+      if (exitDoors && !exitDoors.has(op.id)) continue;
       const host = model.elements[op.hostId];
       if (!host || host.kind !== "wall") continue;
-      const wallLevel =
-        (host.placement && "levelId" in host.placement ? levels.byId.get(host.placement.levelId) : undefined) ??
-        (host.partition?.level ? findLevelByName(levels.all, host.partition.level) : undefined) ??
-        groundLevel;
-      if (wallLevel.id !== groundLevel.id) continue;
+      if (dischargeLevel(host, levels, exitDoors !== undefined)?.id !== groundLevel.id) continue;
 
       const wx = host.end.x - host.start.x;
       const wy = host.end.y - host.start.y;
@@ -793,6 +810,7 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string): Evalua
         workplaneHeightIn: 0,
         egressKind: "exit_discharge",
       });
+      padded?.add(op.id);
     }
   }
 
@@ -1831,6 +1849,7 @@ export function evaluateEgressPhotometrics(
         ir: options.interReflectance ?? false,
         d: options.battery90MinDerate ?? DEFAULT_BATTERY_90MIN_DERATE,
         xo: options.explicitOnly ?? false,
+        ex: options.exitDoorIds ? [...options.exitDoorIds].sort() : null,
         r: [options.reflectances?.ceiling, options.reflectances?.wall, options.reflectances?.floor],
       })
     : "";
@@ -1857,8 +1876,25 @@ export function evaluateEgressPhotometrics(
   const explicitCounts = new Map<string, number>();
   for (const ep of options.egressPaths ?? []) explicitCounts.set(ep.id, (explicitCounts.get(ep.id) ?? 0) + 1);
   const notedDuplicates = new Set<string>();
+  const exitDoors = options.exitDoorIds ? new Set(options.exitDoorIds) : undefined;
+  const padded = new Set<string>();
   if (!options.explicitOnly) {
-    zones.push(...collectAutoEgressZones(model, options.level));
+    zones.push(...collectAutoEgressZones(model, options.level, exitDoors, padded));
+  }
+  // Account for every requested exit even when automatic sampling was disabled.
+  for (const id of [...(exitDoors ?? [])].sort()) {
+    if (padded.has(id)) continue;
+    const el = model.elements[id];
+    const pathId = `egress_discharge:${id}`;
+    if (el?.kind !== "opening" || el.openingType !== "door") uncheckedRoutes.push({ pathId, reason: "exit_door_not_found" });
+    else if (options.explicitOnly) uncheckedRoutes.push({ pathId, reason: "exit_discharge_disabled" });
+    else {
+      const host = model.elements[el.hostId];
+      const level = host?.kind === "wall" ? dischargeLevel(host, levels, true) : undefined;
+      if (!level) uncheckedRoutes.push({ pathId, reason: "unresolved_level" });
+      else if (!matchesLevelFilter(level, options.level)) ignoredByLevelFilter.push(pathId);
+      else uncheckedRoutes.push({ pathId, reason: "exit_door_not_exterior" });
+    }
   }
   if (options.egressPaths) {
     for (const ep of options.egressPaths) {
@@ -2244,8 +2280,10 @@ export function evaluateEgressPhotometrics(
   const overallMin90Final = Number.isFinite(overallMin90) ? overallMin90 : 0;
   const overallMaxMin = overallMinInitFinal > 1e-4 ? overallMaxInit / overallMinInitFinal : overallMaxInit > 0 ? 999 : 0;
   const overallMaxMin90 = overallMin90Final > 1e-4 ? overallMax90 / overallMin90Final : overallMax90 > 0 ? 999 : 0;
-  const passInitial = !uncheckedRoutes.length && paths.length > 0 && paths.every((p) => p.passInitial);
-  const pass90Min = !uncheckedRoutes.length && paths.length > 0 && paths.every((p) => p.pass90Min);
+  const missingExits = exitDoors?.size === 0 && !options.explicitOnly;
+  const complete = !missingExits && !uncheckedRoutes.length && paths.length > 0;
+  const passInitial = complete && paths.every((p) => p.passInitial);
+  const pass90Min = complete && paths.every((p) => p.pass90Min);
   const elapsedMs = round2(performance.now() - t0);
 
   const uncheckedPaths = paths.filter((p) => p.evidence.status === "not_checked").length + uncheckedRoutes.length;
@@ -2257,9 +2295,12 @@ export function evaluateEgressPhotometrics(
     interReflectance,
     battery90MinDerate,
     coverage: {
-      status: checkedPaths === 0 || uncheckedPaths > 0 ? "not_checked" : passInitial && pass90Min ? "pass" : "fail",
+      status: missingExits || checkedPaths === 0 || uncheckedPaths > 0 ? "not_checked" : passInitial && pass90Min ? "pass" : "fail",
       scope: options.explicitOnly ? "explicit_only" : "model_and_explicit",
       levelFilter: options.level ?? null, ignoredByLevelFilter, uncheckedRoutes, checkedPaths, uncheckedPaths,
+      exitDoors: exitDoors
+        ? { source: "designated", designated: [...exitDoors].sort(), sampled: [...padded].sort() }
+        : { source: "exterior_doors", designated: [], sampled: [...padded].sort() },
     },
     thresholds: T,
     emergencyFixtureCount: emergencyLuminaires.length,

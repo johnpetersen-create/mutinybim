@@ -1,4 +1,5 @@
 /**
+ * @mutinybim-bare-kernel
  * @jest-environment node
  */
 import fs from 'node:fs'

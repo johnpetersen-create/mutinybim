@@ -1,7 +1,8 @@
-import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
+import { clipPolygonToConvex, convexHullCcw, fineLengthText, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement } from "@permitzip/bim-kernel/types";
 import { deepestOverlap, distance, effectiveRuleParams, engagedEdge, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { beamEndColumn } from "./load-path";
+import type { FrameSupportColumn } from "./frame";
+import { beamEndColumn, BEARING_SLACK_MM } from "./load-path";
 import { sectionById } from "./sections";
 
 /**
@@ -73,7 +74,7 @@ interface Member {
 const ft = (mm: number) => Math.round((mm / MM_PER_FT) * 10) / 10;
 
 /** A member by its mark when it has one (DT-2, IT-1), else as the lint names it. */
-function nameOf(ctx: RuleContext, id: string): string {
+export function nameOf(ctx: RuleContext, id: string): string {
   const el = ctx.model.elements[id] as { readonly values?: Readonly<Record<string, unknown>> } | undefined;
   const mark = el?.values?.["mark"];
   return typeof mark === "string" && mark.trim() ? mark.trim() : ctx.name(id);
@@ -485,6 +486,72 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
       fix: { tool: "bim_run_script", hint: clip(`seat ${name} on a column, beam ledge, corbel or wall; accept this warning if it is a cantilever`, 120) },
     });
   }
+}
+
+/**
+ * Only the beam's top face can carry the post here. Keep each solid separate:
+ * an inverted tee's ledges are wider than its web but far below the web top.
+ * On a slope the gap varies linearly, so its extrema occur at corners of the
+ * actual contact patch, never on an extension past a plumb beam end.
+ */
+function meetsBeamTop(post: readonly Convex[], z: number, beam: readonly Convex[], f: MemberFrame, across: number, slack: number, settings: SeatSettings): boolean {
+  const top = f.ranges[2][1];
+  return beam.some((piece) => {
+    const points = piece.points.filter((q) => top - frameStations(f, q)[2] <= EPS_MM);
+    if (points.length < 3) return false;
+    const sides = points.map((q) => frameStations(f, q)[1]);
+    if (across < Math.min(...sides) - slack || across > Math.max(...sides) + slack) return false;
+    const face = convexHullCcw(points);
+    if (face.length < 3) return false;
+    return post.some((part) => {
+      const patch = clipPolygonToConvex(convexHullCcw(part.points), face);
+      if (patch.length < 3 || signedPolygonArea(patch) <= EPS_MM * EPS_MM) return false;
+      const gaps = patch.map(({ x, y }) => (frameStations(f, { x, y, z })[2] - top) / f.axes[2].z);
+      return Math.min(...gaps) <= settings.seatGapMm + EPS_MM && Math.max(...gaps) >= -settings.tolMm - EPS_MM;
+    });
+  });
+}
+
+/**
+ * The beams a post stands on, by name order; empty when there is none. For a column the load path finds bearing on
+ * nothing: its bearings name footings and columns only, and stay as they are, since it carries no load into a beam.
+ *
+ * - In plan, the post's centre is on the beam or within the load path's bearing slack of it, and never past the
+ *   post's own edge, so a small post clear of the beam does not count. The two outlines must also overlap in plan:
+ *   a turned post off a beam's corner can be within the slack both ways and still touch no part of it.
+ * - The post's base meets the beam's top within the overlap: at most struct.bearing_length's seat gap above it (a
+ *   bearing pad) and the clash tolerance below it. The load path's 600 mm between bearing heights is for a beam's
+ *   depth between two columns; here it would call a post a foot above a beam one that stands on it.
+ * - On a sloped beam the post may be cut to the high or the low side of that overlap.
+ */
+export function beamsUnderPost(ctx: RuleContext, post: FrameSupportColumn): string[] {
+  const body = ctx.body(post.id);
+  const el = ctx.model.elements[post.id];
+  if (!body || el?.kind !== "column") return [];
+  const settings = seatSettings(ctx);
+  const { seatGapMm, tolMm } = settings;
+  const slack = Math.min(BEARING_SLACK_MM, el.size.x / 2, el.size.y / 2);
+  const { position: at, baseZMm: z } = post;
+  // The slack is along and across each beam, so a beam running diagonally can be up to its diagonal away in x or y.
+  const far = slack * Math.SQRT2;
+  const reach = { min: { x: at.x - far, y: at.y - far, z: z - seatGapMm - EPS_MM }, max: { x: at.x + far, y: at.y + far, z: z + tolMm + EPS_MM } };
+  const found = new Set<string>();
+  for (const near of ctx.obstaclesNear(reach)) {
+    const id = near.elementId;
+    const beam = id ? ctx.model.elements[id] : undefined;
+    if (!id || beam?.kind !== "beam" || !comparable(body, near) || !ctx.coexists(post.id, id)) continue;
+    const member = memberOf(ctx, id);
+    if (!member?.frame) continue;
+    const f = member.frame;
+    // Beams have plumb ends, so the station along one is read in plan, not along its slope.
+    const run = { x: beam.end.x - beam.start.x, y: beam.end.y - beam.start.y };
+    const length = Math.hypot(run.x, run.y);
+    const station = ((at.x - beam.start.x) * run.x + (at.y - beam.start.y) * run.y) / length;
+    if (station < -slack || station > length + slack) continue;
+    const [, across] = frameStations(f, { x: at.x, y: at.y, z });
+    if (meetsBeamTop(body.pieces(), z, member.pieces, f, across, slack, settings)) found.add(id);
+  }
+  return [...found].sort();
 }
 
 /** A partial script read must hold every member kind a seat or a clash could be with. */

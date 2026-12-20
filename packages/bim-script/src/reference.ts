@@ -360,7 +360,7 @@ function jsonSchemaOf(schema: z.ZodType): Json {
   return rest;
 }
 
-/** A model-specific read as an agent can call it. Only selected opt-in packs advertise reads here. */
+/** A read from a pack active for this model. */
 export interface ScriptReadEntry {
   readonly kind: "read";
   readonly name: string;
@@ -375,28 +375,37 @@ function codePointOrder(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function readEntry(addOn: string, version: string, { id, label }: { id: string; label: string }): ScriptReadEntry {
+  return { kind: "read", name: id, label, addOn, version, signature: `ctx.read(${JSON.stringify(id)}, input)` };
+}
+
+/** Only selected opt-ins belong in the add-on index. */
 export function scriptAddOnReads(): readonly ScriptReadEntry[] {
   const set = activePackSet();
   const own = new Map(set.packs.filter((p) => !p.manifest.firstParty && !isFirstPartyPackId(p.manifest.id)).map((p) => [p.manifest.id, p.manifest]));
   if (!own.size) return [];
   return set.rowsByPack(PACK_READ_POINT).flatMap(({ packId, rows }) => {
     const pack = own.get(packId);
-    return pack ? rows.map(({ id, label }): ScriptReadEntry => ({
-      kind: "read", name: id, label, addOn: packId, version: pack.version, signature: `ctx.read(${JSON.stringify(id)}, input)`,
-    })) : [];
+    return pack ? rows.map((row) => readEntry(packId, pack.version, row)) : [];
   }).sort((a, b) => codePointOrder(a.name, b.name));
 }
 
-/**
- * One opt-in read's topic, with its worked script where the kit has one: examples/opt-in/<the read id with its dots and
- * underscores as dashes>.ts, or for an add-on's Showcase read (`<addOn>.showcase_commands`) the shared showcase.ts.
- */
+/** An exact topic also resolves the built-in reads active on this model. */
 export function scriptAddOnReadTopic(name: string) {
   const key = name.trim().toLowerCase();
-  const read = scriptAddOnReads().find((r) => r.name.toLowerCase() === key);
-  if (!read) return read;
-  const example = OPT_IN_EXAMPLE_SOURCES[read.name.replace(/[._]/g, "-")] ?? (read.name === `${read.addOn}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined);
-  return example ? { ...read, example } : read;
+  const set = activePackSet();
+  for (const { packId, rows } of set.rowsByPack(PACK_READ_POINT)) {
+    const row = rows.find((r) => r.id.toLowerCase() === key);
+    if (!row) continue;
+    const pack = set.pack(packId)?.manifest;
+    if (!pack) continue;
+    const read = readEntry(packId, pack.version, row);
+    const example = pack.firstParty || isFirstPartyPackId(packId)
+      ? KIT_EXAMPLES.find((x) => x.topics.includes(row.id))?.source
+      : OPT_IN_EXAMPLE_SOURCES[row.id.replace(/[._]/g, "-")] ?? (row.id === `${packId}.showcase_commands` ? OPT_IN_EXAMPLE_SOURCES["showcase"] : undefined);
+    return example ? { ...read, example } : read;
+  }
+  return undefined;
 }
 
 /** A JSON Schema as a TypeScript type. `$ref` (recursive shapes) read as unknown. */
@@ -1567,6 +1576,24 @@ export interface HvacRatings {
 /** A part's air pressure drop on its type: inches of water at the airflow it is rated at, or a loss coefficient C. The manufacturer's or the engineer's value. */
 export interface AirPressureDrop { readonly inWc?: number; readonly atCfm?: number; readonly lossCoefficient?: number }
 export type TitleSignatureField = "engineer_name" | "checked_by" | "seal_statement";
+export interface HostedFinishSpec {
+  readonly expectedRevision: number; readonly id: string; readonly spaceId: string; readonly overheadSlabId: string;
+  readonly typeId: string; readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly height: Measure; readonly minimumHeightAboveDatum: Measure; readonly minimumGapBelowSlab: Measure;
+  readonly assumption: "finish_only_support_not_designed"; readonly confirm?: string;
+}
+export interface HostedFinishReceipt {
+  readonly format: "mutiny.hosted-finish-review/v1"; readonly modelId: string; readonly revision: number;
+  readonly ceilingId: string; readonly spaceId: string; readonly levelId: string; readonly overheadSlabId: string;
+  readonly upperLevelId: string; readonly typeId: string; readonly outlineMm: readonly { x: number; y: number }[];
+  readonly planArea: Measure; readonly height: Measure; readonly undersideElevation: Measure; readonly gapToUnderside: Measure;
+  readonly minimumHeightAboveDatum: Measure; readonly minimumGapBelowSlab: Measure;
+  readonly assumption: "finish_only_support_not_designed"; readonly digest: string;
+}
+export type HostedFinishResult =
+  | { readonly status: "withheld"; readonly reason: string }
+  | { readonly status: "reviewed" | "proposed"; readonly receipt: HostedFinishReceipt };
+
 export type TitleReviewField = "project_name" | "project_number" | "contract_number" | TitleSignatureField;
 export type TitleSignaturePolicy = { readonly field: TitleSignatureField; readonly expectation: "required" } | { readonly field: TitleSignatureField; readonly expectation: "not_applicable"; readonly reason: string };
 export interface ReviewedTitleProfile {
@@ -2208,6 +2235,37 @@ export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regio
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+export interface StoreyWallFacePartCopySpec {
+  readonly circuit?: { readonly sourceLinkId: string; readonly copyLinkId: string; readonly panelId: string; readonly position: number };
+  readonly sourcePartId: string;
+  readonly sourceWallId: string;
+  readonly targetWallId: string;
+  readonly copyId: string;
+  readonly targetStation: Measure;
+  readonly targetSide: 1 | -1;
+  readonly reviewDigest?: string;
+}
+export interface WallFacePartCopyBasis {
+  readonly omittedHostIds: readonly string[];
+  readonly modelId: string;
+  readonly revision: number;
+  readonly remap: { readonly sourcePartId: string; readonly copyId: string; readonly sharedTypeId: string; readonly sourceWallId: string;
+    readonly targetWallId: string; readonly sourceLevelId: string; readonly targetLevelId: string };
+  readonly stationMm: number;
+  readonly side: 1 | -1;
+  readonly faceOffsetMm: number;
+  readonly heightAboveWallBaseMm: number;
+  readonly offsetMm: number;
+  readonly position: { readonly x: number; readonly y: number };
+  readonly rotationDeg: number;
+  readonly startsUnmarked: true;
+}
+export interface StoreyWallFacePartCopyBasis extends WallFacePartCopyBasis {
+  readonly circuit?: Readonly<{ sourceLinkId: string; copyLinkId: string; panelId: string; panelTypeId: string; sourcePosition: number; position: number; connector: string; port: string; startsUndescribed: true }>;
+}
+export type StoreyWallFacePartCopyReview =
+  | { readonly state: "not_checked" | "refused"; readonly reason: string }
+  | { readonly state: "reviewed" | "staged"; readonly basis: StoreyWallFacePartCopyBasis; readonly reviewDigest: string };
 export interface WallAlternativeBase { readonly modelId: string; readonly revision: number }
 export interface WallAlternativeDraft { readonly label: string; readonly base: WallAlternativeBase; readonly command: unknown }
 export interface WallAlternativesSpec { readonly wallIds: readonly string[]; readonly alternatives: readonly [WallAlternativeDraft, WallAlternativeDraft] }
@@ -2855,6 +2913,7 @@ export interface ResizeRunsOptions {
   /** One segment: only this stretch of it. An end on a tap moves just clear of it, the tap staying on the larger main. */
   readonly from?: Measure;
   readonly to?: Measure;
+  /** Where a neighbour keeps its size. { family: "duct.transition.eccentric", params: { flat: "top" } } keeps that side flat and moves the resized pieces onto its shifted centreline. */
   readonly transition?: Extract<EditCommand, { type: "resize_stretch" }>["transition"];
   readonly slideHosted?: boolean;
   /** Swap the part at the end of the run for a type whose neck takes the new size, in the same edit (no transition). */
@@ -2969,6 +3028,7 @@ export interface OpeningHoleReach { start?: Measure; end?: Measure; below?: Meas
 export interface OpeningHole { readonly reach: { readonly start: number; readonly end: number; readonly below: number; readonly above: number }; readonly width: number; readonly height: number; readonly from: number; readonly to: number; readonly bottom: number; readonly top: number }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
+export interface BeamBlockout { readonly along: Measure; readonly side: "left" | "right"; readonly length: Measure; readonly depth: Measure }
 export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export type PassageSection = { readonly kind: "space_section"; readonly space: string; readonly from: PlanPoint; readonly to: PlanPoint } | { readonly kind: "door_opening"; readonly opening: string };
@@ -3165,6 +3225,14 @@ export interface DemandProfileItem {
   readonly name: string; readonly description?: string; readonly trade: string; readonly edition?: string;
   readonly profile: Readonly<Record<string, unknown>>; readonly facts?: Readonly<Record<string, number>>;
 }
+export interface SchoolLightingMinimum {
+  readonly areaFt2: number;
+  readonly vaPerFt2: number;
+  readonly minimumVa: number;
+  readonly continuousIncluded: boolean;
+  readonly citation: string;
+  readonly verified: boolean;
+}
 export interface LuminaireSourceEvidenceSpec {
   /** Exact placed native lighting fixture IDs, at most eight. */
   readonly fixtureIds: readonly string[];
@@ -3201,6 +3269,8 @@ export interface EgressLightingCheckSpec {
   interReflectance?: boolean; battery90MinDerate?: number;
   egressPaths?: readonly { id: string; name: string; levelId?: string; levelName?: string; outline?: readonly { x: Measure | number; y: Measure | number }[]; polyline?: readonly { x: Measure | number; y: Measure | number }[]; widthFt?: number }[];
   explicitOnly?: boolean;
+  /** "designated" reads Yes flags on doors. Include "opening" in reads.kinds. */
+  exitDoors?: "designated" | readonly string[];
 }
 export interface PhotometricOverlaySpec {
   mode: PhotometricOverlayMode; showContours?: boolean; showGridValues?: boolean; showFailingHighlights?: boolean;
@@ -3416,6 +3486,20 @@ export interface BuildingCodeReport { readonly code: string; readonly summary: {
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions" | "structure" | "door_clearance";
 /** routes.hostedOn: one fitting hosted on a straight piece. A double fitting (two branches from opposite sides at one station) has openings \`branch\` and \`branch_2\`. */
 export interface HostedFittingInfo { readonly id: string; readonly family: string | null; readonly label: string; readonly stationMm: number; readonly double: boolean; readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[]; }
+export interface PathPiece {
+  readonly id: string;
+  readonly pointsMm: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+  readonly lengthMm: number;
+  readonly radiusMm?: number;
+  readonly turnDeg?: number;
+}
+export interface PathTrace {
+  readonly status: "linked" | "open" | "broken";
+  readonly levelId: string | null;
+  readonly pieces: readonly PathPiece[];
+  readonly lengthMm: number | null;
+  readonly issues: readonly string[];
+}
 /** routes.reachableFrom: where the walk starts, and optionally one system (id or name) whose segments and fittings it walks. */
 export interface ReachableFromOptions { readonly seeds: readonly string[]; readonly system?: string; }
 /** Every part, segment and fitting the seeds reach (part.links, run_fitting.ports[].link, run_fitting.host, run_segment.links and branches, both ways), and the segments and fittings none reaches. Ids sorted. */
@@ -4634,6 +4718,15 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string; readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
 }
+export interface UnitFlowRow {
+  readonly unitId: string; readonly unitName: string; readonly connector: string; readonly systemKind: string; readonly flowUnit: string;
+  readonly terminals: readonly { readonly partId: string; readonly name: string; readonly connector: string; readonly flow: number | null }[];
+  readonly loadPoints: readonly { readonly id: string; readonly name: string; readonly flow: number | null }[];
+  readonly connectedFlow: number; readonly unknownTerminals: number; readonly sharedWith: readonly string[];
+  readonly scheduledFlow: number | null; readonly scheduledFrom: "given" | "connector" | "part_value" | "not_set";
+  readonly difference: number | null; readonly state: "matches" | "over" | "under" | "unknown"; readonly line: string;
+}
+export interface UnitFlowsReport { readonly units: readonly UnitFlowRow[]; readonly summary: string }
 export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export type EvidenceRegion = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
 export interface QuestionExchangeSelection {
@@ -5525,7 +5618,7 @@ export interface BidLevelingComparison {
   readonly modelId: string; readonly revision: number; readonly referenceSourceId: string;
   readonly sources: readonly Record<string, unknown>[];
   readonly lines: readonly Record<string, unknown>[];
-  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
+  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[]; readonly partialInSources?: readonly string[] }[];
 }
 export interface PinnedCurrencyRate {
   readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number;

@@ -1,7 +1,8 @@
 import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingThicknessMm, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { footingThicknessMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { blockedOutVolumeMm3 } from "./blockouts";
 import { sectionNameOf, STANDARD_GRAVITY } from "./frame";
 import { sectionById } from "./sections";
 
@@ -18,7 +19,8 @@ import { sectionById } from "./sections";
  *   section, as its class would be, not by its width × depth box. Any other
  *   plain beam falls through to the kernel's rectangle.
  * - Precast beams and columns: volume = catalogue profile area × plan span or height (the
- *   same outline the 3D body extrudes), weight = volume × the row's unit weight.
+ *   same outline the 3D body extrudes), weight = volume × the row's unit weight. A
+ *   precast beam's blockouts (`struct.blockouts`) come off both, as the body leaves them out.
  * - Pad footings: volume = width × depth × thickness.
  * - Other footings: the same, from a stated thickness only.
  *
@@ -30,6 +32,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 const MM_PER_M = 1000;
 const MM2_PER_M2 = 1e6;
+const MM3_PER_M3 = 1e9;
 
 const COUNT: MeasureDef = { key: "qto.count", kind: "count", unit: "ea", from: "one per element", label: "Count" };
 const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; plan span for a plumb precast profile)", label: "Volume" };
@@ -75,6 +78,15 @@ function measureSectionedBeam(el: BimElement, elements: Elements): Readonly<Reco
   // The tee mesh has plumb ends. Its density applies to its enclosed volume.
   // A specified mass per metre and rolled steel weights follow the actual line.
   const sweepM = el.classId === "struct.beam_precast" || sec?.plumb === true ? planMm / MM_PER_M : length;
+  const precast = el.classId === "struct.beam_precast" ? precastSectionOf(elements, el) : null;
+  const blockouts = precast ? precastBlockoutsOf(el, precast) : null;
+  if (precast && blockouts && sweepM > 0) {
+    // What the blocked-out body holds: each stretch's section area × its plan length. Its weight is that volume's.
+    const volumeM3 = blockedOutVolumeMm3(precast.profile, blockouts, planMm) / MM3_PER_M3;
+    out["qto.volume"] = volumeM3;
+    withMass(out, elements, el, length, (to(precast.density, "kg/m3") * volumeM3) / sweepM, sweepM);
+    return out;
+  }
   if (sec) out["qto.volume"] = sec.areaM2 * sweepM;
   withMass(out, elements, el, length, sec?.kgPerM ?? null, sweepM);
   return out;

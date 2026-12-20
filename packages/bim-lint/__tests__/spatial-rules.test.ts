@@ -28,6 +28,57 @@ function placePanel(m: Model, at: { x: number; y: number }): void {
   m.ok({ type: "set_part_clearances", id: "mdp-1", scope: "instance", overrides: { working_space: { name: WORKING.name, purpose: "working_space", face: "front", depth: 3 * FT, width: 30 * IN, height: 6.5 * FT, fromFloor: true } } });
 }
 
+describe("clearance-intrusion on linked slopes", () => {
+  // A closed slab rises four feet, crossing floor level halfway along Y.
+  const w = 60 * FT, h = 40 * FT;
+  const xyz = [-3, -2].flatMap(z => [[0, 0, z * FT], [w, 0, z * FT], [w, h, (z + 4) * FT], [0, h, (z + 4) * FT]]);
+  const faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+    .flatMap(([a, b, c, d]) => [a, b, c, a, c, d].flatMap(i => xyz[i!]!));
+  const ramp = (trianglesMm?: readonly number[], elevation = 0, top = 2 * FT) => {
+    const link = linkedBuilding();
+    return [{ ...link, elements: [{
+      ...link.elements[elevation ? 1 : 0]!,
+      box: [0, 0, elevation - 3 * FT, w, h, elevation + top] as const,
+      trianglesMm: trianglesMm?.map((n, i) => i % 3 === 2 ? elevation + n : n),
+    }] }];
+  };
+
+  it("clears a working space above the low end but catches the same slab uphill", () => {
+    const m = new Model();
+    placePanel(m, { x: 10 * FT, y: 10 * FT });
+    expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([]);
+    m.ok({ type: "move_elements", ids: ["mdp-1"], delta: { x: 0, y: 20 * FT } });
+    expect(fired(m, "clearance-intrusion", ramp(faces))).toEqual([expect.stringContaining("working space")]);
+  });
+
+  it("retains the bounds finding for absent, open, invalid, duplicate or mismatched geometry", () => {
+    const m = new Model();
+    placePanel(m, { x: 10 * FT, y: 10 * FT });
+    for (const link of [ramp(), ramp(faces.slice(9)), ramp([NaN, ...faces.slice(1)]),
+      ramp([...faces, ...faces]), ramp(faces, 0, 3 * FT)]) {
+      expect(fired(m, "clearance-intrusion", link)).toEqual([expect.stringContaining("working space")]);
+    }
+  });
+
+  it("keeps the review when a folded-back sheet has paired edges but no thickness", () => {
+    const m = new Model();
+    placePanel(m, { x: 10 * FT, y: 10 * FT });
+    // The same face twice, then a double-sided quad with different diagonals.
+    for (const indices of [[0, 1, 6, 6, 1, 0], [0, 1, 6, 0, 6, 7, 0, 7, 1, 1, 7, 6]]) {
+      expect(fired(m, "clearance-intrusion", ramp(indices.flatMap(i => xyz[i]!))))
+        .toEqual([expect.stringContaining("working space")]);
+    }
+  });
+
+  it("checks a rooftop service zone above the local deck", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 20 * FT, y: 10 * FT });
+    withServiceZone(m);
+    expect(fired(m, "clearance-intrusion", ramp(undefined, ROOF_ELEVATION))).toHaveLength(1);
+    expect(fired(m, "clearance-intrusion", ramp(faces, ROOF_ELEVATION))).toEqual([]);
+  });
+});
+
 describe("clearance-intrusion", () => {
   it("a second rooftop unit inside the first one's service access is flagged, by name and depth", () => {
     const m = new Model();

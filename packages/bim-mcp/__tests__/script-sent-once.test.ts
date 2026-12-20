@@ -243,6 +243,24 @@ describe("script-sent-once", () => {
     await c.close();
   });
 
+  it("lands either model's preview after running one script on both models concurrently", async () => {
+    const c = await connect(localHost());
+    try {
+      const run = (model_id: string) => c.call("bim_run_script", { model_id, script: { source: SOURCE, reads: READS } });
+      const [a, b] = await Promise.all([run("demo"), run("other")]);
+      expect(a.script_id).toMatch(KEPT_SCRIPT_ID);
+      expect(b.script_id).toBe(a.script_id);
+      expect(await levelNine()).toBeUndefined();
+      expect(await levelNine("other")).toBeUndefined();
+      expect(await c.call("bim_apply_output", argsOf(a))).toMatchObject({ status: "saved" });
+      expect(await levelNine("other")).toBeUndefined();
+      expect(await c.call("bim_apply_output", argsOf(b))).toMatchObject({ status: "saved" });
+      for (const id of ["demo", "other"]) expect(await levelNine(id)).toMatchObject({ name: "Level 9" });
+    } finally {
+      await c.close();
+    }
+  });
+
   it("nothing can be swapped between the preview and the landing: other values, selection, area, model or output are refused before anything runs", async () => {
     const c = await connect(localHost());
     const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: SOURCE, reads: READS }, values: { height: 3 } });

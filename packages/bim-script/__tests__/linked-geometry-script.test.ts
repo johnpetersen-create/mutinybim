@@ -2,9 +2,10 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import branchRegister from "../examples/branch-linked-register";
 import linkedReceptacle from "../examples/linked-wall-receptacle";
-import { executeCommand, withUpgradePolicy, PARTS_LINKED_WALL_FACE_FEATURE, DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, lengthText, withUpgradePolicy, PARTS_LINKED_WALL_FACE_FEATURE, DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import {
   building,
+  equipment,
   defineScript,
   kitDeclarations,
   modelSliceSchema,
@@ -262,6 +263,68 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     // A footprint the slice cannot hold is refused at the boundary, never trimmed to something else.
     const tooLong = { ...stated.elements[3]!, footprint: Array.from({ length: 130 }, (_, i) => i) };
     expect(modelSliceSchema.shape.linkedSources.safeParse([{ ...stated, elements: [tooLong] }]).success).toBe(false);
+  });
+
+  it("rehosts a batch on the named IFC instance, preserving marks, heights, IDs and finish side", async () => {
+    installFirstPartyAddOns();
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, linked: true, kinds: ["part", "part_type"] },
+      parameters: {},
+      run(ctx) {
+        const ids = [3650, 4300].map((y, i) => equipment.place(ctx, {
+          type: "builtin:duplex-receptacle@1", level: "L1", mark: `R-${i}`, height: units.mm(450),
+          at: { x: units.mm(3000 + i * 500), y: units.mm(y) },
+        }).id);
+        const seats = equipment.hostOnLinkedWall(ctx, ids, { linkedModelId: "studio", maxDistance: units.mm(250) });
+        ctx.report("seats", { ids, seats });
+      },
+    });
+    const linkedSources = [
+      { ...LINKED_SOURCES[0]!, linkId: "other", elements: [{ ...LINKED_SOURCES[0]!.elements[0]!, wallCuts: [], box: [0, 3620, 0, 8000, 3720, 3600] as const }] },
+      { ...LINKED_SOURCES[0]!, linkId: "studio" },
+    ];
+    let model = baseModel();
+    const slice = sliceModel(model, script.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE], {}, { linkedSources });
+    const out = await runScript(script, { slice: modelSliceSchema.parse(slice), values: {}, scriptHash: "ifc-wall" });
+    if (out.kind !== "edits") throw new Error("expected two hosted devices");
+    const { ids, seats } = out.report![0]!.value as { ids: string[]; seats: unknown[] };
+    expect(seats).toMatchObject([
+      { partId: ids[0], linkedModelId: "studio", globalId: "w-1", distanceMm: 250, side: -1 },
+      { partId: ids[1], linkedModelId: "studio", globalId: "w-1", distanceMm: 200, side: 1 },
+    ]);
+    for (const batch of out.batches) {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, batch));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    }
+    for (const [i, id] of ids.entries()) {
+      expect(model.elements[id]).toMatchObject({
+        id, mark: `R-${i}`, offsetMm: 450, position: { x: 3000 + i * 500, y: i ? 4100 : 3900 }, rotationDeg: i ? 0 : 180,
+        host: { kind: "linked_wall_face", linkedModelId: "studio", globalId: "w-1", stationMm: 3000 + i * 500 },
+      });
+    }
+  });
+
+  it.each([
+    ["other", undefined, 500], ["studio", "w-2", 500], ["studio", "w-1", 249], ["arch-ifc-1", undefined, 500],
+  ] as const)("refuses a missing instance, wrong storey, excessive distance or file ID (%s, %s, %i)", async (linkedModelId, globalId, distance) => {
+    installFirstPartyAddOns();
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, linked: true, kinds: ["part", "part_type"] }, parameters: {},
+      run(ctx) {
+        const part = equipment.place(ctx, { level: "L1", type: "builtin:duplex-receptacle@1", at: { x: units.mm(3000), y: units.mm(3650) }, height: units.mm(450) });
+        equipment.hostOnLinkedWall(ctx, part.id, { linkedModelId, ...(globalId ? { globalId } : {}), maxDistance: units.mm(distance) });
+      },
+    });
+    const linkedSources = LINKED_SOURCES.map(source => ({ ...source, linkId: "studio" }));
+    for (const unitSystem of ["imperial", "metric"] as const) {
+      const model = { ...baseModel(), settings: { ...DEFAULT_SETTINGS, unitSystem } };
+      const slice = sliceModel(model, script.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE], {}, { linkedSources });
+      await expect(runScript(script, { slice, values: {}, scriptHash: "ifc-wall-missing" })).rejects.toThrow(
+        `No linked wall face in "${linkedModelId}" within ${lengthText(distance, unitSystem)} of`,
+      );
+    }
   });
 
   it("commits the linked duplex example with a stable wall identity and exact cut placement", async () => {

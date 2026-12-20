@@ -2,8 +2,8 @@ import { columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTIN
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { drawnFootingThicknessMm, precastSectionOf } from "./bodies";
-import { STRUCT_KEYS } from "./frame";
-import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { sectionNameOf } from "./frame";
+import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
 
 /**
@@ -27,7 +27,7 @@ const deflectionRatio = (span: Quantity<"length">, deflection: Quantity<"length"
 };
 
 const READS_TYPE = { elementKinds: ["element_type"] } as const;
-const READS_FRAME = { elementKinds: ["level", "column", "beam", "slab", "component", "part", "part_type", "element_type"] } as const;
+const READS_FRAME = { elementKinds: LOAD_PATH_READ_KINDS } as const;
 
 interface LoadPathIndex {
   readonly beams: ReadonlyMap<string, BeamLoadResult>;
@@ -45,9 +45,7 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    // The walk has no reaction for a footing without a bearing column.
-    // Keep a real zero (e.g. no equipment) when a column does bear on it.
-    footings: new Map(result.footings.filter((f) => f.columnIds.length > 0).map((f) => [f.id, f] as const)),
+    footings: new Map(result.footings.filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;
@@ -78,13 +76,6 @@ const forceField = (path: string, label: string, classes: readonly string[], rea
   deps: READS_FRAME,
   read: (el, ctx) => finite(read(el, loadPathFor(ctx.elements))),
 });
-
-function sectionNameOf(elements: Elements, el: BimElement): string | null {
-  const fromVal = textOrNull(elementTypeValue(elements, el, STRUCT_KEYS.section));
-  if (fromVal) return fromVal;
-  if (el.kind === "beam") return textOrNull(el.sectionName);
-  return null;
-}
 
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);

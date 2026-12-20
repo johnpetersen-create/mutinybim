@@ -222,7 +222,8 @@ export interface ClashCheckSpec {
    * in its dedicated space), not every finding near them. Default false.
    */
   readonly involving?: boolean;
-  /** Include clashes and clearances against linked IFC/reference models attached to the run (default true when linked models are present). */
+  /** Include clashes and clearances against attached references (default true). Closed linked roof
+   * and slab faces can disprove a static clearance-intrusion bounds overlap. Review remaining linked depths in section. */
   readonly includeLinked?: boolean;
   /** Distance threshold for hard clashes and junction findings (default 1/2"). */
   readonly tolerance?: Measure;

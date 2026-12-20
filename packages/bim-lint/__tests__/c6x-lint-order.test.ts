@@ -16,8 +16,8 @@ const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct
 /** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
 const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang"];
 
-/** Structural's structure-against-structure checks (#1226): unranked, so they run after its footing check, in the order the add-on gives them. */
-const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"];
+/** Structural's structure-against-structure checks (#1226) and its column on a beam (#1513): unranked, so they run after its footing check, in the order the add-on gives them. */
+const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam"];
 
 /** Plumbing WS-2 (#206) clear-water, backflow taxonomy and code lint rules (IPC 604.8 / 607.3 / 608 / 803.2 / 903.5 / 1003.3, IFGC 402.4 / 408.4 / 501.2). */
 const ADDED_PLUMBING_WS2 = [
@@ -131,7 +131,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
 ];
 
 describe("c6x-lint-order", () => {
-  it("preserves batch 5c order and metadata with the declared terminal demand revision", () => {
+  it("preserves batch 5c order and metadata with the declared rule revisions", () => {
     const now = activeLintRules()
       .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
       .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
@@ -147,10 +147,10 @@ describe("c6x-lint-order", () => {
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
       ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
     ];
-    // Pin both the revised terminal demand and the full dedicated footprint
+    // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
     const expected = BATCH_5C.map((row): Row => {
-      if (row[0] === "zero-flow-terminal") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "zero-flow-terminal" || row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       return row;
     });

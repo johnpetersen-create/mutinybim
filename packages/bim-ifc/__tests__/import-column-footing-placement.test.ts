@@ -145,11 +145,14 @@ describe("an imported column or footing keeps its height, turn and height above 
   it("lands every showcase column and footing at its original's height and turn, drawn where its original is", () => {
     const source = createShowcaseDemoModel("import-column-footing-placement-showcase");
     const { after, of } = roundTrip(source);
+    const landedIds = new Set<string>();
     let checked = 0;
     for (const el of Object.values(source.elements)) {
       if (el.kind !== "column" && !(el.kind === "component" && el.category === "footing")) continue;
       const got = of(el.id);
-      if (!got) continue;
+      if (!got) throw new Error(`Missing IFC placement for ${el.id}`);
+      if (landedIds.has(got.id)) throw new Error(`${el.id} reused IFC placement ${got.id}`);
+      landedIds.add(got.id);
       const want = pointOf(el);
       expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
       expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
@@ -158,9 +161,10 @@ describe("an imported column or footing keeps its height, turn and height above 
     // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B),
     // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226)
     // and its beam pocket's PC24X36 column on its pad,
-    // and S-505's pad, strip and turned footings.
+    // S-505's pad, strip and turned footings, and S-603's PC-6 on its pad.
     // S-506 adds two steel columns with their own section outline.
     // The two precast columns on S-507 keep their placement after re-sectioning.
-    expect(checked).toBe(112);
+    // S-508 adds nine timber posts on four pad footings (#1513).
+    expect(checked).toBe(127);
   }, 180_000);
 });

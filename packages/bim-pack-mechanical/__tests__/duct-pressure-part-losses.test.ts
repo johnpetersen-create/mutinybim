@@ -196,7 +196,10 @@ describe("a worked example: a rated drop on the damper and on each diffuser", ()
     const drawn = layoutAirSchematic(graph.roots, { elements: m.elements, highlightCriticalPath: true });
     const damperText = drawn.items.flatMap((item) => (item.shape === "text" && item.nodeId === "vd-part#in" ? item.lines.map((l) => l.text) : []));
     // 0.05 in. w.g. at 300 CFM, carrying 150 CFM: 0.0125, printed to two places.
-    expect(damperText).toEqual(["VD-1", "150 CFM", "ΔP 0.01 in.w.g."]);
+    expect(damperText).toEqual(["VD-1", "ΔP 0.01 in.w.g."]);
+    // The fitted schematic prints the flow on the run feeding the damper, clear of its pressure label.
+    const feedText = drawn.items.flatMap((item) => (item.shape === "text" && item.nodeId === "piece:vd-part#in" ? item.lines.map((l) => l.text) : []));
+    expect(feedText.join(" ")).toContain("150 CFM");
   });
 });
 

@@ -123,7 +123,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
+  it("lands all 72 campus beams, two S-503 tie beams, two S-506 steel beams, four S-601 envelopes and four S-508 timber beams on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
@@ -131,7 +131,9 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
-    expect(level).toHaveLength(80);
+    // S-508's timber frame: a plain rectangular beam along each side (#1513).
+    expect(level.map((b) => b.id).filter((id) => id.startsWith("s508-")).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    expect(level).toHaveLength(84);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");

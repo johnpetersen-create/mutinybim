@@ -64,7 +64,8 @@ kill_timeout = "30s"
 [deploy]
   strategy = "immediate"
 
-# The app (3 GB of JavaScript memory) plus about 1.2 GB per script running at once (two).
+# Dedicated processors avoid shared-CPU burst-balance throttling under sustained multi-session
+# sync/review traffic; 8 GB keeps room for in-memory models and fallback local script boxes.
 [[vm]]
-  size = "shared-cpu-4x"
+  size = "performance-2x"
   memory = "8gb"

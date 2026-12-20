@@ -87,7 +87,7 @@ const PIECE_CACHE_MAX = 4096;
 /** Kinds whose body height comes from their level id (`elementShape`). */
 const LEVEL_ID_KINDS = ["run_segment", "run_fitting", "part"] as const;
 /** Kinds whose body or surface can take its height from the partition's level name. */
-const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "slab", "component", "room"] as const;
+const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "beam", "slab", "component", "room"] as const;
 const PAIR_CACHE_MAX = 200_000;
 
 /** Travel close enough to straight up or down to count as a riser (wider than the kernel's own plumb test, so no riser is missed). */
@@ -612,8 +612,9 @@ export class IndexState {
     for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
-      const placedLevel = el.kind === "slab" || el.kind === "component" ? el.placement?.levelId : undefined;
-      if ((placedLevel && movedIds.has(placedLevel)) || (name && nameMoved(name))) out.push(el);
+      // A slab, column, beam or component stands on its placement's level first, whatever its partition says.
+      const placedOn = el.kind === "slab" || el.kind === "column" || el.kind === "beam" || el.kind === "component" ? el.placement?.levelId : undefined;
+      if ((placedOn && movedIds.has(placedOn)) || (name && nameMoved(name))) out.push(el);
     }
     // An add-on's roof or deck stands on its level (its datum plus base offset).
     for (const el of recordsOfKinds(next, facedSurfaceKinds())) {

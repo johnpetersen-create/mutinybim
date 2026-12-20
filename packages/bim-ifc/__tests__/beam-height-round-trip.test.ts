@@ -168,7 +168,10 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const bay = originals.filter((e) => e.id.startsWith("pc-"));
     expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline, which go out and come back as that outline.
-    expect(originals).toHaveLength(80);
+    // S-508's timber frame adds a plain rectangular beam along each side (#1513).
+    const timber = originals.filter((e) => e.id.startsWith("s508-"));
+    expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    expect(originals).toHaveLength(84);
     const { back, after, of } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
@@ -177,6 +180,10 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
       if (bay.includes(before)) {
         expect(got.widthMm).toBe(before.widthMm);
         expect(got.depthMm).toBe(before.depthMm);
+      }
+      if (timber.includes(before)) {
+        // 7 1/2 x 11 1/4 in. is 190.5 x 285.75 mm, and the importer keeps sizes to 0.1 mm.
+        expect([got.widthMm, got.depthMm]).toEqual([190.5, 285.8]);
       }
       if (before.id.startsWith("s501-tb")) {
         // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.

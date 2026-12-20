@@ -55,8 +55,8 @@ it("schedules each member's designation, concrete volume and weight from the tak
   const result = evaluateScheduleV2(rows, PRECAST_SCHEDULE);
   const ramp = ["ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
   const bay = PRECAST_ELEMENT_IDS.filter((id) => !id.includes("ftg"));
-  // S-603's two 12DT34 tees (jet fans in their troughs) are precast members too.
-  const troughs = Object.values(DOUBLE_TEE_TROUGH_IDS.tees);
+  // S-603's two 12DT34 tees (jet fans in their troughs) and the precast column through their joint are precast members too.
+  const troughs = [...Object.values(DOUBLE_TEE_TROUGH_IDS.tees), DOUBLE_TEE_TROUGH_IDS.column];
   // So is A-202's 12DT34 over a partition (16 ft), and S-601's IT-3 (IT42/24, 30 ft) and PC-5 through beam pocket BP-1.
   const pocket = [SHOWCASE_PRECAST_BAY_IDS.pocketGirder, SHOWCASE_PRECAST_BAY_IDS.pocketColumn];
   expect(result.elementIds.flat().sort()).toEqual([...bay, ...ramp, ...troughs, WALL_HEAD_GAP_IDS.tee, ...pocket, ...Object.values(COLUMN_RESECTION_IDS)].sort());
@@ -69,7 +69,8 @@ it("schedules each member's designation, concrete volume and weight from the tak
   // The ramp's tees are field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
   const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
   const rampVolume = (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3;
-  const troughVolume = 2 * a("12DT34") * 40 * FT * 1e-3;
+  // Less S-603's two flange blockouts round PC-6, each 4 in. flange × 10 in. × 20 in. (800 in³).
+  const troughVolume = 2 * a("12DT34") * 40 * FT * 1e-3 - 2 * 800 * Math.pow(0.0254, 3);
   // A-202 places the tee's ends on whole millimetres: 16 ft is 4,877 mm.
   const headGapVolume = a("12DT34") * Math.round(16 * FT) * 1e-3;
   const resectionVolume = a("IT42/24") * 24 * FT * 1e-3;

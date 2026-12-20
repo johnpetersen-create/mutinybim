@@ -976,6 +976,21 @@ Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
 
+### Diagnosing web timeouts
+
+The web process checks its own event loop once a second after it starts listening.
+If a tick runs at least two seconds late, look for `[mutinybim-web] event loop delayed`
+in the web logs. The warning appears **when the loop resumes**. Compare the interval
+ending at that timestamp with failed health checks and request timeouts.
+
+- `elapsedMs` is the whole interval between ticks. `delayMs` is the excess over one second.
+- `cpuMs` is process CPU time across threads for the interval. It can exceed elapsed time.
+- `rssMiB` and `heapUsedMiB` are resident memory and used JavaScript heap at recovery.
+
+Check machine CPU and memory charts alongside those readings. A delayed tick alone
+cannot identify a slow request or prove memory exhaustion. A process that never
+resumes cannot write this warning. Check machine exits and proxy errors too.
+
 ### Render machine
 
 Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)

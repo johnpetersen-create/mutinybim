@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { clippedFaceContact, isReferenceTriangle } from "@permitzip/bim-kernel";
-import { aabbOfPoints, p3, type Aabb, type Convex, type P3 } from "./convex";
+import { aabbOfPoints, p3, triangleNormal, type Aabb, type Convex, type P3 } from "./convex";
 
 const dot = (p: P3, n: P3) => p.x * n.x + p.y * n.y + p.z * n.z;
 
@@ -51,6 +51,50 @@ export function linkedFaceCrossing(pieces: readonly Convex[], box: Aabb, xyz: re
     }
   }
   return enclosed ? undefined : null;
+}
+
+// Only suppress a clearance review when the occurrence is a closed shell.
+// An open subset of valid triangles can miss the zone. Require one reverse
+// edge per edge, without snapping cracks shut, and the exact indexed bounds.
+// Cache by the immutable occurrence so many zones can share the same roof.
+const closedBounds = new WeakMap<readonly number[], Aabb | null>();
+function shellBounds(xyz: readonly number[]): Aabb | null {
+  const edges = new Map<string, P3>();
+  const points: P3[] = [];
+  const point = (i: number) => p3(xyz[i]!, xyz[i + 1]!, xyz[i + 2]!);
+  const vertex = (p: P3) => `${p.x},${p.y},${p.z}`;
+  for (let i = 0; i < xyz.length; i += 9) {
+    const a = point(i), b = point(i + 3), c = point(i + 6);
+    const normal = triangleNormal(a, b, c);
+    if (!normal) return null;
+    for (const [from, to] of [[a, b], [b, c], [c, a]] as const) {
+      const edge = `${vertex(from)}|${vertex(to)}`;
+      if (edges.has(edge)) return null;
+      edges.set(edge, normal);
+    }
+    points.push(a, b, c);
+  }
+  for (const [edge, normal] of edges) {
+    const [a, b] = edge.split("|");
+    const adjacent = edges.get(`${b}|${a}`);
+    // Reversed copies and double-sided sheets also pair every edge.
+    // Faces folded flat onto one another give no evidence of a solid.
+    if (!adjacent || dot(normal, adjacent) <= -1 + 1e-9) return null;
+  }
+  return aabbOfPoints(points);
+}
+
+/** The zone is already inset by the clearance tolerance. A face crossing,
+ * possible containment, or incomplete evidence leaves the review in place. */
+export function linkedClearanceMiss(zone: Convex, box: Aabb, xyz: readonly number[]): boolean {
+  if (linkedFaceCrossing([zone], box, xyz, 0) !== null) return false;
+  let bounds = closedBounds.get(xyz);
+  if (bounds === undefined) {
+    bounds = shellBounds(xyz);
+    closedBounds.set(xyz, bounds);
+  }
+  return bounds !== null && (["x", "y", "z"] as const).every(axis =>
+    bounds.min[axis] === box.min[axis] && bounds.max[axis] === box.max[axis]);
 }
 
 /** Highest face at the placement point in world mm. Same projected triangle
