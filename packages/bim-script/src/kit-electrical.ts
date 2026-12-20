@@ -1,6 +1,7 @@
 import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import type { DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
@@ -193,6 +194,29 @@ export interface EgressLightingCheckSpec {
   }[];
   /** Evaluate only explicit `egressPaths`, skipping auto-derived corridor/stair/exit-discharge zones. */
   readonly explicitOnly?: boolean;
+  /**
+   * Which doors get an exit discharge pad. `"designated"`: the doors whose Designated exit (Openings) value is Yes, read
+   * from the doors in the script's reads (list `"opening"` in `reads.kinds`). An id list: those doors. A listed door that
+   * isn't an exterior ground-floor door is reported as not checked. Absent: every exterior ground-floor door.
+   */
+  readonly exitDoors?: "designated" | readonly string[];
+}
+
+/** The Openings add-on's stored Yes/No "Designated exit" door value (`openings.egress_door`). Only an authored Yes counts. */
+const DESIGNATED_EXIT_KEY = "openings.egress_door";
+
+function designatedExitDoors(ctx: ScriptContext): string[] {
+  return ctx.model
+    .ofKind("opening")
+    .filter((el) => {
+      if (el.kind !== "opening" || el.openingType !== "door") return false;
+      const value = el.values?.[DESIGNATED_EXIT_KEY];
+      if (value == null || (typeof value === "string" && !value.trim())) return false;
+      if (typeof value !== "boolean") throw new Error(`Door ${el.mark || el.id} has an unreadable Designated exit value. Set it to Yes or No before checking egress lighting.`);
+      return value;
+    })
+    .map((el) => el.id)
+    .sort();
 }
 
 export interface PhotometricOverlaySpec {
@@ -306,6 +330,7 @@ export interface NodeDemandProfileSpec {
 }
 
 export const electrical = {
+  schoolLightingMinimum2020,
   powerScenario,
   comparePowerVariants,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
@@ -541,6 +566,7 @@ export const electrical = {
       ...(p.polyline ? { polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y) })) } : {}),
       ...(p.widthFt !== undefined ? { widthFt: p.widthFt } : {}),
     }));
+    const exitDoorIds = spec.exitDoors === "designated" ? designatedExitDoors(ctx) : spec.exitDoors;
     const result = ctx.calc({
       calc: "electrical.photometrics_egress",
       inputs: {
@@ -553,6 +579,7 @@ export const electrical = {
         ...(spec.battery90MinDerate !== undefined ? { battery90MinDerate: spec.battery90MinDerate } : {}),
         ...(egressPaths !== undefined ? { egressPaths } : {}),
         ...(spec.explicitOnly !== undefined ? { explicitOnly: spec.explicitOnly } : {}),
+        ...(exitDoorIds !== undefined ? { exitDoorIds } : {}),
       },
     });
     return result as T;

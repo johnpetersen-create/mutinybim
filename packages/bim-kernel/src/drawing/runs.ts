@@ -133,6 +133,8 @@ function overlapsLabelStore(store: PartLabelStore, box: PartLabelBox): boolean {
 }
 
 export interface DrawPartSymbolOptions {
+  /** A matching plan already resolved for this draw pass when choosing paint order. */
+  readonly resolvedPlan?: ReturnType<typeof resolvePartPlan>;
   /** View scale (model mm per paper mm). Used to size paper-space symbols and smart label offsets. Default 48. */
   readonly scale?: number;
   /** View-level multiplier for paper-space symbols and `minPaperMm` floors (0.5–3.0). Default 1. */
@@ -1637,7 +1639,7 @@ export function drawPartSymbol(
 ): void {
   const viewScale = opts.scale ?? DEFAULT_SYMBOL_SCALE;
   const symScale = opts.symbolScale ?? 1;
-  const resolved = resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale);
+  const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
   if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line);

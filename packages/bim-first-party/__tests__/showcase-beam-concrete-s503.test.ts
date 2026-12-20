@@ -53,9 +53,12 @@ it("schedules every precast beam's volume with a grand total, and no steel", () 
   // The ramp has plumb profiles. Its 59.5 ft plan run snaps to whole mm.
   // The ramp's field-topped 12DT30+3s, DT-R2 cut down to 9'-6" (114 in.).
   const cut = to((doubleTeeOfWidth(precastSectionById("12DT30+3")!, 114 * 25.4) as PrecastSection).area, "m2");
-  // S-603's two 40 ft tees, A-202's 16 ft tee with its ends on whole millimetres (4,877 mm), and S-601's 30 ft IT42/24.
+  // S-603's two 40 ft tees, less the 20 in. x 10 in. blockout each takes out of its 4 in. flange round PC-6
+  // at their joint (800 in.³ apiece), and A-202's 16 ft tee with its ends on whole millimetres (4,877 mm).
+  const blockouts = 2 * 20 * 10 * 4 * Math.pow(0.0254, 3);
+  // Include the 30 ft IT42/24 passing through the S-601 beam pocket.
   const resection = a("IT42/24") * 24 * FT * 1e-3;
-  const hand = bay + resection + (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3 + 2 * a("12DT34") * 40 * FT * 1e-3 + a("12DT34") * Math.round(16 * FT) * 1e-3 + a("IT42/24") * 30 * FT * 1e-3;
+  const hand = bay + resection + (a("12DT30+3") + cut + 2 * a("SP60/8")) * Math.round(59.5 * FT) * 1e-3 + 2 * a("12DT34") * 40 * FT * 1e-3 - blockouts + a("12DT34") * Math.round(16 * FT) * 1e-3 + a("IT42/24") * 30 * FT * 1e-3;
   const measured = ids.reduce((s, id) => s + measureElement(model.elements, model.elements[id]!)!.values["qto.volume"]!, 0);
   expect(measured).toBeCloseTo(hand, 9);
   const vol = rows.values.get("qto.volume");

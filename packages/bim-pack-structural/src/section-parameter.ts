@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SectionParameterRow } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
+import { blockoutsProblem, parseBlockouts } from "./blockouts";
 import { STRUCT_KEYS } from "./frame";
 import { isPrecastSection, memberSectionById, sectionProblem, WIDE_FLANGE_SECTIONS } from "./sections";
 import { doubleTeeOfWidth, precastFamiliesText } from "./sections-precast";
@@ -37,6 +38,15 @@ export const STRUCT_SECTION_PARAMETER: SectionParameterRow = {
       const tee = typeof flangeWidth === "number" && sec.family === "double_tee" ? doubleTeeOfWidth(sec, flangeWidth) : `${sec.id} isn't a double tee, so it has no flange width; clear ${STRUCT_KEYS.flangeWidth} in the same edit.`;
       if (typeof tee === "string") return `${name}: ${tee}`;
       sized = tee;
+    }
+    const cuts = values[STRUCT_KEYS.blockouts];
+    if (kind === "beam" && cuts !== undefined) {
+      const list = parseBlockouts(cuts);
+      if (!list) return `${name}: clear the invalid blockouts before changing section.`;
+      // Changing section leaves the span alone. Check the new profile over the full extent of the cuts.
+      const extentMm = Math.max(0, ...list.map((cut) => cut.alongMm + cut.lengthMm / 2));
+      const conflict = blockoutsProblem(sized, extentMm, list, undefined, name);
+      if (conflict) return `${name}: ${sec.id} cannot keep these blockouts. ${conflict} Clear or resize the blockouts first.`;
     }
     return { name: sec.id, widthMm: to(sized.width, "mm"), depthMm: to(sized.depth, "mm") };
   },

@@ -14,6 +14,7 @@ import {
   LINT_RULE_POINT,
   MATERIAL_POINT,
   NETWORK_ADAPTER_POINT,
+  PACK_READ_POINT,
   PARAMETER_SET_POINT,
   SECTION_PARAMETER_POINT,
   SERVICE_POINT,
@@ -51,6 +52,7 @@ import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 import { COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
+import { STRUCTURAL_READS } from "./reads";
 import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
@@ -136,6 +138,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),
   contribute(LINKED_PLAN_DISPLAY_POINT, STRUCTURAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, STRUCTURAL_LINKED_REFERENCE),
+  contribute(PACK_READ_POINT, STRUCTURAL_READS),
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
   contribute(MEASURE_RULE_POINT, STRUCTURAL_MEASURE_RULES),
   // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.

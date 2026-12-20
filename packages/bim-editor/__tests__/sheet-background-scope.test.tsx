@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react'
-import type { ViewElement } from '@permitzip/bim-kernel'
-import { backgroundForFrom, clearViewBackgroundCache, pruneViewBackgroundCache, useViewBackgroundsFrom } from '../src/editor/views-sheets/view-backgrounds'
+import { DEFAULT_SETTINGS, asRevision, executeCommand, modelLevels, type Command, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { backgroundForFrom, clearViewBackgroundCache, pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds, useViewBackgroundsFrom } from '../src/editor/views-sheets/view-backgrounds'
 
 function plan(cutHeightMm: number): ViewElement {
   return {
@@ -111,4 +111,96 @@ it('does not let an evicted failure remove a newer in-flight request', async () 
   old.release({ ...answer('old'), ok: false, status: 503 })
   await expect(initial).rejects.toThrow('HTTP 503')
   expect(backgroundForFrom(port, 'project', req)).toBe(current)
+})
+
+function printablePlan(hidden = false) {
+  let model: ModelState = { modelId: 'sample', revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements: {} }
+  const commands: Command[] = [
+    { type: 'create_level', levelId: 'level', name: 'Level 1', elevationMm: 0 },
+    {
+      type: 'create_view', viewId: 'plan', name: 'Plan', viewType: 'floor_plan',
+      crop: { min: { x: 0, y: 0 }, max: { x: 5000, y: 5000 } },
+      props: { level: 'Level 1', scale: 100, cutHeightMm: 1200, ...(hidden ? { references: { arch: { visible: false, halftone: true } } } : {}) },
+    },
+    { type: 'create_sheet', sheetId: 'sheet', number: 'E-101', name: 'Power' },
+    { type: 'place_viewport', viewportId: 'vp', sheetId: 'sheet', viewId: 'plan', center: { x: 300, y: 250 } },
+  ]
+  for (const cmd of commands) {
+    const result = executeCommand(model, cmd)
+    if (!result.ok) throw new Error(result.error.message)
+    model = { ...result.model, revision: asRevision(model.revision + 1) }
+  }
+  const { sheet, plan: view } = model.elements
+  if (sheet?.kind !== 'sheet' || view?.kind !== 'view') throw new Error('Missing plan sheet')
+  return { model, sheet, view }
+}
+
+it('waits for the on-screen cut before printing and resolves the saved cut independently of later display edits', async () => {
+  const { model, sheet, view } = printablePlan()
+  const initial = pendingCut()
+  const later = answer('arch')
+  const cut = jest.fn().mockReturnValueOnce(initial.pending).mockResolvedValue({
+    ...later, json: async () => ({ backgrounds: (await later.json()).backgrounds.map(b => ({ ...b, label: 'new' })) }),
+  })
+  const port = { cut }
+  const context = { projectReferenceIds: ['arch'], referenceRevision: '1' }
+  const views = [view]
+  const levels = modelLevels(model)
+  const { result, rerender } = renderHook(
+    (open: ViewElement[]) => useViewBackgroundsFrom(port, model.modelId, open, levels, context),
+    { initialProps: views },
+  )
+  expect(result.current.backgrounds.plan).toEqual([])
+  const printing = sheetPrintBackgrounds(port, model.modelId, model, sheet, context)
+  await act(async () => { initial.release(answer('arch')) })
+  expect((await printing).plan?.[0]?.plan.id).toBe('arch')
+  expect(cut).toHaveBeenCalledTimes(1)
+  rerender([plan(1500)])
+  await waitFor(() => expect(result.current.states.plan).toMatchObject({ state: 'ready', drawn: ['new'] }))
+  expect((await sheetPrintBackgrounds(port, model.modelId, model, sheet, context)).plan).toBe((await printing).plan)
+  expect(cut).toHaveBeenCalledTimes(2)
+})
+
+it('reports a failed or skipped linked plan instead of printing a partial sheet and permits retry', async () => {
+  const { model, sheet } = printablePlan()
+  const cut = jest.fn().mockRejectedValueOnce(new Error('Cut timed out')).mockResolvedValueOnce({
+    ...answer('arch'), json: async () => ({ backgrounds: [], skipped: [{ referenceId: 'arch', label: 'Architect', reason: 'Pick a storey' }] }),
+  })
+  const port = { cut }
+  const print = () => sheetPrintBackgrounds(port, model.modelId, model, sheet, {})
+  await expect(print()).rejects.toThrow(/Plan.*Cut timed out/)
+  await expect(print()).rejects.toThrow(/Plan.*Architect.*Pick a storey/)
+})
+
+it('does not request links intentionally hidden on a saved plan', async () => {
+  const { model, sheet } = printablePlan(true)
+  const cut = jest.fn()
+  await expect(sheetPrintBackgrounds({ cut }, model.modelId, model, sheet, { projectReferenceIds: ['arch'] })).resolves.toEqual({})
+  expect(cut).not.toHaveBeenCalled()
+})
+
+it('names a failed, skipped or newly empty cut on the sheet and clears the notice after recovery', () => {
+  const views = [plan(1200)]
+  const ready = { state: 'ready', drawn: ['Arch'], notes: [], leftNothing: false } as const
+  expect(sheetBackgroundNotice(views, { plan: { state: 'error', message: 'Timeout' } })).toMatch(/Plan.*Timeout/)
+  expect(sheetBackgroundNotice(views, { plan: { ...ready, notes: [{ referenceId: 'arch', label: 'Arch', reason: 'Pick a storey' }] } })).toMatch(/Arch.*Pick a storey/)
+  expect(sheetBackgroundNotice(views, { plan: { ...ready, leftNothing: true } })).toContain('No linked lines')
+  expect(sheetBackgroundNotice(views, { plan: ready })).toBeUndefined()
+  expect(sheetBackgroundNotice(views, {})).toBeUndefined()
+})
+
+it('reports absent visible links on the sheet and print path, even without a cut service, while accepting an empty plan', async () => {
+  const { model, sheet, view } = printablePlan()
+  const context = { projectReferenceIds: ['arch'] }
+  const views = [view]
+  const port = { cut: async () => ({ ...answer('arch'), json: async () => ({ backgrounds: [], skipped: [] }) }) }
+  const { result } = renderHook(() => useViewBackgroundsFrom(port, model.modelId, views, [], context))
+  await waitFor(() => expect(sheetBackgroundNotice(views, result.current.states)).toContain('did not return a plan'))
+  for (const source of [undefined, port]) {
+    await expect(sheetPrintBackgrounds(source, model.modelId, model, sheet, context)).rejects.toThrow(/Plan.*did not return a plan/)
+  }
+  const empty = { cut: async () => ({ ...answer('arch'), json: async () => ({
+    backgrounds: [{ label: 'Arch', plan: { id: 'arch', layers: [], labels: [], bounds: {} } }],
+  }) }) }
+  expect((await sheetPrintBackgrounds(empty, model.modelId, model, sheet, context)).plan).toHaveLength(1)
 })

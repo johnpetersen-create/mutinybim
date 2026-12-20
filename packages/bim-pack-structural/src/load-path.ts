@@ -10,6 +10,9 @@ import { simpleBeam, SimpleBeamInputError, type PointLoad } from "./simple-beam"
 import { carriesDeck, deckPointShares } from "./tributary";
 import { TRIBUTARY_RULE_ID } from "./tributary-zone";
 
+/** Shared by field invalidation and the script guard against incomplete frames. */
+export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type"] as const;
+
 /**
  * The gravity load path (KERNEL-FOUNDATION §3.5): a `struct.gravity_load`
  * network whose nodes are members and supports. Each beam is a simple span:
@@ -94,6 +97,12 @@ export interface FootingLoadResult {
   readonly load: CaseLoads;
 }
 
+/** An empty network sum gives zero even when no bearing was established.
+ * Keep zero components of an actual reaction and withhold a missing reaction. */
+export function hasFootingReaction(footing: FootingLoadResult): boolean {
+  return footing.columnIds.length > 0;
+}
+
 export interface LoadPathResult {
   readonly beams: readonly BeamLoadResult[];
   readonly columns: readonly ColumnLoadResult[];
@@ -105,7 +114,7 @@ export interface LoadPathResult {
   readonly basis: string;
 }
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Load combinations are not applied.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections. Deck and footing self-weight are excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A licensed structural engineer must check the loads and supports before design use.";
 
 /** A beam end this far beyond a column's half-size, in plan, still bears on it. */
 export const BEARING_SLACK_MM = 50;

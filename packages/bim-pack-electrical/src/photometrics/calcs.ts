@@ -100,6 +100,7 @@ export const photometricsEgressInput = z
     battery90MinDerate: z.number().finite().min(0.1).max(1).default(DEFAULT_BATTERY_90MIN_DERATE).describe("Preview factor for an unrated battery (default 0.60). It does not establish runtime."),
     egressPaths: z.array(explicitEgressPathSchema).max(100).optional().describe("Optional explicit egress path polygons or polylines."),
     explicitOnly: z.boolean().optional().describe("Evaluate only explicit `egressPaths`, skipping auto-derived corridor/stair/exit-discharge zones."),
+    exitDoorIds: z.array(z.string().trim().min(1).max(200)).max(500).optional().describe("The doors designated as exits: only these get an exit discharge pad; a listed door that isn't an exterior ground-floor door is reported as not checked. Absent: every exterior ground-floor door."),
   })
   .strict();
 
@@ -228,7 +229,7 @@ export const photometricsNormalCalc = defineCalc({
 
 export const photometricsEgressCalc = defineCalc({
   id: "electrical.photometrics_egress",
-  version: "1.1.0",
+  version: "1.2.0",
   domain: "electrical",
   title: "Modeled egress lighting against configured criteria (NFPA 101 / IBC basis)",
   summary:
@@ -252,10 +253,14 @@ export const photometricsEgressCalc = defineCalc({
       battery90MinDerate: input.battery90MinDerate,
       ...(input.egressPaths !== undefined ? { egressPaths: input.egressPaths } : {}),
       ...(input.explicitOnly !== undefined ? { explicitOnly: input.explicitOnly } : {}),
+      ...(input.exitDoorIds !== undefined ? { exitDoorIds: input.exitDoorIds } : {}),
     });
 
     const T = NFPA101_IBC_EGRESS_THRESHOLDS;
     const issues: CalcIssue[] = [];
+    if (input.exitDoorIds !== undefined && input.exitDoorIds.length === 0 && !input.explicitOnly) {
+      issues.push({ severity: "warning", message: "No door is designated as an exit, so no exit discharge was sampled.", cite: [] });
+    }
     if (detail.paths.length === 0) {
       issues.push({
         severity: "warning",
