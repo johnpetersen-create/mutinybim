@@ -1067,6 +1067,7 @@ describe("createShowcaseDemoModel", () => {
       "G-913",
       "G-914",
       "G-917",
+      "G-919",
       "M-101",
       "M-152",
       "M-201",
@@ -1347,6 +1348,10 @@ describe("createShowcaseDemoModel", () => {
         // One small plan (three walls and a slab) beside the layers read from the model and the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LAYERS KEPT FROM THE IFC FILE");
+      } else if (sh.number === "G-919") {
+        // One small plan (three pipes) beside each pipe's choice read from the model and the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WHAT EACH PIPE CAME IN AS");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);

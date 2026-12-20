@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { landImport, planIfcImport, type Command, type ImportDecision, type ImportGroup, type ImportProduct, type ImportSource, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { importElementId, landImport, planIfcImport, type Command, type ImportDecision, type ImportGroup, type ImportProduct, type ImportSource, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 
 /**
  * G-919: pipes come in as the person chose where the file is unclear.
@@ -36,6 +36,9 @@ export const IFC_PIPE_CHOICES_PRODUCT = "PVC DWV, schedule 40";
 const STOREY = "g919-storey";
 const SANITARY = "g919-sanitary";
 const WATER = "g919-cold-water";
+/** The two systems the import makes, which the building's own riser and isometric diagrams (P-101, P-102) leave out. */
+export const IFC_PIPE_CHOICES_SANITARY_SYSTEM: string = importElementId(IFC_PIPE_CHOICES_SOURCE_KEY, SANITARY);
+export const IFC_PIPE_CHOICES_WATER_SYSTEM: string = importElementId(IFC_PIPE_CHOICES_SOURCE_KEY, WATER);
 const LENGTH = 4000;
 /** A drain slopes 1/4 in per ft or more: 100 mm in 4 m is a little steeper. */
 const FALL = 100;
