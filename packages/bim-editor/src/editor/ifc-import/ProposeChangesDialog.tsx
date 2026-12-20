@@ -20,6 +20,7 @@ import { PROPOSE_WORDS, type ImportReportView, type ProposeProgress, type Propos
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { fetchProposalProgressFrom, fetchProposeStateFrom, startProposalFrom, stopProposalFrom } from './propose-api'
 import { ImportObjectEvidence } from './ImportObjectEvidence'
+import { PipeMaterialChoices } from './PipeMaterialChoices'
 import type { ProposalObjectFocus } from './proposal-object-focus'
 
 /**
@@ -120,7 +121,7 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
     }
   }, [ifcImport, live, tick, projectId, reference.id, runId, jobId])
 
-  async function start(state: ProposeState, retry?: { name: string; groupIds: string[] }) {
+  async function start(state: ProposeState, retry?: ReviewSelection) {
     if (retry && !running) return
     setStartError(null)
     setPhase({ kind: 'starting', state })
@@ -128,7 +129,8 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
       const started = await startProposalFrom(ifcImport, projectId, reference.id, {
         agreementVersion: state.agreement.version,
         name: retry?.name ?? name.trim(),
-        ...(retry && running ? { reviewPipeSizesFromRun: { runId: running.runId, groupIds: retry.groupIds } } : {}),
+        ...(retry && running && retry.groupIds.length ? { reviewPipeSizesFromRun: { runId: running.runId, groupIds: retry.groupIds } } : {}),
+        ...(retry && running && retry.materialGroupIds.length ? { choosePipeMaterialsFromRun: { runId: running.runId, groupIds: retry.materialGroupIds } } : {}),
       })
       if (retry) setName(retry.name)
       setPhase({ kind: 'running', state, runId: started.runId, jobId: started.jobId, progress: null, stopping: false })
@@ -354,7 +356,7 @@ function RunningView({
             </Button>
             <Button onClick={onAgain}>
               <RefreshCw data-icon="inline-start" />
-              {p?.report?.pipeSizeReview?.total ? 'Retry without size changes' : 'Try again'}
+              {p?.report?.pipeSizeReview?.total || p?.report?.pipeMaterialReview?.total ? 'Retry without size or material changes' : 'Try again'}
             </Button>
           </>
         )}
@@ -403,8 +405,8 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
           </ScrollArea>
         </details>
       )}
-      {report.pipeSizeReview && report.pipeSizeReview.total > 0 && (
-        <PipeSizeReview key={retrySizes?.runId} review={report.pipeSizeReview} retry={retrySizes} />
+      {((report.pipeSizeReview?.total ?? 0) > 0 || (report.pipeMaterialReview?.total ?? 0) > 0) && (
+        <PipeReviews key={retrySizes?.runId} report={report} retry={retrySizes} />
       )}
       {report.pipeSlopeReview && (
         <section aria-label="Source pipe slope criteria" className="flex flex-col gap-1">
@@ -433,7 +435,9 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
   )
 }
 
-type RetrySizes = (selection: { name: string; groupIds: string[] }) => void
+/** Size groups and one material product a word, from the same report, sent together: a retry never carries earlier choices. */
+type ReviewSelection = { name: string; groupIds: string[]; materialGroupIds: string[] }
+type RetrySizes = (selection: ReviewSelection) => void
 type PipeSizeRetry = { runId: string; branchName: string; onRetry: RetrySizes; error: string | null }
 
 function mmRange(min: number, max: number) {
@@ -441,16 +445,59 @@ function mmRange(min: number, max: number) {
   return min === max ? `${mm(min)} mm` : `${mm(min)}–${mm(max)} mm`
 }
 
-function PipeSizeReview({ review, retry }: { review: NonNullable<ImportReportView['pipeSizeReview']>; retry?: PipeSizeRetry }) {
+/** The size review and the material choices of one report, and the one retry that sends both. */
+function PipeReviews({ report, retry }: { report: ImportReportView; retry?: PipeSizeRetry }) {
   const id = useId()
   const [selected, setSelected] = useState<string[]>([])
+  const [materials, setMaterials] = useState<Record<string, string>>({})
   const [name, setName] = useState(() => {
     if (!retry) return ''
     const suffix = ` · Pipe review ${retry.runId.slice(0, 8)}`
     return retry.branchName.slice(0, 70 - suffix.length).trimEnd() + suffix
   })
-  const canRetry = retry && review.groups.some(g => !g.reviewed)
+  const sizes = report.pipeSizeReview
+  const choices = report.pipeMaterialReview
+  const canRetry = retry && (sizes?.groups.some(g => !g.reviewed) || choices?.groups.some(g => !g.chosen))
   const validName = name.trim().length > 0 && name.trim() !== retry?.branchName
+  const materialGroupIds = Object.values(materials)
+  return (
+    <>
+      {sizes && sizes.total > 0 && <PipeSizeReview review={sizes} retry={retry} selected={selected} setSelected={setSelected} />}
+      {choices && choices.total > 0 && (
+        <PipeMaterialChoices review={choices} canChoose={!!retry} chosen={materials}
+          onChoose={(word, groupId) => setMaterials(m => {
+            const next = { ...m }
+            if (groupId === null) delete next[word]
+            else next[word] = groupId
+            return next
+          })} />
+      )}
+      {canRetry && (
+        <>
+          <Field>
+            <FieldLabel htmlFor={`${id}-name`}>New proposal branch name</FieldLabel>
+            <Input id={`${id}-name`} maxLength={70} value={name} onChange={e => setName(e.target.value)} />
+            <FieldDescription>
+              Only checked sizes and chosen materials are used on the new branch. Previous choices do not carry over.
+              This is a proposal only. Main stays unchanged.
+            </FieldDescription>
+          </Field>
+          {retry.error && <Alert variant="destructive"><AlertTitle>Couldn&apos;t start the proposal</AlertTitle><AlertDescription>{retry.error}</AlertDescription></Alert>}
+          <Button variant="outline" disabled={(!selected.length && !materialGroupIds.length) || !validName}
+            onClick={() => retry.onRetry({ name: name.trim(), groupIds: selected, materialGroupIds })}>
+            {materialGroupIds.length && !selected.length ? 'Propose chosen materials' : materialGroupIds.length ? 'Propose selected sizes and materials' : 'Propose selected sizes'}
+          </Button>
+        </>
+      )}
+    </>
+  )
+}
+
+function PipeSizeReview({ review, retry, selected, setSelected }: {
+  review: NonNullable<ImportReportView['pipeSizeReview']>; retry?: PipeSizeRetry
+  selected: string[]; setSelected: (update: (ids: string[]) => string[]) => void
+}) {
+  const id = useId()
 
   return (
     <section aria-label="Pipe size review" className="flex flex-col gap-2">
@@ -483,22 +530,6 @@ function PipeSizeReview({ review, retry }: { review: NonNullable<ImportReportVie
         })}
       </ul>
       {review.total > review.groups.length && <p className="text-muted-foreground text-xs">Showing {review.groups.length} of {review.total} groups.</p>}
-      {canRetry && (
-        <>
-          <Field>
-            <FieldLabel htmlFor={`${id}-name`}>New proposal branch name</FieldLabel>
-            <Input id={`${id}-name`} maxLength={70} value={name} onChange={e => setName(e.target.value)} />
-            <FieldDescription>
-              Only checked groups will be considered for resizing on the new branch. Previous choices do not carry over.
-              This is a proposal only. Main stays unchanged.
-            </FieldDescription>
-          </Field>
-          {retry.error && <Alert variant="destructive"><AlertTitle>Couldn&apos;t start the proposal</AlertTitle><AlertDescription>{retry.error}</AlertDescription></Alert>}
-          <Button variant="outline" disabled={!selected.length || !validName} onClick={() => retry.onRetry({ name: name.trim(), groupIds: selected })}>
-            Propose selected sizes
-          </Button>
-        </>
-      )}
     </section>
   )
 }

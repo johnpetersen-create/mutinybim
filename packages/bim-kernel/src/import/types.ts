@@ -611,6 +611,27 @@ export interface ImportPipeSizeGroup {
   readonly examples: readonly string[];
 }
 
+/**
+ * One product offered for the pipes whose material the file names by a word this model doesn't know (or not at all).
+ * The person picks at most one product a word; until then those pipes stay linked.
+ */
+export interface ImportPipeMaterialGroup {
+  /** A selection key for this material word and product, never an element id. */
+  readonly id: string;
+  /** The file's material word as it first wrote it; null for pipes that name no material. */
+  readonly material: string | null;
+  readonly productId: string;
+  readonly product: string;
+  /** Pipes of this material this product fits: a listed size drawn at its real outside diameter. */
+  readonly count: number;
+  /** Every pipe of this material that stayed linked for want of a known one, whether this product fits it or not. */
+  readonly ofMaterial: number;
+  /** Products planned for conversion as this product. A proposal can still be rejected at landing. */
+  readonly planned: number;
+  readonly chosen: boolean;
+  readonly examples: readonly string[];
+}
+
 export interface IfcImportReport {
   readonly source: { readonly id: string; readonly label: string; readonly disciplines: readonly string[] };
   readonly converted: number;
@@ -626,6 +647,8 @@ export interface IfcImportReport {
   readonly objectEvidence?: ImportObjectEvidence;
   /** Schematic bodies eligible for an explicit second proposal. Bounded independently of file size. */
   readonly pipeSizeReview?: { readonly total: number; readonly groups: readonly ImportPipeSizeGroup[] };
+  /** Products a person can choose for pipes of a material this model doesn't know. Bounded independently of file size. */
+  readonly pipeMaterialReview?: { readonly total: number; readonly groups: readonly ImportPipeMaterialGroup[] };
   /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
   readonly pipeSlopeReview?: {
     readonly total: number;

@@ -2,6 +2,7 @@ import { activePackSet } from "../packs/scope";
 import { PIPE_BODY_MATCH_MM, pipeProductTable, pipeRow, pipeSpec, reviewPipeBody } from "../routing/pipe/specs";
 import { PIPE_MATERIAL_POINT, pipeMaterialRow, type PipeMaterialRow } from "../routing/pipe/material-rows";
 import { runSizeSchema, type RunSize } from "../routing/types";
+import { pipeMaterialOffers, type ChoosePipeMaterial } from "./pipe-material-choice";
 import type { ImportRuleContext } from "./rule-point";
 import type { ImportProduct } from "./types";
 
@@ -37,17 +38,26 @@ function namedMaterial(name: string): MaterialMatch | null {
 }
 
 /** A stated nominal diameter wins. Otherwise preserve the drawn outside diameter of a listed size. */
-export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: ImportRuleContext["reviewPipeSize"]): RunSize | string {
+export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: ImportRuleContext["reviewPipeSize"], choose?: ChoosePipeMaterial): RunSize | string {
   const stated = p.runSizing;
   if (stated?.conflictingMaterialLabels) return "its material labels disagree";
   if (stated?.conflictingNominalDiameters) return "its stated nominal diameters disagree";
   if (stated?.conflictingNominalLabels) return "its size labels give different nominal diameters";
   const exactId = stated?.materialId?.trim() || stated?.material?.trim();
   const name = p.material?.trim();
-  if (!exactId && !name) return "the file doesn't say what material it is made of";
+  // A material the file names by a word this model doesn't know, or not at all: only the person's choice settles it.
+  const chosen = (word: string | null, reason: string): RunSize | string => {
+    const pick = choose?.(word, pipeMaterialOffers(p, outsideMm)) ?? null;
+    return pick === null ? reason : typeof pick === "string" ? pick : pick.size;
+  };
+  if (!exactId && !name) return chosen(null, "the file doesn't say what material it is made of");
   const match = name && !exactId ? namedMaterial(name) : null;
   const material = exactId ? pipeMaterialRow(exactId) : match?.material;
-  if (!material) return `no material or product in this model matches its material "${exactId ?? name}"`;
+  if (!material) {
+    const reason = `no material or product in this model matches its material "${exactId ?? name}"`;
+    // An exact material id names a row an add-on here lacks: another product would be a different pipe.
+    return exactId || !name ? reason : chosen(name, reason);
+  }
   // An exported run can name the material's default product in its readable label without storing a spec.
   const spec = stated?.spec?.trim() || (exactId ? undefined : match?.spec);
   const materialId = material.id !== material.fallback ? material.id : undefined;

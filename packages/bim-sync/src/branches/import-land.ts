@@ -50,7 +50,7 @@ export interface ImportLandDeps {
   openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "upgradePolicy">>>;
 }
 
-export type ReviewedPipeGroups = Pick<PlanImportOptions, "reviewedPipeSlopeGroups" | "reviewedPipeSizeGroups">;
+export type ReviewedPipeGroups = Pick<PlanImportOptions, "reviewedPipeSlopeGroups" | "reviewedPipeSizeGroups" | "chosenPipeMaterialGroups">;
 
 export interface ImportLandInput extends ReviewedPipeGroups {
   readonly main: ModelState;
@@ -85,6 +85,8 @@ const groupReview = (id: z.ZodString) => z.object({
 
 export const pipeSlopeReviewSchema = groupReview(z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/));
 export const pipeSizeReviewSchema = groupReview(z.string().min(1).max(512));
+/** Products chosen for pipes of a material the model doesn't know, from a previous report's `pipeMaterialReview`. */
+export const pipeMaterialChoiceSchema = groupReview(z.string().min(1).max(512));
 
 /**
  * Each host binds the prior run to the person, model and linked file before
@@ -92,7 +94,7 @@ export const pipeSizeReviewSchema = groupReview(z.string().min(1).max(512));
  * A failed run may have a report when nothing converted without review.
  */
 export function reviewedImportGroups(
-  kind: "slope" | "pipe size",
+  kind: "slope" | "pipe size" | "pipe material",
   prior: { readonly status: string; readonly report: IfcImportReport | null } | null,
   groupIds: readonly string[],
 ): readonly string[] {
@@ -100,9 +102,16 @@ export function reviewedImportGroups(
   if (!prior?.report || (prior.status !== "done" && prior.status !== "failed")) throw new ImportRefusal(mismatch);
   const candidates = new Set(kind === "slope"
     ? prior.report.pipeSlopeReview?.groups.filter((group) => group.status === "not_reviewed").map((group) => group.sourceGroupId)
-    : prior.report.pipeSizeReview?.groups.filter((group) => group.reviewed === false).map((group) => group.id));
+    : kind === "pipe size"
+      ? prior.report.pipeSizeReview?.groups.filter((group) => group.reviewed === false).map((group) => group.id)
+      : prior.report.pipeMaterialReview?.groups.filter((group) => group.chosen === false).map((group) => group.id));
   if (!groupIds.length || groupIds.length > maxReviewGroups
     || new Set(groupIds).size !== groupIds.length || !groupIds.every((id) => candidates.has(id))) throw new ImportRefusal(mismatch);
+  if (kind === "pipe material") {
+    // One product a material: the report's rows for one word all carry the same word.
+    const words = groupIds.map((id) => prior.report?.pipeMaterialReview?.groups.find((group) => group.id === id)?.material ?? null);
+    if (new Set(words).size !== words.length) throw new ImportRefusal("Choose one product for each pipe material. Nothing was started.");
+  }
   return [...groupIds];
 }
 
@@ -111,6 +120,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
     ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+    ...(input.chosenPipeMaterialGroups ? { chosenPipeMaterialGroups: input.chosenPipeMaterialGroups } : {}),
   };
   let plan = planIfcImport(input.source, options);
   if (plan.records.length === 0 || plan.report.converted === 0) return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };

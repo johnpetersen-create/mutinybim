@@ -27,13 +27,17 @@ export type ProposeState = z.infer<typeof proposeStateSchema>
 // The report issues opaque keys. Only the import service resolves them against the original run.
 const sizeGroupId = z.string().min(1).max(512)
 const MAX_PIPE_SIZE_GROUPS = 32
+const MAX_PIPE_MATERIAL_GROUPS = 32
+const groupsFromRun = (max: number) => z.object({
+  runId: z.string().uuid(),
+  groupIds: z.array(sizeGroupId).min(1).max(max).refine(ids => new Set(ids).size === ids.length),
+}).optional()
 export const proposeStartBodySchema = z.object({
   agreementVersion: z.string().min(1).max(40),
   name: z.string().trim().min(1).max(70),
-  reviewPipeSizesFromRun: z.object({
-    runId: z.string().uuid(),
-    groupIds: z.array(sizeGroupId).min(1).max(MAX_PIPE_SIZE_GROUPS).refine(ids => new Set(ids).size === ids.length),
-  }).optional(),
+  reviewPipeSizesFromRun: groupsFromRun(MAX_PIPE_SIZE_GROUPS),
+  /** One product for each pipe material the file names by a word this model doesn't know (`pipeMaterialReview`). */
+  choosePipeMaterialsFromRun: groupsFromRun(MAX_PIPE_MATERIAL_GROUPS),
 })
 export type ProposeStartBody = z.infer<typeof proposeStartBodySchema>
 
@@ -104,6 +108,20 @@ export const importReportSchema = z.object({
       reviewed: z.boolean(),
       examples: z.array(z.string()).max(3),
     }).refine(g => g.minDrawnMm <= g.maxDrawnMm && g.maxDrawnMm < g.outsideMm && g.planned <= g.count)).max(MAX_PIPE_SIZE_GROUPS),
+  }).refine(r => r.total >= r.groups.length && new Set(r.groups.map(g => g.id)).size === r.groups.length).optional(),
+  pipeMaterialReview: z.object({
+    total: z.number().int().nonnegative(),
+    groups: z.array(z.object({
+      id: sizeGroupId,
+      material: z.string().max(120).nullable(),
+      productId: z.string().min(1).max(200),
+      product: z.string().min(1).max(200),
+      count: z.number().int().positive(),
+      ofMaterial: z.number().int().positive(),
+      planned: z.number().int().nonnegative(),
+      chosen: z.boolean(),
+      examples: z.array(z.string()).max(3),
+    }).refine(g => g.planned <= g.count && g.count <= g.ofMaterial)).max(MAX_PIPE_MATERIAL_GROUPS),
   }).refine(r => r.total >= r.groups.length && new Set(r.groups.map(g => g.id)).size === r.groups.length).optional(),
   pipeSlopeReview: z.object({
     total: z.number().int().nonnegative(),

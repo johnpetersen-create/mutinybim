@@ -1292,7 +1292,7 @@ const runSegment: ImportRuleDef = {
       return fail("the run section doesn't match the envelope for its stated trade size and type");
     }
     const size: RunSize | string = sweep.section.shape === "round"
-      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter, ctx.reviewPipeSize)
+      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter, ctx.reviewPipeSize, ctx.choosePipeMaterial)
         : trade ?? { shape: "round", diameter: round(sweep.section.diameter) }
       : { shape: "rect", width: round(sweep.section.width), height: round(sweep.section.height) };
     if (typeof size === "string") return fail(size);

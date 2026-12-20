@@ -268,6 +268,53 @@ describe('Propose changes in the local demo', () => {
     }
   });
 
+  it('lands a pipe of an unknown material only as the product this person chose for it, with any reviewed size', async () => {
+    const t = startIfc();
+    // A drain sloped 100 mm in 3 m whose only material is "Plastic", and a ½ in copper pipe drawn at its nominal size.
+    const drain = segment(t, 'IFCPIPESEGMENT', 'Drain', [0, 0, 3100], [3000, 0, 3000], { r: 48.26 / 2 })
+    t.pset('Mechanical', [drain.id], { 'System Classification': 'Sanitary', 'System Name': 'Sanitary 1', Material: 'Plastic' })
+    const copper = segment(t, 'IFCPIPESEGMENT', 'Pipe', [0, 1000, 3000], [3000, 1000, 3000], { r: 12.7 / 2 })
+    t.pset('Dimensions', [copper.id], { Size: '15 mmø' })
+    material(t, 'Copper', [copper.id])
+    t.pset('Mechanical', [copper.id], { 'System Classification': 'Domestic Cold Water', 'System Name': 'Cold Water 1' })
+    const s = await serve(dir, inProcessReader)
+    try {
+      const { referenceId } = await link(s, true, undefined, Buffer.from(t.text()))
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['plumbing'] } })
+      const before = await s.host.main.sequencer.head()
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version
+      const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'As drawn' })).body)
+      const first = await finished(s, referenceId, runId)
+      const offers = first.report?.pipeMaterialReview?.groups ?? []
+      const pvc = offers.find(g => g.material === 'Plastic' && g.product === 'PVC DWV, schedule 40')
+      const abs = offers.find(g => g.material === 'Plastic' && g.product === 'ABS DWV, schedule 40')
+      const half = first.report?.pipeSizeReview?.groups.find(g => g.nominalMm === 12.7)
+      if (!pvc || !abs || !half) throw new Error('Missing a choice in the report')
+      expect(pvc).toMatchObject({ count: 1, ofMaterial: 1, chosen: false, planned: 0 })
+      const choose = (groupIds: string[], from = runId) => ({ agreementVersion, name: 'Chosen', choosePipeMaterialsFromRun: { runId: from, groupIds } })
+      for (const ids of [[pvc.id, abs.id], [pvc.id, 'unknown'], [half.id]]) {
+        expect((await start(s, referenceId, choose(ids))).status).toBe(409)
+      }
+      const retry = proposeStartedSchema.parse((await start(s, referenceId, { ...choose([pvc.id]), reviewPipeSizesFromRun: { runId, groupIds: [half.id] } })).body)
+      const done = await finished(s, referenceId, retry.runId)
+      expect(done.status).toBe('done')
+      expect(done.report?.pipeMaterialReview?.groups).toContainEqual({ ...pvc, chosen: true, planned: 1 })
+      const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)
+      const head = await (await s.host.open(branch!.modelId))!.store.head()
+      const runs = elementValues(head.elements).flatMap(e => e.kind === 'run_segment' && e.size.shape === 'pipe' ? [e] : [])
+      expect(runs.map(r => [r.size, r.provenance?.importChoices?.map(c => c.kind)])).toEqual(expect.arrayContaining([
+        [{ shape: 'pipe', nominalMm: 38.1, material: 'pvc', spec: 'dwv_sch40' }, ['pipe_material']],
+        [expect.objectContaining({ nominalMm: 12.7, material: 'copper' }), ['pipe_size']],
+      ]))
+      expect(runs).toHaveLength(2)
+      // A choice is read only from the report it was offered in: not again from the run that used it.
+      expect((await start(s, referenceId, choose([pvc.id], retry.runId))).status).toBe(409)
+      expect(await s.host.main.sequencer.head()).toEqual(before)
+    } finally {
+      await s.close()
+    }
+  })
+
   it('accepts the disclosure once per person but pins each start to the file version and placement shown', async () => {
     const held = heldReader();
     const s = await serve(dir, held.reader);

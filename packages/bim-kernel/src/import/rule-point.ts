@@ -2,6 +2,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
 import type { HostFromShape } from "./host-from-shape";
+import type { ChoosePipeMaterial } from "./pipe-material-choice";
 import { KERNEL_IMPORT_RULES } from "./rules";
 import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult } from "./types";
 
@@ -30,6 +31,8 @@ export interface ImportRuleContext {
   readonly options: Readonly<Record<string, string | number | boolean>>;
   /** Ask about a schematic diameter in this proposal. No selection means keep the source linked. */
   readonly reviewPipeSize?: (id: string, product: string, nominalMm: number, outsideMm: number, drawnMm: number) => boolean;
+  /** Ask which product a pipe of a material this model doesn't know is (`pipe-material-choice.ts`). No choice means keep it linked. */
+  readonly choosePipeMaterial?: ChoosePipeMaterial;
   /** The element id a product (and an optional suffix for a second record) becomes. Stable for a source. */
   idFor(sourceId: string, suffix?: string): ElementId;
   /** The level the product's storey maps to (the nearest level when it has none). */

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { BRANCHES_IMPORT_FEATURE, parseBranchModelId, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
 import { ConvertRefusal, type ConvertInput, type RunningConvert } from "./convert";
-import { ImportRefusal, landImportOnBranch, pipeSizeReviewSchema, pipeSlopeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
+import { ImportRefusal, landImportOnBranch, pipeMaterialChoiceSchema, pipeSizeReviewSchema, pipeSlopeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
 import type { ImportRunRow, ImportRunStore } from "./runs";
 
 /**
@@ -52,6 +52,7 @@ const startSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   reviewSlopeFromRun: pipeSlopeReviewSchema,
   reviewPipeSizesFromRun: pipeSizeReviewSchema,
+  choosePipeMaterialsFromRun: pipeMaterialChoiceSchema,
   /** The host's own record of this import, kept with the run. */
   hostJobId: z.string().min(1).max(200).optional(),
   /** Earlier name of `hostJobId`, still read while older pages and hosts send it. */
@@ -182,6 +183,7 @@ export class ImportService {
   async start(modelId: string, login: ImportLogin, body: ImportStartBody, token: string): Promise<string> {
     const reviewedPipeSlopeGroups = await this.reviewedGroups(modelId, login, body, "slope");
     const reviewedPipeSizeGroups = await this.reviewedGroups(modelId, login, body, "pipe size");
+    const chosenPipeMaterialGroups = await this.reviewedGroups(modelId, login, body, "pipe material");
     const runId = randomUUID();
     const row: ImportRunRow = {
       id: runId,
@@ -205,6 +207,7 @@ export class ImportService {
     void this.run(live, modelId, { id: login.userId, name: body.personName, kind: "human" }, body, {
       ...(reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups } : {}),
       ...(reviewedPipeSizeGroups ? { reviewedPipeSizeGroups } : {}),
+      ...(chosenPipeMaterialGroups ? { chosenPipeMaterialGroups } : {}),
     }, async () => {
       // Access may end while a large file converts. Never persist the credential on a run.
       try {
@@ -219,8 +222,8 @@ export class ImportService {
   }
 
   /** A source label or IFC ID is not a review receipt. Use only a previous report for these exact bytes and this person. */
-  private async reviewedGroups(modelId: string, login: ImportLogin, body: ImportStartBody, kind: "slope" | "pipe size"): Promise<readonly string[] | undefined> {
-    const request = kind === "slope" ? body.reviewSlopeFromRun : body.reviewPipeSizesFromRun;
+  private async reviewedGroups(modelId: string, login: ImportLogin, body: ImportStartBody, kind: "slope" | "pipe size" | "pipe material"): Promise<readonly string[] | undefined> {
+    const request = kind === "slope" ? body.reviewSlopeFromRun : kind === "pipe size" ? body.reviewPipeSizesFromRun : body.choosePipeMaterialsFromRun;
     if (!request) return undefined;
     const prior = await this.deps.runs.get(request.runId);
     const matches = prior?.createdBy === login.userId && prior.baseModelId === modelId

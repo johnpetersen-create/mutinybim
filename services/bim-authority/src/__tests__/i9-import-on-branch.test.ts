@@ -367,6 +367,74 @@ describe("i9 import service", () => {
     expect(await host.main.store.head()).toEqual(before);
   });
 
+  it("lands a pipe of an unknown material only as the product this person chose for it from their own report", async () => {
+    const t = start();
+    const drain = segment(t, "IFCPIPESEGMENT", "Drain", [0, 0, 3100], [3000, 0, 3000], { r: 48.26 / 2 });
+    t.pset("Mechanical", [drain.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1", Material: "Plastic" });
+    const text = t.text();
+    const body = {
+      name: "Drains", personName: rao.name, referenceId: "ref-drain", versionId: "ver-drain-1",
+      label: "Synthetic drains", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/drain.ifc",
+      sha256: createHash("sha256").update(text).digest("hex"),
+    };
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const runs = new InMemoryImportRuns();
+    const service = new ImportService({
+      runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      convert: (input) => ({ result: fetchAndRead(input, async () => new Response(text)), cancel: () => undefined }),
+      allowedSource: (url) => url === body.sourceUrl,
+    });
+    const server = createServer(async (req, res) => {
+      await service.handle(req, res, new URL(req.url ?? "/", "http://localhost"));
+    });
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const post = async (values: object, status: number, user = rao.id) => {
+      const response = await fetch(origin + "/models/site-1/import", {
+        method: "POST", headers: { authorization: "Bearer " + user }, body: JSON.stringify({ ...body, ...values }),
+      });
+      const result = await response.json() as { runId: string };
+      expect(response.status).toBe(status);
+      return result.runId;
+    };
+    const finish = async (id: string) => {
+      for (let i = 0; i < 50; i++) {
+        const run = await service.progress(id, { userId: rao.id }, "site-1");
+        if (run?.status === "done" || run?.status === "failed") return run;
+        await settle();
+      }
+      throw new Error("Import did not finish in the test");
+    };
+    try {
+      const prior = await finish(await post({}, 202));
+      const offers = prior.report?.pipeMaterialReview?.groups ?? [];
+      const pvc = offers.find((g) => g.product === "PVC DWV, schedule 40");
+      const abs = offers.find((g) => g.product === "ABS DWV, schedule 40");
+      if (!pvc || !abs) throw new Error("Missing a product offer");
+      const choose = (groupIds: string[], runId = prior.runId) => ({ choosePipeMaterialsFromRun: { runId, groupIds } });
+      await post(choose([pvc.id]), 409, "other-person");
+      await post({ ...choose([pvc.id]), sha256: "f".repeat(64) }, 409);
+      await post(choose([pvc.id, abs.id]), 409);
+      await post(choose([pvc.id, "unknown"]), 409);
+      for (const ids of [[], ["x".repeat(513)]]) await post(choose(ids), 400);
+      const valid = await finish(await post({ ...choose([pvc.id]), name: "Chosen PVC" }, 202));
+      expect(valid.status).toBe("done");
+      expect(valid.report?.pipeMaterialReview?.groups).toContainEqual({ ...pvc, chosen: true, planned: 1 });
+      const branch = await host.open(valid.branch?.modelId ?? "");
+      const elements = Object.values((await branch?.sequencer.head())?.elements ?? {});
+      expect(elements.flatMap((e) => e.kind === "run_segment" ? [[e.size, e.provenance?.importChoices]] : [])).toEqual([[
+        { shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" },
+        [{ kind: "pipe_material", fileMaterial: "Plastic", productId: pvc.productId, product: "PVC DWV, schedule 40" }],
+      ]]);
+      expect(await host.main.store.head()).toEqual(before);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("lands only the selected nominal pipe sizes on a proposal for the same person and file", async () => {
     const t = start();
     const pipes = [12.7, 12.8, 19.05].map((diameter, i) => {

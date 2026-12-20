@@ -186,6 +186,15 @@ export interface LinkedCopyStamp {
   readonly fingerprint: string;
 }
 
+/**
+ * What a person chose when the file left it unclear, as the element came in: the product for a pipe whose material
+ * the file named by a word this model doesn't know, or a pipe's listed size where the file draws it at its nominal
+ * size. The file's own words stay in its kept sets; this says what was decided in their place.
+ */
+export type ImportChoice =
+  | { readonly kind: "pipe_material"; readonly fileMaterial: string | null; readonly productId: string; readonly product: string }
+  | { readonly kind: "pipe_size"; readonly product: string; readonly nominalMm: number; readonly outsideMm: number; readonly drawnMm: number };
+
 /** Source identity shared by imported records in every discipline. */
 export interface ImportProvenance {
   readonly ifcGlobalId?: string;
@@ -206,6 +215,8 @@ export interface ImportProvenance {
    * shape: once the element no longer matches it, they are no longer written to IFC (`keptSetsCurrent`).
    */
   readonly ifcSetsOf?: string;
+  /** What the person chose at import where the file was unclear; absent when nothing was. */
+  readonly importChoices?: readonly ImportChoice[];
 }
 
 /** A text, number or truth value as a file gives it in a property. */

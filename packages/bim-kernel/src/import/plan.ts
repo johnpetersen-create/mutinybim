@@ -10,7 +10,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
 import { GLOBAL_PARTITION } from "../partition";
-import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportChoice, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -26,7 +26,8 @@ import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { ImportLayerPlanner } from "./material-layers";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
+import { pipeMaterialWordKey } from "./pipe-material-choice";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialGroup, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -54,6 +55,12 @@ export interface PlanImportOptions {
   readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Selected catalog groups from a previous review of this exact source. */
   readonly reviewedPipeSizeGroups?: readonly string[];
+  /**
+   * Products the person chose for pipes of a material this model doesn't know (`report.pipeMaterialReview` group
+   * ids from a previous report of this exact source), at most one a material word. A word given two keeps its
+   * pipes linked.
+   */
+  readonly chosenPipeMaterialGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** Override the classes (tests); default: the model's set's registry. */
@@ -70,6 +77,20 @@ const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
 const GROUP_NAME_MAX = 80;
 const PIPE_SLOPE_GROUPS_SHOWN = 32;
+/** Products a report offers for pipes of unknown materials, and the longest material word a choice can key. */
+const PIPE_MATERIAL_GROUPS_SHOWN = 32;
+const PIPE_MATERIAL_WORD_MAX = 120;
+/** A material group's id: its word's key and the product, so a choice can't outlive either. */
+const pipeMaterialGroupId = (wordKey: string, productId: string): string => JSON.stringify(["pipe_material", wordKey, productId]);
+/** The material word key a group id names; null for anything that isn't one. */
+function pipeMaterialGroupWord(id: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(id);
+    return Array.isArray(parsed) && parsed.length === 3 && parsed[0] === "pipe_material" && typeof parsed[1] === "string" && typeof parsed[2] === "string" ? parsed[1] : null;
+  } catch {
+    return null;
+  }
+}
 
 /** "2 walls", "1 air terminal", "1 floor or slab": the label's nouns counted (registry labels are mostly plural, some singular). */
 function plural(n: number, label: string): string {
@@ -351,6 +372,18 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
 
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
+  type MaterialGroup = { -readonly [K in keyof ImportPipeMaterialGroup]: K extends "examples" ? string[] : ImportPipeMaterialGroup[K] };
+  const materialGroups = new Map<string, MaterialGroup>();
+  /** Pipes of each unknown material word, and the group chosen for it (null: two were, so neither). */
+  const materialWords = new Map<string, number>();
+  const chosenMaterial = new Map<string, string | null>();
+  for (const id of opts.chosenPipeMaterialGroups ?? []) {
+    const key = pipeMaterialGroupWord(id);
+    if (key === null) continue;
+    chosenMaterial.set(key, chosenMaterial.has(key) && chosenMaterial.get(key) !== id ? null : id);
+  }
+  const twiceChosen = [...chosenMaterial.values()].filter((id) => id === null).length;
+  if (twiceChosen > 0) notes.add(`Two products were chosen for the same pipe material ${twiceChosen === 1 ? "once" : `${twiceChosen} times`}; those pipes stay linked. Choose one product for each material`);
   type SizeGroup = { -readonly [K in keyof ImportPipeSizeGroup]: K extends "examples" ? string[] : ImportPipeSizeGroup[K] };
   const sizeGroups = new Map<string, SizeGroup>();
   const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
@@ -553,7 +586,36 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       continue;
     }
     let selectedGroup: string | undefined;
+    let sizeChoice: ImportChoice | undefined;
+    let materialChoice: { readonly group: string; readonly choice: ImportChoice } | undefined;
     const ctx: ImportRuleContext = {
+      choosePipeMaterial: (word, offers) => {
+        const key = pipeMaterialWordKey(word);
+        // A word too long to key a selection is only reported as a reason.
+        if (key.length > PIPE_MATERIAL_WORD_MAX) return null;
+        materialWords.set(key, (materialWords.get(key) ?? 0) + 1);
+        for (const offer of offers) {
+          const id = pipeMaterialGroupId(key, offer.productId);
+          let row = materialGroups.get(id);
+          if (!row) {
+            row = { id, material: word === null ? null : word.slice(0, PIPE_MATERIAL_WORD_MAX), productId: offer.productId, product: offer.product,
+              count: 0, ofMaterial: 0, planned: 0, chosen: chosenMaterial.get(key) === id, examples: [] };
+            materialGroups.set(id, row);
+          }
+          row.count++;
+          if (row.examples.length < 3) row.examples.push(product.sourceId);
+        }
+        const chosen = chosenMaterial.get(key);
+        if (chosen === undefined) return null;
+        if (chosen === null) return "two products were chosen for its material";
+        const pick = offers.find((offer) => pipeMaterialGroupId(key, offer.productId) === chosen);
+        if (!pick) {
+          const name = materialGroups.get(chosen)?.product;
+          return `it isn't drawn at a listed size of ${name ?? "the product"} chosen for its material`;
+        }
+        materialChoice = { group: chosen, choice: { kind: "pipe_material", fileMaterial: word, productId: pick.productId, product: pick.product } };
+        return pick;
+      },
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
         if (id.length > 512) return false;
         let row = sizeGroups.get(id);
@@ -566,7 +628,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         row.minDrawnMm = Math.min(row.minDrawnMm, drawnMm);
         row.maxDrawnMm = Math.max(row.maxDrawnMm, drawnMm);
         if (row.examples.length < 3) row.examples.push(product.sourceId);
-        if (row.reviewed) selectedGroup = id;
+        if (row.reviewed) {
+          selectedGroup = id;
+          sizeChoice = { kind: "pipe_size", product: name, nominalMm, outsideMm, drawnMm };
+        }
         return row.reviewed;
       },
       cls,
@@ -626,9 +691,15 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     // Its build-up, on its own record (the last); the layer set and materials it names are planned ahead of it.
     const layered = layerPlanner.attach(product, named.records[named.records.length - 1]);
-    const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
+    let made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
-    const own = made.records[made.records.length - 1];
+    let own = made.records[made.records.length - 1];
+    // A run that came in only by the person's choice says so, next to what the file said.
+    const choices = own?.kind === "run_segment" ? [...(materialChoice ? [materialChoice.choice] : []), ...(sizeChoice ? [sizeChoice] : [])] : [];
+    if (own && choices.length > 0 && "provenance" in own && own.provenance) {
+      own = { ...own, provenance: { ...own.provenance, importChoices: choices } } as typeof own;
+      made = { ...made, records: [...made.records.slice(0, -1), own] };
+    }
     // Keep the rule's exact part identities on a single converted whole. When a rule
     // splits the product into separate records each retains just its own source.
     if (result.madeOf?.length && made.records.length === 1 && own && "provenance" in own && own.provenance?.ifcGlobalId === product.sourceId) {
@@ -638,6 +709,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (own) converted.set(product.sourceId, own.id);
     if (selectedGroup && own?.kind === "run_segment") sizeGroups.get(selectedGroup)!.planned++;
+    if (materialChoice && own?.kind === "run_segment") materialGroups.get(materialChoice.group)!.planned++;
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {
@@ -807,6 +879,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     ...(sizeGroups.size ? { pipeSizeReview: {
       total: sizeGroups.size,
       groups: [...sizeGroups.values()].sort((a, b) => Number(b.reviewed) - Number(a.reviewed)).slice(0, 32),
+    } } : {}),
+    ...(materialGroups.size ? { pipeMaterialReview: {
+      total: materialGroups.size,
+      groups: [...materialGroups.values()].map((row) => ({ ...row, ofMaterial: materialWords.get(pipeMaterialGroupWord(row.id) ?? "") ?? 0 }))
+        .sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.ofMaterial - a.ofMaterial || (a.material ?? "").localeCompare(b.material ?? "") || b.count - a.count || a.product.localeCompare(b.product))
+        .slice(0, PIPE_MATERIAL_GROUPS_SHOWN),
     } } : {}),
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {

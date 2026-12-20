@@ -12,7 +12,7 @@
  * store kept it, read only once that version is converted.
  *
  *   GET  /api/local/propose-changes/state?projectId=&referenceId=   the agreement, and why it can't run, if it can't
- *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName?, userId?, reviewPipeSizesFromRun? }
+ *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName?, userId?, reviewPipeSizesFromRun?, choosePipeMaterialsFromRun? }
  *   GET  /api/local/propose-changes/run/<runId>?projectId=           progress and report
  *   POST /api/local/propose-changes/stop    { projectId, runId }
  */
@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Actor, BranchRef, IfcImportReport, ImportSource, ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
-import { ImportRefusal, landImportOnBranch, pipeSizeReviewSchema, reviewedImportGroups, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
+import { ImportRefusal, landImportOnBranch, pipeMaterialChoiceSchema, pipeSizeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "@permitzip/bim-sync/import-land";
 import { z } from "zod";
 import { localOnlyRefusal, requestJson, send, type LinkedProposalSource } from "./linked-models";
 
@@ -171,6 +171,7 @@ const startSchema = z.object({
   personName: z.string().trim().max(80).optional(),
   userId: z.string().trim().max(120).optional(),
   reviewPipeSizesFromRun: pipeSizeReviewSchema,
+  choosePipeMaterialsFromRun: pipeMaterialChoiceSchema,
 }).strict();
 const stopSchema = z.object({ projectId: projectIdSchema, runId: z.string().regex(ID_RE) }).strict();
 
@@ -249,13 +250,15 @@ export class LocalProposals {
     if (input.agreementVersion !== this.proposalVersion(input.projectId, userId, source)) return { status: 409, body: { error: CHANGED } };
     // One read at a time: reading a large file takes much of a laptop's memory.
     if (this.busy()) return { status: 409, body: { error: "Another proposal is still converting on this computer. Wait for it to finish, or stop it, then try again." } };
-    let reviewedPipeSizeGroups: readonly string[] | undefined;
-    const review = input.reviewPipeSizesFromRun;
-    if (review) {
+    const reviewed: { -readonly [K in keyof ReviewedPipeGroups]: ReviewedPipeGroups[K] } = {};
+    for (const [kind, review] of [["pipe size", input.reviewPipeSizesFromRun], ["pipe material", input.choosePipeMaterialsFromRun]] as const) {
+      if (!review) continue;
       const prior = this.runs.get(review.runId);
       // The proposal version also covers this session, user, project, link, file bytes and placement.
       try {
-        reviewedPipeSizeGroups = reviewedImportGroups("pipe size", prior?.proposalVersion === input.agreementVersion ? prior : null, review.groupIds);
+        const groups = reviewedImportGroups(kind, prior?.proposalVersion === input.agreementVersion ? prior : null, review.groupIds);
+        if (kind === "pipe size") reviewed.reviewedPipeSizeGroups = groups;
+        else reviewed.chosenPipeMaterialGroups = groups;
       } catch (error) {
         if (error instanceof ImportRefusal) return { status: 409, body: { error: error.message } };
         throw error;
@@ -275,7 +278,7 @@ export class LocalProposals {
       read: { sourceId: source.version.id, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
         ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
     };
-    void this.run(run, request, input.name, actor, reviewedPipeSizeGroups).catch((err: unknown) => {
+    void this.run(run, request, input.name, actor, reviewed).catch((err: unknown) => {
       console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
       run.status = "failed";
       run.error = "The branch couldn't be made on this local server. Try again; the dev server's log says why.";
@@ -283,7 +286,7 @@ export class LocalProposals {
     return { status: 202, body: { jobId: run.id, runId: run.id, modelId: input.projectId } };
   }
 
-  private async run(run: Run, request: Parameters<LinkedReader>[0], branchName: string, actor: Actor, reviewedPipeSizeGroups?: readonly string[]): Promise<void> {
+  private async run(run: Run, request: Parameters<LinkedReader>[0], branchName: string, actor: Actor, reviewed: ReviewedPipeGroups = {}): Promise<void> {
     const versionId = request.read.sourceId;
     const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => {
       Object.assign(run, patch);
@@ -335,7 +338,7 @@ export class LocalProposals {
         sourceKey: versionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "src",
         branchName,
         actor,
-        ...(reviewedPipeSizeGroups ? { reviewedPipeSizeGroups } : {}),
+        ...reviewed,
         ...(this.options.chunkSize ? { chunkSize: this.options.chunkSize } : {}),
         // The in-memory sequencer can finish every chunk in one turn. Let HTTP
         // Stop and placement updates run, including on single-chunk imports.
