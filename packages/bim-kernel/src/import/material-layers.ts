@@ -70,6 +70,11 @@ function isOneBody(product: ImportProduct, own: BimElement): boolean {
   return own.kind === "beam" || own.kind === "column" || (own.kind === "component" && SOLID_COMPONENTS.has(own.category)) || layerHost(product, own) !== null;
 }
 
+function withMaterial(own: BimElement, id: string): BimElement {
+  const values = (own as { readonly values?: Readonly<Record<string, ParamValue>> }).values;
+  return { ...own, values: { ...values, [MATERIAL_ID_KEY]: id } } as BimElement;
+}
+
 function thicknessOf(el: BimElement): number | null {
   const r = el as unknown as { readonly thickness?: unknown; readonly thicknessMm?: unknown };
   const t = el.kind === "wall" || el.kind === "slab" ? r.thickness : r.thicknessMm;
@@ -216,12 +221,21 @@ export class ImportLayerPlanner {
    */
   private inOneMaterial(product: ImportProduct, own: BimElement): BimElement {
     const one = product.oneMaterial;
-    if (one?.color === undefined || !isOneBody(product, own)) return own;
+    if (!one || !isOneBody(product, own)) return own;
+    const name = (one.material ?? UNNAMED_MATERIAL).slice(0, 120);
     const has = resolveElementMaterial({ elements: this.ctx.elements }, own);
+    if (one.color === undefined) {
+      if (one.lookUnclear) this.lookNotes.add("unclearPlain", name);
+      // With no colour, only an add-on's material of exactly that name is taken: how an export names one.
+      const addOn = has || one.lookUnclear || one.material === null ? undefined : this.addOnMaterials.get(one.material.toLowerCase());
+      return addOn ? withMaterial(own, addOn) : own;
+    }
     // A `project.…` id is this model's own word: one from another model's file may name something else here.
-    if (has && !(isProjectAssetRef(has.id) && has.name.trim().toLowerCase() !== one.material?.toLowerCase())) return own;
-    const values = (own as { readonly values?: Readonly<Record<string, ParamValue>> }).values;
-    return { ...own, values: { ...values, [MATERIAL_ID_KEY]: this.material(one) } } as BimElement;
+    if (has && !(isProjectAssetRef(has.id) && has.name.trim().toLowerCase() !== one.material?.toLowerCase())) {
+      if (!sameLook(has, importedLook(one))) this.lookNotes.add("kept", name);
+      return own;
+    }
+    return withMaterial(own, this.material(one));
   }
 
   /** One note per reason, counting the elements of each kind it left without their layers. */

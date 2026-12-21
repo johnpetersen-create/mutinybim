@@ -50,11 +50,12 @@ export function namedLookKey(name: string, look: Look): string {
   return `${name.trim().toLowerCase()}\u0000${look.color.toLowerCase()} ${look.opacity ?? 1}`;
 }
 
-type Remark = "kept" | "unclear" | "invisible" | "shared";
+type Remark = "kept" | "unclear" | "unclearPlain" | "invisible" | "shared";
 
 const REMARKS: Readonly<Record<Remark, (n: number, names: string) => string>> = {
   kept: (n, names) => `${n === 1 ? "1 material keeps" : `${n} materials keep`} the colour this model already has for ${n === 1 ? "it" : "them"}, not the file's: ${names}`,
   unclear: (n, names) => `${n === 1 ? "1 material" : `${n} materials`} came in grey because the file's styles for ${n === 1 ? "it" : "them"} disagree or can't be read: ${names}`,
+  unclearPlain: (n, names) => `${n === 1 ? "1 material's colour was" : `${n} materials' colours were`} not taken because the file's styles for ${n === 1 ? "it" : "them"} disagree or can't be read; elements all of ${n === 1 ? "it" : "them"} keep their usual look: ${names}`,
   invisible: (n, names) => `${n === 1 ? "1 material" : `${n} materials`} came in opaque because the file makes ${n === 1 ? "it" : "them"} fully see-through, which a material here can't be: ${names}`,
   shared: (n, names) => `${n === 1 ? "1 material name has" : `${n} material names have`} more than one colour in the file, so each colour came in as its own material: ${names}`,
 };

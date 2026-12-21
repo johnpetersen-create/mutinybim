@@ -1920,8 +1920,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     // An element all of one of the model's own materials names it, with its colour.
     const solid = el.kind === "wall" || el.kind === "slab" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
-    const whole = !layers && solid && schema !== IFC4_ARCHITECTURE_SCHEMA ? ownMaterial(elementTypeValue(els, el, MATERIAL_ID_KEY)) : null;
+    // A column's stated structural material (steel, concrete) is what other programs and the checks read: it stays.
+    const stated = el.kind === "column" && el.material !== "unspecified";
+    const plain = !layers && solid && !stated && schema !== IFC4_ARCHITECTURE_SCHEMA ? elementTypeValue(els, el, MATERIAL_ID_KEY) : undefined;
+    const whole = ownMaterial(plain);
     if (whole) materialName = undefined;
+    // An add-on's material goes out by name, as a model with that add-on finds it again.
+    else if (materialName === undefined && typeof plain === "string" && plain.trim()) materialName = materialOf(plain)?.name ?? plain;
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
