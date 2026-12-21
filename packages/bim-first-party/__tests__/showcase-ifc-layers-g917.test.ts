@@ -6,7 +6,7 @@
  * to its body, comes in without them and the import says why. The sheet holds a plan and the layers read from the
  * model, with no lint finding and no overlap with the rest.
  */
-import { buildSheetSceneFor, layerSetOf, materialIn, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { IMPORTED_MATERIAL_COLOR, buildSheetSceneFor, layerSetOf, materialIn, resolveElementFaceMaterials, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import { IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
@@ -40,6 +40,13 @@ it("brings S-1 in top layer first, and W-3 without the layers that don't fit it,
   // The same import, landed on a model without it, says why.
   const before = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !id.startsWith("imp.g917.") && !id.startsWith("etype:layer_set:project.brick_cavity") && !id.startsWith("etype:layer_set:project.concrete_floor") && !/^etype:material:project\.(facing_brick|ventilated_cavity|mineral_wool_batt|concrete_block|concrete_c30_37|sand_cement_screed)/.test(id))) };
   expect(landIfcLayers(before).notes).toContain("Material layers left off 1 wall: the layers add up to a different thickness than the element is (by more than 0.394\", or 2 % of a thicker one); each came in without them");
+});
+
+it("gives each material the colour its file states, and grey to the cavity, which states none; the walls show their brick", () => {
+  const colours = layerSetOf(model.elements, el("w1"))?.layers.map((l) => materialIn(model.elements, l.materialId)?.color);
+  expect(colours).toEqual(["#a4553a", IMPORTED_MATERIAL_COLOR, "#e8d27a", "#8f9499"]);
+  expect(resolveElementFaceMaterials(model, el("w1")).exterior?.color).toBe("#a4553a");
+  expect(resolveElementFaceMaterials(model, el("s1")).top?.color).toBe("#cdbb97");
 });
 
 it("holds the plan and the layers read from the model on G-917, its labels clear", () => {

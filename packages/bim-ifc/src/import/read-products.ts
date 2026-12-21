@@ -15,6 +15,7 @@ import { GeometryReader, IDENTITY, apply, boundsIn, boundsOf, compose, hostFrame
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
+import { readOneMaterial } from "./material-style";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -1596,6 +1597,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ? readMaterialLayers(file, ownLayers ?? (typeLayers as number), ownLayers !== undefined ? "occurrence" : "type", frame,
         [...shape.extrusions.flatMap((x) => x.base.flatMap((q) => [q, { x: q.x + x.along.x, y: q.y + x.along.y, z: q.z + x.along.z }])), ...shape.points], scale) ?? undefined
       : undefined;
+    const oneMaterial = materialLayers ? undefined : readOneMaterial(file, e.id, type?.id);
     // Dedicated rules can place a whole from mesh or box points alone. Use the same
     // shape reading, including mapped fallback, even when no representation is named Body.
     if (hasShape && wholes.has(e.id) && isPhysicalEntity(entity)) drawnWholes.add(e.id);
@@ -1676,6 +1678,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       material,
       ...(typeof materialId === "string" && materialId.trim() ? { materialId: materialId.trim() } : {}),
       ...(materialLayers ? { materialLayers } : {}),
+      ...(oneMaterial ? { oneMaterial } : {}),
       ...(runSizing ? { runSizing } : {}),
       ports,
       ...(parts.length > 0 ? { parts } : {}),

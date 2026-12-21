@@ -3207,6 +3207,9 @@ export interface ElementLayers {
     readonly materialId: string;
     /** The material's name; null when this model doesn't have it. */
     readonly material: string | null;
+    /** Its surface colour, \`#rrggbb\` (one an IFC import made has the file's), and opacity, 0 to 1. Null with \`material\`. */
+    readonly color: string | null;
+    readonly opacity: number | null;
     readonly thicknessMm: number;
     readonly function: string | null;
   }[];

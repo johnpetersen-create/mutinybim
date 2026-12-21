@@ -2314,11 +2314,11 @@ export default defineScript({
   },
   {
     name: "building.layers",
-    summary: "A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.",
+    summary: "A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.",
     signature: "layers(ctx: ScriptContext, elementId: string): ElementLayers | null",
     example: kitExampleSource("ifc-layers"),
-    topics: ["layers", "material layers", "layer set", "assembly", "build-up", "ifc import", "ifc export", "exterior side", "wall layers", "slab layers"],
-    searchPhrases: ["what layers does this wall have", "read wall build-up", "layers from ifc"],
+    topics: ["layers", "material layers", "layer set", "assembly", "build-up", "ifc import", "ifc export", "exterior side", "wall layers", "slab layers", "material colour", "ifc colours"],
+    searchPhrases: ["what layers does this wall have", "read wall build-up", "layers from ifc", "what colour did this ifc material come in"],
   },
   {
     name: "building.ceilingTileCenter",
