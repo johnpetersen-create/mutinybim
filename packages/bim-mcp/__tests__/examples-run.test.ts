@@ -1808,6 +1808,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     ]));
   }, 120_000);
 
+  it("rfi-drawing-references: an RFI pinned to a footing that names detail 4 on S-RFI-501", async () => {
+    const { model: m } = await run("rfi-drawing-references");
+    const q = ofKind(m, "question")[0];
+    expect(field<string>(q, "number")).toBe("RFI-D12");
+    const anchor = field<{ elementIds: string[]; documentRefs?: { kind: string; id: string; detail?: string }[] }>(q, "anchor");
+    const footing = ofKind(m, "component").find((part) => field<string>(part, "category") === "footing");
+    expect(footing).toBeDefined();
+    expect(anchor?.elementIds).toEqual([footing?.id]);
+    const sheet = ofKind(m, "sheet").find((s) => field<string>(s, "number") === "S-RFI-501");
+    expect(sheet).toBeDefined();
+    expect(anchor?.documentRefs).toEqual([{ kind: "detail", id: sheet?.id, detail: "4" }]);
+  }, 120_000);
+
   it("piles-and-pile-caps: a column on a pile cap over four piles, written as IfcFooting PILE_CAP and IfcPile", async () => {
     const { model: m, label } = await run("piles-and-pile-caps");
     const components = ofKind(m, "component");

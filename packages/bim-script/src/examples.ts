@@ -1211,6 +1211,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["footing", "L-shaped footing", "polygon footing", "join footings", "combined footing", "irregular footing", "stepped footing", "different thickness footings", "foundation", "concrete volume", "structure"],
   },
   {
+    name: "rfi-drawing-references",
+    title: "RFI that names the detail it is about",
+    builds: "A footing pinned to an RFI that also names detail 4 on sheet S-RFI-501 (documentRefs). The RFI stays a native question in the model (number, text, who it is asked of, threads, status); it lists on the sheet's linked records, and nothing is submitted to anyone.",
+    topics: ["rfi", "question", "construction admin", "sheet reference", "detail reference", "document refs", "coordination", "linked records"],
+  },
+  {
     name: "foundation-pedestals",
     title: "Foundation pedestals on pad footings",
     builds: "Two pad footings, each with a 30 in. concrete pedestal (one 24 in. square, one 24 in. round) standing on its top, and a steel column on each pedestal. Pedestals stay out of the footing schedule, report their own concrete volume, and pass the column load to the footing below.",

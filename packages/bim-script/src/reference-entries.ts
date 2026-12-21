@@ -4034,10 +4034,10 @@ export default defineScript({
   },
   {
     name: "documents.addQuestion",
-    summary: "Record an RFI, assumption, or field-verify question anchored to model elements or a plan point.",
-    signature: "addQuestion(ctx: ScriptContext, spec: { readonly id?: string; readonly number?: string; readonly type?: \"question\" | \"assumption\" | \"field_verify\"; readonly text: string; readonly askOf: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } }; readonly blocksIssue?: boolean; readonly closeBy?: string }): string",
+    summary: "Record an RFI, assumption, or field-verify question anchored to model elements or a plan point. `documentRefs` names the drawings it is about (`{ kind: \"sheet\" | \"view\" | \"detail\", id, detail? }`: \"see detail 4 on S-501\"); each must be an existing sheet or view, and a detail needs its mark. They are not a pin (name elements or a point too). A sheet or view an RFI names lists it among that sheet's linked records (`documents`/`coordinationRecordsForSheet`, the editor's Linked records strip), whether or not its pinned elements are drawn there. To change them later send `edit_question` with `anchor: { elementIds, documentRefs }` (an anchor edit keeps the references unless it states them; `[]` clears them). An RFI's workflow number, routing and dates belong to the host in `externalRefs`; this is the model's own RFI record, not a submission to anyone.",
+    signature: "addQuestion(ctx: ScriptContext, spec: { readonly id?: string; readonly number?: string; readonly type?: \"question\" | \"assumption\" | \"field_verify\"; readonly text: string; readonly askOf: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } }; readonly documentRefs?: readonly { readonly kind: \"sheet\" | \"view\" | \"detail\"; readonly id: string; readonly detail?: string }[]; readonly blocksIssue?: boolean; readonly closeBy?: string }): string",
     example: layout(`    ctx.note({ publicNote: "Log coordination RFI" });\n    const levelId = ctx.model.levels()[0]?.id ?? "L1";\n    const qId = documents.addQuestion(ctx, { number: "RFI-1", text: "Confirm ceiling clearance above busway.", askOf: "Structural EOR", point: { levelId, position: { x: 0, y: 0 } } });\n    ctx.report("Question", qId);`, "{ levels: true }"),
-    topics: ["rfi", "question", "construction admin", "coordination", "field verify"],
+    topics: ["rfi", "question", "construction admin", "coordination", "field verify", "RFI sheet", "drawing reference"],
   },
   {
     name: "documents.recordConflicts",
