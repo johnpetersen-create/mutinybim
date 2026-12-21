@@ -43,7 +43,7 @@ import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
-import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
+import { besideWall, LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
@@ -593,7 +593,8 @@ const GAP_FILL_MM = 1;
  * Whether the gaps between a wall's pieces are its doors' and windows': as many of them in the wall as gaps, and in
  * each gap exactly one whose middle is in the gap, whose footprint (else its box) spans the gap (a frame may lap onto the pieces) and
  * whose top reaches the wall's top. The gap goes the wall's full height, so the door or window has to as well: else
- * converting would put wall above it that the file doesn't have.
+ * converting would put wall above it that the file doesn't have. One the file doesn't link to a wall and that stands
+ * beside this one stays linked (`besideWall`), so it fills no gap: the wall would come in closed over it.
  */
 function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boolean {
   if (openings.length !== run.gaps.length) return false;
@@ -602,6 +603,7 @@ function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boo
   const uy = (run.end.y - run.start.y) / l;
   const spans: { from: number; to: number }[] = [];
   for (const o of openings) {
+    if (!o.hostId && besideWall(run, o)) return false;
     const span = openingSpan(o.geometry, run.start, ux, uy);
     if (!span || span.top < run.top - GAP_FILL_MM) return false;
     spans.push(span);
