@@ -17,6 +17,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
+import { floorOffsetNote } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
@@ -24,7 +25,7 @@ import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvi
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource, ImportStorey } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -348,6 +349,11 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     levels.push(level);
     levelsAdded.push(name);
   }
+  /** The level the model already had that a storey takes whatever its height: by the storey it came from, or by name. */
+  const keptLevel = (storey: ImportStorey): Level | undefined => {
+    const level = storeyLevel.get(storey.sourceId);
+    return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || levelName(level.name) === levelName(storey.name)) ? level : undefined;
+  };
   const byElevation = [...levels].sort((a, b) => a.elevationMm - b.elevationMm);
   const levelFor = (p: ImportProduct): Level | null => {
     const direct = p.storeyId ? storeyLevel.get(p.storeyId) : undefined;
@@ -758,6 +764,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     `${boxCount} ${boxCount === 1 ? "solid came in as a generic model" : "solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
   ];
 
+  // Floors all one distance from the heights the file states: ahead of every other note, since it is about the whole import.
+  const floorNote = floorOffsetNote(source.storeys, keptLevel, units);
+  const floorNotes = floorNote ? [floorNote] : [];
+
   const classes: ImportClassLine[] = [...lines.values()]
     .map((l) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }))
     .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
@@ -778,7 +788,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
+    notes: [...floorNotes, ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
     summary,
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {

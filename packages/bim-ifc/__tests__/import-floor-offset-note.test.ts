@@ -1,0 +1,213 @@
+/** @jest-environment node */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { landImport, type ModelState } from "@permitzip/bim-kernel";
+import { importIfc, readIfcSource } from "../src";
+import { hostModel, IfcText } from "./i9-fixtures";
+
+/**
+ * A file can place its whole site above or below zero, so its floors come in at other heights than the `Elevation`
+ * it states for them. They keep the placed heights, and the report says how far off they are and how to read the
+ * stated ones. Synthetic STEP only.
+ */
+
+beforeAll(() => installFirstPartyAddOns());
+
+interface Floor { readonly name: string; readonly at: number; /** The `Elevation` token as written; default: `at`. */ readonly stated?: string }
+interface FileOptions { readonly site?: number; readonly units?: "mm" | "ft"; readonly wallLength?: number; readonly schema?: string }
+
+const num = (n: number): string => (Number.isInteger(n) ? `${n}.` : String(n));
+const FLOORS: readonly Floor[] = [{ name: "Lower", at: -3500 }, { name: "Entry", at: 0 }, { name: "Upper", at: 3600 }];
+
+/** A file whose storeys sit on a site placed at `site`, one wall on each. */
+function file(floors: readonly Floor[], { site = 0, units = "mm", wallLength = 5000, schema }: FileOptions = {}): string {
+  const f = IfcText.start(units);
+  const sitePlace = f.place(null, f.axis3([0, 0, site]));
+  floors.forEach((floor, i) => {
+    const p = f.place(sitePlace, f.axis3([0, 0, floor.at]));
+    const s = f.add("IFCBUILDINGSTOREY", `${f.guid()},$,'${floor.name}',$,$,#${p},$,$,.ELEMENT.,${floor.stated ?? num(floor.at)}`);
+    f.storeyPlacements.set(floor.name, p);
+    f.storeys.set(floor.name, s);
+    f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${f.project},(#${s})`);
+    f.wall(floor.name, `W${i}`, [0, i * wallLength], wallLength, wallLength / 25, wallLength / 2);
+  });
+  return schema ? f.text().replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`) : f.text();
+}
+
+const metric = (m: ModelState = hostModel()): ModelState => ({ ...m, settings: { ...m.settings, unitSystem: "metric" } });
+type Moved = { readonly dz: number; readonly rotationDeg?: number; readonly dx?: number };
+
+function plan(text: string, model: ModelState = metric(), moved?: Moved, sourceKey = "v1") {
+  const placement = moved ? { dx: moved.dx ?? 0, dy: 0, dz: moved.dz, rotationDeg: moved.rotationDeg ?? 0 } : undefined;
+  return importIfc(text, { model, referenceId: "ref", sourceKey, sourceId: sourceKey, label: "Heights", disciplines: ["architecture"], ...(placement ? { placement } : {}) });
+}
+const isFloorNote = (n: string) => /^This file places (its|the) floors?/.test(n);
+const floorNotes = (p: ReturnType<typeof plan>) => p.report.notes.filter(isFloorNote);
+const levelsOf = (records: ReturnType<typeof plan>["records"]) => records.flatMap((r) => (r.kind === "level" ? [[r.name, r.elevationMm]] : []));
+
+const BELOW = "This file places its floors 29 m below the heights it states for them. What came in is where the file places it, lined up with the linked model. "
+  + "To read the file's own heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. "
+  + "Move any other linked model of the same site by the same amount.";
+
+describe("a file whose floors are all one distance from the heights it states", () => {
+  it("says how far below, and to move the linked model up", () => {
+    const p = plan(file(FLOORS, { site: -29_000 }));
+    expect(floorNotes(p)).toEqual([BELOW]);
+    expect(levelsOf(p.records)).toEqual([["Lower", -32_500], ["Entry", -29_000], ["Upper", -25_400]]);
+  });
+
+  it("says how far above, and to move the linked model down", () => {
+    const [note] = floorNotes(plan(file(FLOORS, { site: 12_500 })));
+    expect(note).toContain("places its floors 12.5 m above the heights it states");
+    expect(note).toContain("move the linked model down 12.5 m,");
+  });
+
+  it("gives feet and inches in an imperial project, with the metres a linked model's position is typed in", () => {
+    const [note] = floorNotes(plan(file(FLOORS, { site: -29_000 }), hostModel()));
+    expect(note).toContain("places its floors 95'-1 3/4\" below the heights it states");
+    expect(note).toContain("move the linked model up 95'-1 3/4\" (29 m),");
+  });
+
+  it("writes a long distance so it can be typed as shown", () => {
+    expect(floorNotes(plan(file(FLOORS, { site: 1_234_500 })))[0]).toContain("down 1234.5 m,");
+  });
+
+  it("reads the stated heights in the file's own unit", () => {
+    const feet = [{ name: "Lower", at: -10 }, { name: "Entry", at: 0 }, { name: "Upper", at: 12 }];
+    expect(floorNotes(plan(file(feet, { site: -100, units: "ft", wallLength: 16 })))[0]).toContain("places its floors 30.48 m below");
+    expect(floorNotes(plan(file(feet, { units: "ft", wallLength: 16 })))).toEqual([]);
+  });
+
+  it("reads them from an IFC2X3 file too", () => {
+    expect(floorNotes(plan(file(FLOORS, { site: -29_000, schema: "IFC2X3" })))).toEqual([BELOW]);
+  });
+
+  it("comes ahead of every other note, since the report opens with only the first few", () => {
+    const model = metric();
+    const named = file([{ name: "Lower", at: -3500 }, { name: "Entry", at: 0 }], { site: -29_000 });
+    const other = landImport(model, plan(file([{ name: "Lower", at: 100 }, { name: "Entry", at: 200 }]), model, undefined, "v0").records).model;
+    const notes = plan(named, other).report.notes;
+    expect(notes.length).toBeGreaterThan(1);
+    expect(notes.findIndex(isFloorNote)).toBe(0);
+  });
+
+  it("changes nothing else the import makes", () => {
+    const stated = plan(file(FLOORS, { site: -29_000 }));
+    const silent = plan(file(FLOORS.map((f) => ({ ...f, stated: "$" })), { site: -29_000 }));
+    expect(stated.records).toEqual(silent.records);
+    expect(silent.report).toEqual({ ...stated.report, notes: stated.report.notes.filter((n) => !isFloorNote(n)) });
+  });
+});
+
+describe("when only some of it can be compared", () => {
+  it("leaves out a storey with no height, or something that isn't one", () => {
+    for (const stated of ["$", "'3600'", ".T.", "1.E400"]) {
+      const [note] = floorNotes(plan(file([{ name: "Lower", at: -3500 }, { name: "Entry", at: 0 }, { name: "Upper", at: 3600, stated }], { site: -29_000 })));
+      expect(note).toContain("This file places the floors it states heights for 29 m below those heights.");
+    }
+  });
+
+  it("says nothing when no storey states a height", () => {
+    expect(floorNotes(plan(file(FLOORS.map((f) => ({ ...f, stated: "$" })), { site: -29_000 })))).toEqual([]);
+  });
+
+  it("says nothing when storeys are off by different distances", () => {
+    expect(floorNotes(plan(file([{ name: "Lower", at: 0 }, { name: "Upper", at: 3600, stated: "3000." }], { site: -29_000 })))).toEqual([]);
+    // Every storey left at 0 is a height nobody filled in, not a site offset.
+    expect(floorNotes(plan(file(FLOORS.map((f) => ({ ...f, stated: "0." })), { site: -29_000 })))).toEqual([]);
+  });
+
+  it("takes heights rounded to the centimetre as the same offset, and no more than that", () => {
+    const rounded = (off: number) => floorNotes(plan(file([{ name: "Lower", at: 0 }, { name: "Upper", at: 3600, stated: num(3600 + off) }], { site: -29_000 })));
+    expect(rounded(10)).toHaveLength(1);
+    expect(rounded(-10)).toHaveLength(1);
+    expect(rounded(11)).toEqual([]);
+  });
+
+  it("says nothing about an offset within that rounding", () => {
+    expect(floorNotes(plan(file(FLOORS, { site: 0 })))).toEqual([]);
+    expect(floorNotes(plan(file(FLOORS, { site: 10 })))).toEqual([]);
+    expect(floorNotes(plan(file(FLOORS, { site: -11 })))[0]).toContain("0.011 m below");
+  });
+
+  it("speaks of one floor when the file has one", () => {
+    const [note] = floorNotes(plan(file([{ name: "Entry", at: 0 }], { site: -29_000 })));
+    expect(note).toContain("This file places its floor 29 m below the height it states for it. What came in is where the file places it,");
+    expect(note).toContain("To read the file's own height instead,");
+  });
+
+  it("doesn't compare a storey whose placement can't be read", () => {
+    const text = file([{ name: "Entry", at: 0, stated: "29000." }]).replace(/(IFCBUILDINGSTOREY\('[^']*',\$,'Entry',\$,\$),#\d+/, "$1,$$");
+    expect(text).toContain("'Entry',$,$,$,$,$,.ELEMENT.");
+    const source = readIfcSource(text, { sourceId: "v1", label: "Heights", disciplines: ["architecture"] });
+    expect(source.storeys[0]).not.toHaveProperty("stated");
+    expect(floorNotes(plan(text))).toEqual([]);
+  });
+});
+
+describe("when the linked model has been moved", () => {
+  const text = file(FLOORS, { site: -29_000 });
+
+  it("says nothing once it is moved as the note says, and the levels read the stated heights", () => {
+    const p = plan(text, metric(), { dz: 29_000 });
+    expect(floorNotes(p)).toEqual([]);
+    const landed = landImport(metric(), p.records).model;
+    const heights = Object.values(landed.elements).flatMap((e) => (e.kind === "level" ? [e.elevationMm] : []));
+    expect(heights).toEqual(expect.arrayContaining([-3500, 0, 3600]));
+    expect(heights).not.toContain(-29_000);
+  });
+
+  it("gives what is left to move, up or down", () => {
+    const part = floorNotes(plan(text, metric(), { dz: 10_000 }))[0];
+    expect(part).toContain("places its floors 29 m below the heights it states");
+    expect(part).toContain("The linked model has been moved, and what came in is lined up with it, 19 m below the stated heights.");
+    expect(part).toContain("move the linked model up 19 m,");
+    const past = floorNotes(plan(text, metric(), { dz: 30_000 }))[0];
+    expect(past).toContain("lined up with it, 1 m above the stated heights.");
+    expect(past).toContain("move the linked model down 1 m,");
+  });
+
+  it("isn't put off by a turn or a move sideways", () => {
+    expect(floorNotes(plan(text, metric(), { dz: 0, dx: 5000, rotationDeg: 30 }))).toEqual([BELOW]);
+    expect(floorNotes(plan(text, metric(), { dz: 29_000, dx: 5000, rotationDeg: 30 }))).toEqual([]);
+  });
+
+  it("says nothing when the file agrees with itself and only the person moved it", () => {
+    expect(floorNotes(plan(file(FLOORS), metric(), { dz: 5000 }))).toEqual([]);
+  });
+});
+
+describe("when the project already has levels for these floors", () => {
+  const text = file(FLOORS, { site: -29_000 });
+  const STAY = "This model already has levels for these floors at other heights. They stay where they are, so moving the linked model won't make them read the file's heights.";
+
+  it("doesn't suggest a move that wouldn't help: the levels an earlier import made stay put", () => {
+    const merged = landImport(metric(), plan(text).records).model;
+    const again = plan(text, merged, undefined, "v2");
+    expect(floorNotes(again)[0]).toContain(STAY);
+    expect(floorNotes(again)[0]).not.toContain("import it again");
+    // Why: after the move the same levels are matched, at the same heights.
+    expect(levelsOf(plan(text, merged, { dz: 29_000 }, "v3").records)).toEqual([]);
+  });
+
+  it("does suggest it when those levels are at the stated heights already", () => {
+    const right = landImport(metric(), plan(text, metric(), { dz: 29_000 }).records).model;
+    const names = Object.values(right.elements).flatMap((e) => (e.kind === "level" ? [e.name] : []));
+    expect(names).toEqual(expect.arrayContaining(["Lower", "Upper"]));
+    expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW]);
+  });
+
+  it("says when it is only some of them", () => {
+    const one = landImport(metric(), plan(file([{ name: "Upper", at: 9000 }]), metric(), undefined, "v0").records).model;
+    expect(floorNotes(plan(text, one))[0]).toContain("already has levels for some of these floors at other heights.");
+  });
+
+  it("still suggests it when a level only happened to be at a placed height, since the move leaves that level behind", () => {
+    const near = landImport(metric(), plan(file([{ name: "Quay", at: -29_000 }]), metric(), undefined, "v0").records).model;
+    const elements = Object.fromEntries(Object.entries(near.elements).map(([id, e]) => [id, e.kind === "level" ? { ...e, source: undefined } : e]));
+    const model = { ...near, elements } as ModelState;
+    const p = plan(text, model);
+    expect(levelsOf(p.records).map(([n]) => n)).toEqual(["Lower", "Upper"]);
+    expect(floorNotes(p)).toEqual([BELOW]);
+    expect(levelsOf(plan(text, model, { dz: 29_000 }).records).map(([, z]) => z)).toEqual(expect.arrayContaining([-3500, 3600]));
+  });
+});

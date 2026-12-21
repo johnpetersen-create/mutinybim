@@ -85,6 +85,19 @@ export function showcaseIfcRooms(model: ModelState): { readonly model: ModelStat
   return { model: landed.model, notes: plan.report.notes.filter((n) => /^R-IFC-/.test(n)) };
 }
 
+/**
+ * What the import report says of a file that places its floors 29 m below the heights it states for them: planned
+ * from two storeys and nothing else, and not landed, so the Showcase gains no levels 29 m down.
+ */
+function lowSiteNotes(model: ModelState): readonly string[] {
+  const storey = (sourceId: string, name: string, statedMm: number) => ({ sourceId, name, elevationMm: statedMm - 29_000, stated: { elevationMm: statedMm, offsetMm: -29_000 } });
+  const source = {
+    id: "showcase-ifc-low-site", label: "A site placed low", disciplines: ["architecture"],
+    storeys: [storey("0lOwSiTeEnTrY000000001", "Low site entry", 0), storey("0lOwSiTeUpPeR000000002", "Low site upper", 3600)], groups: [], products: [], unreadable: [],
+  };
+  return planIfcImport(source, { model, referenceId: "showcase-ifc-low-site", sourceKey: "ifclow" }).report.notes;
+}
+
 /** Sheet G-916: each room's floor offset, height and corners as landed, read from the rooms, and the import's notes. */
 export function showcaseIfcRoomsSheet(model: ModelState, notes: readonly string[]): Command[] {
   const rooms = Object.values(IFC_ROOM_IDS).map((id) => model.elements[id]).filter((r): r is Room => r?.kind === "room");
@@ -129,6 +142,7 @@ export function showcaseIfcRoomsSheet(model: ModelState, notes: readonly string[
         { runs: [{ text: "ROOMS FROM AN IFC FILE KEEP THEIR HEIGHT AND THEIR FLOOR'S OFFSET FROM THE STOREY.", bold: true }] },
         { runs: [{ text: "The body sets the height and floor. A stated height differing by more than both 10 mm and 2 % gets a note, except for a lower finish ceiling. Above 2,000 corners per ring, import simplifies the outline only within 10 mm and 2 % of net area. Otherwise the room stays linked." }] },
         ...notes.map((n) => ({ runs: [{ text: `IMPORT NOTE: ${n}` }] })),
+        ...lowSiteNotes(model).map((n) => ({ runs: [{ text: `IMPORT NOTE, FOR A FILE THAT PLACES ITS SITE LOW: ${n}` }] })),
       ],
     },
     { type: "place_viewport", viewportId: "vp-g916-ifc-rooms", sheetId: SHEET, viewId: TABLE, center: { x: 160, y: 130 }, title: "none" },

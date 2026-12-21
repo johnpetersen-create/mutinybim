@@ -6685,6 +6685,7 @@ const authoredRecipes = defineRecipes([
     steps: [
       "Ask the person to use Link a model in the app. An app that doesn't keep linked model files shows Link a model switched off and says why.",
       "Once the model is linked, a script reads and edits around the linked reference.",
+      "Imported levels come in at the heights the file places them, which can differ from the heights it states for them (Elevation). When they all differ by one distance, the import report says how far and which way to move the linked model to read the stated heights.",
       "To send the model out as IFC, a script can make the file: search: \"ifc export\".",
     ],
     uses: ["ctx.model", "ctx.report"],
