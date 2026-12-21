@@ -175,8 +175,9 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | --- | --- |
 | Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
-| Bodies by class | 3 |
-| Element classes | 12 |
+| Bodies by class | 4 |
+| Derived-zone rules | 1 |
+| Element classes | 13 |
 | Element kinds | 5 |
 | Field providers | 1 |
 | IFC import rules | 3 |
@@ -210,6 +211,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Element classes | 17 |
 | Element kinds | 1 |
 | Field providers | 2 |
+| Field resolvers | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 11 |
@@ -226,6 +228,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
 | Symbols | 13 |
+| Tag style presets | 3 |
+| View graphics | 1 |
 | Zone purposes | 1 |
 
 ### Civil

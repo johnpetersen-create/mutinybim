@@ -340,7 +340,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_question
 
-- questions: { questionId: string; type?: "question"|"assumption"|"field_verify"; number?: string; text: string; askOf: string; anchor: { elementIds?: string[]; point?: {…} }; blocksIssue?: boolean; closeBy?: string; answeredBy?: { elementId: string; field: string }; externalRefs?: { provider: string; ref: string }[]; askOfAuthor?: { provider: string; subject: string; displayName?: string }; askedBefore?: string }[]
+- questions: { questionId: string; type?: "question"|"assumption"|"field_verify"; number?: string; text: string; askOf: string; anchor: { elementIds?: string[]; point?: {…}; documentRefs?: {…}[] }; blocksIssue?: boolean; closeBy?: string; answeredBy?: { elementId: string; field: string }; externalRefs?: { provider: string; ref: string }[]; askOfAuthor?: { provider: string; subject: string; displayName?: string }; askedBefore?: string }[]
 
 ## add_sheet_markup
 
@@ -722,13 +722,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - textSizeMm?: number
 - leader?: boolean
 - box?: "box"|"none"|"rounded"|"circle"|"hexagon"|"diamond"|"pill"
-- defaultFor?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"[]
+- defaultFor?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"|"beam"|"column"|"footing"[]
 - prefix?: string
 - suffix?: string
 - orientation?: "horizontal"|"along"
 - units?: "ft_in"|"ft"|"in"|"mm"|"m"
 - leaderEnd?: "dot"|"arrow"|"tick"|"none"
-- appliesTo?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"[]
+- appliesTo?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"|"beam"|"column"|"footing"[]
 - arrow?: "none"|"down_slope"|"up_slope"
 - mask?: boolean
 - textStyleId?: string
@@ -1004,7 +1004,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - number?: string
 - text?: string
 - askOf?: string
-- anchor?: { elementIds?: string[]; point?: { levelId: string; position: {…} } }
+- anchor?: { elementIds?: string[]; point?: { levelId: string; position: {…} }; documentRefs?: { kind: "sheet"|"view"|"detail"; id: string; detail?: string }[] }
 - blocksIssue?: boolean
 - closeBy?: string | null
 - answeredBy?: { elementId: string; field: string } | null
@@ -2192,13 +2192,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - textSizeMm?: number
 - leader?: boolean
 - box?: "box"|"none"|"rounded"|"circle"|"hexagon"|"diamond"|"pill"
-- defaultFor?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"[]
+- defaultFor?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"|"beam"|"column"|"footing"[]
 - prefix?: string
 - suffix?: string
 - orientation?: "horizontal"|"along"
 - units?: "ft_in"|"ft"|"in"|"mm"|"m"
 - leaderEnd?: "dot"|"arrow"|"tick"|"none"
-- appliesTo?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"[]
+- appliesTo?: "duct"|"pipe"|"air_terminal"|"equipment"|"fixture"|"part"|"room"|"space"|"beam"|"column"|"footing"[]
 - arrow?: "none"|"down_slope"|"up_slope"
 - mask?: boolean
 - textStyleId?: string

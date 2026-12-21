@@ -614,7 +614,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, blocked);
       continue;
     }
-    let selectedGroup: string | undefined;
+    let selectedGroup: SizeGroup | undefined;
     let sizeChoice: ImportDecision | undefined;
     let materialChoice: { readonly row: MaterialProduct; readonly choice: ImportDecision } | undefined;
     const ctx: ImportRuleContext = {
@@ -661,7 +661,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         row.maxDrawnMm = Math.max(row.maxDrawnMm, drawnMm);
         if (row.examples.length < 3) row.examples.push(product.sourceId);
         if (row.reviewed) {
-          selectedGroup = id;
+          selectedGroup = row;
           sizeChoice = { kind: "pipe_size", product: name, nominalMm, outsideMm, drawnMm };
         }
         return row.reviewed;
@@ -744,7 +744,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
-    if (selectedGroup && own?.kind === "run_segment") sizeGroups.get(selectedGroup)!.planned++;
+    if (selectedGroup && own?.kind === "run_segment") selectedGroup.planned++;
     if (materialChoice && own?.kind === "run_segment") materialChoice.row.planned++;
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);

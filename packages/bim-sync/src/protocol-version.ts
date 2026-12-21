@@ -1,7 +1,7 @@
 import { PROJECT_PUBLICATION_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE } from "@permitzip/bim-kernel";
 import { DISCIPLINES_REGISTRY_FEATURE, ORGANIZATION_SETUP_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, LINKS_DESIGN_FEATURE, PARTITION_DISCIPLINES_FEATURE, PARTS_LINE_HOST_FEATURE, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, PARTS_LINKED_WALL_FACE_FEATURE, PARTS_WALL_FACE_HOST_FEATURE, SPACES_PARAMETER_RATES_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, gatedRecordFeatures } from "@permitzip/bim-kernel";
 import { PACKS_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
-import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
+import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_DOCUMENT_REFS_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
 import { ACTORS_PROVIDER_FEATURE, BRANCHES_IMPORT_FEATURE, CEILINGS_FEATURE, CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, JOIN_PARTS_FEATURE, RUN_FACE_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { KINDS_ADDON_SHAPES_FEATURE, PIPES_ADDON_PRODUCTS_FEATURE, SIGNOFFS_CHECKING_CONTEXT_FEATURE, SIGNOFFS_DISPOSITIONS_FEATURE } from "@permitzip/bim-kernel";
 import { FINDINGS_LEDGER_FEATURE } from "@permitzip/bim-kernel/findings";
@@ -14,7 +14,7 @@ import { PARTS_FORMULA_INVERSE_TRIG_FEATURE } from "@permitzip/bim-kernel";
 import { DIAGRAM_OPEN_KINDS_FEATURE, LIBRARY_ADDON_ROWS_FEATURE, ROUTING_INSERT_PART_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "@permitzip/bim-kernel";
 import { DOCUMENTS_SHEET_SETS_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, PARTS_POSITION_VALUES_FEATURE, PARTS_SCHEMATIC_FEATURE, PARTS_SECTIONS_FEATURE, PROJECT_PARAMETERS_FEATURE, ROUTING_CONNECT_INTO_FEATURE, ROUTING_PLUS_EVERY_RUN_FEATURE, ROUTING_TEE_RUN_ON_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, WALLS_SURFACE_BINDING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, SLABS_EDGE_THICKENING_FEATURE, ANNOTATION_LINKED_ANCHORS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE } from "@permitzip/bim-kernel";
 import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, LEVELS_BUILDING_STORY_FEATURE, LEVELS_STARTER_FEATURE } from "@permitzip/bim-kernel";
-import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_COMPONENT_OPTIONS_FEATURE, SCHEDULES_COLUMN_WIDTHS_FEATURE, SITE_CRS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, VIEW_PROFILE_FEATURE } from "@permitzip/bim-kernel";
+import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_COMPONENT_OPTIONS_FEATURE, SCHEDULES_COLUMN_WIDTHS_FEATURE, SITE_CRS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, VIEW_PROFILE_FEATURE } from "@permitzip/bim-kernel";
 import { ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE, PIPES_OPEN_SPECS_FEATURE, ROUTING_PROFILE_FEATURE, ROUTING_TAP_FACES_FEATURE, SPACES_BOUNDED_FEATURE, SPACES_NESTED_FEATURE, SPACES_SEPARATORS_FEATURE } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { LINEAGES_DELTA_FEATURE, LINEAGES_GRANTS_FEATURE } from "./lineages/features";
@@ -95,6 +95,8 @@ export const PROTOCOL_FEATURES = {
   questionsCustody: QUESTION_CUSTODY_FEATURE,
   /** Round 10 lane Q10: a forward names one person (`AuthorRef`) as the new addressee, not only words. */
   questionsForwardPerson: QUESTION_FORWARD_PERSON_FEATURE,
+  /** A question's anchor names the sheet, view or detail on a sheet it is about (`anchor.documentRefs`), not only elements and a point. */
+  questionsDocumentRefs: QUESTION_DOCUMENT_REFS_FEATURE,
   /** Round 9 lane Q9: `submittal` records reviewed per item (reserved in 1.5.0). */
   submittalsRecords: SUBMITTAL_RECORDS_FEATURE,
   /** Round 9 lane Q9: `divergence` records, approved substitutions beside the design (reserved in 1.5.0). */
@@ -245,6 +247,8 @@ export const PROTOCOL_FEATURES = {
   routingTeeRunOn: ROUTING_TEE_RUN_ON_FEATURE,
   /** Nov 2026 plumbing follow-ups: a tag style's `arrow` along its run (towards the lower or higher end); advertised by both peers. */
   tagsSlopeArrow: TAGS_SLOPE_ARROW_FEATURE,
+  /** Tag styles for beams, columns and footings (`defaultFor` / `appliesTo` of those kinds). No new records; advertised by both peers. */
+  tagsStructuralStyles: TAGS_STRUCTURAL_STYLES_FEATURE,
   /** Batch 16-D: a dimension point anchored to a linked model's element by its key (`linked:<model>:<GlobalId>`). No new records; advertised by both peers. */
   annotationLinkedAnchors: ANNOTATION_LINKED_ANCHORS_FEATURE,
   /** Batch 16-D: an element copied from a linked model carries where it came from (`set_element_linked_copy`) and is kept in step on review. Advertised by both peers. */
@@ -380,6 +384,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.questionsThreads,
   PROTOCOL_FEATURES.questionsCustody,
   PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
   PROTOCOL_FEATURES.submittalsRecords,
   PROTOCOL_FEATURES.submittalsDivergence,
   PROTOCOL_FEATURES.validityReliance,
@@ -468,6 +473,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.elementsCreatePolyline,
   PROTOCOL_FEATURES.elementsCreateLongValues,
   PROTOCOL_FEATURES.slabsEdgeThickening,
+  PROTOCOL_FEATURES.tagsStructuralStyles,
   PROTOCOL_FEATURES.placementAnchors,
 ];
 
@@ -493,6 +499,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.questionsThreads,
   PROTOCOL_FEATURES.questionsCustody,
   PROTOCOL_FEATURES.questionsForwardPerson,
+  PROTOCOL_FEATURES.questionsDocumentRefs,
   PROTOCOL_FEATURES.submittalsRecords,
   PROTOCOL_FEATURES.submittalsDivergence,
   PROTOCOL_FEATURES.validityReliance,
@@ -580,6 +587,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.elementsCreatePolyline,
   PROTOCOL_FEATURES.elementsCreateLongValues,
   PROTOCOL_FEATURES.slabsEdgeThickening,
+  PROTOCOL_FEATURES.tagsStructuralStyles,
   PROTOCOL_FEATURES.placementAnchors,
 ];
 
