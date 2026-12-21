@@ -33,6 +33,7 @@ import {
   asElementId,
   assemblyMissingLayerWords,
   assemblyThermalSummary,
+  readMaterialLayerSet,
   bagFromTotals,
   builtinPartType,
   canonicalJson,
@@ -118,7 +119,7 @@ import {
   type LockableCategory,
   type ModelState,
   type PhaseStatus,
-  type MaterialLayer,
+  type MaterialLayerSet,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
   type ParsedThermalValue,
@@ -1408,7 +1409,26 @@ function phaseIdIn(model: ModelState, ref: string): string {
 }
 
 type ScriptAssemblyLayer = { readonly materialId: string; readonly thickness: Measure };
-type AssemblyThermalOptions = { readonly includeAirFilms?: boolean };
+type AssemblyThermalOptions = {
+  readonly includeAirFilms?: boolean;
+  /** Stop the script when the assembly has a layer without thermal data, or no layer thicker than 0 mm, instead of returning null R and U. */
+  readonly requireComplete?: boolean;
+};
+
+/** Refuses an assembly `building.assemblyThermal` can't rate, naming every layer at fault. */
+function refuseIncompleteAssembly(summary: AssemblyThermalSummary, readsProject: boolean): void {
+  if (summary.totalThicknessMm === 0) {
+    throw new ScriptRunError("building.assemblyThermal: the assembly has no layer thicker than 0 mm, so it has no R-value of its own. Supply at least one.");
+  }
+  if (summary.missingLayers.length === 0) return;
+  const needsCtx = !readsProject && summary.missingLayers.some((m) => m.missing === "material" && m.materialId.startsWith("project."));
+  throw new ScriptRunError(
+    `building.assemblyThermal: incomplete assembly, no R-value or U-value: ${summary.missingLayers.map(assemblyMissingLayerWords).join("; ")}. ` +
+      (needsCtx
+        ? "To read the model's own project.… materials, pass ctx first: building.assemblyThermal(ctx, layers, opts)."
+        : "building.materials(ctx) lists each material's thermalConductivityWPerMK."),
+  );
+}
 
 /** `building.assemblyThermal`: layers alone (add-on materials), or the script's ctx first with layers or a layer set id. */
 interface AssemblyThermalFn {
@@ -1427,18 +1447,27 @@ function assemblyThermal(
   const opts = (withCtx ? third : second) as AssemblyThermalOptions | undefined;
   const elements = ctx ? onWorkingIfAny(ctx, (model) => model.elements) : undefined;
   const thermalOpts = { ...(opts?.includeAirFilms !== undefined ? { includeAirFilms: opts.includeAirFilms } : {}), ...(elements ? { elements } : {}) };
+  let assembly: MaterialLayerSet;
   if (typeof subject === "string") {
     const set = ctx ? (onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, subject)) ?? layerSetIn(undefined, subject)) : layerSetIn(undefined, subject);
     if (!set) {
       throw new ScriptRunError(`building.assemblyThermal: unknown layer set "${subject}". List them with rendering.layerSets(ctx); save one with rendering.defineLayerSet(ctx, …).`);
     }
-    return assemblyThermalSummary(set, thermalOpts);
-  }
-  if (!Array.isArray(subject)) {
+    assembly = set;
+  } else if (Array.isArray(subject)) {
+    const layers = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
+    assembly = { id: "script-assembly", layers };
+  } else {
     throw new ScriptRunError("building.assemblyThermal takes layers ([{ materialId, thickness }]), or ctx then layers or a layer set id.");
   }
-  const parsed: MaterialLayer[] = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-  return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
+  // A negative thickness would otherwise disappear from the thermal sum.
+  if (opts?.requireComplete && assembly.layers.length > 0) {
+    const checked = readMaterialLayerSet(assembly);
+    if (!checked.ok) throw new ScriptRunError(`building.assemblyThermal: ${checked.reason}.`);
+  }
+  const summary = assemblyThermalSummary(assembly, thermalOpts);
+  if (opts?.requireComplete) refuseIncompleteAssembly(summary, elements !== undefined);
+  return summary;
 }
 
 /** What a steel beam prints on a framing plan, as `building.annotateBeam` takes it. */
@@ -3045,6 +3074,8 @@ export const building = {
    *
    * `building.assemblyThermal(layers, opts)` reads the add-ons' materials. `building.assemblyThermal(ctx, layers, opts)` also reads
    * the model's own (`project.…`), and `building.assemblyThermal(ctx, "project.stucco_cmu_ci")` reads a saved layer set by id.
+   *
+   * A layer without a conductivity gives null R and U and is named in `missingLayers`. `{ requireComplete: true }` stops the script instead.
    */
   assemblyThermal: assemblyThermal as AssemblyThermalFn,
   /**

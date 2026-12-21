@@ -4,7 +4,7 @@ import { pushTo } from "../collections";
 import { cleanPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { figureNeedsInlineImages, sheetFigureSchema } from "../annotation/figures";
+import { SHEET_PDF_FEATURE, pdfAspect, type SheetFigureSpec, figureNeedsInlineImages, sheetFigureSchema } from "../annotation/figures";
 import { SHEET_INLINE_IMAGES_FEATURE } from "../drawing/inline-picture";
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
@@ -60,7 +60,7 @@ import {
   type ViewTemplateProps,
   type Viewport,
 } from "../documents";
-import { titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
+import { ALIGNMENT_GUIDES_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
 import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, sectionDefaultCrop, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
@@ -509,6 +509,19 @@ const crop = z.object({ min: vec2, max: vec2 });
 
 const fields = z.record(z.string().min(1).max(40), z.string().max(200));
 
+function checkPdfFrame(figure: SheetFigureSpec | undefined, points: readonly { x: number; y: number }[], id: string) {
+  if (figure?.kind !== "pdf") return;
+  if (!peerReads(SHEET_PDF_FEATURE)) fail("Update the model server before placing PDF pages.", [id]);
+  const [a, b] = points;
+  if (!a || !b || points.length !== 2) fail("A PDF page needs two frame corners.", [id]);
+  const width = Math.abs(a.x - b.x);
+  const height = Math.abs(a.y - b.y);
+  const ratio = pdfAspect(figure.pdf);
+  if (!width || !height || !Number.isFinite(ratio) || ratio <= 0 || Math.abs(width - height * ratio) > 0.01 * Math.max(1, ratio)) {
+    fail("Resize the PDF proportionally to its cropped page.", [id]);
+  }
+}
+
 const drawingShape = z.enum(["text", "line", "rect", "cloud", "dimension", "tag", "arc", "circle", "polyline", "spline", "region", "component", "repeat", "batt", "callout", "figure", "field_block", "markup"]);
 
 /** What `restore_document_elements` may write back: the four document kinds, as committed. */
@@ -541,7 +554,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     number: z.string().min(1).max(40),
     title: z.string().min(1).max(200),
     viewIds: z.array(id).max(500),
-    props: z.object({ titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(), titleBlockRow: titleBlockRowSchema.optional(), fields: fields.optional(), revisions: revisionsSchema.optional(), discipline: z.string().min(1).max(64).optional(), group: z.string().min(1).max(80).optional(), sortOrder: z.number().finite().optional() }).optional(),
+    props: z.object({ titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(), titleBlockRow: titleBlockRowSchema.optional(), showAlignmentGuides: z.boolean().optional(), fields: fields.optional(), revisions: revisionsSchema.optional(), discipline: z.string().min(1).max(64).optional(), group: z.string().min(1).max(80).optional(), sortOrder: z.number().finite().optional() }).optional(),
   }),
   z.object({ ...base, kind: z.literal("viewport"), sheetId: id, viewId: id, center: vec2, size: vec2, scale, northArrow: z.boolean().optional(), northArrowOffsetMm: vec2.optional(), titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).optional(), title: z.enum(VIEWPORT_TITLES).optional() }),
   z.object({
@@ -657,6 +670,7 @@ export const viewCommandSchemas = [
     sheetId: id,
     number: z.string().trim().min(1).max(SHEET_NUMBER_MAX_CHARS),
     name: z.string().trim().min(1).max(SHEET_NAME_MAX_CHARS),
+    showAlignmentGuides: z.boolean().optional(),
     titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(),
     /** A library title block (a firm's), copied onto the sheet: it sets the paper and draws the strip. */
     titleBlockRow: titleBlockRowSchema.optional(),
@@ -671,6 +685,7 @@ export const viewCommandSchemas = [
     sheetId: id,
     number: z.string().trim().min(1).max(SHEET_NUMBER_MAX_CHARS).optional(),
     name: z.string().trim().min(1).max(SHEET_NAME_MAX_CHARS).optional(),
+    showAlignmentGuides: z.boolean().optional(),
     titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(),
     /** A library title block copied onto the sheet; null goes back to the built-in `titleBlock`. */
     titleBlockRow: titleBlockRowSchema.nullable().optional(),
@@ -1280,6 +1295,17 @@ function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", fl
   if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
   if (viewType !== "three_d") fail("Only 3D views can carry a flythrough.", [viewId]);
   if (!peerReads(VIEW_FLYTHROUGH_FEATURE)) fail("Flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+}
+
+/** Undo is a writer too. Allow unrelated edits that preserve existing guide data. */
+function checkAlignmentGuides(next: { showAlignmentGuides?: boolean; titleBlockRow?: SheetProps["titleBlockRow"] | null }, sheetId: string, current?: SheetProps): void {
+  if (peerReads(ALIGNMENT_GUIDES_FEATURE)) return;
+  const grid = next.titleBlockRow?.definition.alignmentGuides;
+  const previous = current?.titleBlockRow?.definition.alignmentGuides;
+  if ((next.showAlignmentGuides !== undefined && next.showAlignmentGuides !== current?.showAlignmentGuides) ||
+      (grid && (!previous || canonicalJson(grid) !== canonicalJson(previous)))) {
+    fail("Update the model server before saving alignment guides.", [sheetId]);
+  }
 }
 
 function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
@@ -2149,10 +2175,12 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         break;
       case "create_sheet": {
         mustBeNew(model, command.sheetId);
+        checkAlignmentGuides(command, command.sheetId);
         if (titleBlockNeedsInlineImages(command.titleBlockRow?.definition) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [command.sheetId]);
         uniqueSheetNumber(docs(), command.number, null);
         checkSheetDiscipline(command.discipline, undefined, command.sheetId);
         const props: SheetProps = {
+          ...(command.showAlignmentGuides !== undefined ? { showAlignmentGuides: command.showAlignmentGuides } : {}),
           titleBlock: command.titleBlock ?? "arch_d_mutinybim",
           ...(command.titleBlockRow ? { titleBlockRow: command.titleBlockRow } : {}),
           ...(command.fields ? { fields: command.fields } : {}),
@@ -2227,6 +2255,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         const { titleBlockRow: keptRow, discipline: keptDisc, group: keptGroup, sortOrder: keptSort, ...keptProps } = sheet.props ?? {};
         const row = command.titleBlockRow === undefined ? keptRow : command.titleBlockRow ?? undefined;
+        checkAlignmentGuides(command, command.sheetId, sheet.props);
         if (command.titleBlockRow && titleBlockNeedsInlineImages(command.titleBlockRow.definition) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [sheet.id]);
         const disc = command.discipline === undefined ? keptDisc : command.discipline ?? undefined;
         const grp = command.group === undefined ? keptGroup : command.group ?? undefined;
@@ -2237,6 +2266,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           title: command.name ?? sheet.title,
           props: {
             ...keptProps,
+            ...(command.showAlignmentGuides !== undefined ? { showAlignmentGuides: command.showAlignmentGuides } : {}),
             ...(row ? { titleBlockRow: row } : {}),
             ...(command.titleBlock ? { titleBlock: command.titleBlock } : {}),
             fields: nextFields,
@@ -2613,6 +2643,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             return { ok: false, error: { code: "conflict", message: `${describe(current)} changed since your edit; undoing would overwrite that work.`, elementIds: [current.id] } };
           }
           const restored = entry.before ? restoreRecord(entry.before, current) : { ...current, deleted: true };
+          if (restored.kind === "sheet" && !restored.deleted && restored.props) {
+            checkAlignmentGuides(restored.props, restored.id, current.kind === "sheet" && !current.deleted ? current.props : undefined);
+          }
           // Restoring a cleared or deleted tour is a new write. Unrelated
           // undo operations that leave an existing storyboard intact still work.
           if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {
@@ -2725,6 +2758,11 @@ function documentIssue(base: ModelState, after: ModelState, touched: readonly El
     if (el.kind === "drawing_item") {
       const owner = after.elements[el.ownerId];
       if (!owner || ("deleted" in owner && owner.deleted)) return refusal("The sheet or detail view this was drawn in no longer exists.", [el.id]);
+      // Check the resulting record once, including copies and undo/restore.
+      if (el.figure?.kind === "pdf") {
+        if (owner.kind !== "sheet" || el.shape !== "figure") return refusal("Place PDF figures on a sheet.", [el.id]);
+        checkPdfFrame(el.figure, el.points, el.id);
+      }
     }
   }
   return null;

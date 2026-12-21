@@ -4788,7 +4788,14 @@ function drawSheetItems(
         const frame = figureFrame(item.points);
         if (!frame || !item.figure) break;
         if (item.figure.kind === "chart") prims.push(...figurePrimitives(model, item.figure, frame.min, frame.max));
-        else {
+        else if (item.figure.kind === "pdf") {
+          const pdf = item.figure.pdf;
+          images.push({
+            itemId: item.id, fileId: pdf.fileId ?? `inline:${item.id}`, name: pdf.name,
+            mime: "application/pdf", pdf, at: frame.min,
+            size: { x: frame.max.x - frame.min.x, y: frame.max.y - frame.min.y },
+          });
+        } else {
           const image = item.figure.image;
           // A picture kept in the model prints from its own bytes; a workspace picture from the host's file.
           images.push({

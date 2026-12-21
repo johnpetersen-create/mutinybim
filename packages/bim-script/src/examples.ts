@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "thermal-coverage", title: "Require thermal data on every layer",
+    builds: "Rates a proposed wall with a project material and requireComplete, then reports which layer of a second proposal has no thermal data. Saves one project material and draws nothing.",
+    topics: ["envelope", "assemblyThermal", "requireComplete", "conductivity", "thermal", "incomplete", "project material"] },
   { name: "generic-import-category", title: "Generic imported geometry visibility",
     builds: "Places synthetic generic IFC-proxy geometry beside explicitly categorized equipment. A Structural 3D view hides Equipment while keeping the generic proxy; a second view hides it through the gen.generic_model category override. No structural member is inferred.",
     topics: ["generic models", "imported geometry", "IFC", "category visibility", "equipment", "structural 3D", "categoryOverrides"] },
@@ -380,6 +383,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "sheet-guides",
+    title: "Use a four-column title block grid",
+    builds: "Places a two-column note using nonprinting alignment guides.",
+    topics: ["documents.alignmentGuides", "sheet guides", "column span"],
   },
   {
     name: "sheet-layout-edits",
@@ -914,6 +923,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Column head contact",
     builds: "A flat post head meets a sloping underside at its centre. Separate markers show the gap and overlap at opposite edges.",
     topics: ["column head", "post edges", "rafter", "timber joint", "sloped beam", "junctions"],
+  },
+  {
+    name: "sheet-pdf",
+    title: "Place a cropped PDF detail on a sheet",
+    builds: "Places part of a synthetic vector detail on a new sheet.",
+    topics: ["documents.placePdf", "PDF", "crop", "manufacturer detail"],
   },
   {
     name: "sheet-cover-logo",

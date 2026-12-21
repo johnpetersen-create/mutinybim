@@ -103,6 +103,7 @@ const TextStylesDialog = dynamic(() => import('./organization/TextStylesDialog')
 const ManageGroupsDialog = dynamic(() => import('./organization/ManageGroupsDialog').then((m) => m.ManageGroupsDialog), { ssr: false })
 const ManageMembersDialog = dynamic(() => import('./membership/ManageMembersDialog').then((m) => m.ManageMembersDialog), { ssr: false })
 const NewListScheduleDialog = dynamic(() => import('./schedules/NewListScheduleDialog').then((m) => m.NewScheduleWindow), { ssr: false })
+const SheetPdfDialog = dynamic(() => import('./views-sheets/SheetPdf').then(m => m.SheetPdfDialog), { ssr: false })
 const SheetFigureDialog = dynamic(() => import('./views-sheets/SheetFigureDialog').then((m) => m.SheetFigureDialog), { ssr: false })
 const SheetContentLibraryDialog = dynamic(() => import('./views-sheets/SheetContentLibraryDialog').then((m) => m.SheetContentLibraryDialog), { ssr: false })
 const InsertCalculationDialog = dynamic(() => import('./calc-sheets/InsertCalculationDialog').then((m) => m.InsertCalculationDialog), { ssr: false })
@@ -967,8 +968,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     lastAppliedViewAtmKeyRef.current = openViewAtmosphereKey
     applyAtmosphereControls(atmosphereControlsFromView(openViewAtmosphere))
   }, [openViewAtmosphereKey, openViewAtmosphere, applyAtmosphereControls])
-  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel)
-  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | null>(null)
+  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel, host.data.drawingFiles)
+  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | 'pdf' | null>(null)
   const [contentLibraryDialog, setContentLibraryDialog] = useState(false)
   const [calcDialog, setCalcDialog] = useState(false)
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
@@ -4019,6 +4020,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           arrange: () => setRequest({ kind: 'arrange_sheet', sheet: openSheet }),
           revisions: () => setRequest({ kind: 'sheet_revisions', sheet: openSheet }),
           chart: () => setFigureDialog('chart'),
+          pdf: () => setFigureDialog('pdf'),
           picture: () => setFigureDialog('picture'),
           contentLibrary: () => setContentLibraryDialog(true),
           calculation: () => setCalcDialog(true),
@@ -5242,6 +5244,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 backgroundNotice={openSheet ? sheetBackgroundNotice(drawingViews, backgroundStates) : undefined}
                 printedPreview
                 sheetImages={sheetImages}
+                pdfProject={{ projectId, files: host.data.drawingFiles }}
                 focusItem={placedFigure}
                 modelEdit={modelEdit}
                 placing={drawingPlacing}
@@ -6426,11 +6429,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const old = request.sheet.props?.fields ?? {}
               const fields: Record<string, string> = { ...input.fields }
               for (const key of Object.keys(old)) if (!(key in fields)) fields[key] = ''
-              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
+              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
             }
             const id = newId('sheet')
             const fields = Object.fromEntries(Object.entries(input.fields).filter(([, v]) => v.trim() !== ''))
-            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
+            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
             if (!refusal) openItem({ kind: 'sheet', id })
             return refusal
           }}
@@ -6439,7 +6442,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {projectInfoOpen && model && (
         <ProjectInfoDialog model={model} host={{ projectName, ...(projectNumber ? { projectNumber } : {}) }} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setProjectInfoOpen(false)} />
       )}
-      {figureDialog && openSheet && (
+      {figureDialog === 'pdf' && openSheet && (
+        <SheetPdfDialog sheet={openSheet} projectId={projectId} files={host.data.drawingFiles}
+          submit={submitWithUndo} close={() => setFigureDialog(null)}
+          placed={id => { setFigureDialog(null); setPlacedFigure({ id }) }} />
+      )}
+      {figureDialog && figureDialog !== 'pdf' && openSheet && (
         <ModelFromStore store={modelStore}>
           {(shown) =>
             shown && (
