@@ -3219,6 +3219,8 @@ export type DoorSwing = "inward" | "outward" | "INWARD" | "OUTWARD";
 export type DoorHanding = "LH" | "RH" | "LHR" | "RHR";
 export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOUBLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_VERTICAL" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single" | "double_vertical" | "double_hung" | "double_horizontal" | "triple_vertical" | "triple_horizontal" | "triple_bottom" | "triple_top" | "triple_left" | "triple_right";
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
+export interface SlabEdgeSpec { id?: string; edge?: number; edges?: number; width: Measure; depth: Measure; profile?: "rectangular" | "tapered"; bottomWidth?: Measure }
+export interface SlabEdgesRead { readonly slabId: string; readonly edges: readonly { readonly edge: number; readonly from: { readonly x: number; readonly y: number }; readonly to: { readonly x: number; readonly y: number }; readonly length: Measure }[]; readonly thickenings: readonly { readonly id: string; readonly profile: "rectangular" | "tapered"; readonly width: Measure; readonly depth: Measure; readonly bottomWidth?: Measure; readonly state: "bound" | "unresolved" | "invalid"; readonly reason?: string; readonly edges: readonly number[]; readonly volume: Measure }[]; readonly slabVolume: Measure; readonly thickeningVolume: Measure; readonly totalVolume: Measure }
 export interface PlanAreaRead { readonly elementId: string; readonly kind: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly holes: readonly (readonly { readonly x: number; readonly y: number }[])[]; readonly grossArea: Measure; readonly holesArea: Measure; readonly netArea: Measure }
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; hole?: OpeningHoleReach; values?: Record<string, string | number | boolean>; id?: string }
 export interface OpeningHoleReach { start?: Measure; end?: Measure; below?: Measure; above?: Measure }
@@ -6742,6 +6744,8 @@ export interface IfcRunFitting {
   readonly branch?: { readonly s: number; readonly face: string; readonly t: number; readonly dir?: { readonly x: number; readonly y: number } };
 }
 export interface IfcRunFittingsRead { readonly runId: string; readonly ifcGlobalId: string | null; readonly fittings: readonly IfcRunFitting[] }
+/** A room's floor offset from its level and its stated height, mm: the body an IFC export sweeps it to. heightMm null: not stated (an export sweeps it to the next storey). */
+export interface IfcRoomBodyRead { readonly roomId: string; readonly floorOffsetMm: number; readonly heightMm: number | null }
 export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; readonly emissive?: boolean; }
 export interface RenderingLayerSetFilter { readonly query?: string; }

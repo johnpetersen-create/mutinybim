@@ -64,11 +64,14 @@ const core = {
 const endAttachment = z.looseObject({ wallId: z.string().min(1), part: z.string().min(1) });
 const endAttachments = z.looseObject({ start: endAttachment.optional(), end: endAttachment.optional() });
 
+const edgeRun = z.looseObject({ from: vec2, to: vec2, ordinal: z.number(), edgeCount: z.number(), vertexCount: z.number() });
+const edgeThickening = z.looseObject({ id: z.string().min(1), run: edgeRun, widthMm: z.number(), depthMm: z.number(), profile: z.string(), bottomWidthMm: z.number().optional() });
+
 const SCHEMAS: Readonly<Record<ElementCoreKind, z.ZodType>> = {
   wall: z.looseObject({ ...base, ...core, kind: z.literal("wall"), start: vec2, end: vec2, thickness: z.number(), height: z.number(), wallType: z.string(), endAttachments: endAttachments.optional() }),
-  slab: z.looseObject({ ...base, ...core, kind: z.literal("slab"), outline: z.array(vec2), thickness: z.number() }),
+  slab: z.looseObject({ ...base, ...core, kind: z.literal("slab"), outline: z.array(vec2), thickness: z.number(), edgeThickenings: z.array(edgeThickening).optional() }),
   opening: z.looseObject({ ...base, ...core, kind: z.literal("opening"), openingType: z.string().min(1), mark: z.string(), hostId: z.string(), offset: z.number(), width: z.number(), height: z.number(), position: vec2 }),
-  room: z.looseObject({ ...base, ...core, kind: z.literal("room"), number: z.string(), name: z.string(), outline: z.array(vec2), areaSqM: z.number() }),
+  room: z.looseObject({ ...base, ...core, kind: z.literal("room"), number: z.string(), name: z.string(), outline: z.array(vec2), areaSqM: z.number(), heightMm: z.number().positive().optional() }),
   grid: z.looseObject({ ...base, ...core, kind: z.literal("grid"), label: z.string(), start: vec2, end: vec2 }),
   column: z.looseObject({ ...base, ...core, kind: z.literal("column"), material: z.string().min(1), position: vec2, size: vec2, sectionOutline: z.array(vec2).optional() }),
   beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional(), sectionOutline: z.array(vec2).optional() }),

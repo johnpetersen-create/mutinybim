@@ -21,14 +21,15 @@ import "./class-refresh";
 import "../routing/pipe/materials";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
-import type { GeometricPlacement } from "../placement/geometric";
+import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
@@ -37,9 +38,9 @@ import { GLOBAL_PARTITION } from "../partition";
 import { voidAboveWallTop } from "../hosting/voids";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
-import { CREATE_COMMAND_TYPES, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
+import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterFor } from "./section-parameter-point";
@@ -61,11 +62,11 @@ const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_
 /** One element edit (`set_element_values`, `set_element_type`, locks) names at most this many elements; a caller with more sends several. */
 export const MAX_ELEMENT_IDS_PER_EDIT = 500;
 const MAX_IDS = MAX_ELEMENT_IDS_PER_EDIT;
-const MAX_POINTS = 2000;
+const MAX_POINTS = PLACEMENT_MAX_POINTS;
 
 const lateral = z.enum(["left", "center", "right"]);
 const vertical = z.enum(["top", "center", "bottom"]);
-const offset = z.number().finite().min(-1_000_000).max(1_000_000);
+const offset = z.number().finite().min(-PLACEMENT_MAX_OFFSET_MM).max(PLACEMENT_MAX_OFFSET_MM);
 
 export const geometricPlacementSchema = z.discriminatedUnion("kind", [
   z
@@ -118,7 +119,7 @@ export const geometricPlacementSchema = z.discriminatedUnion("kind", [
       kind: z.literal("area"),
       levelId: idSchema,
       outline: z.array(vec2Schema).min(3).max(MAX_POINTS),
-      holes: z.array(z.array(vec2Schema).min(3).max(MAX_POINTS)).max(200).optional(),
+      holes: z.array(z.array(vec2Schema).min(3).max(MAX_POINTS)).max(PLACEMENT_MAX_HOLES).optional(),
       offsetMm: offset,
       vertical,
       spanDirectionDeg: z.number().finite().min(-360).max(360).optional(),
@@ -162,6 +163,29 @@ export const elementCommandSchemas = strictCommands([
     end: z.enum(["start", "end"]),
     /** The intended counterpart. Null clears only this end. Neither wall moves. */
     target: z.object({ wallId: idSchema, part: z.enum(["start", "end", "face"]) }).strict().nullable(),
+  }),
+  z.object({
+    type: z.literal("set_slab_edge_thickening"),
+    slabId: idSchema,
+    /** Names the thickening within the slab: setting an id it already has changes that one; a new id adds one. */
+    thickeningId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a thickening id of letters, digits, _ . - (at most 40)"),
+    /** Null removes it. Neither the slab's outline nor its thickness changes. */
+    thickening: z
+      .object({
+        /** The first outline edge it follows (edge i runs from outline point i to the next, as the outline is stored). Left out on a thickening that exists: it keeps its edges. */
+        edge: z.number().int().min(0).max(MAX_POINTS).optional(),
+        /** Contiguous edges from `edge`; default 1. */
+        edgeCount: z.number().int().min(1).max(MAX_POINTS).optional(),
+        /** How far it reaches inward from the slab's edge, mm. */
+        widthMm: z.number().finite(),
+        /** How far it hangs below the slab's underside, mm. */
+        depthMm: z.number().finite(),
+        profile: z.enum(["rectangular", "tapered"]).optional(),
+        /** Tapered only: its width at the bottom, mm. */
+        bottomWidthMm: z.number().finite().optional(),
+      })
+      .strict()
+      .nullable(),
   }),
   z.object({
     type: z.literal("set_element_thickness"),
@@ -232,7 +256,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_opening_size", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(elementCommandSchemas.map(schema => schema.shape.type.value));
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -768,8 +792,12 @@ function placed(el: CoreElement, p: GeometricPlacement): CoreElement {
     }
     case "column":
       return { ...el, placement: p, position: r(p.kind === "point" ? p.position : p.kind === "line" ? p.start : el.position) };
-    case "slab":
-      return p.kind === "area" ? { ...el, placement: p, outline: p.outline.map(r) } : el;
+    case "slab": {
+      if (p.kind !== "area") return el;
+      const outline = p.outline.map(r);
+      // Turned-down edges follow the outline: the end points they are bound to move with it (placement/slab-edge-thickening.ts).
+      return { ...el, placement: p, outline, ...(el.edgeThickenings?.length ? { edgeThickenings: rebindEdgeThickenings(el.outline, outline, el.edgeThickenings) } : {}) };
+    }
     case "room": {
       if (p.kind !== "area") return el;
       const area = areaOf(p).planAreaMm2;
@@ -940,6 +968,56 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         ? `Set the intended ${command.end} join of wall ${wall.id} to the ${command.target.part} of wall ${command.target.wallId}`
         : `Cleared the intended ${command.end} join of wall ${wall.id}`;
       const edit = { elementId: wall.id, field: `endAttachments.${command.end}`, value: canonicalJson(attachments[command.end] ?? null) };
+      return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
+    if (command.type === "set_slab_edge_thickening") {
+      const slab = requireKind(reader.get(asElementId(command.slabId)), "slab");
+      writable(slab);
+      if (!peerReads(SLABS_EDGE_THICKENING_FEATURE)) refuse("invalid_value", "This model server does not support turned-down slab edges yet.", [slab.id]);
+      const base = current(slab);
+      const units = unitSystemOf(model);
+      const list = [...(base.edgeThickenings ?? [])];
+      const at = list.findIndex((t) => t.id === command.thickeningId);
+      const name = coreElementName(slab);
+      let next: SlabEdgeThickening | null = null;
+      if (command.thickening === null) {
+        if (at < 0) refuse("invalid_value", `${name} has no edge thickening ${command.thickeningId} to remove`, [slab.id]);
+        list.splice(at, 1);
+      } else {
+        const spec = command.thickening;
+        const profile = spec.profile ?? "rectangular";
+        const dims = { widthMm: roundDim(spec.widthMm), depthMm: roundDim(spec.depthMm), profile, ...(spec.bottomWidthMm !== undefined ? { bottomWidthMm: roundDim(spec.bottomWidthMm) } : {}) } as const;
+        const problem = edgeThickeningDimensionProblem(dims, units);
+        if (problem) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${problem}`, [slab.id]);
+        let run = at >= 0 ? list[at]!.run : null;
+        if (spec.edge !== undefined) {
+          const bound = runFromStoredEdges(base.outline, spec.edge, spec.edgeCount ?? 1);
+          if (typeof bound === "string") refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${bound}`, [slab.id]);
+          run = bound;
+        }
+        if (!run) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId} is new: say which edge it follows with edge`, [slab.id]);
+        next = { id: command.thickeningId, run, ...dims };
+        if (at >= 0) list[at] = next;
+        else if (list.length >= EDGE_THICKENINGS_MAX) refuse("invalid_value", `${name} already has ${EDGE_THICKENINGS_MAX} edge thickenings`, [slab.id]);
+        else list.push(next);
+        // It must fit: dormant at once means its edge is gone, it is too wide, or it overlaps another band.
+        const after = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
+        const bad = after.dormant.find((d) => d.thickening.id === next!.id);
+        if (bad) refuse("invalid_value", `${name}'s edge thickening ${next.id} can't be drawn: ${bad.reason}`, [slab.id]);
+      }
+      // Whatever worked before still must: an edit may not quietly switch another thickening off.
+      const was = readSlabEdgeThickenings(base, units).resolved;
+      const now = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
+      const lost = was.find((r) => now.dormant.some((d) => d.thickening.id === r.thickening.id));
+      if (lost) refuse("invalid_value", `${name}'s edge thickening ${lost.thickening.id} would stop fitting after this change: ${now.dormant.find((d) => d.thickening.id === lost.thickening.id)!.reason}`, [slab.id]);
+      const out: Record<string, unknown> = { ...base };
+      if (list.length > 0) out.edgeThickenings = list;
+      else delete out.edgeThickenings;
+      write(slab, out as unknown as typeof base);
+      const summary = next
+        ? `${at >= 0 ? "Changed" : "Added"} the ${next.profile} edge thickening ${next.id} on ${name}: ${fineLengthText(next.widthMm, unitSystemOf(model))} wide, ${fineLengthText(next.depthMm, unitSystemOf(model))} below its underside`
+        : `Removed the edge thickening ${command.thickeningId} from ${name}`;
+      const edit = { elementId: slab.id, field: `edgeThickenings.${command.thickeningId}`, value: canonicalJson(next) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
     }
     if (command.type === "set_element_linked_copy") {

@@ -31,6 +31,7 @@ import { FOOTING_BODY_IDS } from "../src/seed/showcase-footing-bodies";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { DOUBLE_TEE_TROUGH_IDS } from "../src/seed/showcase-double-tee-trough";
 import { POST_ON_BEAM_IDS } from "../src/seed/showcase-post-on-beam";
+import { IFC_ROOM_IDS } from "../src/seed/showcase-ifc-rooms";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { CHANGE_HEIGHT_REGISTERS } from "../src/seed/showcase-change-height";
@@ -1085,6 +1086,7 @@ describe("createShowcaseDemoModel", () => {
       "G-912",
       "G-913",
       "G-914",
+      "G-916",
       "G-917",
       "G-918",
       "G-920",
@@ -1154,6 +1156,7 @@ describe("createShowcaseDemoModel", () => {
       "S-506",
       "S-507",
       "S-508",
+      "S-514",
       "S-521",
       "S-601",
       "S-603",
@@ -1164,7 +1167,10 @@ describe("createShowcaseDemoModel", () => {
       connectorSheet,
     ].sort());
 
-    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
+    // The building's lit rooms and spaces: G-916's imported rooms stand apart, west of the site, with no fixtures.
+    const imported = new Set<string>(Object.values(IFC_ROOM_IDS));
+    const lit = Object.values(model.elements).filter((e) => (e.kind === "room" || e.kind === "space") && !imported.has(e.id)).map((e) => e.id);
+    const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true, spaceIds: lit });
     expect(normal.spaces.length).toBe(23); // 21 spaces + architect rooms Stair 1 and Roof Mechanical
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
@@ -1368,6 +1374,10 @@ describe("createShowcaseDemoModel", () => {
         // A plan of the imported ducts and an elevation of the supply trunk, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)");
+      } else if (sh.number === "G-916") {
+        // One table of imported rooms' heights and floor offsets, plus the note with the import's notes: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(30);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HEIGHT, FROM ITS BODY");
       } else if (sh.number === "M-305") {
         // A text sheet: the energy export's HVAC systems (object, zones, terminals, control zone, sizing source), no views.
         expect(scene.primitives.length).toBeGreaterThan(10);

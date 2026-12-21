@@ -33,6 +33,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setBeamBlockouts`](#buildingsetbeamblockouts): Replace a precast beam's blockouts, or clear them with `[]` or null.
 - [`building.beamBlockouts`](#buildingbeamblockouts): Read a precast beam's blockouts as `building.setBeamBlockouts` takes them, `[]` when it has none.
 - [`building.setSection`](#buildingsetsection): Re-section existing columns or beams in place (`PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section name) and keeps its id, mark, placement, phase and construction stage — no delete and redraw.
+- [`building.rebarMat`](#buildingrebarmat): Draw independent straight reinforcing bars (struct.rebar) in two perpendicular sets centered on the supplied point. xCount bars parallel to X have cut length xLength, and likewise for Y.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.).
 - [`building.pile`](#buildingpile): A round pile (`struct.pile`, IfcPile) of `diameter` at `at`, its top at `level` plus `baseOffset`, running down by `length` (a positive length is required on the pile or its type for takeoff and IFC export), with `mark`.
 - [`building.furniture`](#buildingfurniture): A piece of furniture or casework (`category`): a `width` by `depth` box centred at `at` on `level`, `height` tall from `baseOffset` above the floor (an upper cabinet starts above it); returns its id.
@@ -66,6 +67,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
 - [`building.planArea`](#buildingplanarea): Read only.
+- [`building.slabEdge`](#buildingslabedge): A turned-down or thickened edge on a slab: concrete `width` wide inside the slab's edge, hanging `depth` below its underside (`profile: "tapered"` narrows it to `bottomWidth` at the bottom).
+- [`building.removeSlabEdge`](#buildingremoveslabedge): Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away.
+- [`building.slabEdges`](#buildingslabedges): Read only.
 - [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
@@ -1445,6 +1449,32 @@ export default defineScript({
 
 </details>
 
+## building.rebarMat
+
+Draw independent straight reinforcing bars (struct.rebar) in two perpendicular sets centered on the supplied point. xCount bars parallel to X have cut length xLength, and likewise for Y. Both use the same center spacing and diameter. bottomCenter is the lower axis offset from the level. clearGap is the vertical clear distance between sets. Returns bar ids in X then Y order. Up to 500 bars. Geometry only. Check cover, anchorage, host changes and strength separately.
+
+```ts
+rebarMat(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly xLength: Measure; readonly yLength: Measure; readonly xCount: number; readonly yCount: number; readonly spacing: Measure; readonly diameter: Measure; readonly lower: 'x' | 'y'; readonly bottomCenter: Measure; readonly clearGap: Measure; readonly mark: string }): string[]
+```
+
+Topics: rebar, bar mat, reinforcing bars, reinforcement, straight bars, concrete, spacing
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.rebarMat(ctx, { level: "L1", at: { x: units.ft(0), y: units.ft(0) }, xLength: units.in(64), yLength: units.in(64), xCount: 5, yCount: 5, spacing: units.in(14), diameter: units.in(0.5), bottomCenter: units.in(-28), lower: "x", clearGap: units.in(0), mark: "MAT" });
+  },
+});
+```
+
+</details>
+
 ## building.footing
 
 A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). The footing schedule leaves loads blank until a modeled column bears on the footing. Check bearing before using the reactions. Returns its id.
@@ -2496,6 +2526,96 @@ export default defineScript({
     const a = building.planArea(ctx, floor);
     // 1,200 SF gross, 80 SF of stairwell, 1,120 SF net.
     ctx.report("Floor area", { grossSf: units.in_(a.grossArea, "ft2"), holesSf: units.in_(a.holesArea, "ft2"), netSf: units.in_(a.netArea, "ft2") });
+  },
+});
+```
+
+</details>
+
+## building.slabEdge
+
+A turned-down or thickened edge on a slab: concrete `width` wide inside the slab's edge, hanging `depth` below its underside (`profile: "tapered"` narrows it to `bottomWidth` at the bottom). Name the first outline `edge` (counted from 0, as the outline was drawn) and `edges` to follow several; a run is mitred at each corner it turns, convex or reflex, and where it meets another thickened run both end on the corner's mitre. An `id` the slab already has changes that thickening. The slab's thickness and outline do not change (a thermal or structural reader sees the same slab); its `qto.volume` gains the edge concrete, which hangs below the underside so nothing is counted twice, and `qto.volume_edge_thickening` is the edge concrete alone. Refused with the reason: width or depth of 0 or less or over 5 m, a taper not narrower at the bottom, a band too wide for its edge (it closes up, crosses the slab's other edges or reaches a hole), one that overlaps another, an edge not in the outline. An edit to the slab's outline carries the edges; one whose edge is cut away stays on the slab, unbound and unmeasured (`building.slabEdges` says so) until the edge returns or `building.removeSlabEdge` removes it. Plans draw it dashed, sections cut it, 3D and the mesh export include it; the IFC export writes the slab at its stated thickness and warns that the edges are not in the file. Returns its id.
+
+```ts
+slabEdge(ctx: ScriptContext, slabId: string, spec: SlabEdgeSpec): string
+```
+
+Topics: slab edge, turned down slab edge, thickened slab edge, thickened edge slab, edge beam, slab on grade, monolithic footing, grade beam, perimeter footing, tapered edge, edge thickening, qto.volume_edge_thickening, concrete volume, mitre, reflex corner, L-shaped slab, foundation, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const slab = building.floor(ctx, { level: "L1", points: [p(0, 0), p(30, 0), p(30, 20), p(0, 20)], thickness: units.in(6) });
+    // 12 in. wide, 24 in. below the underside, along the south and east edges (a mitred corner).
+    building.slabEdge(ctx, slab, { id: "ts1", edge: 0, edges: 2, width: units.in(12), depth: units.in(24) });
+    // The west edge tapers from 12 in. to 6 in.
+    building.slabEdge(ctx, slab, { id: "ts2", edge: 3, width: units.in(12), depth: units.in(24), profile: "tapered", bottomWidth: units.in(6) });
+  },
+});
+```
+
+</details>
+
+## building.removeSlabEdge
+
+Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away. Refused when the slab has no thickening with that id.
+
+```ts
+removeSlabEdge(ctx: ScriptContext, slabId: string, id: string): void
+```
+
+Topics: slab edge, turned down slab edge, remove edge thickening, unbound edge, thickened edge
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const slab = building.floor(ctx, { level: "L1", points: [p(0, 0), p(30, 0), p(30, 20), p(0, 20)], thickness: units.in(6) });
+    building.slabEdge(ctx, slab, { id: "ts1", edge: 0, width: units.in(12), depth: units.in(24) });
+    building.removeSlabEdge(ctx, slab, "ts1");
+  },
+});
+```
+
+</details>
+
+## building.slabEdges
+
+Read only. A slab's outline edges as stored (so `building.slabEdge` can name one), its turned-down edges with whether each is `bound` (drawn and measured), `unresolved` (its edge is gone from the outline) or `invalid` (it no longer fits, or overlaps another) and the reason, the outline edges each follows, and the concrete as volume measures: `slabVolume` (plan area less holes × thickness), `thickeningVolume` (the edges alone) and `totalVolume` (the element's `qto.volume`; the two never overlap).
+
+```ts
+slabEdges(ctx: ScriptContext, slabId: string): SlabEdgesRead
+```
+
+Topics: slab edge, turned down slab edge, edge thickening, read slab edges, slab outline edges, unbound edge, concrete volume, qto.volume_edge_thickening
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"] },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const slab = building.floor(ctx, { level: "L1", points: [p(0, 0), p(30, 0), p(30, 20), p(0, 20)], thickness: units.in(6) });
+    building.slabEdge(ctx, slab, { id: "ts1", edge: 0, width: units.in(12), depth: units.in(24) });
+    const read = building.slabEdges(ctx, slab);
+    ctx.report("Slab and edge concrete", { slabCf: units.in_(read.slabVolume, "ft3"), edgeCf: units.in_(read.thickeningVolume, "ft3"), state: read.thickenings[0]?.state });
   },
 });
 ```

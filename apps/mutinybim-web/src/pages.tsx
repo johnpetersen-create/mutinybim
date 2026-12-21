@@ -122,7 +122,7 @@ export function landingPage(config: WebConfig): string {
   const points: readonly [string, string][] = [
     ["Your models, saved.", "Open them from any computer, with branches and saved versions kept."],
     ["Work together.", "Share a model with a colleague to view or edit, and see each other's changes live."],
-    ["Your AI, your bill.", "Paste your own Claude, ChatGPT or Grok key, or connect your assistant app. This app pays for no AI and never sees your key."],
+    ["Your AI, your bill.", "Paste your own Claude, ChatGPT, Grok or OpenRouter key, or connect your assistant app. This app pays for no AI and never sees your key."],
     ["Open source.", "The same engine runs on your own computer with npm run demo."],
   ];
   return page(
@@ -1502,19 +1502,26 @@ export function settingsPage(
               <option value="anthropic">Anthropic (Claude)</option>
               <option value="openai">OpenAI (ChatGPT models)</option>
               <option value="xai">xAI (Grok)</option>
+              <option value="openrouter">OpenRouter (many vendors, one key)</option>
               <option value="compatible">Another provider with an OpenAI-style address</option>
             </NativeSelect>
           </Field>
           <Field className="hidden group-data-[provider=compatible]:flex">
             <Label htmlFor="ai-base">Address</Label>
             <Input id="ai-base" name="baseUrl" type="url" placeholder="https://api.example.com/v1" />
-            <FieldHint>Ends in /v1.</FieldHint>
+            <FieldHint>Starts with https:// and ends in /v1.</FieldHint>
           </Field>
-          <Field>
-            <Label htmlFor="ai-model">Model</Label>
-            <Input id="ai-model" name="model" />
-            <FieldHint>Leave blank for the provider's usual one.</FieldHint>
+          <Field className="group-data-[provider=compatible]:hidden">
+            <Label htmlFor="ai-model-choice">Model</Label>
+            <NativeSelect id="ai-model-choice" name="modelChoice" />
+            <FieldHint>The models MutinyBIM knows for this provider. Pick “Another model” to type a name.</FieldHint>
           </Field>
+          <Field className="hidden group-data-[model=other]:flex">
+            <Label htmlFor="ai-model">Model name</Label>
+            <Input id="ai-model" name="model" spellCheck={false} autoComplete="off" />
+            <FieldHint>Type the name exactly as your provider writes it.</FieldHint>
+          </Field>
+          <FieldHint className="model-hint -mt-1" aria-live="polite" />
           <Field>
             <Label htmlFor="ai-key">API key</Label>
             <Input id="ai-key" name="key" type="password" autoComplete="off" spellCheck={false} placeholder="Paste your key" />

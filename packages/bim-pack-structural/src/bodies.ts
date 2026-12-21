@@ -324,6 +324,25 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY, PILE_CAP_BODY, PILE_BODY];
+/** Horizontal bars store cut length on local x, diameter on y and the axis height as their level offset. */
+const REBAR_BODY: ClassSolidsRow = {
+  classId: "struct.rebar",
+  label: "Straight reinforcing bar",
+  solids(el, ctx) {
+    if (el.kind !== "component" || el.placement?.kind !== "point") return null;
+    const angle = (el.rotationDeg ?? 0) * Math.PI / 180;
+    const end = (sign: number) => rotPoint(el.position, sign * el.size.x / 2, 0, Math.cos(angle), Math.sin(angle));
+    const z = ctx.floorMm + el.placement.offsetMm;
+    const profile = Array.from({ length: 16 }, (_, i) => ({
+      x: el.size.y / 2 * Math.cos(i * Math.PI / 8), y: el.size.y / 2 * Math.sin(i * Math.PI / 8),
+    }));
+    const mesh = extrudeProfile(profile, end(-1), end(1), z, z);
+    if (!mesh) return [];
+    const convex = sweptConvexPieces(profile, end(-1), end(1), z, z);
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, convex, category: "structure", role: "architecture" } }];
+  },
+};
+
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY, PILE_CAP_BODY, PILE_BODY, REBAR_BODY];
 
 export { beamTopZ };

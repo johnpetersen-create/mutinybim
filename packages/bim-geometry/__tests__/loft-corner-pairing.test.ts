@@ -1,4 +1,7 @@
-/** @jest-environment node */
+/**
+ * @jest-environment node
+ * @mutinybim-bare-kernel
+ */
 // SPDX-License-Identifier: Apache-2.0
 import { type Frame, type Loop, type SolidEngine, type SolidProgram, type SolidStep, type TriangleMesh } from "../src";
 import { nodeManifoldEngine } from "../testing/node-manifold";
