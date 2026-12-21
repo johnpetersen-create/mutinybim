@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTakeoffSchedule } from "./showcase-takeoff";
 import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
-import { elementValues, OPENING_SILL_KEY, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementValues, OPENING_SILL_KEY, payloadDigest, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, UTILITY_MATERIAL, UTILITY_SERVICE } from "@permitzip/bim-pack-civil";
 import { ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
@@ -799,7 +800,7 @@ export function showcaseDataHall(): readonly Command[] {
       viewId: "view-sched-campus-takeoff",
       name: "Campus Quantity Takeoff (QTO by Cost Code & Stage)",
       viewType: "schedule",
-      props: { discipline: "general", scheduleV2: takeoffScheduleDefinition("Campus Quantity Takeoff (QTO by Cost Code & Stage)") },
+      props: { discipline: "general", scheduleV2: showcaseTakeoffSchedule("Campus Quantity Takeoff (QTO by Cost Code & Stage)") },
     },
 
     // Architectural Data Center Exterior Wall Types (Fluted Precast, Natural Cedar, Weathered Corten, Charcoal Metal — ASHRAE 90.1 CZ4A insulated thermal-mass assemblies)

@@ -377,6 +377,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["publication", "project metadata", "address", "contact", "contract", "project code", "title block", "draft", "mask"],
   },
   {
+    name: "wall-device-trial",
+    title: "Undo a local trial and place a custom wall device",
+    builds: "Mount a synthetic pull station with an inline definition on a new wall. Discard a trial placement before preview and put the box back face at the insertion origin.",
+    topics: ["local trial", "discard trial", "local history", "wall face", "inline definition", "pull station", "equipment.place"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
