@@ -5099,7 +5099,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               )}
             </ModelFromStore>
           )}
-          <div ref={setSheetDiffHost} className="pointer-events-none absolute inset-0 z-20" />
           {focusIsolation && live3dOpen && (
             <div
               className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
@@ -5649,6 +5648,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {workflows.overlays}
+          {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
+              X-Ray Focus (orientation options use a separate z-70 portal outside this host),
+              while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
+              comparison. */}
+          <div
+            ref={setSheetDiffHost}
+            data-testid="sheet-diff-host"
+            className="pointer-events-none absolute inset-0 z-30"
+          />
           {propertiesOpen && (
             // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail

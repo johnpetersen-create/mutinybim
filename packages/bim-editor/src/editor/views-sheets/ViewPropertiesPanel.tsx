@@ -489,6 +489,28 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
           </Field>
         )}
 
+        {view.viewType === 'three_d' && props.camera3d && (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="vp-view-locked"
+              data-testid="view-locked"
+              checked={props.locked === true}
+              disabled={!canEdit}
+              onCheckedChange={(v) => set({ locked: v === true }, v === true ? 'lock the view' : 'unlock the view')}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="vp-view-locked" className="font-normal">
+                Lock for annotation
+              </FieldLabel>
+              <FieldDescription className="text-xs">
+                {props.locked === true
+                  ? 'Camera, projection and crop box are frozen. Its notes, tags and dimensions print with it on any sheet. Unlock to turn the camera.'
+                  : 'Freezes the camera, projection and crop box, so the view can take notes, tags and dimensions that print with it.'}
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+        )}
+
         {view.viewType === 'section' && props.section && (
           <>
             <NumberField

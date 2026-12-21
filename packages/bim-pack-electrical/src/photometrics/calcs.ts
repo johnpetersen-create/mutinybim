@@ -146,7 +146,7 @@ const CITE_IBC_1008: Citation = {
 
 export const photometricsNormalCalc = defineCalc({
   id: "electrical.photometrics_normal",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "electrical",
   title: "Normal room illuminance & LPD photometrics (IES LM-63 / ASHRAE 90.1)",
   summary:
@@ -184,8 +184,18 @@ export const photometricsNormalCalc = defineCalc({
         cite: [CITE_IES_HB],
       });
     }
+    const inferredWatts = detail.spaces.some((sp) => sp.inferredWattFixtureIds.length > 0);
     for (const sp of detail.spaces) {
-      if (!sp.pass) {
+      if (sp.status === "not_checked") {
+        const ids = sp.inferredFixtureIds.slice(0, 5).join(", ");
+        const more = sp.inferredFixtureIds.length > 5 ? " and others" : "";
+        const power = sp.inferredWattFixtureIds.length ? " Watts and LPD are estimates from inferred profiles." : "";
+        issues.push({
+          severity: "warning",
+          message: `${sp.name} (${sp.levelName}) was not checked. Preview uses inferred distributions for ${ids}${more}.${power} Assign the matching IES data or an explicit profile and confirm input watts.`,
+          cite: [CITE_IES_LM63],
+        });
+      } else if (!sp.pass) {
         issues.push({
           severity: "warning",
           message: `${sp.name} (${sp.levelName}): ${sp.failReasons.join("; ")}`,
@@ -203,24 +213,28 @@ export const photometricsNormalCalc = defineCalc({
       },
       ...detail.spaces.map((sp) => ({
         label: `${sp.name} (${sp.levelName})`,
-        detail: `Avg ${sp.avgFc} fc (target ≥ ${sp.target.targetAvgFc} fc), Min ${sp.minFc} fc (target ≥ ${sp.target.targetMinFc} fc), Max ${sp.maxFc} fc (Max:Min ${sp.maxMinRatio}:1 ≤ ${sp.target.maxToMinRatio}:1), LPD ${sp.lpdWPerSqFt} W/ft² (limit ${sp.target.maxLpdWPerSqFt} W/ft²) — ${sp.pass ? "PASS" : "FAIL"}.`,
+        detail: sp.status === "not_checked"
+          ? `NOT CHECKED. Inferred photometry. Preview avg ${sp.avgFc} fc, min ${sp.minFc} fc, LPD ${sp.lpdWPerSqFt} W/ft².`
+          : `Avg ${sp.avgFc} fc (target ≥ ${sp.target.targetAvgFc} fc), Min ${sp.minFc} fc (target ≥ ${sp.target.targetMinFc} fc), Max ${sp.maxFc} fc (Max:Min ${sp.maxMinRatio}:1 ≤ ${sp.target.maxToMinRatio}:1), LPD ${sp.lpdWPerSqFt} W/ft² (limit ${sp.target.maxLpdWPerSqFt} W/ft²) — ${sp.pass ? "PASS" : "FAIL"}.`,
         cite: sp.passLpd ? [CITE_IES_HB] : [CITE_ASHRAE_901],
       })),
     ];
 
+    const prefix = detail.uncheckedSpaces ? "Preview — " : "";
     const values: CalcValue[] = [
-      { key: "overall_avg_fc", label: "Area-weighted average illuminance", value: round(detail.overallAvgFc, 2), unit: "fc", cite: [CITE_IES_HB] },
-      { key: "overall_min_fc", label: "Minimum point illuminance", value: round(detail.overallMinFc, 2), unit: "fc", cite: [CITE_IES_HB] },
-      { key: "overall_max_fc", label: "Maximum point illuminance", value: round(detail.overallMaxFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_avg_fc", label: prefix + "Area-weighted average illuminance", value: round(detail.overallAvgFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_min_fc", label: prefix + "Minimum point illuminance", value: round(detail.overallMinFc, 2), unit: "fc", cite: [CITE_IES_HB] },
+      { key: "overall_max_fc", label: prefix + "Maximum point illuminance", value: round(detail.overallMaxFc, 2), unit: "fc", cite: [CITE_IES_HB] },
       ...(detail.daylight
         ? [{ key: "overall_daylight_factor_pct", label: "Area-weighted Daylight Factor", value: round(detail.daylight.overallDaylightFactorPct, 2), unit: "%" as const, cite: [CITE_IES_HB] }]
         : []),
-      { key: "overall_lpd", label: "Overall Lighting Power Density", value: round(detail.overallLpdWPerSqFt, 3), unit: "W/ft2", cite: [CITE_ASHRAE_901] },
-      { key: "total_watts", label: "Total connected luminaire power", value: round(detail.totalWatts, 1), unit: "W", cite: [CITE_ASHRAE_901] },
+      { key: "overall_lpd", label: "Overall Lighting Power Density", value: inferredWatts ? null : round(detail.overallLpdWPerSqFt, 3), unit: "W/ft2", cite: [CITE_ASHRAE_901] },
+      { key: "total_watts", label: "Total connected luminaire power", value: inferredWatts ? null : round(detail.totalWatts, 1), unit: "W", cite: [CITE_ASHRAE_901] },
       { key: "total_area", label: "Total evaluated area", value: round(detail.totalAreaSqFt, 1), unit: "ft2", cite: [CITE_IES_HB] },
       { key: "passing_spaces", label: "Passing spaces", value: detail.passingSpaces, unit: "ea", cite: [CITE_IES_HB] },
       { key: "failing_spaces", label: "Failing spaces", value: detail.failingSpaces, unit: "ea", cite: [CITE_IES_HB] },
-      { key: "status", label: "Overall normal lighting status", value: detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_HB, CITE_ASHRAE_901] },
+      { key: "not_checked_spaces", label: "Normal spaces not checked", value: detail.uncheckedSpaces, unit: "ea", cite: [] },
+      { key: "status", label: "Overall normal lighting status", value: detail.status === "not_checked" ? "NOT CHECKED" : detail.pass ? "PASS" : "FAIL", unit: null, cite: [CITE_IES_HB, CITE_ASHRAE_901] },
     ];
 
     return { values, steps, issues, detail };

@@ -7,7 +7,7 @@
  */
 import { MODEL_SETTINGS_MERGE_ID } from "@permitzip/bim-kernel";
 import { changedSheets, mergeProposalChecks, mergeProposalChecksAsync } from "../src";
-import { FT, Model, RETURN, SUPPLY } from "./fixtures";
+import { FT, id, Model, RETURN, SUPPLY } from "./fixtures";
 
 const LONG_CLIENT = "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division";
 
@@ -35,6 +35,53 @@ describe("mergeProposalChecks", () => {
     expect(checks.top.every((f) => !f.elementIds.some((id) => id.startsWith("old-")))).toBe(true);
     expect(checks.counts.error + checks.counts.warning + checks.counts.info).toBe(checks.total);
     expect(checks.words).toMatch(/clash/);
+  });
+
+  it("keeps a late hard clash when thousands of drawing items sort first", async () => {
+    const m = new Model();
+    m.duct("supply", SUPPLY, [[10, 10], [50, 10]], 9);
+    const duct = seg(m, m.duct("z-return", RETURN, [[30, 0], [30, 30]], 9));
+    const sheets = Array.from({ length: 44 }, (_, i) => {
+      const sheetId = id("sheet-" + i);
+      m.ok({ type: "create_sheet", sheetId, number: "A-" + (101 + i), name: "PLAN" });
+      return sheetId;
+    });
+    m.ok({ type: "add_drawing_item", itemId: "line", ownerId: "sheet-0", shape: "line", points: [{ x: 5, y: 5 }, { x: 20, y: 5 }] });
+    const line = m.head.elements.line;
+    if (line?.kind !== "drawing_item") throw new Error("Missing line fixture");
+    const items = Array.from({ length: 6555 }, (_, i) => ({ ...line, id: id("drawing-" + i), ownerId: id("sheet-" + (i % sheets.length)) }));
+    m.put(...items);
+    const changed = [duct, ...sheets, ...items.map(item => item.id), ...Array.from({ length: 400 }, (_, i) => "removed-" + i)];
+    const checks = await mergeProposalChecksAsync(m.head, changed);
+    expect(checks).toMatchObject({ checked: 6600, removed: 400, complete: true, checks: { clash: { error: 1 } } });
+    expect(checks.sheets).toHaveLength(44);
+    expect(checks.top).toContainEqual(expect.objectContaining({ rule: "clash-hard", elementIds: expect.arrayContaining([duct]) }));
+    expect(checks.words).toContain("400 removed elements were not checked");
+    expect(checks.checks.clash).toEqual(mergeProposalChecks(m.head, [duct]).checks.clash);
+  });
+
+  it("keeps sheet proof and project settings when the clash budget fits only the duct", () => {
+    const m = new Model();
+    m.duct("supply", SUPPLY, [[10, 10], [50, 10]], 9);
+    const duct = seg(m, m.duct("z-return", RETURN, [[30, 0], [30, 30]], 9));
+    const sheet = m.ok({ type: "create_sheet", sheetId: "a-sheet", number: "A-101", name: "PLAN", fields: { client: LONG_CLIENT } });
+    m.ok({ type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", rules: { "clash-hard": { severity: "warning" } } } });
+    const checks = mergeProposalChecks(m.head, [...sheet, duct], { maxClashIds: 1 });
+    expect(checks).toMatchObject({ complete: true, checks: { clash: { warning: 1, error: 0 }, sheet: { error: 1 } } });
+  });
+
+  it("reports the clash limit even when there are findings", () => {
+    const m = new Model();
+    m.duct("supply", SUPPLY, [[10, 10], [50, 10]], 9);
+    const duct = seg(m, m.duct("a-return", RETURN, [[30, 0], [30, 30]], 9));
+    const checks = mergeProposalChecks(m.head, [duct, "lvl-roof"], { maxClashIds: 1 });
+    expect(checks).toMatchObject({ checked: 2, complete: false, checks: { clash: { error: 1 } } });
+    expect(checks.words).toMatch(/checks incomplete/i);
+    expect(checks.words).toContain("1 of 2");
+    expect(checks.words).not.toContain("Checked 2 changed elements");
+    const skipped = mergeProposalChecks(m.head, ["lvl-1", "lvl-roof"], { maxClashIds: 1 });
+    expect(skipped).toMatchObject({ total: 0, complete: false });
+    expect(skipped.words).not.toMatch(/no findings|Checked 2 changed elements/i);
   });
 
   it("checks placed equipment when only its shared type changes", () => {

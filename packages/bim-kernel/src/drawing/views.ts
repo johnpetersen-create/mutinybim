@@ -88,7 +88,8 @@ export * from "./table-graphics";
 export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { drawScheduleView } from "../schedules/view";
-import { paperTextWidth, defaultTagStyleFor, drawDimension, drawTag, tagColumns, tagItemBox, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
+import { defaultTagStyleFor, dimensionPoints, paperTextWidth, drawDimension, drawTag, tagColumns, tagItemBox, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
+import { annotation3dState, noteIn3dView } from "../annotation/view3d-anchors";
 import { PATTERN_DASH, categoryOf, drawDetailItem } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
@@ -3273,15 +3274,63 @@ function camera3dElements(model: ModelState, view: ViewElement, bottomMm: number
 }
 
 /**
+ * An element's solid and what of it a 3D crop box keeps, or null when it has
+ * no body or none of it is inside the box. Each element stands on its own
+ * level's floor, resolved the way the fit (`elementsAabb`) resolves it. A
+ * partition can hold elements measured from different levels (a run filed
+ * under the storey it sits in, with heights from the level below), so the
+ * partition's name is not a key for the floor. Floor slabs and ceilings are
+ * solids here too (`viewSolid3d`), so they draw and hide what is behind them.
+ */
+function solidKeptIn3d(model: ModelState, el: BimElement, projector: Projector, planes: ReturnType<typeof boxKeepPlanes>): { solid: ElementSolid; proj: ProjectedSolid } | null {
+  const solid = viewSolid3d(model, el, elementFloorMm(model, el));
+  if (!solid) return null;
+  const proj = projectSolidInBox(solid, projector, planes);
+  return proj.faces.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0 ? null : { solid, proj };
+}
+
+/**
+ * Whether a saved 3D view draws an element: on a level the view shows, not
+ * hidden or filtered out, and some of its body inside the crop box. The same
+ * tests `drawCamera3d` makes, for a check that asks about a few elements
+ * (`annotation-lost-anchor`) without drawing the view.
+ */
+export function view3dShows(model: ModelState, view: ViewElement): (el: BimElement) => boolean {
+  const camera = view.props?.camera3d;
+  if (view.viewType !== "three_d" || !camera) return () => false;
+  const own = viewCropBox3d(model, view);
+  const box = view.props?.cropView !== false && own ? own : boxOverRect(viewCropAndWindow(model, view).crop, own);
+  const planes = boxKeepPlanes(box);
+  const bounds = boxAabb(box);
+  const projector = cameraProjector(camera);
+  const shownAs = organizationDisplay(model, view);
+  let members: Set<string> | null = null;
+  return (el) => {
+    members ??= new Set(camera3dElements(model, view, bounds.min.z, bounds.max.z).map((m) => m.id as string));
+    return members.has(el.id) && !hidden(model, view, el) && shownAs(el).visible && solidKeptIn3d(model, el, projector, planes) !== null;
+  };
+}
+
+/** The elements a saved 3D view draws (`view3dShows`), in the model's order. */
+export function view3dShownElements(model: ModelState, view: ViewElement): BimElement[] {
+  if (view.viewType !== "three_d" || !view.props?.camera3d) return [];
+  const own = viewCropBox3d(model, view);
+  const bounds = boxAabb(view.props.cropView !== false && own ? own : boxOverRect(viewCropAndWindow(model, view).crop, own));
+  const shows = view3dShows(model, view);
+  return camera3dElements(model, view, bounds.min.z, bounds.max.z).filter(shows);
+}
+
+/**
  * A saved 3D view as it prints: parallel projection from its camera (a
  * perspective camera prints orthographic from the same direction), everything
  * clipped to its 3D crop box with the cuts capped, then the view's visual
  * style and hidden lines. With crop off it shows the content's plan extent at
  * the box's heights. Each element stands on its own level's floor.
  */
-function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display: Display, linked3d: readonly LinkedSurfaceSource[] = []): void {
+function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display: Display, linked3d: readonly LinkedSurfaceSource[] = []): ReadonlyMap<string, ElementSolid> {
+  const drawn = new Map<string, ElementSolid>();
   const camera = view.props?.camera3d;
-  if (!camera) return;
+  if (!camera) return drawn;
   const own = viewCropBox3d(model, view);
   const box = view.props?.cropView !== false && own ? own : boxOverRect(p.crop, own);
   const planes = boxKeepPlanes(box);
@@ -3309,17 +3358,11 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (maxX < bounds.min.x - REJECT_MARGIN_MM || minX > bounds.max.x + REJECT_MARGIN_MM || maxY < bounds.min.y - REJECT_MARGIN_MM || minY > bounds.max.y + REJECT_MARGIN_MM) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    // Each element stands on its own level's floor, resolved the way the fit
-    // (`elementsAabb`) resolves it. A partition can hold elements measured from
-    // different levels (a run filed under the storey it sits in, with heights from
-    // the level below), so the partition's name is not a key for the floor.
-    // Floor slabs and ceilings are solids here too (`viewSolid3d`), so they
-    // draw and hide what is behind them.
-    const solid = viewSolid3d(model, el, elementFloorMm(model, el));
-    if (!solid) continue;
-    const proj = projectSolidInBox(solid, projector, planes);
-    if (proj.faces.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0) continue;
+    const kept = solidKeptIn3d(model, el, projector, planes);
+    if (!kept) continue;
+    const { solid, proj } = kept;
     projected.push(proj);
+    drawn.set(el.id, solid);
     display.note(el);
     tones.set(el.id, projectedTone(model, view, el, solid.role, shown.halftone));
     if (shown.dashed) dashed.add(el.id);
@@ -3330,6 +3373,47 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (proj.faces.length > 0 || proj.edges.length > 0) context.push(proj);
   }
   drawProjected(p, projected, tones, display, projector, [], dashed, false, undefined, context);
+  return drawn;
+}
+
+/**
+ * A saved 3D view's own notes, tags and dimensions, over its model
+ * (`annotation/view3d-anchors.ts`). Their text sits where it was placed in
+ * the camera's picture; what they point at is found in the model each time,
+ * through the same camera the model was just drawn with. One whose element is
+ * gone or not drawn here, or a dimension that no longer reads true, is left
+ * off (the `annotation-lost-anchor` check reports it). Text placed outside
+ * the view's window is left off, and lines are cut at the window with the
+ * model's own.
+ */
+function drawView3dAnnotations(p: Painter, model: ModelState, view: ViewElement, drawn: ReadonlyMap<string, ElementSolid>): void {
+  const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
+  if (items.length === 0) return;
+  const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims };
+  const solids = (el: BimElement) => drawn.get(el.id) ?? null;
+  const cropped = view.props?.cropView !== false;
+  for (const item of items) {
+    const head = item.points[0];
+    if (!head) continue;
+    if (!categoryLook(view, draftingCategoryId(categoryOf(item))).visible) continue;
+    if (item.shape === "tag" && explicitTagsHidden(view)) continue;
+    if (annotation3dState(model, view, item, (el) => drawn.has(el.id), solids).state !== "ok") continue;
+    if (item.shape === "dimension" && item.dim?.anchors3d) {
+      const { points } = dimensionPoints(model, view, item);
+      const [a, b] = points;
+      if (!a || !b || (cropped && !inside(p, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }))) continue;
+      drawViewDimension(ctx, item);
+    } else if (item.shape === "tag" && item.tag) {
+      if (cropped && !inside(p, head)) continue;
+      drawTag(ctx, item);
+    } else if (item.shape === "text") {
+      if (cropped && !inside(p, head)) continue;
+      const drawnNote = noteDrawing(noteIn3dView(model, view, item, solids), p.toPaper, undefined, unitSystemOf(model));
+      if (!drawnNote) continue;
+      p.blocks.push(drawnNote.block);
+      for (const pr of drawnNote.primitives) p.prims.push(pr);
+    }
+  }
 }
 
 // ── Detail views (drawing-only) ──────────────────────────────────────────────
@@ -3378,6 +3462,16 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
   }
 }
 
+/** Associate all parts of the dimension with its drawing item and return the first appended index. */
+function drawViewDimension(ctx: AnnotationDrawContext, item: DrawingItem): number {
+  const startIdx = ctx.prims.length;
+  drawDimension(ctx, item);
+  for (let i = startIdx; i < ctx.prims.length; i++) {
+    ctx.prims[i] = { ...ctx.prims[i]!, noteId: item.id };
+  }
+  return startIdx;
+}
+
 /** Mark primitives appended since `from` as annotation primitives exempt from the model crop clip path. */
 function markAnnotationUnclipped(p: Painter, from: number): void {
   if (!p.unclipped) return;
@@ -3421,11 +3515,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
     return;
   }
   if (item.shape === "dimension" && item.dim) {
-    const startIdx = ctx.prims.length;
-    drawDimension(ctx, item);
-    for (let i = startIdx; i < ctx.prims.length; i++) {
-      ctx.prims[i] = { ...ctx.prims[i]!, noteId: item.id };
-    }
+    const startIdx = drawViewDimension(ctx, item);
     markAnnotationUnclipped(p, startIdx);
     return;
   }
@@ -3717,7 +3807,8 @@ function drawViewBody(
       modelBodyEnd = body.length;
       break;
     case "three_d":
-      if (view.props?.camera3d) drawCamera3d(model, view, p, display, linked3d);
+      // A saved 3D view's own notes, tags and dimensions print with it, cut at its window like its model.
+      if (view.props?.camera3d) drawView3dAnnotations(p, model, view, drawCamera3d(model, view, p, display, linked3d));
       else drawIso(model, view, p, display);
       modelBodyEnd = body.length;
       break;

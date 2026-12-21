@@ -462,6 +462,12 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     // Building storm storm-rd1 extends to x = -13' at y = 17.5' (meeting st-102); sanitary main connects to MH-1
     const stormSegs = elementsOfKind(model.elements, "run_segment").filter((s) => s.id.startsWith("storm-rd1"));
     expect(Math.min(...stormSegs.flatMap((s) => [s.start.x, s.end.x]))).toBeLessThanOrEqual(-3900);
+    const buried = stormSegs.filter(s => s.start.z < 0 && s.end.z < 0);
+    expect(buried.length).toBeGreaterThan(0);
+    for (const segment of buried) expect(segment.partition?.level).toBe("Level 1");
+    expect(buildViewScene(model, "view-plumb-dwv-l1").scene.primitives.some(
+      p => p.kind === "line" && p.runGroup === "sys-plumb-storm" && Math.abs(p.b.x - p.a.x) > 5,
+    )).toBe(true);
 
     // 2. P-103 Fuel Gas: split into Level 1 Fuel Gas Plan (viewTopMm <= 3300 mm, zero L2 conference table bleed!) + Roof Fuel Gas Plan
     const gasL1View = model.elements["view-plumb-gas-l1"];

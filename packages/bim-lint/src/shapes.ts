@@ -5,6 +5,7 @@ import {
   columnSectionPieces,
   classSolidsOf,
   columnVerticalSpan,
+  elementViewCategory,
   fittingBody,
   kindRowOf,
   slabTop,
@@ -561,6 +562,26 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
   return out;
 }
 
+/**
+ * A placed part's role in coordination. A part that is building structure (a
+ * frame column, a base or cap plate, a brace rod, a purlin drawn as part
+ * types) is an obstacle, as a native column or beam is: services and equipment
+ * are tested against it, and it starts no clash of its own, so standing in a
+ * wall or bolting to the next frame piece is not a services clash.
+ *
+ * It is structure exactly when the kernel draws it under the structure
+ * category (`elementViewCategory`: its own class, set with
+ * `set_element_class`, or its type's stored category, is a class of the
+ * structure discipline). One rule for the view category, the class a schedule
+ * lists it under and this role; nothing here is a clash-only flag. Every
+ * other part keeps the role of its type's category.
+ */
+export function partBodyRole(elements: Elements, part: PartInstance, type: PartTypeElement): BodyRole {
+  if (elementViewCategory(elements, part) === "structure") return "structure";
+  const category = type.definition.category;
+  return category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
+}
+
 /** Use the active pack's standard OD for a physical contact check. Neither
  * a nominal trade width nor an upper bound establishes a bearing surface. */
 export function clashSize(size: RunSize, insulation: Parameters<typeof runOuterSize>[1]): RunSize {
@@ -677,8 +698,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const prims = mountedGeometry(resolved.prims, el.mount);
       const box = primsBox(el, prims, z);
       if (!box) return null;
-      const category = type.definition.category;
-      const role: BodyRole = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
+      const role = partBodyRole(elements, el, type);
       return { role, box, pieces: () => {
         if (type.definition.model) {
           const prisms = partClashPrisms(type.definition, el.values);
