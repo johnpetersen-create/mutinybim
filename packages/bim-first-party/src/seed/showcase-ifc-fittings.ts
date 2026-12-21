@@ -153,7 +153,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       paragraphs: [
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
         { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, each duct drawn on to its cap's far face." }] },
-        { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap body wider or deeper than its duct, stays linked and says why." }] },
+        { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap that isn't a thin plate the duct's own size, stays linked and says why." }] },
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id)." }] },
       ],
     },
