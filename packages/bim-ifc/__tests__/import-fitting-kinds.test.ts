@@ -10,16 +10,21 @@
  * the file yet".
  */
 import { DEFAULT_SETTINGS, asRevision, fittingBody, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { elementSolid } from "../../bim-kernel/src/drawing/solids";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
-import { disc, duct, fitting, nearEndTap, rectDuct, rectDuctAlong } from "./fitting-kinds-fixtures";
-import { join, linkedReasons, plan, start, type P3 } from "./revit-mep-fixtures";
+import { SUPPLY, disc, duct, fitting, nearEndTap, rectDuct, rectDuctAlong } from "./fitting-kinds-fixtures";
+import { join, linkedReasons, material, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
 
 const NOT_READ = "it is a kind of fitting that isn't read from the file yet";
 
 const segments = (p: ReturnType<typeof plan>) => p.records.filter((r): r is RunSegment => r.kind === "run_segment");
 const fittings = (p: ReturnType<typeof plan>) => p.records.filter((r): r is RunFitting => r.kind === "run_fitting");
 const ends = (p: ReturnType<typeof plan>) => segments(p).map((s) => [s.start, s.end]);
+
+const empty = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+const READ = { referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["mechanical"] };
+const PROJECT = { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Fitting kinds" };
 
 /** A round duct of radius 100 along x ending at 900, and a one-opening fitting on that end: a box, or a disc. */
 function cappedDuct(cap: { readonly min: P3; readonly max: P3 } | { readonly x0: number; readonly x1: number; readonly r: number }): IfcText {
@@ -64,29 +69,96 @@ describe("end caps", () => {
     expect(ends(p)).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 900, y: 0, z: 3000 }]]);
   });
 
-  it.each([
-    ["round", () => cappedDuct({ x0: 900, x1: 925, r: 100 })],
-    ["rectangular", () => {
-      const t = start();
-      const a = rectDuct(t, "A", 1000, 3000, 0, 3000, 400, 300);
-      const end = fitting(t, "Endcap", [975, -200, 2850], [1000, 200, 3150], 1);
-      join(t, a.ports[0]!, end.ports[0]!);
-      return t;
-    }],
-  ] as const)("gives a %s cap its system's cap, so it draws a plate on the duct's end", (_, file) => {
-    const landed = landImport(hostModel(), plan(file()).records);
-    expect(landed.dropped).toEqual([]);
-    const cap = Object.values(landed.model.elements).find((e): e is RunFitting => e.kind === "run_fitting");
-    expect(cap?.family).toEqual(expect.stringContaining("cap"));
-    const body = fittingBody(landed.model.elements, cap!);
-    expect(body.plates).toHaveLength(1);
-    const plate = body.plates[0];
-    expect(plate?.kind === "disc" ? plate.ring.center : null).toEqual(cap!.position);
+  /** A 1000 wide, 200 high duct along x ending at 3000, and a one-opening box on that end. */
+  const onFlatDuct = (min: P3, max: P3): IfcText => {
+    const t = start();
+    const a = rectDuct(t, "A", 0, 3000, 0, 3000, 1000, 200);
+    join(t, a.ports[1]!, fitting(t, "End", min, max, 1).ports[0]!);
+    return t;
+  };
+
+  it("reads a plate over a flat duct's end, a plate up to 10 mm past its sides too", () => {
+    expect(fittings(plan(onFlatDuct([3000, -500, 2900], [3025, 500, 3100])))[0]?.position).toEqual({ x: 3025, y: 0, z: 3000 });
+    expect(fittings(plan(onFlatDuct([3000, -510, 2890], [3025, 510, 3110])))[0]?.position).toEqual({ x: 3025, y: 0, z: 3000 });
   });
 
-  it("reads a disc as deep as the duct is wide, and leaves one 1 mm deeper linked", () => {
-    expect(fittings(plan(cappedDuct({ x0: 900, x1: 1100, r: 100 })))[0]?.position).toEqual({ x: 1100, y: 0, z: 3000 });
-    expect(linkedReasons(plan(cappedDuct({ x0: 900, x1: 1101, r: 100 })))).toEqual([NOT_READ]);
+  it("reads a plate on a rectangular riser's top", () => {
+    const t = start();
+    const shape = t.body([t.extrude(t.rect(400, 300), 2000, t.axis3([0, 0, 1000]))]);
+    const riser = t.product("Level 1", "IFCDUCTSEGMENT", "Riser", [0, 0, 0], shape, "$");
+    t.pset("Mechanical", [riser], SUPPLY);
+    join(t, port(t, riser, "Port 1", null), fitting(t, "Endcap", [-200, -150, 3000], [200, 150, 3025], 1).ports[0]!);
+    expect(fittings(plan(t)).map((f) => [f.fittingType, f.position])).toEqual([["cap", { x: 0, y: 0, z: 3025 }]]);
+  });
+
+  it.each([
+    ["a 40 mm nipple on a 200 mm duct", () => cappedDuct({ x0: 900, x1: 940, r: 20 })],
+    ["a disc half the duct's size", () => cappedDuct({ x0: 900, x1: 925, r: 50 })],
+    ["a plenum box a metre deep", () => onFlatDuct([3000, -500, 2610], [4000, 500, 3390])],
+    ["a box as wide as the duct and no higher, 400 deep", () => onFlatDuct([3000, -500, 2900], [3400, 500, 3100])],
+    ["an elbow turned up, one opening written", () => onFlatDuct([3000, -500, 2900], [3400, 500, 3390])],
+    ["a thin plate 290 past the duct's top", () => onFlatDuct([3000, -500, 2900], [3025, 500, 3390])],
+    ["a thin plate 100 past each side", () => onFlatDuct([3000, -600, 2900], [3025, 600, 3100])],
+    ["a blade over one edge of the duct", () => onFlatDuct([3000, -500, 2900], [3025, -400, 3100])],
+    ["a round disc on a square duct", () => {
+      const t = start();
+      const a = rectDuct(t, "A", 0, 3000, 0, 3000, 200, 200);
+      join(t, a.ports[1]!, disc(t, "End", 3000, 3025, 100).ports[0]!);
+      return t;
+    }],
+  ] as const)("leaves %s linked, and the duct at its own length", (_, file) => {
+    const p = plan(file());
+    expect(linkedReasons(p)).toEqual([NOT_READ]);
+    expect(fittings(p)).toEqual([]);
+    expect([900, 3000]).toContain(segments(p)[0]!.end.x);
+  });
+
+  it.each([
+    ["round", () => cappedDuct({ x0: 900, x1: 925, r: 100 })],
+    ["rectangular", () => onFlatDuct([3000, -500, 2900], [3025, 500, 3100])],
+  ] as const)("draws a %s cap's plate, though the file names no make and none is kept", (_, file) => {
+    const p = plan(file());
+    const landed = landImport(hostModel(), p.records);
+    expect(landed.dropped).toEqual([]);
+    const cap = Object.values(landed.model.elements).find((e): e is RunFitting => e.kind === "run_fitting")!;
+    expect([cap.family, cap.params]).toEqual([undefined, undefined]);
+    const plate = fittingBody(landed.model.elements, cap).plates[0];
+    expect(plate?.kind === "disc" ? plate.ring.center : null).toEqual(cap.position);
+    // The 3D body views and clearance checks use is there too, not only the library's shape.
+    expect(elementSolid(landed.model, cap, 0)?.pieces.length).toBeGreaterThan(0);
+    // The export doesn't say a make the file didn't.
+    const out = exportIfc({ model: landed.model, project: PROJECT, timeStamp: "2026-12-20T00:00:00" }).text;
+    expect(out).not.toMatch(/duct\.cap/);
+    const back = importIfc(out, { model: empty(), ...READ }).records.find((r): r is RunFitting => r.kind === "run_fitting");
+    expect([back?.fittingType, back?.family]).toEqual(["cap", undefined]);
+  });
+
+  it.each([
+    ["Cast Iron", "Vent", "$"],
+    ["Cast Iron", "Vent", ".OBSTRUCTION."],
+    ["PVC", "Domestic Cold Water", "$"],
+    ["PVC", "Domestic Cold Water", ".OBSTRUCTION."],
+    ["Copper", "Domestic Cold Water", "$"],
+  ] as const)("lands a cap on %s pipe in a %s system (kind written %s): no joint is guessed that the pipe can't have", (made, system, kind) => {
+    const t = start();
+    // 2 in: copper's 53.98 mm outside, iron pipe size's 60.3 mm.
+    const a = segment(t, "IFCPIPESEGMENT", "P", [0, 0, 3000], [1000, 0, 3000], { r: made === "Copper" ? 26.9875 : 30.15 });
+    const shape = t.body([t.extrude(t.circle(made === "Copper" ? 30 : 36), 40, t.axis3([1000, 0, 3000], [1, 0, 0], [0, 0, 1]))]);
+    const id = t.product("Level 1", "IFCPIPEFITTING", "Cap - Generic", [0, 0, 0], shape, kind);
+    join(t, a.ports[1]!, kind === "$" ? port(t, id, "p", null) : port(t, id, "p", [1000, 0, 3000], [-1, 0, 0]));
+    material(t, made, [a.id, id]);
+    t.pset("Mechanical", [a.id, id], { "System Classification": system, "System Name": `${system} 1` });
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    const landed = landImport(hostModel(), p.records);
+    expect(landed.dropped).toEqual([]);
+    const cap = Object.values(landed.model.elements).find((e): e is RunFitting => e.kind === "run_fitting");
+    expect([cap?.fittingType, cap?.family]).toEqual(["cap", undefined]);
+  });
+
+  it("reads a plate 50 mm deep, and leaves one 1 mm deeper linked", () => {
+    expect(fittings(plan(cappedDuct({ x0: 900, x1: 950, r: 100 })))[0]?.position).toEqual({ x: 950, y: 0, z: 3000 });
+    expect(linkedReasons(plan(cappedDuct({ x0: 900, x1: 951, r: 100 })))).toEqual([NOT_READ]);
   });
 
   it("leaves a disc set 30 mm to one side of the duct's end linked", () => {
@@ -230,10 +302,6 @@ describe("landing a tap the model refuses", () => {
     expect(kinds.find((s) => s.start.y > 0)?.start).toEqual({ x: 2000, y: 350, z: 3210 });
   });
 });
-
-const empty = (): ModelState => ({ modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
-const READ = { referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["mechanical"] };
-const PROJECT = { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Fitting kinds" };
 
 /** Each fitting's kind, where it is, and where it sits on its run, in a stable order. */
 function fittingsOf(model: ModelState) {

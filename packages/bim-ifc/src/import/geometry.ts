@@ -1597,9 +1597,10 @@ export class GeometryReader {
 
 /**
  * The cuts a brep's shell is read with (`shellCuts`: thin slots, shallow notches, a top or foot cut by planes), read
- * from a closed face set's faces: first as written, then with the triangles in one plane put back together
- * (`mergeCoplanar`), so an IFC4 triangulated wall or slab reads as its IFC2X3 brep does. The volume a notch takes
- * is measured on the faces as written, whose winding the file sets. Null when none reads it.
+ * from a closed face set's faces: first with the triangles in one plane put back together (`mergeCoplanar`), then as
+ * written, so an IFC4 triangulated wall or slab reads as its IFC2X3 brep does (triangles read as they are can put a
+ * notch's edge a millimetre or two off). The volume a notch takes is measured on the faces as written, whose winding
+ * the file sets. Null when none reads it.
  */
 function faceSetCuts(raw: readonly MeshFace[], opts: ReadShapeOptions): ImportExtrusion | null {
   const cut = faceSetCutsAsRead(raw, opts);
@@ -1616,7 +1617,7 @@ function anticlockwise(prism: ImportExtrusion): ImportExtrusion {
 
 function faceSetCutsAsRead(raw: readonly MeshFace[], opts: ReadShapeOptions): ImportExtrusion | null {
   const merged = mergeCoplanar(raw);
-  const sets = merged.length < raw.length ? [raw, merged] : [raw];
+  const sets = merged.length < raw.length ? [merged, raw] : [raw];
   const loopsOf = (faces: readonly MeshFace[]) => faces.map((f) => f.loops);
   if (opts.slottedPrisms) {
     for (const faces of sets) {

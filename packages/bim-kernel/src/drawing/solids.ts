@@ -13,7 +13,7 @@ import { mountedPositions } from "../part-mount";
 import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { drawsLibraryBody, fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { partViewCategory } from "../view-categories";
@@ -188,7 +188,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const centerline = el.ports.map((port) => [lift(port.position, z), center] as const);
       const size = el.ports[0]?.size;
       const pieces: Piece[] = [];
-      if (el.family !== undefined) {
+      if (drawsLibraryBody(el)) {
         for (const tube of fittingBody(model.elements, el).tubes) {
           const rings = tube.rings.map((r) => ({ ...r, center: lift(r.center, z) }));
           for (let i = 0; i + 1 < rings.length; i++) {

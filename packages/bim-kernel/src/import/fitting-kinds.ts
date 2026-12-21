@@ -5,10 +5,11 @@ import type { StraightSweep } from "./shape";
  * More fittings the file draws with length and leaves the kind of unsaid (round 9 I9, step 11), read the way
  * `fitting-meets.ts` reads bends, transitions and taps: from what their openings join and where their bodies are.
  *
- * - An end cap: a fitting with one opening, on the end of a straight piece, whose body lies wholly beyond that end
- *   and within the piece's section (Revit's "Endcap" families: a plate as wide as the duct, 25 mm thick). The piece is
- *   drawn on to the cap's far face, so the run ends where the file's cap does, and the cap sits there (a cap here
- *   is a disc at the run's end). A body reaching out past the section (an elbow with one opening written) isn't a cap.
+ * - An end cap: a fitting with one opening, on the end of a straight piece, whose body is a plate over that end
+ *   (Revit's "Endcap" families: a plate as wide as the duct, 25 mm thick): wholly beyond the end, thin along the
+ *   piece, and its outline the piece's own, side by side. The piece is drawn on to the cap's far face, so the run ends
+ *   where the file's cap does, and the cap sits there (a cap here is a disc at the run's end). A smaller nipple, a
+ *   plenum or an elbow with one opening written isn't a cap.
  * - A tap off the centre of a flat face: a branch square to a level rectangular run whose line meets the run's face
  *   but not its centre line (Revit's rectangular and round takeoffs, set to one edge of the duct's side or top). The
  *   tap is placed that far across the face (`HostedOn.t`), when the branch fits within the face there.
@@ -19,11 +20,18 @@ const add = (a: ImportPoint, b: ImportPoint): ImportPoint => ({ x: a.x + b.x, y:
 const mul = (a: ImportPoint, k: number): ImportPoint => ({ x: a.x * k, y: a.y * k, z: a.z * k });
 const dot = (a: ImportPoint, b: ImportPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
 const len = (a: ImportPoint): number => Math.hypot(a.x, a.y, a.z);
+const unit = (a: ImportPoint): ImportPoint => mul(a, 1 / (len(a) || 1));
+const cross = (a: ImportPoint, b: ImportPoint): ImportPoint => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
 
 /** How near, mm (as `fitting-meets.ts`): a point on a face, a corner at a piece's end. */
 const MEET_MM = 1;
-/** How far a cap's body may stand out past the piece's section, as a share of it (a pipe cap's wall is thicker than the pipe's). */
-const CAP_OVERHANG = 0.25;
+/** How deep a cap's body may be along the piece, mm (and never deeper than the piece is wide). */
+const CAP_DEEP_MM = 50;
+/** How far a cap's body may stand out past each side of the piece's section: this much, mm, and this share of the half side (a pipe cap's wall is thicker than the pipe's). */
+const CAP_OUT_MM = 10;
+const CAP_OUT = 0.25;
+/** How far a cap's body may stop short of each side of the section: this much, mm, and this share of the half side (a circle drawn as a polygon). */
+const CAP_SHORT = 0.05;
 /** A level or square direction: its other parts at most this (about 0.06°). */
 const SQUARE = 1e-3;
 
@@ -38,34 +46,56 @@ function bodyCorners(fitting: ImportProduct): ImportPoint[] {
   return out;
 }
 
-/** The largest side of a piece's section, mm. */
-function sectionSpan(sweep: StraightSweep): number {
-  return sweep.section.shape === "round" ? sweep.section.diameter : Math.max(sweep.section.width, sweep.section.height);
+/** How far past, and how far short of, a half side a cap's body may be. */
+const outOf = (half: number): number => half + Math.min(CAP_OUT_MM, half * CAP_OUT) + MEET_MM;
+const shortOf = (half: number): number => half - Math.min(CAP_OUT_MM, half * CAP_SHORT) - MEET_MM;
+
+/** Whether these points, square to the piece from its centre line, outline its round section: none well outside it, and reaching it all round. */
+function coversRound(points: readonly ImportPoint[], out: ImportPoint, radius: number): boolean {
+  if (points.some((p) => len(p) > outOf(radius))) return false;
+  const u = unit(cross(out, Math.abs(out.z) > 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 0, z: 1 }));
+  const v = cross(out, u);
+  return [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
+    const d = add(mul(u, Math.cos((k * Math.PI) / 4)), mul(v, Math.sin((k * Math.PI) / 4)));
+    return points.some((p) => dot(p, d) >= shortOf(radius));
+  });
 }
 
-/** Half a piece's section, corner to corner (as `fitting-meets.ts`). */
-function reachOf(sweep: StraightSweep): number {
-  return (sweep.section.shape === "round" ? sweep.section.diameter : Math.hypot(sweep.section.width, sweep.section.height)) / 2;
+/** As `coversRound`, for a rectangular section: each side on its own, and a corner of the body at each of its corners. `run`: the piece's own corners, square to it. */
+function coversRect(points: readonly ImportPoint[], run: readonly ImportPoint[]): boolean {
+  // The section's sides from the piece's own corners (a riser's aren't level and upright): of the corners that
+  // aren't the first or the one across from it, the first two directions found.
+  const [q] = run;
+  if (!q) return false;
+  const beside = run.filter((p) => len(sub(p, q)) > MEET_MM && len(add(p, q)) > MEET_MM);
+  const a = beside[0];
+  const b = a && beside.find((p) => len(sub(p, a)) > MEET_MM);
+  if (!a || !b || beside.some((p) => len(sub(p, a)) > MEET_MM && len(sub(p, b)) > MEET_MM)) return false;
+  const [u, v] = [unit(sub(a, q)), unit(sub(b, q))];
+  const [halfU, halfV] = [len(sub(a, q)) / 2, len(sub(b, q)) / 2];
+  if (Math.abs(dot(u, v)) > 0.01) return false;
+  if (points.some((p) => Math.abs(dot(p, u)) > outOf(halfU) || Math.abs(dot(p, v)) > outOf(halfV))) return false;
+  return [1, -1].every((i) => [1, -1].every((j) => points.some((p) => i * dot(p, u) >= shortOf(halfU) && j * dot(p, v) >= shortOf(halfV))));
 }
 
 /**
- * Where an end cap's far face is: the piece's end `at` drawn on along `out` (out of the piece through that end) to the
- * farthest corner of the cap's body. Null when the body isn't a cap's: a corner behind the end, out past the section,
- * or deeper than the section is wide (then it is some other fitting with one opening written).
+ * Where an end cap's far face is: the end `at` of the straight piece `run` drawn on along `out` (out of the piece
+ * through that end) to the farthest corner of the cap's body. Null when the body isn't a plate over that end: a corner
+ * behind the end, open right through, deeper than a cap is, or an outline that isn't the piece's own (bigger, smaller
+ * or another shape). Then it is some other fitting with one opening written.
  */
-export function capFace(fitting: ImportProduct, at: ImportPoint, out: ImportPoint, sweep: StraightSweep): ImportPoint | null {
-  const corners = bodyCorners(fitting);
-  if (corners.length === 0) return null;
-  let depth = 0;
-  for (const c of corners) {
-    const v = sub(c, at);
-    const t = dot(v, out);
-    if (t < -MEET_MM) return null;
-    if (len(sub(v, mul(out, t))) > reachOf(sweep) * (1 + CAP_OVERHANG) + MEET_MM) return null;
-    depth = Math.max(depth, t);
-  }
-  if (depth > sectionSpan(sweep)) return null;
-  return add(at, mul(out, depth));
+export function capFace(fitting: ImportProduct, run: ImportProduct, at: ImportPoint, out: ImportPoint, sweep: StraightSweep): ImportPoint | null {
+  const g = fitting.geometry;
+  if (!g.unread && g.extrusions.length > 0 && g.extrusions.every((x) => (x.holes?.length ?? 0) > 0 || x.outerBound)) return null;
+  const from = bodyCorners(fitting).map((c) => sub(c, at));
+  if (from.length === 0 || from.some((v) => dot(v, out) < -MEET_MM)) return null;
+  const s = sweep.section;
+  const depth = Math.max(...from.map((v) => dot(v, out)));
+  if (depth > Math.min(CAP_DEEP_MM, s.shape === "round" ? s.diameter : Math.max(s.width, s.height)) + 1e-6) return null;
+  const square = (v: ImportPoint) => sub(v, mul(out, dot(v, out)));
+  const points = from.map(square);
+  const covers = s.shape === "round" ? coversRound(points, out, s.diameter / 2) : coversRect(points, bodyCorners(run).map((c) => square(sub(c, at))));
+  return covers ? add(at, mul(out, depth)) : null;
 }
 
 /**

@@ -198,7 +198,7 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
 function readCap(fitting: ImportProduct, meetings: readonly Meeting[]): Reading | null {
   const [only] = meetings;
   if (meetings.length !== 1 || fitting.ports.length !== 1 || !only?.end || !only.at) return null;
-  const to = capFace(fitting, only.at, only.out, only.sweep);
+  const to = capFace(fitting, only.far, only.at, only.out, only.sweep);
   return to ? { type: CAP, points: new Map([[only.port.id, to], [only.farPort.id, to]]), moves: [{ meeting: only, to }] } : null;
 }
 

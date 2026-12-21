@@ -4,7 +4,7 @@ import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
 import { elementSolid } from "./solids";
-import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
+import { drawsLibraryBody, fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
 import { resolveSegmentFlowDirection } from "../routing/flow-direction";
 import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
@@ -1399,7 +1399,7 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
   }
   const rd = classifyRiseDrop(model, f);
   if (!singleLine && rd) {
-    if (f.family !== undefined) drawBody(model, f, line, vanes);
+    if (drawsLibraryBody(f)) drawBody(model, f, line, vanes);
     const fSize = fittingSize(model, f);
     const isRect = fSize?.shape === "rect";
     const physR = fSize ? Math.max((isRect ? fSize.width : drawnWidth(fSize)) / 2, 0.8 * scaleMmPerPaperMm) : SCHEMATIC_NODE_RADIUS_MM * scaleMmPerPaperMm;
@@ -1419,7 +1419,7 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
     });
     return;
   }
-  if (!singleLine && f.family !== undefined && drawBody(model, f, line, vanes)) return;
+  if (!singleLine && drawsLibraryBody(f) && drawBody(model, f, line, vanes)) return;
   const p = plan(f.position);
   const [pa, pb] = f.ports;
   const flat = (d: { z: number }) => Math.abs(d.z) < 1e-6;

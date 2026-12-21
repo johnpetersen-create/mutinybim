@@ -9,9 +9,10 @@
  *
  * Fails before the fix: as triangles, each of these stayed linked as "its shape is a mesh".
  */
-import type { BimElement, Wall } from "@permitzip/bim-kernel";
+import type { BimElement, RunSegment, Wall } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
+import { material } from "./revit-mep-fixtures";
 
 type P3 = readonly [number, number, number];
 type P2 = readonly [number, number];
@@ -148,11 +149,19 @@ const fromCorner = (loop: readonly XY[]): XY[] => {
   return [...ring.slice(i), ...ring.slice(0, i)];
 };
 
-/** What a plan brings in, ids and where it came from left out and outlines from one corner, so two files' records compare. */
+/** A wall drawn from its lower-left end: which end a face set's wall starts from says nothing about the shape. */
+function fromLeft(wall: Wall): Partial<Wall> {
+  const { start, end, bodyProfile } = wall;
+  if (start.x < end.x || (start.x === end.x && start.y <= end.y)) return {};
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  return { start: end, end: start, ...(bodyProfile ? { bodyProfile: bodyProfile.map((q) => ({ ...q, atMm: length - q.atMm })).reverse() } : {}) };
+}
+
+/** What a plan brings in, ids and where it came from left out, outlines from one corner and walls from one end, so two files' records compare. */
 function shapes(plan: ReturnType<typeof importIfc>, kind: BimElement["kind"]): unknown[] {
   return plan.records.filter((r) => r.kind === kind).map((r) => {
     const { id: _id, provenance: _p, ...rest } = r as BimElement & { provenance?: unknown; outline?: readonly XY[]; placement?: { outline?: readonly XY[] } };
-    const out: Record<string, unknown> = { ...rest };
+    const out: Record<string, unknown> = { ...rest, ...(r.kind === "wall" ? fromLeft(r) : {}) };
     if (Array.isArray(rest.outline)) out.outline = fromCorner(rest.outline);
     if (rest.placement && Array.isArray(rest.placement.outline)) out.placement = { ...rest.placement, outline: fromCorner(rest.placement.outline) };
     return out;
@@ -187,17 +196,47 @@ describe("an IFC4 face set reads as fully as the same IFC2X3 brep", () => {
   });
 
   it("a pipe drawn as an open tube of triangles (no end faces, Closed .F.) comes in as the straight pipe", () => {
-    const f = IfcText.start();
-    f.storey("Level 1", 0);
-    const id = f.product("Level 1", "IFCPIPESEGMENT", "Pipe", [0, 0, 0], f.body([faceSet(f, tube(50, 3000, false), ".F.")], "Body", "Tessellation"), ".RIGIDSEGMENT.");
-    f.assign(f.system("Domestic Cold Water", "DOMESTICCOLDWATER"), [id]);
-    const fromTriangles = importIfc(f.text(), opts);
-    const fromBrep = importOne("IFCPIPESEGMENT", tube(50, 3000, true), asBrep, ".RIGIDSEGMENT.");
-    const run = (plan: ReturnType<typeof importIfc>) => plan.records.filter((r) => r.kind === "run_segment").map((r) => ({ start: (r as { start: unknown }).start, end: (r as { end: unknown }).end, size: (r as { size: unknown }).size }));
-    // The same line and size whether the tube is a brep with ends or open triangles.
-    expect(run(fromTriangles)).toEqual(run(fromBrep));
-    expect(run(fromTriangles)).toHaveLength(run(fromBrep).length);
-    expect(linkedReasons(fromTriangles)).toEqual(linkedReasons(fromBrep));
+    const pipe = (ends: boolean, make: Make) => {
+      const f = IfcText.start();
+      f.storey("Level 1", 0);
+      const id = f.product("Level 1", "IFCPIPESEGMENT", "Pipe", [0, 0, 0], f.body([make(f, tube(26.9875, 3000, ends))], "Body", ends ? "Brep" : "Tessellation"), ".RIGIDSEGMENT.");
+      f.assign(f.system("Domestic Cold Water", "DOMESTICCOLDWATER"), [id]);
+      // A pipe with no material stays linked whatever its shape.
+      material(f, "Copper", [id]);
+      return importIfc(f.text(), opts);
+    };
+    // To a thousandth of a millimetre: the two are measured from differently ordered corners.
+    const near = (p: RunSegment["start"]) => [p.x, p.y, p.z].map((n) => Math.round(n * 1000) / 1000 + 0);
+    const run = (p: ReturnType<typeof importIfc>) => p.records.filter((r): r is RunSegment => r.kind === "run_segment").map((r) => ({ start: near(r.start), end: near(r.end), size: r.size }));
+    const fromTriangles = pipe(false, (f, faces) => faceSet(f, faces, ".F."));
+    expect(linkedReasons(fromTriangles)).toEqual([]);
+    expect(run(fromTriangles)).toHaveLength(1);
+    expect(run(fromTriangles)).toEqual(run(pipe(true, asBrep)));
+  });
+
+  it("notches in the top or foot of a wall come in at the file's edges, whatever the triangles", () => {
+    let seed = 7;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const between = (a: number, b: number) => Math.round(a + next() * (b - a));
+    const off: unknown[] = [];
+    let read = 0;
+    for (let i = 0; i < 60; i++) {
+      const [length, high, deep] = [between(2000, 20000), between(2200, 6000), between(5, 900)];
+      const thick = [100, 150, 200, 300, 500][i % 5]!;
+      const at = Array.from({ length: 4 }, () => between(150, length - 150)).sort((a, b) => a - b) as [number, number, number, number];
+      if (at.some((x, k) => k > 0 && x - at[k - 1]! < 20)) continue;
+      const [a, b, c, d] = at;
+      const section: P2[] = i % 2 === 0
+        ? [[0, 0], [length, 0], [length, high], [d, high], [d, high - deep], [c, high - deep], [c, high], [b, high], [b, high - deep], [a, high - deep], [a, high], [0, high]]
+        : [[0, 0], [a, 0], [a, deep], [b, deep], [b, 0], [c, 0], [c, deep], [d, deep], [d, 0], [length, 0], [length, high], [0, high]];
+      const [wall] = shapes(importOne("IFCWALL", sectionFaces(section, thick), asTriangles), "wall") as Wall[];
+      if (!wall) continue;
+      read++;
+      const edges = (wall.bodyProfile ?? []).map((q) => wall.start.x + q.atMm);
+      for (const x of at) if (!edges.some((e) => Math.abs(e - x) <= 0.5)) off.push({ i, x, edges });
+    }
+    expect(read).toBeGreaterThan(40);
+    expect(off).toEqual([]);
   });
 });
 

@@ -952,6 +952,15 @@ interface BodyMemo {
 const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
 
 /**
+ * Whether views draw this fitting with its library body. One with no family is drawn as a leg from each opening to its
+ * centre, except a cap: its one opening is at its centre, so a leg has no length and it would draw nothing. A cap is
+ * drawn with its system's default shape, and its record still names no family.
+ */
+export function drawsLibraryBody(f: Pick<RunFitting, "family" | "fittingType">): boolean {
+  return f.family !== undefined || f.fittingType === "cap";
+}
+
+/**
  * The body of a routed fitting: its family (authored, or its system's default) built at its ports.
  * Element records are never mutated in place, so a body is reused while the fitting and every element
  * read to build it (system, linked segments, a riser chain's neighbours) are the same objects; the
