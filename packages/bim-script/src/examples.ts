@@ -1289,6 +1289,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "refusal-repair-hints",
+    title: "Refusal repair hints",
+    fixture: "showcase",
+    builds: "Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.",
+    topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],
+  },
+  {
     name: "insulation-fit",
     title: "Roof insulation fit and penetration",
     builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",

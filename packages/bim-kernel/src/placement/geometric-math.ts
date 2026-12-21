@@ -1,3 +1,4 @@
+import { roundVec } from "../geometry";
 import type { Vec2 } from "../types";
 import type { AreaPlacement, GeometricPlacement, LinePlacement, PathPlacement, PathSegment } from "./geometric";
 
@@ -204,6 +205,17 @@ export interface PlacedPoint {
   readonly y: number;
   /** Above the placement's level. */
   readonly z: number;
+}
+
+/** Edit one plan station, retaining both heights, justification, bindings and roll. */
+export function withMovedLineEnd(line: LinePlacement, end: "start" | "end", point: Vec2): LinePlacement | string {
+  if (end !== "start" && end !== "end") return "Choose the start or end of the line.";
+  const to = roundVec(point);
+  if (!Number.isFinite(to.x) || !Number.isFinite(to.y)) return "Choose a finite point on the plan.";
+  const fixed = end === "start" ? line.end : line.start;
+  if (fixed.x === to.x && fixed.y === to.y) return "That would leave the line with no length in plan.";
+  if (line[end].x === to.x && line[end].y === to.y) return "The end is where it was. Nothing moved.";
+  return { ...line, [end]: to };
 }
 
 /**

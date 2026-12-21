@@ -12,6 +12,8 @@ import { levelButton, type ArchitectureRibbon } from './architecture-tab'
 import { ArchitectureProperties } from './ArchitectureProperties'
 import { DraftOverlay } from './DraftOverlay'
 import { EditTypeDialog } from './EditTypeDialog'
+import { BeamEndGrips } from './BeamEndGrips'
+import { beamLine } from './beam-ends'
 import { WallEndGrips, wallEnds } from './WallEndGrips'
 import { WallHeightEntry } from './WallHeightEntry'
 import { toolById, type ArchitectureToolId } from './tools/catalog'
@@ -304,8 +306,12 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
   // One wall selected and no tool in hand: a grip at each end drags that end.
   const endWall = !draft && editBlocked === null && !modelToolsOff && model && services.selectedIds.length === 1 ? wallEnds(model, services.selectedIds[0], levelId) : null
 
+  // One straight beam selected and no tool in hand: a grip at each end stretches or shortens it.
+  const endBeam = !draft && editBlocked === null && !modelToolsOff && model && services.selectedIds.length === 1 ? beamLine(model.elements, services.selectedIds[0], levelId) : null
+
   return (
     <>
+      {endBeam && model && levelId && planPointOnScreen ? <BeamEndGrips model={model} levelId={levelId} beam={endBeam} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}
       {endWall && model && levelId && planPointOnScreen ? <WallEndGrips model={model} levelId={levelId} wall={endWall} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}
       {draft && model && planPointOnScreen ? <DraftOverlay draft={draft} pointer={aimed?.point ?? null} snap={aimed?.snap ?? null} elements={model.elements} toScreen={planPointOnScreen} /> : null}
       {heightEntryOpen && drawHeight && (draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle') ? (

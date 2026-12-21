@@ -1097,11 +1097,6 @@
       "count": 6
     }
   },
-  "packages/bim-kernel/src/coordination/project-intake.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "packages/bim-kernel/src/coordination/technical-room-fit.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1

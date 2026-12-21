@@ -2,7 +2,7 @@ import { sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-a
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
@@ -3034,6 +3034,27 @@ export const building = {
     target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null,
   ): void {
     ctx.edit({ type: "set_wall_end_attachment", wallId, end, target });
+  },
+  /**
+   * Stretch or shorten one end of a straight beam to `to` in plan. The other end, the section, material, roll and both end heights
+   * (offsets) stay as they are, so a sloped beam keeps its slope's offsets. This is what dragging a beam's end grip in the plan
+   * does. Snapping to a column or another beam is a choice of `to`; it records no connection. Refused in words: an id that is
+   * not a beam, a curved beam, and an end moved onto the other end (no length).
+   */
+  moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void {
+    const target = planMm(to, "Beam end");
+    const line = onWorking(ctx, "building.moveBeamEnd", (model) => {
+      const el = model.elements[beamId];
+      if (!el) throw new ScriptRunError(`"${beamId}" isn't in the script's model. Check the id, and include "beam" in reads.kinds.`);
+      if (el.kind !== "beam") throw new ScriptRunError(`"${beamId}" is ${/^[aeiou]/.test(el.kind) ? "an" : "a"} ${el.kind.replace(/[._]/g, " ")}, not a beam; building.moveBeamEnd changes beams only.`);
+      const view = elementPlacementOf(model.elements, el);
+      if (!view || view.placement.kind !== "line") throw new ScriptRunError(`"${beamId}" is not a straight beam; building.moveBeamEnd changes straight beams only.`);
+      if (!view.levelKnown) throw new ScriptRunError(`"${beamId}" has no level the script can read. Bring levels into the script (reads.levels).`);
+      return view.placement;
+    });
+    const placement = withMovedLineEnd(line, end, target);
+    if (typeof placement === "string") throw new ScriptRunError(`building.moveBeamEnd: ${placement}`);
+    ctx.edit({ type: "set_element_placement", elementId: beamId, placement });
   },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {

@@ -154,6 +154,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     }]);
   }, 120_000);
 
+  it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["refusal-repair-hints"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Refusal repair hint", value: expect.objectContaining({
+      sheet: "S-101", kernel_code: "already_exists",
+      repair_hint: expect.objectContaining({ action: "use_fresh_id", element_ids: ["L1"], revision: result.model.revision }),
+    }) }]);
+  }, 120_000);
+
   // E-201's outage note sends a person here: opening MDP-1,3,5 (the feeder to HP-1) darkens HP-1 and what it feeds.
   it("electrical-outage with showcase opens MDP-1,3,5 on the Showcase, names what goes dark room by room, and changes nothing", async () => {
     const start = freshShowcase();

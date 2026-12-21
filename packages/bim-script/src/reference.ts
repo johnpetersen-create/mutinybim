@@ -2731,7 +2731,9 @@ export type TitleBlock = NonNullable<Extract<EditCommand, { type: "create_sheet"
 export type ViewportTitle = NonNullable<Extract<EditCommand, { type: "set_viewport_title" }>["title"]>;
 export type ScheduleEditStep = Extract<EditCommand, { type: "edit_schedule" }>["steps"][number];
 /** The kernel's refusal code and named element IDs (scriptRefusalOf). */
-export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[] }
+export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair_hint?: ScriptRepairHint }
+/** One fixed next step from what the script could see. The revision is the run's saved starting point. Nothing retries for you. */
+export interface ScriptRepairHint { readonly action: "use_fresh_id" | "add_to_reads" | "check_id"; readonly element_ids: readonly string[]; readonly revision: number; readonly text: string }
 /** A device an add-on's proposer would place (not in the model yet), with the requirement it meets. Positions are plan mm. */
 export interface GhostPlacement { readonly key: string; readonly roomId: string; readonly hostId?: string; readonly typeId: string; readonly position: { readonly x: number; readonly y: number }; readonly levelId?: string; readonly heightMm: number; readonly rotationDeg: number; readonly requirementId?: string; readonly reason: string; readonly cite?: string }
 export interface ProposerRequest { readonly typeId: string; readonly roomIds: readonly string[]; readonly options?: Readonly<Record<string, unknown>> }
@@ -6237,6 +6239,24 @@ export interface DecisionTemplateItem {
   readonly defaultValue: string | number | boolean; readonly unit?: string; readonly reasoning: string;
   readonly publicNote?: string; readonly firmPrivateNote?: string; readonly confidence: "high" | "medium" | "low";
   readonly edition?: string; readonly codeCitations?: readonly string[]; readonly tags?: readonly string[];
+}
+export interface IntakeRequirementReceipt {
+  readonly id: string; readonly label: string; readonly discipline: string; readonly status: string;
+  readonly candidates: readonly { readonly id: string; readonly revision: string; readonly sha256: string }[];
+  readonly confirmed: { readonly requirementId: string; readonly reviewedBy: string; readonly pin: { readonly id: string; readonly revision: string; readonly sha256: string } } | null;
+}
+export interface ProjectIntakeBoardV1 {
+  readonly schema: "project-intake-board/v1"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[]; readonly requirements: readonly IntakeRequirementReceipt[];
+}
+export interface ProjectIntakeBoardV2 {
+  readonly schema: "project-intake-board/v2"; readonly basis: "supplied-metadata"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[];
+  readonly requirements: readonly (IntakeRequirementReceipt & { readonly owner: string | null; readonly reviewClaim: IntakeRequirementReceipt["confirmed"] })[];
+  readonly counts: {
+    readonly documents: Readonly<Record<string, number>>; readonly requirements: Readonly<Record<string, number>>;
+    readonly requirementsWithoutOwner: number; readonly supplementRevisions: readonly { readonly revision: string; readonly count: number }[];
+  };
 }
 export interface CodeReferenceSummary {
   readonly id: string; readonly provider: string; readonly ruleId: string; readonly title: string;
