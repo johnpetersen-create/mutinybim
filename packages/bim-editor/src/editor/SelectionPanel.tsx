@@ -140,6 +140,7 @@ export function SelectionPanel({
         problem={selection.problem}
         revit={selection.revit}
         unplaced={selection.unplaced}
+        authoringTool={selection.authoringTool ?? null}
       />
     )
   }

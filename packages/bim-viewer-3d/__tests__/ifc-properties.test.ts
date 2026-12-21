@@ -4,7 +4,7 @@
 import path from "node:path";
 import { IfcImporter, SingleThreadedFragmentsModel } from "@thatopen/fragments";
 import { configureIfcImporter } from "../src/ifc-import";
-import { readReferenceItem, type ReferenceItemProperties } from "../src/item-properties";
+import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "../src/item-properties";
 
 // A furnace the way Revit's IFC exporter writes one when parameters are on: instance property
 // sets (one with an enumerated value), a quantity set, a type with its own property set, a
@@ -150,5 +150,45 @@ describe("linked IFC properties survive conversion and read back grouped", () =>
     // but still drops MEP systems and ports unless configureIfcImporter runs.
     expect(plain.systems).toEqual([]);
     expect(plain.ports).toEqual([]);
+  }, 60_000);
+});
+
+describe("the program that wrote a linked file survives conversion", () => {
+  /** The furnace file with its header and one IfcApplication swapped in. */
+  const withSource = (fileName: string, application: string | null) =>
+    IFC.replace(/FILE_NAME\([^;]*\);/, fileName).replace(
+      "ENDSEC;\nEND-ISO",
+      `${application ? `#990001=IFCAPPLICATION($,'1',${application});\n` : ""}ENDSEC;\nEND-ISO`,
+    );
+
+  async function authoringTool(ifc: string, configure: boolean): Promise<string | null> {
+    const importer = new IfcImporter();
+    importer.wasm = { absolute: true, path: WASM_DIR };
+    if (configure) configureIfcImporter(importer);
+    const model = new SingleThreadedFragmentsModel("source", await importer.process({ bytes: new TextEncoder().encode(ifc) }));
+    try {
+      await model.ready;
+      return await readAuthoringTool(model);
+    } finally {
+      model.dispose();
+    }
+  }
+
+  const NO_HEADER = "FILE_NAME('f.ifc','2026-12-21T00:00:00',('Someone'),('Office'),'IFC Engine DLL','none','');";
+
+  it("names the IfcApplication the conversion keeps", async () => {
+    expect(await authoringTool(withSource(NO_HEADER, "'ARCHICAD-64','ArchiCAD'"), true)).toBe("Archicad");
+    expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), true)).toBe("Synthetic");
+  }, 60_000);
+
+  it("falls back to a known program in the header, as for a link converted before applications were kept", async () => {
+    const revitHeader = "FILE_NAME('f.ifc','2026-12-21T00:00:00',(''),(''),'The EXPRESS Data Manager','24.1.0.0 - Exporter 24.1.0.0 - Default UI','');";
+    expect(await authoringTool(withSource(revitHeader, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBe("Revit");
+    // Fragments' default import drops the application row, so an unknown program can't be named from it.
+    expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), false)).toBeNull();
+  }, 60_000);
+
+  it("says nothing when the file doesn't say", async () => {
+    expect(await authoringTool(withSource(NO_HEADER, null), true)).toBeNull();
   }, 60_000);
 });

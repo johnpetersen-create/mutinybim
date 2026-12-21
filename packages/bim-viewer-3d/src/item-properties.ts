@@ -5,6 +5,7 @@
  * its connection ports. Reads Fragments item data; no three.js here.
  */
 import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
+import { ifcAuthoringTool } from "@permitzip/bim-kernel";
 
 export interface PropertyRow {
   readonly name: string;
@@ -106,6 +107,30 @@ export async function readReferenceItem(read: ItemsDataReader, localId: number):
   }
 
   return assemble(element, (item, rel) => linked(item, rel).map((child) => expanded.get(localIdOf(child) ?? -1) ?? child));
+}
+
+/** The parts of a Fragments model (single-threaded or worker-backed) the authoring-tool read uses. */
+export interface AuthoringToolSource {
+  getMetadata(): unknown;
+  getItemsOfCategories(categories: RegExp[]): Record<string, number[]> | Promise<Record<string, number[]>>;
+  getItemsData(ids: number[], config: Partial<ItemsDataConfig>): ItemData[] | Promise<ItemData[]>;
+}
+
+/** A federated file names a handful of applications; more than this is not worth reading. */
+const MAX_APPLICATIONS = 20;
+
+/**
+ * The program that wrote a linked file (`ifcAuthoringTool`), from the
+ * IfcApplication rows the conversion keeps and the FILE_NAME header strings
+ * Fragments keeps as metadata (`names`). Null when the file doesn't say.
+ */
+export async function readAuthoringTool(model: AuthoringToolSource): Promise<string | null> {
+  const meta: unknown = await model.getMetadata();
+  const names: unknown = typeof meta === "object" && meta !== null ? Reflect.get(meta, "names") : null;
+  const header = Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+  const ids = Object.values(await model.getItemsOfCategories([/^IFCAPPLICATION$/])).flat().slice(0, MAX_APPLICATIONS);
+  const items = ids.length > 0 ? await model.getItemsData(ids, { attributesDefault: true, relationsDefault: { attributes: false, relations: false } }) : [];
+  return ifcAuthoringTool({ applications: items.map((item) => text(item, "ApplicationFullName")), header });
 }
 
 type Related = (item: ItemData, relation: string) => ItemData[];

@@ -51,7 +51,7 @@ import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type E
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
 import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
 import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor } from "@permitzip/bim-kernel";
-import { readReferenceItem, type ReferenceItemProperties } from "./item-properties";
+import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
 import { screenBoxes, type ScreenRect } from "./box-select";
 import {
@@ -120,6 +120,8 @@ interface LoadedEntry {
   replacedIds?: number[];
   /** Every version of this link (absent: the host didn't say), so a converted element hides only in the link it came from. */
   readonly versionIds?: readonly string[];
+  /** The program that wrote the file, read once on first ask (`readAuthoringTool`). */
+  authoringTool?: Promise<string | null>;
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -1365,6 +1367,17 @@ export class ModelViewer3D {
     const ref = this.references.get(referenceId);
     if (!ref) throw new Error(`Linked model ${referenceId} is not loaded`);
     return readReferenceItem((ids, config) => ref.model.getItemsData(ids, config), localId);
+  }
+
+  /** The program that wrote a linked file, as the file names it; null when it doesn't say or the link isn't loaded. */
+  referenceAuthoringTool(referenceId: string): Promise<string | null> {
+    const ref = this.references.get(referenceId);
+    if (!ref) return Promise.resolve(null);
+    ref.authoringTool ??= readAuthoringTool(ref.model).catch((err: unknown) => {
+      console.warn("[Viewer] reading the linked file's authoring program failed", { referenceId, err });
+      return null;
+    });
+    return ref.authoringTool;
   }
 
   // ---------------------------------------------------------------- authored
