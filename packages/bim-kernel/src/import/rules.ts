@@ -43,7 +43,7 @@ import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
-import { besideWall, LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
+import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT, placeInWall } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
@@ -300,12 +300,13 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
       // A wall written with only its axis line (or another representation that isn't a body) gives nothing to build.
       return fail(geometry.extrusions.length === 0 ? "the file gives it no body to build it from, only other representations (such as its axis line)" : NOT_ONE_PIECE);
     }
-    if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
+    const record = straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top);
+    if (!gapsAreOpenings(run, record, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
     const unheld = featuresNotHeld(p, run, undefined, p.features, (p.features ?? []).filter((f) => f.kind === "empty").map(() => EMPTY_IN_PIECES));
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
     rememberWall(ctx.joinedTo, p.sourceId, { level, ...(run.angledFootprint ? { angled: { label: nameOf(p), footprint: run.angledFootprint } } : {}) });
-    return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
+    return { ok: true, records: [record] };
   }
   // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
   // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
@@ -600,17 +601,18 @@ const GAP_FILL_MM = 1;
  * Whether the gaps between a wall's pieces are its doors' and windows': as many of them in the wall as gaps, and in
  * each gap exactly one whose middle is in the gap, whose footprint (else its box) spans the gap (a frame may lap onto the pieces) and
  * whose top reaches the wall's top. The gap goes the wall's full height, so the door or window has to as well: else
- * converting would put wall above it that the file doesn't have. One the file doesn't link to a wall and that stands
- * beside this one stays linked (`besideWall`), so it fills no gap: the wall would come in closed over it.
+ * converting would put wall above it that the file doesn't have. One the file links to no wall fills a gap only when
+ * `record`, the wall as it will be stored, takes it (`placeInWall`): else the wall would come in closed over the gap
+ * and the door or window would stay linked.
  */
-function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boolean {
+function gapsAreOpenings(run: PieceRun, record: Wall, openings: readonly ImportProduct[]): boolean {
   if (openings.length !== run.gaps.length) return false;
   const l = Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y);
   const ux = (run.end.x - run.start.x) / l;
   const uy = (run.end.y - run.start.y) / l;
   const spans: { from: number; to: number }[] = [];
   for (const o of openings) {
-    if (!o.hostId && besideWall(run, o)) return false;
+    if (!o.hostId && placeInWall(record, o) !== "in") return false;
     const span = openingSpan(o.geometry, run.start, ux, uy);
     if (!span || span.top < run.top - GAP_FILL_MM) return false;
     spans.push(span);

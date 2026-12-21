@@ -47,7 +47,7 @@ it("lands both leaves of the two-leaf wall whole, and leaves the window in its c
   const before: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !demoIds.has(id))) };
   const plan = planShowcaseIfcHoles(before);
   expect(plan.converted.has(IFC_CAVITY_WINDOW_GLOBAL_ID)).toBe(false);
-  expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([{ reason: expect.stringContaining("stands in front of its wall, not in it"), count: 1 }]);
+  expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([{ reason: expect.stringContaining("its middle is in front of its wall, not in it"), count: 1 }]);
 });
 
 it("puts G-914 in the sheet list once, with its plan and elevation showing only the demo", () => {
