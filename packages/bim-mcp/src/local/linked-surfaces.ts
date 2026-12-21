@@ -17,7 +17,10 @@ const ROUTE = "/api/local/linked-models/surfaces";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The note a copy gets when its read is refused, as the hosted app words it. */
 export const LOCAL_COPY_LINKS_UNVERIFIED = "Linked models are read on Main or on a copy of it. Linked clashes on this copy are unverified.";
+/** An older dev server, or another model server on this computer, without the linked read. */
 export const NO_LOCAL_LINKS = "This model server keeps no linked IFC files. Linked obstacles were not checked. Verify references in the editor.";
+/** The dev server is reached but serves another model: its links were not read. */
+export const LOCAL_MODEL_NOT_SERVED = "The local dev server doesn't serve this model, so its linked IFC files were not read. Linked obstacles were not checked.";
 
 /** The dev server's own address for a model server URL on this computer (ws → http), else null. */
 export function devServerOrigin(modelServer: string): string | null {
@@ -68,8 +71,9 @@ export function devServerLinkedSurfaces(modelServer: string, fetchImpl: Fetch = 
       body: JSON.stringify({ projectId, ...(points ? { points } : {}), ...(expected ? { expected } : {}) }),
     });
     if (response.status === 404) {
-      await response.body?.cancel();
-      return { sources: [], note: NO_LOCAL_LINKS, guarded: false };
+      // The dev server marks a model it doesn't serve; any other 404 is a server without the route.
+      const body: unknown = await response.json().catch(() => null);
+      return { sources: [], note: isRecord(body) && body.notServed === true ? LOCAL_MODEL_NOT_SERVED : NO_LOCAL_LINKS, guarded: false };
     }
     if (!response.ok) {
       await response.body?.cancel();

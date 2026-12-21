@@ -727,8 +727,10 @@ export class LocalLinkedModels {
   }
 
   /**
-   * The project's links as the shared linked IFC reader takes them (`IfcReference`, as the hosted app keeps them):
-   * each link whose shown version is converted, with its converted versions. A link still converting is left out.
+   * The project's links as the shared linked IFC reader takes them (`IfcReference`, as the hosted app keeps them),
+   * with their converted versions. A link with no converted version to show (still converting, or its conversion
+   * failed) stays in the list naming its newest version, which has no Fragments: the reader then answers that the
+   * linked geometry is unavailable and linked checks are unverified, as it does hosted, rather than reading no links.
    */
   async surfaceReferences(projectId: string): Promise<IfcReference[]> {
     await this.ready;
@@ -738,9 +740,10 @@ export class LocalLinkedModels {
         id: v.id, fileId: v.id, number: v.number, bytes: v.bytes, fragBytes: v.fragBytes,
         originalFileName: v.originalFileName, createdAt: v.createdAt, suppliedBy: v.suppliedBy,
       }] : []);
-      if (!r.currentVersionId || !versions.some((v) => v.id === r.currentVersionId)) return [];
+      const shown = r.currentVersionId && versions.some((v) => v.id === r.currentVersionId) ? r.currentVersionId : r.versions[0]?.id;
+      if (!shown) return [];
       return [{
-        id: r.id, label: r.label, currentVersionId: r.currentVersionId, disciplines: [...r.disciplines],
+        id: r.id, label: r.label, currentVersionId: shown, disciplines: [...r.disciplines],
         contributor: r.contributor && { ...(r.contributor.organization ? { organization: r.contributor.organization } : {}), ...(r.contributor.contact ? { contact: r.contributor.contact } : {}) },
         adjustment: { ...r.adjustment }, adjustedAt: r.adjustedAt, versions,
       }];
@@ -840,7 +843,7 @@ export class LocalLinkedModels {
       if (action === "surfaces") {
         const input = parse(surfacesSchema);
         if (!input) return send(res, 400, { error: "That linked read isn't one this server takes." });
-        if (!projectOk(input.projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        if (!projectOk(input.projectId)) return send(res, 404, { error: "This local server doesn't serve that project.", notServed: true });
         const { verify, ...read } = await this.surfaces(input.projectId, async () => projectOk(input.projectId), input.points, input.expected);
         return send(res, 200, { ...read, guarded: !!verify });
       }

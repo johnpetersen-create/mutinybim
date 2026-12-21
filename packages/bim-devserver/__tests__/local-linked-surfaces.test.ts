@@ -23,7 +23,7 @@ import {
   type LocalModelServer,
 } from '@permitzip/bim-mcp/local';
 import { createDemoLinkedModels } from '../../bim-editor/demo/local-linked-models';
-import { LocalLinkedModels } from '../src/linked-models';
+import { ConvertFailed, LocalLinkedModels, type LinkedConverter } from '../src/linked-models';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const projectId = 'local-demo';
@@ -168,6 +168,7 @@ describe('linked IFC files on the local demo, read by a script through the local
     expect(devServerOrigin('ws://10.0.0.4:3197/sync')).toBeNull();
     expect(devServerOrigin('http://127.0.0.1:3197/sync')).toBeNull();
     expect(devServerOrigin('ws://127.0.0.1:3197/sync?key=secret')).toBe('http://127.0.0.1:3197');
+    expect(devServerOrigin('wss://localhost:3197/sync')).toBe('https://localhost:3197');
     expect(devServerLinkedSurfaces('wss://app.mutinybim.com/sync')).toBeUndefined();
 
     const asked: string[] = [];
@@ -176,7 +177,7 @@ describe('linked IFC files on the local demo, read by a script through the local
       return fetch(input, init);
     })!;
     const other = await read(undefined, projectId, 'another-model');
-    expect(other).toMatchObject({ sources: [], note: expect.stringContaining('keeps no linked IFC files') });
+    expect(other).toMatchObject({ sources: [], note: expect.stringContaining("doesn't serve this model") });
     // Pins are for a copy; Main reads its own links.
     expect((await read(undefined, projectId, projectId, undefined, ['sha256:0'])).sources).toEqual([]);
     expect(asked.join('\n')).not.toContain('secret');
@@ -187,4 +188,76 @@ describe('linked IFC files on the local demo, read by a script through the local
     expect(crossSite.status).toBe(403);
     expect(JSON.stringify(await crossSite.json())).not.toContain('IFC');
   }, 60_000);
+});
+
+describe('a link the dev server has not converted, and a server without the linked read', () => {
+  const IFC = Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
+  let dir: string;
+  let http: Server | undefined;
+  beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'mutiny-local-unconverted-')); });
+  afterEach(async () => {
+    http?.closeAllConnections();
+    await new Promise<void>((r) => (http ? http.close(() => r()) : r()));
+    http = undefined;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function serve(handle: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, url: URL) => Promise<boolean>) {
+    http = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+      void handle(req, res, url).then((done) => { if (!done) res.writeHead(404).end(); });
+    });
+    http.listen(0, '127.0.0.1');
+    await once(http, 'listening');
+    return `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+  }
+
+  /** Links one file whose conversion `convert` decides, and the tool server's read of the project. */
+  async function linkWith(convert: LinkedConverter) {
+    const store = new LocalLinkedModels({ dir, servesProject: (id) => id === projectId, convert });
+    const origin = await serve(store.handler());
+    const ports = createDemoLinkedModels('Priya', (href, init) => fetch(new URL(String(href), origin), init)).linkedModels;
+    const started = await (await ports.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } })).json() as { versionId: string; sourcePath: string };
+    await (await ports.putFile!({ sourcePath: started.sourcePath, file: new Blob([new Uint8Array(IFC)]) }, () => undefined)).done;
+    await ports.convert!({ projectId, versionId: started.versionId });
+    const status = async () => ((await (await ports.list({ projectId }, {})).json()) as { references: { versions: { status: string }[] }[] }).references[0]?.versions[0]?.status;
+    const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
+    return { store, status, read: () => read(undefined, projectId, projectId), readCopy: () => read(undefined, projectId, `${projectId}~copy`) };
+  }
+
+  it('reads a link still converting as unavailable and unverified, not as no links', async () => {
+    let finish: (() => void) | undefined;
+    const converting: LinkedConverter = () => ({
+      result: new Promise((_resolve, reject) => { finish = () => reject(new ConvertFailed('Stopped for the test.')); }),
+      cancel: () => finish?.(),
+    });
+    const link = await linkWith(converting);
+    try {
+      await waitFor(link.status, (s) => s === 'converting');
+      for (const read of [await link.read(), await link.readCopy()]) {
+        expect(read.sources).toEqual([]);
+        expect(read.note).toMatch(/unavailable.*unverified/);
+      }
+    } finally {
+      finish?.();
+      await link.store.idle();
+    }
+  }, 60_000);
+
+  // A conversion that could work again is kept as failed (Try again); one that can't, as abandoned (Upload again).
+  it.each([[true, 'failed'], [false, 'abandoned']] as const)('reads a link whose conversion failed (retry %s: %s) as unavailable and unverified, not as no links', async (retry, state) => {
+    const failing: LinkedConverter = () => ({ result: Promise.reject(new ConvertFailed("This file couldn't be read as an IFC model.", retry)), cancel: () => undefined });
+    const link = await linkWith(failing);
+    await waitFor(link.status, (s) => s === state);
+    for (const read of [await link.read(), await link.readCopy()]) {
+      expect(read.sources).toEqual([]);
+      expect(read.note).toMatch(/unavailable.*unverified/);
+    }
+  }, 60_000);
+
+  it('tells a server without the linked read from a dev server that serves another model', async () => {
+    const origin = await serve(async () => false);
+    const read = devServerLinkedSurfaces(`${origin.replace('http:', 'ws:')}/sync`)!;
+    expect(await read(undefined, projectId, projectId)).toMatchObject({ sources: [], note: expect.stringContaining('keeps no linked IFC files') });
+  });
 });
