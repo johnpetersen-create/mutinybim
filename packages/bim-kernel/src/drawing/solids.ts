@@ -20,7 +20,8 @@ import { partViewCategory } from "../view-categories";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partGeometryReady, partMesh, singleLoftPrism } from "../part-model/engine";
+import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
 import { convexPrismMesh, prismMesh } from "./prism-mesh";
@@ -224,7 +225,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         const outline = [partToWorld(el, { x: b.min[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.max[1] }), partToWorld(el, { x: b.min[0], y: b.max[1] })];
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
-      const ready = type.definition.model !== undefined && partGeometryReady();
+      const ready = partModelReady(type.definition);
       const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
       const modeled = ready || loftRings !== null;
       const pieces: Piece[] = [...curb];
@@ -279,6 +280,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         }
       }
       if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
+      // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
+      if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
         const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);

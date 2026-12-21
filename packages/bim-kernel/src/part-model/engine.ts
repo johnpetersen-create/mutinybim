@@ -2,6 +2,8 @@ import type { ConvexPieces, Vec3Tuple, Mat4Tuple, SolidProgram, SolidStep, Trian
 import { canonicalJson } from "../canonical";
 import { modelShapeParams, paramValue, resolveDim, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
+import { effectiveImportedBody } from "./bodies";
+import { meshFileBodyOf } from "./mesh-file";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
 import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing, signedPolygonArea } from "../placement/area-pieces";
@@ -56,6 +58,27 @@ export function partGeometryReady(): boolean {
   return provider !== null;
 }
 
+/**
+ * Whether a modeled part can be drawn here now: the geometry engine is loaded, or its whole shape is one mesh file
+ * (`mesh-file.ts`), whose triangles are drawn as they are, without the engine. A mesh file not loaded still says so
+ * when drawn (`PartModelError`); it is never drawn as its box.
+ */
+export function partModelReady(def: PartTypeDefinition): boolean {
+  return def.model !== undefined && (provider !== null || meshFileBodyOf(def) !== null);
+}
+
+/**
+ * A part whose whole shape is one mesh file: its triangles, exactly as the file has them (no solid engine, so none
+ * is re-meshed and an export writes the same triangles back). Undefined: it isn't such a part.
+ */
+function meshFileMesh(def: PartTypeDefinition, detail: DetailLevel): TriangleMesh | undefined {
+  const ref = meshFileBodyOf(def);
+  if (!ref) return undefined;
+  const mesh = effectiveImportedBody(ref, detail);
+  if (!mesh) throw new PartModelError(`${def.typeName}: its mesh file (${ref.contentHash.slice(0, 19)}…) isn't loaded here, so it can't be drawn yet`, "mesh");
+  return mesh;
+}
+
 /** Everything a modeled part's mesh depends on, as one string. Parts of the same size share it. */
 export function partMeshKey(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, detail: DetailLevel): string {
   const model = def.model;
@@ -72,6 +95,8 @@ export function partMeshKey(def: PartTypeDefinition, values: Readonly<Record<str
 export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): TriangleMesh {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return file;
   if (!provider) throw new PartGeometryUnavailableError();
   const key = partMeshKey(def, values, detail);
   if (!isPartModel3(model)) return provider.get(key, () => programOf(def, model, values, detail));
@@ -97,6 +122,8 @@ export interface PartMaterialMesh {
 export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return [{ mesh: file }];
   if (!provider) throw new PartGeometryUnavailableError();
 
   const { finishes, forId } = featureMaterials(model);
@@ -158,6 +185,8 @@ export interface PartBodyMesh {
 export function partBodyMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartBodyMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const file = meshFileMesh(def, detail);
+  if (file) return [{ id: GROUND_BODY, name: def.typeName, mesh: file }];
   if (!provider) throw new PartGeometryUnavailableError();
   if (!isPartModel3(model)) return [{ id: GROUND_BODY, name: def.typeName, mesh: partMesh(def, values, detail) }];
   const out: PartBodyMesh[] = [];

@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
+import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -21,6 +21,30 @@ export interface IfcKeptSetsRead {
    */
   readonly quantitiesCurrent: boolean;
   readonly sets: readonly IfcKeptSet[];
+}
+
+/** A part whose shape is a mesh kept from its IFC file, as `ifc.mesh` reads it. */
+export interface IfcMeshRead {
+  readonly elementId: string;
+  /** The part type that names the mesh file (the part's type, or the type itself when read by its id). */
+  readonly typeId: string;
+  /** The `mesh_file` record's id, and the file's content digest (`sha384:<hex>`): the file is kept beside the model under it. */
+  readonly fileId: string;
+  readonly digest: string;
+  readonly format: "mbmesh";
+  readonly bytes: number;
+  readonly vertices: number;
+  readonly triangles: number;
+  /** In the part's own frame, millimetres. */
+  readonly unit: "mm";
+  readonly bounds: MeshFileBounds;
+  /** Measured from the mesh: what it encloses (mm³) and its surface (mm²). */
+  readonly volumeMm3: number;
+  readonly areaMm2: number;
+  /** Whether this host has the file loaded, so the part draws; a part whose file isn't loaded draws nothing. */
+  readonly loaded: boolean;
+  /** Always false: the part can be moved, copied, deleted and scheduled, but its shape can't be edited. */
+  readonly shapeEditable: false;
 }
 
 /** One hole an imported wall or slab came in with, as `ifc.holes` reads it. */
@@ -77,6 +101,28 @@ export const ifc = {
     if (typeof set !== "string" || typeof name !== "string") throw new ScriptRunError("ifc.keptValue needs a set name and a property name: ifc.keptValue(ctx, id, \"Pset_WallCommon\", \"FireRating\").");
     const el = elementOf(ctx, "ifc.keptValue", elementId);
     return keptProperty(onWorking(ctx, "ifc.keptValue", (model) => keptSetsOf(el, model.elements)), set, name)?.value ?? null;
+  },
+
+  /**
+   * The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh:
+   * its digest, counts, box, volume and area, and whether it is loaded here. Null for any other element. Reads the
+   * model only.
+   */
+  mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null {
+    const el = elementOf(ctx, "ifc.mesh", elementId);
+    return onWorking(ctx, "ifc.mesh", (model) => {
+      const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+      if (!type || type.kind !== "part_type") return null;
+      const body = meshFileBodyOf(type.definition);
+      if (!body) return null;
+      const info = meshFileInfoOf(model.elements[body.fileId]);
+      if (!info || info.digest !== body.contentHash) return null;
+      return {
+        elementId, typeId: type.id, fileId: body.fileId, digest: info.digest, format: info.format, bytes: info.bytes,
+        vertices: info.vertices, triangles: info.triangles, unit: info.unit, bounds: info.bounds,
+        volumeMm3: info.volumeMm3, areaMm2: info.areaMm2, loaded: meshFileBodies.has(info.digest), shapeEditable: false,
+      };
+    });
   },
 
   /**

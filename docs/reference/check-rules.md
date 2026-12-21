@@ -193,6 +193,8 @@ From an add-on.
 | `struct.column_on_beam` | warning | 1 | `default`, `issue` | limits: Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to struct.bearing_length's seat_gap_in, or below its top by up to the check's clash tolerance. | Column standing on a beam: the gravity load path does not yet carry its load into that beam |
 | `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
 | `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
+| `struct.anchor_assembly_geometry` | error | 1 | `default`, `issue` | limits: Geometry and references only. It does not compare any value with a capacity, an edge distance minimum or a code. | Base plate and anchor rod geometry that cannot be built: non-positive sizes, a hole smaller than its rod, rods off or overlapping, embedment longer than the rod, a count that does not match, or a reference to nothing |
+| `struct.anchor_assembly_review` | warning | 1 | `default`, `issue` | limits: Geometry only: a plate wider than its pedestal is allowed, so it is a warning to look at, not an error. | Base plate larger than the pedestal or footing it names, a column that overhangs its plate, or a rod that does not project |
 
 ## systems
 

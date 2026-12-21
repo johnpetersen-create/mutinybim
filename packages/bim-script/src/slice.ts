@@ -46,6 +46,7 @@ import {
   type PartInstance,
   type PartTypeDefinition,
   type Revision,
+  meshFileIdsOf,
 } from "@permitzip/bim-kernel";
 import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
@@ -547,6 +548,13 @@ export function sliceModel(
   const subjects = Object.values(elements);
   let wallVoidKinds: ReadonlySet<string> | undefined;
   for (const el of subjects) {
+    // A part type shaped by a mesh file brings the file's record: its digest, counts and measures (`ifc.mesh`).
+    if (el.kind === "part_type") {
+      for (const id of meshFileIdsOf(el.definition)) {
+        const file = model.elements[id];
+        if (file) elements[id] ??= file;
+      }
+    }
     // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:
     // whether its kept quantities still describe it counts them (`ifc.keptSets`).
     if (hasKeptSets(el)) {
