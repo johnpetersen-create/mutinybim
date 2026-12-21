@@ -21,9 +21,15 @@ const base = process.argv[2] ?? branchBase();
 if (git("ls-tree", "--name-only", base, "--", file).trim() && existsSync(file)) {
   const previous = JSON.parse(git("show", `${base}:${file}`));
   const current = JSON.parse(readFileSync(file, "utf8"));
+  // A file moved since the base keeps the allowances of its old path, if that path has none of its own now.
+  const movedFrom = new Map();
+  for (const line of git("diff", "--find-renames", "--name-status", base, "--").split("\n")) {
+    const [status, from, to] = line.split("\t");
+    if (status?.startsWith("R") && from && to && !(from in current)) movedFrom.set(to, from);
+  }
   for (const [path, rules] of Object.entries(current)) {
     for (const [rule, { count }] of Object.entries(rules)) {
-      const allowed = previous[path]?.[rule]?.count ?? 0;
+      const allowed = previous[path]?.[rule]?.count ?? previous[movedFrom.get(path)]?.[rule]?.count ?? 0;
       if (count > allowed) {
         console.error(`${path}: ${rule} suppressions grew from ${allowed} to ${count}. Fix the new violations.`);
         process.exitCode = 1;

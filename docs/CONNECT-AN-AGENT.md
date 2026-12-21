@@ -148,6 +148,17 @@ in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
 
+### Read the IFC files you linked in the local editor
+
+When `--model-server` names the dev server on this computer
+(`ws://127.0.0.1:<port>/sync` from `npm run demo`), scripts read the IFC files
+linked in its editor: `ctx.model.linkedElements()`, `linkedWalls()`,
+`linkedOpenings()`, `linkedSpaces()` and the linked clash checks. The dev server
+reads each link with the reader the hosted app uses, at the place you moved it
+to. A working copy reads Main's links, and its edit is saved only if they are
+unchanged. A model server on another computer is never asked. Sheet G-922 lists
+what a script reads of `scripts/bim/rooms.ifc` linked 60 m west and 60 m north.
+
 ### Try a linked wall on local Showcase
 
 Start `npm run demo` and wait for Showcase to connect. In another terminal

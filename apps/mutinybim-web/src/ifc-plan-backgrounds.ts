@@ -14,7 +14,7 @@ import { isReferencePlan, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS, m
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
-import { matchesRegistration } from "./ifc-surfaces";
+import { matchesRegistration } from "@permitzip/bim-mcp/linked-ifc";
 import type { HostedUploads } from "./uploads";
 
 const mm = z.number().min(-1e8).max(1e8);
