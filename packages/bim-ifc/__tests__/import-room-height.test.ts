@@ -238,6 +238,64 @@ describe("export, import, export keeps a room's height, floor offset and outline
 });
 
 describe("an edit after import, and undo", () => {
+  it.each([
+    { followed: false, omitted: false },
+    { followed: true, omitted: false },
+    { followed: false, omitted: true },
+  ])("exports the edited room floor (space follows room: $followed, storey omitted: $omitted)", ({ followed, omitted }) => {
+    const plan = importIfc(file({ z: 450, height: 2700 }), opts());
+    const start = landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, plan.records).model;
+    const log = new Log(start);
+    const room = only(plan);
+    if (followed) log.ok({ type: "make_spaces_from_rooms", roomIds: [room.id] });
+    log.ok({ type: "set_element_placement", elementId: room.id, placement: { kind: "area", levelId: "L2", outline: room.outline, offsetMm: 450, vertical: "bottom" } });
+
+    // The writer leaves out a malformed storey, but it still has a known elevation.
+    const model = omitted ? { ...log.head, elements: { ...log.head.elements, L2: { ...log.head.elements.L2, name: null } as unknown as BimElement } } : log.head;
+    const consoleError = omitted ? jest.spyOn(console, "error").mockImplementation(() => {}) : null;
+    const out = (() => {
+      try {
+        const result = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-19T00:00:00" });
+        if (consoleError) expect(consoleError).toHaveBeenCalled();
+        return result;
+      } finally {
+        consoleError?.mockRestore();
+      }
+    })();
+    const step = readStep(out.text);
+    const at = (id: number) => step.entities.get(id)!;
+    const guid = room.provenance?.ifcGlobalId;
+    const space = ofType(step, "IFCSPACE").find((e) => e.args[0]?.kind === "string" && e.args[0].value === guid)!;
+    const parent = ofType(step, "IFCRELAGGREGATES").find((e) => refs(e, 5).includes(space.id))!;
+    const storey = at(ref(parent, 4));
+    expect(storey.type).toBe(omitted ? "IFCBUILDING" : "IFCBUILDINGSTOREY");
+    if (!omitted) expect(storey.args[2]).toMatchObject({ kind: "string", value: "Level 2" });
+    if (followed) {
+      const oldSpace = ofType(step, "IFCSPACE").find((e) => e.id !== space.id)!;
+      expect(oldSpace.args[6]?.kind).toBe("null");
+      const oldSets = ofType(step, "IFCRELDEFINESBYPROPERTIES").filter((e) => refs(e, 4).includes(oldSpace.id));
+      expect(oldSets.map((e) => at(ref(e, 5)).type)).not.toContain("IFCELEMENTQUANTITY");
+    }
+    const zOfAxis = (axisId: number) => {
+      const coords = at(ref(at(axisId), 0)).args[0];
+      return coords?.kind === "list" && coords.items[2]?.kind === "number" ? coords.items[2].value : 0;
+    };
+    function zOfPlacement(id: number): number {
+      if (id < 0) return 0;
+      const p = at(id);
+      return zOfAxis(ref(p, 1)) + zOfPlacement(ref(p, 0));
+    }
+    const rep = at(refs(at(ref(space, 6)), 2)[0]!);
+    const solid = at(refs(rep, 3)[0]!);
+    expect(zOfPlacement(ref(space, 5)) + zOfAxis(ref(solid, 1))).toBe(6450);
+    expect(num(solid, 3)).toBe(2700);
+
+    if (omitted) return; // No exported storey to match this room to on a reimport.
+    const again = rooms(importIfc(out.text, opts())).find((r) => r.provenance?.ifcGlobalId === guid)!;
+    expect(again.placement).toMatchObject({ kind: "area", levelId: "L2", offsetMm: 450 });
+    expect(roomBody(again)).toEqual({ floorOffsetMm: 450, heightMm: 2700 });
+  });
+
   it("keeps the height through a move of its floor and outline, and undo brings the imported room back", () => {
     const plan = importIfc(file({ z: 450, height: 2700 }), opts());
     const start = landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, plan.records).model;

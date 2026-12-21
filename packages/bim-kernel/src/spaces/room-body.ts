@@ -1,4 +1,4 @@
-import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_POINTS } from "../placement/geometric";
+import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_POINTS, type AreaPlacement } from "../placement/geometric";
 import type { Room } from "../types";
 
 /**
@@ -20,10 +20,15 @@ export interface RoomBody {
   readonly heightMm: number | null;
 }
 
+/** The stored floor controls both its level and its offset after an edit. The original partition can lag behind. */
+export function roomFloorPlacement(room: Room): AreaPlacement | undefined {
+  return room.placement?.kind === "area" ? room.placement : undefined;
+}
+
 /** The floor offset and stated height of a room, from its area placement and `heightMm`. Unusable values read as unstated. */
 export function roomBody(room: Room): RoomBody {
-  const placed = room.placement;
-  const offset = placed?.kind === "area" && typeof placed.offsetMm === "number" && Number.isFinite(placed.offsetMm) ? placed.offsetMm : 0;
+  const placed = roomFloorPlacement(room);
+  const offset = typeof placed?.offsetMm === "number" && Number.isFinite(placed.offsetMm) ? placed.offsetMm : 0;
   const height = room.heightMm;
   return { floorOffsetMm: offset + 0, heightMm: typeof height === "number" && Number.isFinite(height) && height > 0 ? height : null };
 }
