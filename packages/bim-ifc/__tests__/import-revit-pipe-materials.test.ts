@@ -93,3 +93,55 @@ describe("the material is independent of the order of the file's property sets",
     expect(sizes(p)).toEqual([expect.objectContaining({ material: "steel" }), expect.objectContaining({ material: "abs" })]);
   });
 });
+
+describe("IFC material and nominal evidence agree with the physical product", () => {
+  it.each(["associations", "list"] as const)("does not pick a polymer from contradictory IFC %s in either order", (kind) => {
+    for (const names of [["PVC", "ABS"], ["ABS", "PVC"]]) {
+      const t = start();
+      const pipe = segment(t, "IFCPIPESEGMENT", "Waste", [0, 0, 3000], [3000, 0, 3000], { r: R_1_5 });
+      t.pset("Mechanical", [pipe.id], { ...SANITARY, Material: "PVC" });
+      if (kind === "associations") {
+        for (const name of names) material(t, name, [pipe.id]);
+      } else {
+        const refs = names.map(name => "#" + t.add("IFCMATERIAL", "'" + name + "'"));
+        const list = t.add("IFCMATERIALLIST", "(" + refs.join(",") + ")");
+        t.add("IFCRELASSOCIATESMATERIAL", t.guid() + ",$,$,$,(#" + pipe.id + "),#" + list);
+      }
+      const p = plan(t);
+      expect(sizes(p)).toEqual([]);
+      expect(linkedReasons(p)).toEqual(["its material labels disagree"]);
+    }
+  });
+
+  it("inherits ambiguity from the type unless the occurrence names its own material", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Waste", [0, 0, 3000], [3000, 0, 3000], { r: R_1_5 });
+    const b = segment(t, "IFCPIPESEGMENT", "Waste", [0, 2000, 3000], [3000, 2000, 3000], { r: R_1_5 });
+    const type = t.type("IFCPIPESEGMENTTYPE", "Drain", [a.id, b.id]);
+    t.pset("Mechanical", [a.id, b.id], SANITARY);
+    material(t, "PVC", [type]);
+    material(t, "ABS", [type]);
+    material(t, "PVC", [b.id]);
+    material(t, "  pvc ", [b.id]);
+    const p = plan(t);
+    expect(sizes(p)).toEqual([expect.objectContaining({ material: "pvc" })]);
+    expect(linkedReasons(p)).toEqual(["its material labels disagree"]);
+  });
+
+  it.each([38.1, 50.8])("checks explicit %s mm PVC nominal against a 48.26 mm sweep even without a review policy", nominal => {
+    const t = start();
+    const pipe = segment(t, "IFCPIPESEGMENT", "Waste", [0, 0, 3000], [3000, 0, 3000], { r: R_1_5 });
+    material(t, "PVC", [pipe.id]);
+    t.pset("Mechanical", [pipe.id], SANITARY);
+    const diameter = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCLENGTHMEASURE(" + nominal + "),$");
+    const set = t.add("IFCPROPERTYSET", t.guid() + ",$,'Pset_PipeSegmentTypeCommon',$,(#" + diameter + ")");
+    t.add("IFCRELDEFINESBYPROPERTIES", t.guid() + ",$,$,$,(#" + pipe.id + "),#" + set);
+    const p = plan(t);
+    expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
+    if (nominal === 38.1) expect(sizes(p)).toEqual([expect.objectContaining({ material: "pvc", nominalMm: nominal })]);
+    else {
+      expect(sizes(p)).toEqual([]);
+      expect(linkedReasons(p)).toEqual(["its stated nominal diameter doesn't match how wide the file draws it"]);
+    }
+  });
+});

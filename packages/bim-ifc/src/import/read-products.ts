@@ -707,15 +707,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
   }
   const materialOf = new Map<number, string>();
+  const conflictingMaterials = new Set<number>();
   /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
   const layersOf = new Map<number, number>();
   /** Each object's associated material of any kind, so an occurrence's own material wins over its type's layers. */
   const ownMaterial = new Set<number>();
   for (const r of all("IFCRELASSOCIATESMATERIAL")) {
     const id = refs(r.args[5])[0] ?? -1;
-    const name = materialName(file, id);
+    const { name, multiple } = materialDescription(file, id);
     const layered = isLayerMaterial(file, id);
     for (const o of refs(r.args[4])) {
+      const prior = materialOf.get(o);
+      if (multiple || (prior && name && !sameMaterialName(prior, name))) conflictingMaterials.add(o);
       if (name) materialOf.set(o, name);
       ownMaterial.add(o);
       if (layered && !layersOf.has(o)) layersOf.set(o, id);
@@ -1608,6 +1611,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (shape.facedBoxEdges && shape.facedBoxEdges.filter((edge) => matchesStatedRunLength(edge, runLength)).length !== 1) shape.unread ??= FACED_BOX_UNREAD;
     // A pipe the file names no material for, whose Revit properties do (`revitPipeMaterialOf`).
     const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(runValues) : undefined;
+    // A type supplies the material only in the absence of an occurrence assignment.
+    const materialOwner = ownMaterial.has(e.id) ? e.id : type?.id;
+    const conflictingMaterial = revitMaterial === null || (pipe && materialOwner !== undefined && conflictingMaterials.has(materialOwner));
     const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
     const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
     const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;
@@ -1620,8 +1626,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       shape: "conduit", tradeSizeMm: Number(fromSI(diameter, "mm").toPrecision(12)), conduitType: sets.MutinyBIM_Run?.conduitType,
     });
     const tradeSize = trade?.success && trade.data.shape === "conduit" ? trade.data : undefined;
-    const runSizing = fileNominalMm === null || labelNominalMm === null || nominalMm !== undefined || storedRun || tradeSize || revitMaterial === null || revitMaterial?.material ? {
-      ...(revitMaterial === null ? { conflictingMaterialLabels: true } : {}),
+    const runSizing = fileNominalMm === null || labelNominalMm === null || nominalMm !== undefined || storedRun || tradeSize || conflictingMaterial || revitMaterial?.material ? {
+      ...(conflictingMaterial ? { conflictingMaterialLabels: true } : {}),
       ...(tradeSize ? { tradeSize } : {}),
       ...(nominalMm !== undefined ? { nominalMm } : {}),
       ...(fileNominalMm === null ? { conflictingNominalDiameters: true } : {}),
@@ -1740,33 +1746,43 @@ function numberOf(t: StepToken | undefined, scale: number): number | null {
   return typeof v === "number" && v > 0 ? v * scale : null;
 }
 
-function materialName(file: StepFile, id: number, depth = 0): string | null {
+function sameMaterialName(a: string, b: string): boolean {
+  const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  return key(a) === key(b);
+}
+
+/** Retain the original representative label for display. An aggregate cannot identify
+ * a single physical product when its members disagree or are unreadable. */
+function materialDescription(file: StepFile, id: number, depth = 0, inSet = false): { name: string | null; multiple: boolean } {
   const m = file.entities.get(id);
-  if (!m || depth > 4) return null;
+  const unknown = { name: null, multiple: false };
+  if (!m || depth > 4) return unknown;
   switch (m.type) {
     case "IFCMATERIAL":
-      return str(m.args[0]);
+      return { name: str(m.args[0]), multiple: false };
     case "IFCMATERIALPROFILESETUSAGE":
-      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
-    case "IFCMATERIALPROFILESET": {
-      const profiles = refs(m.args[2]);
-      return profiles.length === 1 ? materialName(file, profiles[0] ?? -1, depth + 1) : null;
-    }
-    case "IFCMATERIALPROFILE":
-      return materialName(file, refs(m.args[2])[0] ?? -1, depth + 1);
     case "IFCMATERIALLAYERSETUSAGE":
-      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
-    case "IFCMATERIALLAYERSET":
-      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
     case "IFCMATERIALLAYER":
-      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
-    case "IFCMATERIALLIST":
-      return materialName(file, refs(m.args[0])[0] ?? -1, depth + 1);
-    case "IFCMATERIALCONSTITUENTSET":
-      return materialName(file, refs(m.args[2])[0] ?? -1, depth + 1);
+      return materialDescription(file, refs(m.args[0])[0] ?? -1, depth + 1, inSet);
+    case "IFCMATERIALPROFILE":
     case "IFCMATERIALCONSTITUENT":
-      return materialName(file, refs(m.args[2])[0] ?? -1, depth + 1);
+      return materialDescription(file, refs(m.args[2])[0] ?? -1, depth + 1, inSet);
+    case "IFCMATERIALPROFILESET":
+    case "IFCMATERIALLAYERSET":
+    case "IFCMATERIALLIST":
+    case "IFCMATERIALCONSTITUENTSET": {
+      // IFC sets contain members, never other sets. Avoid expanding malformed nested sets.
+      if (inSet) return { name: null, multiple: true };
+      const members = refs(m.args[m.type === "IFCMATERIALLAYERSET" || m.type === "IFCMATERIALLIST" ? 0 : 2]);
+      if (m.type === "IFCMATERIALPROFILESET" && members.length > 1) return { name: null, multiple: true };
+      const first = materialDescription(file, members[0] ?? -1, depth + 1, true);
+      for (const member of members.slice(1)) {
+        const next = materialDescription(file, member, depth + 1, true);
+        if (!first.name || !next.name || next.multiple || !sameMaterialName(first.name, next.name)) return { name: first.name, multiple: true };
+      }
+      return first;
+    }
     default:
-      return null;
+      return unknown;
   }
 }
