@@ -39,6 +39,11 @@ export const mergeRequest = z.object({
   projectId: z.string().regex(/^[a-z0-9-]{8,64}$/),
   request: z.discriminatedUnion("action", [
     ...pullActions,
+    // A browser-only action, deliberately outside the delegated pullRequest schema.
+    z.object({ action: z.literal("landReview"), id: proposalId, proposalId,
+      branchId: pin.shape.branchId, targetId: pin.shape.branchId.nullable(),
+      version: pin.shape.branchHead, branchHead: pin.shape.branchHead, mainHead: pin.shape.mainHead,
+    }).strict(),
     z.object({ action: z.literal("list") }).strict(),
     z.object({ action: z.literal("responsibilities") }).strict(),
     z.object({ action: z.literal("propose"), body: z.union([pin, proposeSchema]) }).strict(),
@@ -52,6 +57,7 @@ export const mergeRequest = z.object({
 }).strict();
 type Action = z.infer<typeof mergeRequest>["request"];
 type Session = Parameters<InMemoryMergeSession>[0];
+type Reviewed = Extract<Action, { action: "landReview" }>;
 type Scopes = Awaited<ReturnType<ModelStore["mergeScopes"]>>;
 type Preview = z.infer<typeof proposeSchema>;
 
@@ -722,6 +728,7 @@ export class HostedMerges {
   }
 
   handle(login: MergeLogin, request: Action) {
+    if (request.action === "landReview") return this.landReview(login, request);
     if (isPullAction(request)) return this.serialize(() => this.pulls(login, request));
     return this.serialize(async () => {
       const { person, owner, leads, labelOf } = await this.access(login);
@@ -797,8 +804,34 @@ export class HostedMerges {
     });
   }
 
+  /** Use the same source session, lock order, policy checks and durable receipt as the socket.
+   * The open editor may be on Main or a sibling. Never derive the landing target from that tab. */
+  private async landReview(login: MergeLogin, expected: Reviewed) {
+    const { person } = await this.access(login);
+    const review = this.read().reviews.find(r => r.id === expected.proposalId);
+    if (!review || review.proposedBy !== person.id || review.preview.branchId !== expected.branchId ||
+        !await this.stillEditable(review.preview.branchId, person.id)) throw unavailable();
+    const id = branchModelId(this.modelId, review.preview.branchId);
+    await (await this.models.host(this.modelId)).open(id);
+    const session = this.sessions.get(id);
+    if (!session) throw unavailable();
+    const requestId = randomUUID();
+    const result = await mergeLogin.run(login, () => this.handler(session, expected)(
+      { type: "merge_apply", requestId, proposalId: review.id },
+      { connectionId: requestId, principal: { actorId: person.id, actorKind: "human", canWrite: true },
+        actor: { id: person.id, kind: "human", name: person.display_name } },
+    ));
+    if (result.type === "merge_refused") throw new MergeRefusal(409, result.message);
+    if (result.type !== "merge_apply_result") throw unavailable();
+    return { viewerId: person.id, allLanded: result.allLanded };
+  }
+
   readonly bind: InMemoryMergeSession = session => {
     this.sessions.set(session.branchModelId, session);
+    return this.handler(session);
+  };
+
+  private handler(session: Session, expected?: Reviewed): ReturnType<InMemoryMergeSession> {
     return async (msg, from) => {
       const login = mergeLogin.getStore();
       const refuse = (message: string) => ({ type: "merge_refused" as const, requestId: msg.requestId, message });
@@ -812,6 +845,12 @@ export class HostedMerges {
           const scope = await this.scope(branch.branchId, person.id);
           if (!scope) throw unavailable();
           const r = msg.type === "merge_apply" ? this.read().reviews.find(row => row.id === msg.proposalId) : undefined;
+          // Compare the confirmation with the stored review again under both locks.
+          // proposalFor below then verifies the live heads and approval policy.
+          if (expected && (!r || r.proposedBy !== person.id || (r.pull?.id ?? r.id) !== expected.id ||
+              (r.pull?.version ?? 1) !== expected.version || branch.branchId !== expected.branchId ||
+              scope.targetId !== expected.targetId || r.preview.branchHead !== expected.branchHead ||
+              r.preview.mainHead !== expected.mainHead)) return refuse(stale().message);
           const snapshot: ApprovalSnapshot = {
             leads, responsibilities: [], rules: {},
             approvals: (r?.decisions ?? []).filter(d => d.approver_id === owner).map(d => toApprovalRecord(d, labelOf)),
@@ -907,5 +946,5 @@ export class HostedMerges {
         return refuse(MERGE_WORDS.hostUnavailable);
       }
     };
-  };
+  }
 }

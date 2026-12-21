@@ -20,6 +20,7 @@ import {
   LINE_WEIGHTS_2D,
   ONE_LINE_TEXT_MM,
   QUESTION_ANSWER_KIND,
+  QUESTION_KIND,
   QUESTION_REPLY_KIND,
   TAG_FIELDS,
   allUnderlays,
@@ -87,6 +88,8 @@ import {
   fineLengthText,
   pickAt,
   planAutoTags,
+  bodyEdgeDimension,
+  type BodyEdge,
   planAutoTopDescription,
   planReachRange,
   prepareQuestionExchangePacket,
@@ -283,7 +286,10 @@ import {
 import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { resolveSheetElement } from "./sheet-reference";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { isModel3dTarget, pictureMeasures, resolveModel3dTarget, view3dForAnnotation, type BodySpot, type Model3dTarget, type ModelPoint3 } from "./view3d-targets";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
+import { conflictOf, conflictQuestionText, conflictRefs, conflictTable, type ConflictSpec, type ConflictTable } from "./conflicts";
+export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from "./conflicts";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
@@ -438,7 +444,7 @@ export interface ScheduleClassFields {
 }
 
 export interface AutoTagSpec {
-  /** The plan or section to tag in. */
+  /** The plan or section to tag in, or a locked saved 3D view (each tag then sits beside its element's drawn body, on a leader). */
   readonly view: string;
   /**
    * What gets a tag: "duct", "pipe", "air_terminal", "equipment", "fixture", "part", "room", "space", "opening",
@@ -677,12 +683,14 @@ function formScheduleViewName(model: ModelState, spec: FormScheduleSpec): string
 }
 
 export interface TagSpec {
-  /** The plan view the tag is drawn in. */
+  /** The view the tag is drawn in: a plan, a section or elevation, or a locked saved 3D view. */
   readonly view: string;
   /** The element it labels. */
   readonly element: string;
-  /** Where the tag's text sits, on plan. */
+  /** Where the tag's text sits: on plan; in a section, along the cut and up; in a 3D view, in its picture (`documents.pointIn3dView`). */
   readonly at: { readonly x: Measure; readonly y: Measure };
+  /** In a 3D view: where on the element the leader lands ("center", "top", "bottom" or a model point). Absent: the edge of the drawn body facing the tag. */
+  readonly anchor3d?: ModelPoint3 | BodySpot;
   /** What it says; absent: the right text for the element ("auto"). */
   readonly template?: TagSpecOf["template"];
   /** With template "fields": the field paths it prints, one per line ("pipe.size", "pipe.slope", "pipe.carries.dfu"). */
@@ -744,7 +752,7 @@ export interface HomeRunSpec {
   readonly labelOffset?: { readonly x: Measure; readonly y: Measure };
 }
 
-export interface DimensionSpec {
+export interface DimensionInViewSpec {
   /** The view (plan or detail) it is drawn in. */
   readonly view: string;
   /** The two ends, on plan. */
@@ -757,6 +765,29 @@ export interface DimensionSpec {
   readonly kind?: "linear" | "aligned";
   readonly id?: string;
 }
+
+/**
+ * A dimension on a locked, orthographic saved 3D view. It prints the true
+ * distance in the model between its two ends, never the shortened length the
+ * camera makes of it on paper. Give the two ends (`from`, `to`), or `along`
+ * for one edge of an element's body.
+ */
+export interface Dimension3dSpec {
+  /** The locked saved 3D view it is drawn in. */
+  readonly view: string;
+  /** The two ends: model points, or points on elements (they then follow the element). */
+  readonly from?: Model3dTarget;
+  readonly to?: Model3dTarget;
+  /** Instead of `from` and `to`: one edge of an element's body, the one on the outline of what the view draws. */
+  readonly along?: { readonly element: string; readonly edge: BodyEdge };
+  /** Measure only along this model axis (x east, y north, z up) rather than the straight distance. */
+  readonly axis?: "x" | "y" | "z";
+  /** How far the dimension line sits from the measured points, on paper. Absent: 8 mm, away from the body for `along`. */
+  readonly offset?: Measure;
+  readonly id?: string;
+}
+
+export type DimensionSpec = DimensionInViewSpec | Dimension3dSpec;
 type CreateTagStyle = Extract<Command, { type: "create_tag_style" }>;
 type UpdateTagStyle = Extract<Command, { type: "update_tag_style" }>;
 type CreateTagStyleFields = Omit<CreateTagStyle, "type" | "styleId">;
@@ -1544,6 +1575,13 @@ export interface ViewChanges {
   readonly cropPolygon?: readonly { readonly x: Measure; readonly y: Measure }[] | null;
   /** Partial diagram layout hints merged in place into a live diagram view (`compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`, etc.). */
   readonly diagramHints?: DiagramHints;
+  /**
+   * Saved 3D views: lock the view (`true`) so it can take notes, tags and dimensions, or unlock it (`false`).
+   * A locked view's camera, projection and crop box are frozen (changing them is refused, and says to unlock);
+   * its scale stays free. Unlocked, leaders, tags and dimensions tied to the model follow a new camera, and
+   * text placed in the picture stays where it was put.
+   */
+  readonly locked?: boolean;
 }
 
 /** Normalized sheet metadata returned by `documents.inspectSheet` and `documents.sheets`. */
@@ -2680,6 +2718,13 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
 
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
 
+function requireConflictQuestions(ctx: ScriptContext): void {
+  const slice = sliceOf(ctx);
+  if (!slice || !sliceHoldsAll(slice, QUESTION_KIND)) {
+    throw new ScriptReadError('Include "question" in reads.kinds to list existing conflicts, detect duplicates and assign question numbers.');
+  }
+}
+
 export const documents = {
   /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
   measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
@@ -2755,8 +2800,8 @@ export const documents = {
    * a finding) and `viewport_overhang` (a viewport whose printed frame runs past the drawing area, inside the border
    * and left of the title block: the same rule and words as the warning an edit gets, and as
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
-   * overlap, a schedule's frame taking in its group and grand totals and footer notes). These three are skipped with
-   * `labelsOnly`.
+   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet
+   * notes printing across the border or into the title strip. `labelsOnly` skips these layout checks.
    * Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
   proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
@@ -3246,7 +3291,7 @@ export const documents = {
       ...(sectionUpdate ? { section: sectionUpdate } : {}),
     });
   },
-  /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides. */
+  /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
@@ -3288,6 +3333,7 @@ export const documents = {
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
         ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
+        ...(changes.locked !== undefined ? { locked: changes.locked } : {}),
       },
     });
   },
@@ -3642,6 +3688,16 @@ export const documents = {
     ctx.edit({ type: "move_viewport", viewportId, center });
     return center;
   },
+  /**
+   * Takes a view off its sheet (the viewport `documents.place` returned). The view, and every note, tag
+   * and dimension it owns, is untouched: place it again, on any sheet at any scale, and they print with it.
+   */
+  removeViewport(ctx: ScriptContext, viewportId: string): void {
+    onWorking(ctx, "documents.removeViewport", (m) => {
+      if (m.elements[viewportId]?.kind !== "viewport") throw new ScriptRunError(`"${viewportId}" isn't a placed viewport: give the id documents.place returned, or one from documents.inspectSheetLayout.`);
+    });
+    ctx.edit({ type: "remove_viewport", viewportId });
+  },
   /** Edits a schedule view, one undo step per call: add / move / remove columns, filter, sort, group, totals. */
   editSchedule(ctx: ScriptContext, viewId: string, steps: EditSchedule["steps"]): void {
     ctx.edit({ type: "edit_schedule", viewId, steps });
@@ -3811,6 +3867,60 @@ export const documents = {
       ],
     });
     return questionId;
+  },
+  /**
+   * Record document conflicts as questions: for each, what source A says, what
+   * source B says, which one the model follows until it is answered, and the
+   * elements it affects (the question's members). Both sources stay on the
+   * question; `documents.conflictTable` prints them. A conflict whose `id` is
+   * already a question is reported in `alreadyRecorded`, not written again.
+   */
+  recordConflicts(ctx: ScriptContext, conflicts: readonly ConflictSpec[]): { readonly recorded: readonly { readonly questionId: string; readonly number: string; readonly about: string }[]; readonly alreadyRecorded: readonly string[] } {
+    if (conflicts.length > 200) throw new ScriptRunError(`documents.recordConflicts takes up to 200 conflicts at a time; ${conflicts.length} were given.`);
+    const existing = new Set<string>();
+    const seen = new Set<string>();
+    requireConflictQuestions(ctx);
+    const elements = onWorking(ctx, "documents.recordConflicts", (m) => m.elements);
+    const questions: Record<string, unknown>[] = [];
+    const fresh: { questionId: string; about: string }[] = [];
+    for (const c of conflicts) {
+      const questionId = c.id?.trim() ?? ctx.id("q");
+      if (seen.has(questionId)) throw new ScriptRunError("Repeated conflict id in this batch: " + questionId);
+      seen.add(questionId);
+      if (c.elementIds.length === 0) throw new ScriptRunError(`Name the elements the conflict "${c.about}" affects (elementIds); a conflict pinned to nothing can't be found from the model.`);
+      let text: string, externalRefs: { provider: string; ref: string }[];
+      try { text = conflictQuestionText(c); externalRefs = conflictRefs(c); }
+      catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+      const prior = elements[questionId];
+      if (prior) {
+        // Match the kernel's trimmed IDs and first-occurrence order in anchorFrom.
+        const members = [...new Set(c.elementIds.map(id => id.trim()))];
+        const row = prior.kind === "question" && !("deleted" in prior && prior.deleted) ? conflictOf(prior) : null;
+        if (!row || row.about !== c.about.trim() || row.askOf !== c.askOf.trim() ||
+          (c.number !== undefined && row.number !== c.number.trim()) || row.follows !== (c.follows ?? null) ||
+          row.a.source !== c.a.source.trim() || row.a.says !== c.a.says.trim() ||
+          row.b.source !== c.b.source.trim() || row.b.says !== c.b.says.trim() ||
+          row.elementIds.length !== members.length || row.elementIds.some((id, i) => id !== members[i])) {
+          throw new ScriptRunError("Id " + questionId + " is already in use for a different record. Review it or use a new conflict id.");
+        }
+        existing.add(questionId);
+        continue;
+      }
+      questions.push({ questionId, type: "question", ...(c.number !== undefined ? { number: c.number } : {}), text, askOf: c.askOf, anchor: { elementIds: [...c.elementIds] }, externalRefs });
+      fresh.push({ questionId, about: c.about.trim() });
+    }
+    if (questions.length > 0) ctx.edit({ type: "add_question", questions });
+    const recorded = onWorking(ctx, "documents.recordConflicts", (m) => fresh.map((f) => {
+      const q = m.elements[f.questionId];
+      if (q?.kind !== "question") throw new ScriptRunError(`The recorded conflict ${f.questionId} is missing from the working model.`);
+      return { ...f, number: q.number };
+    }));
+    return { recorded, alreadyRecorded: [...existing] };
+  },
+  /** Every document conflict recorded with `documents.recordConflicts`, as rows and as a plain-text table. */
+  conflictTable(ctx: ScriptContext): ConflictTable {
+    requireConflictQuestions(ctx);
+    return onWorking(ctx, "documents.conflictTable", (m) => conflictTable(m));
   },
   /** Record a vendor submittal package offered for specific model elements and specification/requirement references. */
   addSubmittal(
@@ -4551,6 +4661,18 @@ export const documents = {
   /** A tag on one element in a plan view; returns the tag's id. */
   tag(ctx: ScriptContext, spec: TagSpec): string {
     const itemId = spec.id ?? ctx.id("tag");
+    // A saved 3D view: it must be locked, and the leader's landing point is a place on the element's body.
+    const anchor3d = onWorking(ctx, "documents.tag", (model) => {
+      const view = model.elements[spec.view];
+      if (view?.kind !== "view" || view.viewType !== "three_d") {
+        if (spec.anchor3d !== undefined) throw new ScriptRunError("documents.tag: anchor3d is for a tag on a saved 3D view. In a plan or a section use anchorPoint (a point on the drawing) or anchorT (along a run).");
+        return undefined;
+      }
+      view3dForAnnotation(view, "documents.tag");
+      if (spec.anchor3d === undefined) return undefined;
+      const on = resolveModel3dTarget(model, view, { element: spec.element, at: spec.anchor3d }, "Tag anchor3d").anchor;
+      return on.point;
+    });
     const elbow =
       spec.elbow === "auto"
         ? ("auto" as const)
@@ -4579,25 +4701,74 @@ export const documents = {
           : {}),
         ...(spec.showDetailRef !== undefined ? { showDetailRef: spec.showDetailRef } : {}),
         ...(spec.detailViewId !== undefined ? { detailViewId: spec.detailViewId } : {}),
+        ...(anchor3d ? { anchor3d } : {}),
       },
     });
     return itemId;
   },
-  /** A dimension between two points in a view (tied to elements with `refs`); returns its id. */
+  /**
+   * A dimension between two points in a view (tied to elements with `refs`); returns its id.
+   * On a locked, orthographic saved 3D view give model points or points on elements (`from`, `to`),
+   * or one edge of an element's body (`along`): it prints the true distance in the model, not the
+   * shortened length on paper. A perspective view, or a direction the view looks straight along, is refused.
+   */
   dimension(ctx: ScriptContext, spec: DimensionSpec): string {
     const itemId = spec.id ?? ctx.id("dim");
+    const in3d = onWorking(ctx, "documents.dimension", (model) => {
+      const view = model.elements[spec.view];
+      if (view?.kind !== "view" || view.viewType !== "three_d") return null;
+      view3dForAnnotation(view, "documents.dimension");
+      const d = spec as Dimension3dSpec;
+      const given = d.offset ? mm(d.offset, "Dimension offset") : undefined;
+      if (d.along) {
+        if (d.from || d.to) throw new ScriptRunError("documents.dimension: give the two ends (from, to) or an edge (along), not both.");
+        const edge = bodyEdgeDimension(model, view, d.along.element, d.along.edge, given ?? 8);
+        if (!edge) throw new ScriptRunError(`documents.dimension: "${d.along.element}" has no body a 3D view draws, so it has no ${d.along.edge} to dimension. Give its id, and add its kind to reads.kinds.`);
+        return edge;
+      }
+      if (!d.from || !d.to || !isModel3dTarget(d.from) || !isModel3dTarget(d.to)) {
+        throw new ScriptRunError("documents.dimension: on a 3D view give the two ends as model points ({ x, y, z }) or points on elements ({ element, at }), or an edge (along: { element, edge }). Points in the picture would measure the paper, not the model.");
+      }
+      const from = resolveModel3dTarget(model, view, d.from, "Dimension start");
+      const to = resolveModel3dTarget(model, view, d.to, "Dimension end");
+      return { points: [from.at, to.at], anchors3d: [from.anchor, to.anchor], offsetMm: given ?? -8 };
+    });
+    if (in3d) {
+      const axis = (spec as Dimension3dSpec).axis;
+      ctx.edit({ type: "add_drawing_item", itemId, ownerId: spec.view, shape: "dimension", points: in3d.points, dim: { kind: "aligned", offsetMm: in3d.offsetMm, anchors3d: in3d.anchors3d, ...(axis ? { axis3d: axis } : {}) } });
+      return itemId;
+    }
+    if (!("from" in spec) || !spec.from || !spec.to || isModel3dTarget(spec.from) || isModel3dTarget(spec.to) || "along" in spec) {
+      throw new ScriptRunError("documents.dimension: model points ({ x, y, z }), points on elements and edges (along) are for a locked saved 3D view. In a plan or a section give the two ends on the drawing ({ x, y }) and tie them to elements with refs.");
+    }
+    const flat = spec as DimensionInViewSpec;
     ctx.edit({
       type: "add_drawing_item",
       itemId,
       ownerId: spec.view,
       shape: "dimension",
       points: [
-        { x: mm(spec.from.x, "Dimension start x"), y: mm(spec.from.y, "Dimension start y") },
-        { x: mm(spec.to.x, "Dimension end x"), y: mm(spec.to.y, "Dimension end y") },
+        { x: mm(flat.from.x, "Dimension start x"), y: mm(flat.from.y, "Dimension start y") },
+        { x: mm(flat.to.x, "Dimension end x"), y: mm(flat.to.y, "Dimension end y") },
       ],
-      dim: { kind: spec.kind ?? "aligned", offsetMm: spec.offset ? mm(spec.offset, "Dimension offset") : -8, ...(spec.refs ? { refs: spec.refs } : {}) },
+      dim: { kind: flat.kind ?? "aligned", offsetMm: flat.offset ? mm(flat.offset, "Dimension offset") : -8, ...(flat.refs ? { refs: flat.refs } : {}) },
     });
     return itemId;
+  },
+  /**
+   * Where a place in the model is in a saved 3D view's picture: the frame its notes' and tags' text is
+   * placed in (lengths right of and above the point the camera looks at). Pass the result as a note's or
+   * tag's `at`. `offset` moves it on paper at the view's scale (`right`, `up`), so text can sit a fixed
+   * paper distance from what it describes.
+   */
+  pointIn3dView(ctx: ScriptContext, viewRef: string, target: Model3dTarget, offset?: { readonly right?: Measure; readonly up?: Measure }): { readonly x: Measure; readonly y: Measure } {
+    return onWorking(ctx, "documents.pointIn3dView", (model) => {
+      const view = viewIn(model, viewRef, "3D view");
+      if (view.viewType !== "three_d" || !view.props?.camera3d) throw new ScriptRunError(`documents.pointIn3dView: "${view.name}" is not a saved 3D view with a camera.`);
+      const { at } = resolveModel3dTarget(model, view, target, "documents.pointIn3dView");
+      const scale = view.props.scale ?? DEFAULT_PLAN_SCALE;
+      return pictureMeasures({ x: at.x + (offset?.right ? mm(offset.right, "Offset right") : 0) * scale, y: at.y + (offset?.up ? mm(offset.up, "Offset up") : 0) * scale });
+    });
   },
   /** Starter tag style presets registered by the model's active add-ons (e.g. `general.space_occupancy`, `mechanical.duct_size_cfm`). */
   tagStylePresets(ctx: ScriptContext): readonly TagStylePresetSummary[] {

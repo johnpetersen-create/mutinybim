@@ -12,6 +12,17 @@ import { PRECAST_SECTIONS } from "./sections-precast";
  * honours it, so nothing here is recognised by guessing.
  */
 
+/**
+ * The class of a frame piece drawn as a part: a column, rafter, base or cap
+ * plate, brace rod, purlin or girt of a supplier's frame brought in as part
+ * types. A part takes it explicitly (`set_element_class`); nothing is
+ * recognised by guessing, so a `generic` part nobody classed stays what it
+ * was. It draws under Structure, and the coordination check reads the same
+ * answer: such a part is an obstacle to services, as a column or beam is,
+ * and starts no clash of its own.
+ */
+export const FRAMING_PART_CLASS_ID = "struct.framing_part";
+
 export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: "struct.beam_steel", label: "Steel beams", discipline: "structure", parent: "struct.beam", ifc: { entity: "IfcBeam", predefinedType: "BEAM", typeEntity: "IfcBeamType", import: { rule: "kernel.beam", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel beam placed along a line, with a section from the catalogue." },
   { id: "struct.column_steel", label: "Steel columns", discipline: "structure", parent: "struct.column", ifc: { entity: "IfcColumn", predefinedType: "COLUMN", typeEntity: "IfcColumnType", import: { rule: "kernel.column", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel column placed along a vertical line from its base to its top." },
@@ -21,6 +32,9 @@ export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: "struct.pile_cap", label: "Pile caps", discipline: "structure", parent: "struct.footing", ifc: { entity: "IfcFooting", predefinedType: "PILE_CAP", typeEntity: "IfcFootingType" }, description: "A concrete cap that a column bears on, standing on piles below it, placed at a point." },
   { id: "struct.roof_deck", label: "Roof decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "ROOF", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way roof deck over an area, spanning between beams in its span direction." },
   { id: "struct.floor_deck", label: "Floor decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "FLOOR", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way floor deck over an area, spanning between beams in its span direction." },
+  // A child of the generic model: it lists and schedules with the parts it came from. Written to IFC as the generic model writes it (an imported plate stays an
+  // IfcPlate), and export only: no product of a file comes in as structure because it is a proxy.
+  { id: FRAMING_PART_CLASS_ID, label: "Structural framing parts", discipline: "structure", parent: "gen.generic_model", ifc: { entity: "IfcBuildingElementProxy", typeEntity: "IfcBuildingElementProxyType", exportOnly: true }, recognize: { elementKinds: ["part"], where: [{ path: "classId", op: "equals", value: FRAMING_PART_CLASS_ID }] }, drawsUnder: "structure", description: "A frame piece drawn as a part (a column, rafter, base or cap plate, brace rod, purlin or girt of a frame brought in as part types). Services and equipment are checked against it as against a column or beam; it starts no clash of its own." },
 ];
 
 const MEMBERS = ["struct.beam_steel", "struct.column_steel"];

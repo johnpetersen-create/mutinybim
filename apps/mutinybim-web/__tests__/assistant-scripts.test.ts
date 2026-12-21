@@ -42,6 +42,10 @@ import { seedTeamShare } from "../__fixtures__/team-share";
 import { ApprovalNotices } from "../client/ApprovalNotices";
 import { createApp, type App } from "../src/app";
 import { approvalStanding, type ApprovalPlanEvidence } from "../src/approval-plan";
+import { webRest } from "../src/db-supabase";
+import { ifcReferences } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { createUploads } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
 import { hostedSurfaces } from "../src/ifc-surfaces";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
@@ -263,7 +267,7 @@ test("linkedPointSamples carries only the requested host measurements through an
   app = createApp(config(port), {
     editor: false, scripts, storage: context => ({
       ...createLocalWebStorage(context),
-      ifc: { surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+      ifc: { registrationEmpty: async () => false, surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
         plans: async () => { throw new Error("Unexpected plan read during mesh sampling"); },
         isCurrentSource: async () => { throw new Error("Unexpected source download"); },
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
@@ -2267,6 +2271,98 @@ if (process.env.MUTINY_TEST_KEYCHAIN === "1") test("CLI keychain survives a proc
   }
 }, 90000);
 
+test("a native proposal PDF needs a verified empty Main registration through publication", async () => {
+  await app?.close();
+  let model = "";
+  let registration: unknown = [];
+  const probe = jest.fn(async () => Response.json(registration));
+  const fetchImpl = async (input: string) => {
+    const url = new URL(input);
+    if (!url.pathname.endsWith("/web_ifc_references") || url.searchParams.get("model_id") !== "eq." + model) {
+      throw new Error("Unexpected IFC read");
+    }
+    // A full model read also lists IFC surfaces. Only advance the race fixture
+    // for the bounded registration probes made by the PDF publisher.
+    if (url.searchParams.get("select") === "id" && url.searchParams.get("limit") === "1") return probe();
+    if (url.searchParams.get("order") === "id") return Response.json([]);
+    throw new Error("Unexpected IFC query");
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(backend), managed = managedFiles(backend);
+  const ifc = ifcReferences(db, createUploads(db, { id: "test", managed }), managed);
+  app = createApp(config(port), {
+    editor: false, scripts, storage: context => ({ ...createLocalWebStorage(context), ifc }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.test", "Owner");
+  model = await makeModel(owner, "Workshop");
+  const principal = (await app.db.userByEmail("owner@example.test"))!;
+  const main = await openMain(owner, model, principal);
+  const made = await main.request({ type: "branch_create", name: "Sheet review" }).finally(() => main.close());
+  if (made.type !== "branch_saved") throw new Error("No branch");
+  const branch = made.branch.branchId;
+  const client = await connect(await signInAssistant(owner), () => "accept");
+  const run = (action: string, on = branch) => {
+    const source = `import { defineScript, documents, units, branches } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) { ${action} } });`;
+    return call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: model, branch: on, script: { source } });
+  };
+  try {
+    const preview = await run(`const view = documents.planView(ctx, { name: "Workshop", level: ctx.model.levels()[0].id });
+      const sheet = documents.sheet(ctx, { number: "G-000", name: "Native plan" });
+      documents.place(ctx, sheet, view, { x: units.mm(250), y: units.mm(250) });`);
+    expect(preview.status).toBe("previewed");
+    const saved = await call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(saved.status).toBe("saved");
+    const proof = 'documents.renderSheet(ctx, "G-000", { maxPx: 512 });';
+    const pdf = 'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "G-000" } });';
+    expect(await run(proof)).toMatchObject({ status: "reported", rendered_images: [{ kind: "sheet" }] });
+    const result = await run(pdf);
+    expect(result).toMatchObject({ status: "reported", exported_files: [{
+      target: "pdf", revision: saved.revision, metadata: { counts: { linkedPlans: 0, viewports: 1 } },
+    }] });
+    const [file] = result.exported_files as [{ download_url: string; sha256: string }];
+    expect(file.download_url).toContain(`/models/${model}/files/copy/${branch}/`);
+    const response = await fetch(file.download_url, { headers: { cookie: owner } });
+    expect(response.status).toBe(200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(file.sha256);
+    expect(await hostedFiles(owner, model)).toEqual([]);
+    const other = await signUp("other@example.test", "Other");
+    expect((await fetch(file.download_url, { headers: { cookie: other } })).status).toBe(404);
+
+    const nested = await run('branches.create(ctx, { name: "Nested review", from: "Sheet review" });');
+    expect(nested.status).toBe("previewed");
+    const created = await call(client, "bim_apply_output", (nested.apply_with as { args: Body }).args);
+    expect(created.status).toBe("saved");
+    const child = (created.branch as { id: string }).id;
+    expect(await run(pdf, child)).toMatchObject({ status: "reported", exported_files: [{
+      target: "pdf", metadata: { counts: { linkedPlans: 0, viewports: 1 } },
+    }] });
+
+    registration = null;
+    expect((await run(pdf)).exported_files).toBeUndefined();
+    registration = [{ id: "unloaded-link" }];
+    expect((await run(pdf)).exported_files).toBeUndefined();
+    expect((await run(pdf, child)).exported_files).toBeUndefined();
+    // A link appears after the cut and before the copy receipt is published.
+    probe.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([]));
+    const changed = await run(pdf);
+    expect(changed.exported_files).toBeUndefined();
+    expect(changed.export_note).toMatch(/source changed/);
+
+    probe.mockImplementationOnce(async () => {
+      await app!.db.deleteAssistantGrantsOf(principal.id);
+      return Response.json([]);
+    });
+    const revoked = await run(pdf);
+    expect(revoked.exported_files).toBeUndefined();
+    expect(revoked.export_note).toMatch(/pin reads.linkedRevisions/);
+    expect(await app.db.assistantGrantsOf(principal.id)).toEqual([]);
+  } finally { await client.close(); }
+}, 120000);
+
 test("a pinned branch IFC report checks saved geometry and revalidates before publishing any output", async () => {
   await app?.close();
   const revision = "a".repeat(64);
@@ -2293,7 +2389,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
   app = createApp(config(port), {
     editor: false, scripts, storage: context => ({
       ...createLocalWebStorage(context),
-      ifc: { surfaces, plans, open: async () => null, reap: async () => {}, change: async () => null,
+      ifc: { registrationEmpty: async () => false, surfaces, plans, open: async () => null, reap: async () => {}, change: async () => null,
         isCurrentSource: async () => { throw new Error("Unexpected source download"); },
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
     }),
@@ -2403,7 +2499,7 @@ test("a proposal and a proposal of a proposal read Main's linked IFC for edits, 
   app = createApp(config(port), {
     editor: false, scripts, storage: context => ({
       ...createLocalWebStorage(context),
-      ifc: { surfaces: hostedSurfaces(async () => refs, read), open: async () => null, reap: async () => {}, change: async () => null,
+      ifc: { registrationEmpty: async () => refs.length === 0, surfaces: hostedSurfaces(async () => refs, read), open: async () => null, reap: async () => {}, change: async () => null,
         plans: async () => { throw new Error("Unexpected plan read"); },
         isCurrentSource: async () => { throw new Error("Unexpected source download"); },
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },

@@ -82,6 +82,12 @@ export function ifcReferences(db: WebRest, uploads: HostedUploads, fragments: Ma
     } finally { busy = false; }
   }
   return {
+    // Unloaded and incomplete links still count. A malformed response cannot prove absence.
+    async registrationEmpty(model: string) {
+      const query = new URLSearchParams({ model_id: "eq." + model, select: "id", limit: "1" });
+      const { data } = await db.request(`/rest/v1/web_ifc_references?${query}`);
+      return Array.isArray(data) && data.length === 0;
+    },
     plans: hostedPlans(list, uploads, placement),
     surfaces: hostedSurfaces(list, fragmentReader(fragments)),
     async panel(model: string, canEdit: boolean) {

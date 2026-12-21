@@ -338,7 +338,7 @@ function circleProfile(diameter: Length, opts: { readonly center?: readonly [Len
 
 function polygonProfile(points: readonly (readonly [Length, Length])[], opts: { readonly fillet?: Length; readonly chamfer?: Length } = {}): Profile {
   if (points.length < 3) throw new PartBuildError("A polygon needs three or more corners.");
-  if (points.length > 120) throw new PartBuildError("A polygon has at most 120 corners.");
+  if (points.length > PART_LIMITS.polygonCorners) throw new PartBuildError(`A polygon has at most ${PART_LIMITS.polygonCorners} corners; this one has ${points.length}.`);
   if (opts.fillet !== undefined && opts.chamfer !== undefined) throw new PartBuildError("A polygon's corners are filleted or chamfered, not both.");
   let pts = points.map(([u, v], i) => [fixed(u, `Corner ${i + 1}`), fixed(v, `Corner ${i + 1}`)] as const);
   let area = 0;
@@ -858,6 +858,41 @@ function connectorVoltage(voltage: Dim | readonly number[] | undefined, label: s
   return { voltage: highest, values: { [RATED_VOLTAGES_KEY]: ratings.join("/") } };
 }
 
+/**
+ * The most a part built here can hold. Sketches, profiles, features, planes
+ * and outline edges are the kernel's part-model schema limits
+ * (`partModelSchema2`, `profileLoopSchema`); polygon corners is the
+ * builder's own limit for `parts.polygon`.
+ */
+export const PART_LIMITS = {
+  sketches: 200,
+  profiles: 200,
+  features: 400,
+  planes: 100,
+  polygonCorners: 120,
+  loopEdges: 400,
+} as const;
+
+export type PartLimit = keyof typeof PART_LIMITS;
+
+const PART_LIMIT_WORDS: Readonly<Record<PartLimit, string>> = {
+  sketches: "sketches",
+  profiles: "profiles",
+  features: "features",
+  planes: "drawing planes",
+  polygonCorners: "most polygon corners",
+  loopEdges: "most outline edges",
+};
+
+/** What `PartBuilder.headroom` reports: each limit's use, cap and room left. */
+export interface PartHeadroom {
+  readonly limits: readonly { readonly limit: PartLimit; readonly used: number; readonly cap: number; readonly left: number }[];
+  /** The limit with the smallest share left. */
+  readonly tightest: PartLimit;
+  /** "sketches 3 of 200, …; least room: …", for a report. */
+  readonly summary: string;
+}
+
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
   private readonly instanceParams: ParamDef[] = [];
@@ -875,6 +910,7 @@ export class PartBuilder {
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
+  private mostCorners = 0;
   /** `terminalParams()` was called: duct connectors without a flow carry `airflow`. */
   private terminal = false;
 
@@ -1053,6 +1089,29 @@ export class PartBuilder {
     }
   };
 
+  /**
+   * A refused operation can leave partial sketches, planes or loft sections.
+   * Restore those append-only drafts so a caller can check headroom and retry.
+   * Features and symbols are committed only as the last step of each operation.
+   */
+  private drawGeometry(draw: () => void): this {
+    const sketches = this.sketches.length;
+    const profiles = this.profiles.length;
+    const planes = this.planes.length;
+    const { counter, mostCorners } = this;
+    try {
+      draw();
+    } catch (error) {
+      this.sketches.length = sketches;
+      this.profiles.length = profiles;
+      this.planes.length = planes;
+      this.counter = counter;
+      this.mostCorners = mostCorners;
+      throw error;
+    }
+    return this;
+  }
+
   private readonly nextId = (prefix: string): string => {
     this.counter++;
     return `${prefix}${this.counter}`;
@@ -1063,14 +1122,14 @@ export class PartBuilder {
     const key = JSON.stringify(offset);
     const found = this.planes.find((p) => p.axis === axis && JSON.stringify(p.offset) === key);
     if (found) return found.id;
-    if (this.planes.length >= 100) throw new PartBuildError("The part uses more than 100 drawing planes; share positions between bodies.");
+    if (this.planes.length >= PART_LIMITS.planes) throw new PartBuildError(`The part already uses ${this.planes.length} drawing planes, the most it can hold (${PART_LIMITS.planes}); share positions between bodies.`);
     const id = this.nextId("pl");
     this.planes.push({ id, name: `${axis} = ${Math.round(this.drawn(offset))} mm`, axis, offset });
     return id;
   };
 
   private readonly sketchOn = (planeId: string, name: string): SketchDraft => {
-    if (this.sketches.length >= 200) throw new PartBuildError("The part has more than 200 sketches; combine profiles or use pattern.");
+    if (this.sketches.length >= PART_LIMITS.sketches) throw new PartBuildError(`The part already has ${this.sketches.length} sketches, the most it can hold (${PART_LIMITS.sketches}); combine profiles or use pattern.`);
     const s: SketchDraft = { id: this.nextId("sk"), name, plane: planeId, points: [], entities: [], constraints: [] };
     this.sketches.push(s);
     return s;
@@ -1141,6 +1200,7 @@ export class PartBuilder {
     }
     const pts = shape.pts;
     const n = pts.length;
+    this.mostCorners = Math.max(this.mostCorners, n);
     if (!shape.corner) {
       const ids = pts.map(([u, v]) => P(u, v));
       return ids.map((p, i) => this.line(s, p, ids[(i + 1) % n] as string));
@@ -1192,7 +1252,7 @@ export class PartBuilder {
 
   private readonly body = (feature: PartFeature2): void => {
     if (this.features.some((f) => f.id === feature.id)) throw new PartBuildError(`A body named ${feature.id} already exists.`);
-    if (this.features.length >= 400) throw new PartBuildError("The part has more than 400 features; use pattern for repeats.");
+    if (this.features.length >= PART_LIMITS.features) throw new PartBuildError(`The part already has ${this.features.length} features, the most it can hold (${PART_LIMITS.features}); use pattern for repeats.`);
     this.features.push(feature);
     this.lastIds = [feature.id];
   };
@@ -1223,10 +1283,11 @@ export class PartBuilder {
     const to = mm(spec.to, "To");
     // The side plane's normal points right (-y); "to the left" is negative along it.
     const [start, end] = on === "side" ? [neg(to), neg(from)] : [from, to];
-    const base = this.base(spec, `Extrude (${on})`);
-    const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
-    this.body({ kind: "extrude", ...base, profile: pr, start, end });
-    return this;
+    return this.drawGeometry(() => {
+      const base = this.base(spec, `Extrude (${on})`);
+      const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
+      this.body({ kind: "extrude", ...base, profile: pr, start, end });
+    });
   }
 
   /** `extrude` that removes material: openings, recesses, holes through a casing. */
@@ -1240,15 +1301,16 @@ export class PartBuilder {
     assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
-    const base = this.base(spec, `Revolve (${on})`);
-    const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
-    const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
-    const a = this.point(sketch, mm(spec.axis[0][0], "Axis"), mm(spec.axis[0][1], "Axis"));
-    const b = this.point(sketch, mm(spec.axis[1][0], "Axis"), mm(spec.axis[1][1], "Axis"));
-    const axisLine = this.line(sketch, a, b, true);
-    const startAngle = spec.startAngle ?? 0;
-    this.body({ kind: "revolve", ...base, profile: pr, axis: axisLine, startAngle, endAngle: startAngle + (spec.angle ?? 360) });
-    return this;
+    return this.drawGeometry(() => {
+      const base = this.base(spec, `Revolve (${on})`);
+      const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
+      const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
+      const a = this.point(sketch, mm(spec.axis[0][0], "Axis"), mm(spec.axis[0][1], "Axis"));
+      const b = this.point(sketch, mm(spec.axis[1][0], "Axis"), mm(spec.axis[1][1], "Axis"));
+      const axisLine = this.line(sketch, a, b, true);
+      const startAngle = spec.startAngle ?? 0;
+      this.body({ kind: "revolve", ...base, profile: pr, axis: axisLine, startAngle, endAngle: startAngle + (spec.angle ?? 360) });
+    });
   }
 
   /**
@@ -1262,55 +1324,56 @@ export class PartBuilder {
     const axis = VIEW_AXIS[path.on];
     const at = path.at === undefined ? 0 : fixed(path.at, "Path plane position");
     const frame = planeFrame(axis, at);
-    const base = this.base(opts, `Sweep (${path.on})`);
-    const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
-    let u = fixed(path.start[0], "Path start");
-    let v = fixed(path.start[1], "Path start");
-    let dir: [number, number] = path.heading === "right" ? [1, 0] : path.heading === "left" ? [-1, 0] : path.heading === "up" ? [0, 1] : [0, -1];
-    const startHeading = dir;
-    let cur = this.point(s, u, v);
-    const edges: string[] = [];
-    for (const [i, seg] of path.segments.entries()) {
-      if ("straight" in seg) {
-        const L = fixed(seg.straight, `Path straight ${i + 1}`);
-        if (!(L > 0)) throw new PartBuildError(`Path straight ${i + 1} has no length.`);
-        u += dir[0] * L;
-        v += dir[1] * L;
-        const next = this.point(s, u, v);
-        edges.push(this.line(s, cur, next));
-        cur = next;
-      } else {
-        const r = fixed(seg.bend.radius, `Path bend ${i + 1} radius`);
-        const ang = seg.bend.angle;
-        if (!(r > 0) || !(ang > 0) || ang > 180) throw new PartBuildError(`Path bend ${i + 1} needs a radius and an angle between 0 and 180 degrees.`);
-        const left = seg.bend.turn === "left";
-        const n: [number, number] = left ? [-dir[1], dir[0]] : [dir[1], -dir[0]];
-        const cu = u + n[0] * r;
-        const cv = v + n[1] * r;
-        const rad = ((left ? 1 : -1) * ang * Math.PI) / 180;
-        const ru = u - cu;
-        const rv = v - cv;
-        u = cu + ru * Math.cos(rad) - rv * Math.sin(rad);
-        v = cv + ru * Math.sin(rad) + rv * Math.cos(rad);
-        dir = [dir[0] * Math.cos(rad) - dir[1] * Math.sin(rad), dir[0] * Math.sin(rad) + dir[1] * Math.cos(rad)];
-        const next = this.point(s, u, v);
-        const c = this.point(s, cu, cv);
-        // Arcs run counter-clockwise from start to end as drawn; a right turn is drawn end to start.
-        edges.push(left ? this.arc(s, c, cur, next) : this.arc(s, c, next, cur));
-        cur = next;
+    return this.drawGeometry(() => {
+      const base = this.base(opts, `Sweep (${path.on})`);
+      const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
+      let u = fixed(path.start[0], "Path start");
+      let v = fixed(path.start[1], "Path start");
+      let dir: [number, number] = path.heading === "right" ? [1, 0] : path.heading === "left" ? [-1, 0] : path.heading === "up" ? [0, 1] : [0, -1];
+      const startHeading = dir;
+      let cur = this.point(s, u, v);
+      const edges: string[] = [];
+      for (const [i, seg] of path.segments.entries()) {
+        if ("straight" in seg) {
+          const L = fixed(seg.straight, `Path straight ${i + 1}`);
+          if (!(L > 0)) throw new PartBuildError(`Path straight ${i + 1} has no length.`);
+          u += dir[0] * L;
+          v += dir[1] * L;
+          const next = this.point(s, u, v);
+          edges.push(this.line(s, cur, next));
+          cur = next;
+        } else {
+          const r = fixed(seg.bend.radius, `Path bend ${i + 1} radius`);
+          const ang = seg.bend.angle;
+          if (!(r > 0) || !(ang > 0) || ang > 180) throw new PartBuildError(`Path bend ${i + 1} needs a radius and an angle between 0 and 180 degrees.`);
+          const left = seg.bend.turn === "left";
+          const n: [number, number] = left ? [-dir[1], dir[0]] : [dir[1], -dir[0]];
+          const cu = u + n[0] * r;
+          const cv = v + n[1] * r;
+          const rad = ((left ? 1 : -1) * ang * Math.PI) / 180;
+          const ru = u - cu;
+          const rv = v - cv;
+          u = cu + ru * Math.cos(rad) - rv * Math.sin(rad);
+          v = cv + ru * Math.sin(rad) + rv * Math.cos(rad);
+          dir = [dir[0] * Math.cos(rad) - dir[1] * Math.sin(rad), dir[0] * Math.sin(rad) + dir[1] * Math.cos(rad)];
+          const next = this.point(s, u, v);
+          const c = this.point(s, cu, cv);
+          // Arcs run counter-clockwise from start to end as drawn; a right turn is drawn end to start.
+          edges.push(left ? this.arc(s, c, cur, next) : this.arc(s, c, next, cur));
+          cur = next;
+        }
       }
-    }
-    // The profile on the plane square to the start heading, through the start point.
-    const p0 = fixedPoint(frame, fixed(path.start[0], "Path start"), fixed(path.start[1], "Path start"));
-    const t = [frame.uAxis[0] * startHeading[0] + frame.vAxis[0] * startHeading[1], frame.uAxis[1] * startHeading[0] + frame.vAxis[1] * startHeading[1], frame.uAxis[2] * startHeading[0] + frame.vAxis[2] * startHeading[1]] as const;
-    const profAxis: PlaneAxis = Math.abs(t[0]) > 0.5 ? "x" : Math.abs(t[1]) > 0.5 ? "y" : "z";
-    const k = profAxis === "x" ? 0 : profAxis === "y" ? 1 : 2;
-    const pf = planeFrame(profAxis, p0[k] ?? 0);
-    const du = p0[0] * pf.uAxis[0] + p0[1] * pf.uAxis[1] + p0[2] * pf.uAxis[2];
-    const dv = p0[0] * pf.vAxis[0] + p0[1] * pf.vAxis[1] + p0[2] * pf.vAxis[2];
-    const pr = this.profileOn(profile, profAxis, Math.round((p0[k] ?? 0) * 1000) / 1000, `${base.name} profile`, Math.round(du * 1000) / 1000, Math.round(dv * 1000) / 1000);
-    this.body({ kind: "sweep", ...base, profile: pr, path: { sketch: s.id, edges } });
-    return this;
+      // The profile on the plane square to the start heading, through the start point.
+      const p0 = fixedPoint(frame, fixed(path.start[0], "Path start"), fixed(path.start[1], "Path start"));
+      const t = [frame.uAxis[0] * startHeading[0] + frame.vAxis[0] * startHeading[1], frame.uAxis[1] * startHeading[0] + frame.vAxis[1] * startHeading[1], frame.uAxis[2] * startHeading[0] + frame.vAxis[2] * startHeading[1]] as const;
+      const profAxis: PlaneAxis = Math.abs(t[0]) > 0.5 ? "x" : Math.abs(t[1]) > 0.5 ? "y" : "z";
+      const k = profAxis === "x" ? 0 : profAxis === "y" ? 1 : 2;
+      const pf = planeFrame(profAxis, p0[k] ?? 0);
+      const du = p0[0] * pf.uAxis[0] + p0[1] * pf.uAxis[1] + p0[2] * pf.uAxis[2];
+      const dv = p0[0] * pf.vAxis[0] + p0[1] * pf.vAxis[1] + p0[2] * pf.vAxis[2];
+      const pr = this.profileOn(profile, profAxis, Math.round((p0[k] ?? 0) * 1000) / 1000, `${base.name} profile`, Math.round(du * 1000) / 1000, Math.round(dv * 1000) / 1000);
+      this.body({ kind: "sweep", ...base, profile: pr, path: { sketch: s.id, edges } });
+    });
   }
 
   /**
@@ -1323,14 +1386,15 @@ export class PartBuilder {
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
-    const base = this.base(opts, "Loft");
-    const ids = sections.map((sec, i) => {
-      assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
-      if (sec.profile.holes.length > 0) throw new PartBuildError(`Loft section ${i + 1} has holes; a section is one outline (cut the hole after).`);
-      return this.profileOn(sec.profile, VIEW_AXIS[sec.on ?? "plan"], mm(sec.at, `Section ${i + 1} position`), `${base.name} section ${i + 1}`);
+    return this.drawGeometry(() => {
+      const base = this.base(opts, "Loft");
+      const ids = sections.map((sec, i) => {
+        assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
+        if (sec.profile.holes.length > 0) throw new PartBuildError(`Loft section ${i + 1} has holes; a section is one outline (cut the hole after).`);
+        return this.profileOn(sec.profile, VIEW_AXIS[sec.on ?? "plan"], mm(sec.at, `Section ${i + 1} position`), `${base.name} section ${i + 1}`);
+      });
+      this.body({ kind: "loft", ...base, profiles: ids });
     });
-    this.body({ kind: "loft", ...base, profiles: ids });
-    return this;
   }
 
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
@@ -1438,9 +1502,10 @@ export class PartBuilder {
   /** A mirrored copy of earlier bodies across the plane square to an axis (`at` along it; default the centre). */
   mirror(ids: readonly string[] | "last", spec: { readonly across: "x" | "y" | "z"; readonly at?: Length }, opts: { readonly id?: string } = {}): this {
     const features = this.refs(ids);
-    const id = opts.id ?? this.nextId("f");
-    this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
-    return this;
+    return this.drawGeometry(() => {
+      const id = opts.id ?? this.nextId("f");
+      this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
+    });
   }
 
   private readonly refs = (ids: readonly string[] | "last"): string[] => {
@@ -1492,36 +1557,37 @@ export class PartBuilder {
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
-    let sketchId: string | undefined;
-    if (hasGeom) {
-      const s = this.sketchOn("base", `${view} symbol`);
-      for (const p of draw.shapes ?? []) {
-        this.shape(s, p.outline, 0, 0);
-        for (const h of p.holes) this.shape(s, h, 0, 0);
+    return this.drawGeometry(() => {
+      let sketchId: string | undefined;
+      if (hasGeom) {
+        const s = this.sketchOn("base", `${view} symbol`);
+        for (const p of draw.shapes ?? []) {
+          this.shape(s, p.outline, 0, 0);
+          for (const h of p.holes) this.shape(s, h, 0, 0);
+        }
+        for (const [a, b] of draw.lines ?? []) this.line(s, this.point(s, mm(a[0], "Line"), mm(a[1], "Line")), this.point(s, mm(b[0], "Line"), mm(b[1], "Line")));
+        sketchId = s.id;
       }
-      for (const [a, b] of draw.lines ?? []) this.line(s, this.point(s, mm(a[0], "Line"), mm(a[1], "Line")), this.point(s, mm(b[0], "Line"), mm(b[1], "Line")));
-      sketchId = s.id;
-    }
-    const texts = draw.texts?.map((t) => ({
-      at: [mm(t.at[0], "Symbol text x"), mm(t.at[1], "Symbol text y")] as [Dim, Dim],
-      text: t.text,
-      heightMm: t.heightMm ?? 1.8,
-      ...(t.anchor !== undefined ? { anchor: t.anchor } : {}),
-    }));
-    this.symbols.push({
-      id: this.nextId("sy"),
-      name: `${view} symbol`,
-      view,
-      detailLevels: typeof levels === "string" ? [levels] : [...levels],
-      ...(sketchId !== undefined ? { sketch: sketchId } : {}),
-      ...(draw.units !== undefined ? { units: draw.units } : {}),
-      ...(draw.minPaperMm !== undefined ? { minPaperMm: draw.minPaperMm } : {}),
-      ...(draw.pen !== undefined ? { pen: draw.pen } : {}),
-      ...(draw.filled ? { filled: true } : {}),
-      ...(draw.mask ? { mask: true } : {}),
-      ...(texts && texts.length > 0 ? { texts } : {}),
+      const texts = draw.texts?.map((t) => ({
+        at: [mm(t.at[0], "Symbol text x"), mm(t.at[1], "Symbol text y")] as [Dim, Dim],
+        text: t.text,
+        heightMm: t.heightMm ?? 1.8,
+        ...(t.anchor !== undefined ? { anchor: t.anchor } : {}),
+      }));
+      this.symbols.push({
+        id: this.nextId("sy"),
+        name: `${view} symbol`,
+        view,
+        detailLevels: typeof levels === "string" ? [levels] : [...levels],
+        ...(sketchId !== undefined ? { sketch: sketchId } : {}),
+        ...(draw.units !== undefined ? { units: draw.units } : {}),
+        ...(draw.minPaperMm !== undefined ? { minPaperMm: draw.minPaperMm } : {}),
+        ...(draw.pen !== undefined ? { pen: draw.pen } : {}),
+        ...(draw.filled ? { filled: true } : {}),
+        ...(draw.mask ? { mask: true } : {}),
+        ...(texts && texts.length > 0 ? { texts } : {}),
+      });
     });
-    return this;
   }
 
   /**
@@ -1680,8 +1746,33 @@ export class PartBuilder {
     return this.check().definition;
   }
 
-  /** `build` plus the kernel's connector placement warnings (a part that has them still saves). */
-  check(): { readonly definition: PartTypeDefinition; readonly warnings: readonly string[] } {
+  /**
+   * How much of each part limit this part uses so far, and what is left:
+   * sketches, profiles, features and drawing planes, the most corners of
+   * one polygon and the most edges of one outline. `tightest` names the
+   * limit with the least room left.
+   */
+  headroom(): PartHeadroom {
+    const loops = this.profiles.flatMap((p) => [p.outer, ...(p.holes ?? [])]);
+    const used: Record<PartLimit, number> = {
+      sketches: this.sketches.length,
+      profiles: this.profiles.length,
+      features: this.features.length,
+      planes: this.planes.length,
+      polygonCorners: this.mostCorners,
+      loopEdges: loops.reduce((most, l) => Math.max(most, l.edges.length), 0),
+    };
+    const limits = (Object.keys(PART_LIMITS) as PartLimit[]).map((limit) => ({ limit, used: used[limit], cap: PART_LIMITS[limit], left: PART_LIMITS[limit] - used[limit] }));
+    const tightest = limits.reduce((a, b) => (b.left / b.cap < a.left / a.cap ? b : a));
+    return {
+      limits,
+      tightest: tightest.limit,
+      summary: `${limits.map((l) => `${PART_LIMIT_WORDS[l.limit]} ${l.used} of ${l.cap}`).join(", ")}; least room: ${PART_LIMIT_WORDS[tightest.limit]} (${tightest.left} left).`,
+    };
+  }
+
+  /** `build` plus the kernel's connector placement warnings (a part that has them still saves) and the part's headroom. */
+  check(): { readonly definition: PartTypeDefinition; readonly warnings: readonly string[]; readonly headroom: PartHeadroom } {
     const raw = this.draft();
     const parsed = partTypeDefinitionSchema.safeParse(raw);
     if (!parsed.success) throw new PartBuildError(`${this.name} ${this.start.type}: ${formatPartZodIssues(raw, parsed.error.issues)}.`);
@@ -1689,7 +1780,7 @@ export class PartBuilder {
     if (clash) throw new PartBuildError(clash);
     const issue = partTypeIssues(parsed.data)[0] ?? partConnectorServiceProblems(parsed.data)[0];
     if (issue) throw new PartBuildError(`${this.name} ${this.start.type}: ${issue.message}`);
-    return { definition: parsed.data, warnings: partConnectorWarnings(parsed.data) };
+    return { definition: parsed.data, warnings: partConnectorWarnings(parsed.data), headroom: this.headroom() };
   }
 
   /** The definition as built so far, unchecked (what `check` hands the kernel). */

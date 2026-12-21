@@ -97,6 +97,8 @@ describe("#1226 structure against structure: the precast bay example", () => {
     expect(top("post standing on a beam")).toEqual(expect.arrayContaining(["example:timber-post-and-beam-stages"]));
     expect(top("what does this upper floor post stand on")).toEqual(expect.arrayContaining(["example:timber-post-and-beam-stages"]));
     expect(top("beam through column clash structure")).toEqual(expect.arrayContaining(["example:precast-bearing-check"]));
+    expect(top("beam through a column")).toContain("example:precast-bearing-check");
+    expect(top("precast beam column clash")).toContain("example:precast-bearing-check");
   });
 });
 

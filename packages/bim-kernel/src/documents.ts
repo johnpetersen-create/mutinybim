@@ -265,6 +265,14 @@ export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 
+/**
+ * Peers that store a locked saved 3D view (`ViewProps.locked`) and the notes,
+ * tags and dimensions it owns, whose anchors are model points
+ * (`annotation/view3d-anchors.ts`). An older peer's strict schema refuses the
+ * fields, and it would print the view without them.
+ */
+export const VIEW_3D_ANNOTATIONS_FEATURE = "views:annotated_3d";
+
 /** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
 export interface ViewSiteImagery {
   /** Draw it in this view and on the sheets it is placed on. */
@@ -313,7 +321,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -403,6 +411,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "atmosphere",
   "flythrough",
   "workingFor",
+  "locked",
 ]);
 
 function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
@@ -698,6 +707,13 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly flythrough?: Flythrough;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
+  /**
+   * Saved 3D views only: the camera, projection and 3D crop box are frozen, so
+   * the view can own notes, tags and dimensions (`annotation/view3d-anchors.ts`).
+   * Its scale stays free: the annotations are paper-sized at any scale.
+   * Stored only when peers advertise `views:annotated_3d`.
+   */
+  readonly locked?: boolean;
 }
 
 /** Peers that store and draw a view's hash-mark choice (an older peer's strict schema refuses the field). */

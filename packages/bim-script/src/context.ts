@@ -495,7 +495,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ) as Readonly<Record<string, BimElement>>,
       };
   let working: ModelState = initialModel;
-  const calcKeys = new Map<string, CalcModelKey>();
+  let calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
   const touched = new Set<string>();
   const modifiedOrDeleted = new Set<string>();
@@ -507,6 +507,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let branchAction: ScriptBranchAction | null = null;
   const BRANCH_MIXED_ERROR = "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.";
   let label = "";
+  // checks.whichChanged: while a result runs on the model with or without a group, the run only reads.
+  let without: string | null = null;
+  const readsOnly = (what: string) => {
+    if (without !== null) throw new ScriptRunError(`${what} can't run inside checks.whichChanged's result: it only reads ${without}. Report or edit after it returns.`);
+  };
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
   let privateNote = definition.notes?.privateNote?.trim() ?? "";
   const reports: ScriptReport[] = [];
@@ -534,12 +539,20 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!sweep || part?.kind !== "part") return { kind: "not-checked", reason: "The placed part or travel position is unavailable." };
       return partTravelContact(working, part, sweep, target);
     },
-    id: (prefix) => deterministicId(seed, counter++, prefix),
-    random,
+    id(prefix) {
+      readsOnly("ctx.id");
+      return deterministicId(seed, counter++, prefix);
+    },
+    random() {
+      readsOnly("ctx.random");
+      return random();
+    },
     label(text) {
+      readsOnly("ctx.label");
       label = text.trim().slice(0, 160);
     },
     note(notes) {
+      readsOnly("ctx.note");
       if (notes.publicNote !== undefined) {
         publicNote = notes.publicNote.trim().slice(0, 1000);
       }
@@ -712,6 +725,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       },
     },
     report(text, value) {
+      readsOnly("ctx.report");
       const words = typeof text === "string" ? text.trim().slice(0, 120) : "";
       if (!words) throw new ScriptRunError('ctx.report takes a label first: ctx.report("Levels", ctx.model.levels()).');
       const plain = plainData(words, value);
@@ -734,10 +748,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reportBytes += bytes;
     },
     reviewActions() {
+      readsOnly("ctx.reviewActions");
       if (kind === "part") throw new ScriptRunError("ctx.reviewActions is for model scripts. A part script uses the library approval workflow.");
       reviewActions = true;
     },
     render(request) {
+      readsOnly("ctx.render");
       if (renders.length >= MAX_SCRIPT_RENDERS) {
         throw new ScriptRunError(`A script can request at most ${MAX_SCRIPT_RENDERS} rendered images per run.`);
       }
@@ -748,6 +764,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       renders.push({ ...request, targetId: request.targetId.trim(), label: cleanLabel });
     },
     export(request) {
+      readsOnly("ctx.export");
       if (exportsList.length >= MAX_SCRIPT_EXPORTS) {
         throw new ScriptRunError(`A script can request at most ${MAX_SCRIPT_EXPORTS} file exports per run.`);
       }
@@ -810,6 +827,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     analyze(request) {
+      readsOnly("ctx.analyze");
       if (analysesList.length >= MAX_SCRIPT_ANALYSES) {
         throw new ScriptRunError(`A script can request at most ${MAX_SCRIPT_ANALYSES} external analysis runs per execution.`);
       }
@@ -908,11 +926,13 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       return answer;
     },
     acceptGhosts(ghosts, words) {
+      readsOnly("ctx.acceptGhosts");
       const command = acceptGhostsCommand(working, ghosts, { label: words, partIdPrefix: deterministicId(seed, counter++, "ghost") });
       if (typeof command === "string") throw new ScriptRunError(command);
       ctx.edit(command);
     },
     edit(command) {
+      readsOnly("ctx.edit");
       if (kind === "part") throw new ScriptRunError("A part script makes part types (ctx.parts.define), not edits.");
       if (branchAction !== null) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       const n = steps.length + 1;
@@ -1012,6 +1032,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
     parts: {
       define(typeId, def) {
+        readsOnly("ctx.parts.define");
         if (kind !== "part") throw new ScriptRunError("Only a part script defines part types.");
         if (branchAction !== null) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
         if (typeIds.has(typeId)) throw new ScriptRunError(`Part type ${typeId} is defined twice.`);
@@ -1021,7 +1042,31 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
   };
   bindWorking(ctx, {
-    model: () => working, uneditedInput: () => steps.length || types.length ? undefined : initialModel,
+    model: () => working, uneditedInput: () => steps.length || types.length || without !== null ? undefined : initialModel,
+    comparing: () => without !== null,
+    withoutElements(ids, words, read) {
+      if (without !== null) throw new ScriptRunError("checks.whichChanged can't run inside another whichChanged's result.");
+      const kept = working;
+      const keptKeys = calcKeys;
+      // The baseline also runs read-only. Each hypothetical deletion gets its own calc cache.
+      if (ids.length) {
+        const removed = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(
+          working, { type: "delete_elements", ids: [...ids], policy: "cascade" },
+          { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } },
+        )));
+        if (!removed.ok) return { removed: false, why: removed.error.message };
+        working = removed.model;
+        calcKeys = new Map();
+      }
+      without = words;
+      try {
+        return { removed: true, value: read() };
+      } finally {
+        working = kept;
+        calcKeys = keptKeys;
+        without = null;
+      }
+    },
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
     queueAutoCrop(request, crop) {
@@ -1036,6 +1081,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     recordBranchAction(action) {
+      readsOnly("Branch actions");
       if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {
         throw new ScriptBuildError("A script can emit at most one branch action per run. Create, switch, rebase, or merge a branch in separate scripts.");

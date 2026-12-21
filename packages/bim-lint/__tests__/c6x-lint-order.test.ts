@@ -133,6 +133,14 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "common-vent",
 ];
 
+// Preserve the historical fixture. Both comparisons omit WS-6's linked-detail-stale,
+// so the new document rule follows edited-operator-view in the filtered rows.
+const LOST_ANCHOR: Row = [
+  "annotation-lost-anchor", "warning", "documents", 1, undefined,
+  "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
+];
+const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => row[0] === "edited-operator-view" ? [row, LOST_ANCHOR] : [row]);
+
 describe("c6x-lint-order", () => {
   it("preserves batch 5c order and metadata with the declared rule revisions", () => {
     const now = activeLintRules()
@@ -143,7 +151,7 @@ describe("c6x-lint-order", () => {
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
     // Conduit checks are add-on rules between distribution and shared loads.
     // Keep every baseline row intact and check the new rows in place.
-    const firstLoad = BATCH_5C.findIndex(([id]) => id === "load-unserved");
+    const firstLoad = WITH_LOST_ANCHOR.findIndex(([id]) => id === "load-unserved");
     expect(firstLoad).toBeGreaterThan(0);
     const conduit: readonly Row[] = [
       ["conduit-bend-radius", "error", "electrical", 1, undefined, "Conduit or SE cable bend radius below minimum or unverifiable"],
@@ -152,7 +160,7 @@ describe("c6x-lint-order", () => {
     ];
     // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
-    const expected = BATCH_5C.map((row): Row => {
+    const expected = WITH_LOST_ANCHOR.map((row): Row => {
       if (row[0] === "zero-flow-terminal" || row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       return row;
@@ -177,7 +185,10 @@ describe("c6x-lint-order", () => {
 
   it("keeps the built-in rules in that order on their own, with no add-on's rules among them", () => {
     const builtin = new Set(ALL_RULES.map((r) => r.id));
-    expect(ALL_RULES.map((r) => r.id).filter((id) => !ADDED_AFTER_5C.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id))).toEqual(BATCH_5C.map(([id]) => id).filter((id) => builtin.has(id)));
+    const anchor = ALL_RULES.findIndex((r) => r.id === LOST_ANCHOR[0]);
+    expect(ALL_RULES[anchor - 1]?.id).toBe("linked-detail-stale");
+    expect(ALL_RULES.filter((r) => r.id === LOST_ANCHOR[0]).map(lintRuleRank)).toEqual([500]);
+    expect(ALL_RULES.map((r) => r.id).filter((id) => !ADDED_AFTER_5C.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id))).toEqual(WITH_LOST_ANCHOR.map(([id]) => id).filter((id) => builtin.has(id)));
     expect(ALL_RULES.map((r) => r.id)).not.toContain("not-fed");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("sewer-floor-needs-pump");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("zone-pressure-off-target");

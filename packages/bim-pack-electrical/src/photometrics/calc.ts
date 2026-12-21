@@ -251,6 +251,10 @@ export interface SpacePhotometricSummary {
   readonly reflectancesUsed?: DerivedRoomReflectances;
   readonly lpdWPerSqFt: number;
   readonly target: NormalLightingTarget;
+  /** Numeric comparisons below remain preview values when the space is not checked. */
+  readonly status: "pass" | "fail" | "not_checked";
+  readonly inferredFixtureIds: readonly string[];
+  readonly inferredWattFixtureIds: readonly string[];
   readonly passAvg: boolean;
   readonly passMin: boolean;
   readonly passUniformity: boolean;
@@ -287,6 +291,8 @@ export interface PhotometricsNormalResult {
   readonly overallMinFc: number;
   readonly overallMaxFc: number;
   readonly overallLpdWPerSqFt: number;
+  readonly status: SpacePhotometricSummary["status"];
+  readonly uncheckedSpaces: number;
   readonly passingSpaces: number;
   readonly failingSpaces: number;
   readonly pass: boolean;
@@ -1312,7 +1318,15 @@ export function evaluateNormalPhotometrics(
       (lum) => lum.levelId === poly.levelId && pointInPolygon(lum.xMm, lum.yMm, poly.outline),
     );
     let spaceWatts = 0;
-    for (const lum of insideFixtures) spaceWatts += lum.photo.watts;
+    // Include assigned loads and actual spill light, not every fixture in the candidate radius.
+    const inferred = new Set<string>();
+    const inferredWattFixtureIds: string[] = [];
+    for (const lum of insideFixtures) {
+      spaceWatts += lum.photo.watts;
+      if (!lum.photo.inferredProfile) continue;
+      inferred.add(lum.id);
+      if (lum.photo.wattBasis === "ies_header") inferredWattFixtureIds.push(lum.id);
+    }
 
     // 1. Direct illuminance (electric + optional CIE sky/solar daylight) at every walkable/unoccupied grid point
     const activePts = grid.points.filter((pt) => !occlusion.isPointInsideSolid(pt.xMm, pt.yMm, evalZMm, rayOpts));
@@ -1350,7 +1364,10 @@ export function evaluateNormalPhotometrics(
       const pt = evalPts[i]!;
       let elecFc = 0;
       for (let li = 0; li < directCandidates.length; li++) {
-        elecFc += directIlluminanceFromLuminaire(directCandidates[li]!, pt.xMm, pt.yMm, evalZMm, 1, occlusion, rayOpts);
+        const lum = directCandidates[li]!;
+        const fc = directIlluminanceFromLuminaire(lum, pt.xMm, pt.yMm, evalZMm, 1, occlusion, rayOpts);
+        if (lum.photo.inferredProfile && fc > 0) inferred.add(lum.id);
+        elecFc += fc;
       }
       directElectricValues[i] = elecFc;
       let dlFc = 0;
@@ -1398,8 +1415,11 @@ export function evaluateNormalPhotometrics(
           xMm: lum.xMm,
           yMm: lum.yMm,
           zMm: lum.zMm,
-          directIlluminanceOnSurface: (px, py, pz, nx, ny, nz) =>
-            directIlluminanceOnOrientedSurface(lum, px, py, pz, nx, ny, nz, 1, occlusion, rayOpts),
+          directIlluminanceOnSurface: (px, py, pz, nx, ny, nz) => {
+            const fc = directIlluminanceOnOrientedSurface(lum, px, py, pz, nx, ny, nz, 1, occlusion, rayOpts);
+            if (lum.photo.inferredProfile && fc > 0) inferred.add(lum.id);
+            return fc;
+          },
         }));
         radiosityField = solveRoomPatchRadiosity({
           outline: poly.outline,
@@ -1486,7 +1506,8 @@ export function evaluateNormalPhotometrics(
     const passMin = minFc >= target.targetMinFc - 1e-4;
     const passUniformity = maxMinRatio <= target.maxToMinRatio + 1e-4;
     const passLpd = lpdWPerSqFt <= target.maxLpdWPerSqFt + 1e-4;
-    const pass = passAvg && passMin && passUniformity && passLpd;
+    const pass = !inferred.size && passAvg && passMin && passUniformity && passLpd;
+    const status = inferred.size ? "not_checked" : pass ? "pass" : "fail";
 
     const failReasons: string[] = [];
     if (!passAvg) failReasons.push(`Average ${round2(avgFc)} fc < target ${target.targetAvgFc} fc`);
@@ -1495,7 +1516,7 @@ export function evaluateNormalPhotometrics(
     if (!passLpd) failReasons.push(`LPD ${round3(lpdWPerSqFt)} W/ft² > ASHRAE 90.1 limit ${target.maxLpdWPerSqFt} W/ft²`);
 
     if (pass) passingSpaces++;
-    else failingSpaces++;
+    else if (status === "fail") failingSpaces++;
 
     sumWeightedAvg += avgFc * poly.areaSqFt;
     if (daylightFactorPct !== undefined) sumWeightedDaylightDf += daylightFactorPct * poly.areaSqFt;
@@ -1541,6 +1562,9 @@ export function evaluateNormalPhotometrics(
       reflectancesUsed,
       lpdWPerSqFt: round3(lpdWPerSqFt),
       target,
+      status,
+      inferredFixtureIds: [...inferred],
+      inferredWattFixtureIds,
       passAvg,
       passMin,
       passUniformity,
@@ -1758,7 +1782,9 @@ export function evaluateNormalPhotometrics(
     overallLpdWPerSqFt: totalAreaSqFt > 0 ? round3(totalWatts / totalAreaSqFt) : 0,
     passingSpaces,
     failingSpaces,
-    pass: spaces.length > 0 && failingSpaces === 0,
+    uncheckedSpaces: spaces.length - passingSpaces - failingSpaces,
+    status: !spaces.length || spaces.length !== passingSpaces + failingSpaces ? "not_checked" : failingSpaces ? "fail" : "pass",
+    pass: spaces.length > 0 && spaces.length === passingSpaces,
     spaces,
     surfaceSummaries,
     stairSummaries,
