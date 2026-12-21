@@ -244,6 +244,7 @@ import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } f
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseTypeEditReach, showcaseTypeEditReachSheet } from "./showcase-type-edit-reach";
 import { landIfcLayers, showcaseIfcLayersSheet } from "./showcase-ifc-layers";
+import { IFC_FITTINGS_SYSTEM_ID, showcaseIfcFittings, showcaseIfcFittingsSheet } from "./showcase-ifc-fittings";
 import { showcaseSunkenBasin, showcaseSunkenBasinSheet } from "./showcase-sunken-basin";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet, showcaseRiserDamper } from "./showcase-duct-riser-takeoffs";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
@@ -323,6 +324,7 @@ const STANDALONE_AIR_SYSTEMS = [
   ...CURB_DROP_SCHEMATIC_HIDDEN,
   SHORT_LEG_OA_SYSTEM,
   SHORT_LEG_SA_SYSTEM,
+  IFC_FITTINGS_SYSTEM_ID,
   ...PART_LEVEL_SCHEMATIC_HIDDEN,
   ...REGISTER_DETAIL_IDS,
   ...UNIT_DROP_SCHEMATIC_HIDDEN,
@@ -8051,6 +8053,9 @@ function buildShowcase(modelId: string): ModelState {
   // G-917: walls and a slab from a synthetic IFC file keep their material layers; a wall whose layers don't fit comes in without them.
   const ifcLayers = landIfcLayers(m);
   m = runCmds(ifcLayers.model, showcaseIfcLayersSheet(ifcLayers.model, ifcLayers.notes));
+  // G-920: duct end caps and off-centre takeoffs from a synthetic IFC file that leaves their kind unsaid come in as caps and taps.
+  m = showcaseIfcFittings(m);
+  m = runCmds(m, showcaseIfcFittingsSheet(m));
   m = runCmds(m, showcaseDuctRiserTakeoffRuns());
   m = runCmds(m, showcaseRiserDamper(m));
   m = runCmds(m, showcaseDuctRiserTakeoffSheet(m));

@@ -16,7 +16,7 @@ import { hasSides, onItsSide } from "../routing/orientation";
 import { matchesBranchHeading, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "../routing/hosted-double";
 import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
-import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
+import { familyMismatch, fittingFamilies, fittingFamily, resolveFitting, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
 import { isPitchedOrLevel } from "../routing/pipe/gravity";
 import { isGravity, pipeDesignSchema } from "../routing/pipe/design";
@@ -1636,6 +1636,14 @@ function fileSettings(values: NonNullable<ImportProduct["fittingMake"]>["values"
  * fits this fitting (`familyMismatch`, the check placing one uses); `base` are settings that apply where the file
  * gives none. Null otherwise: the fitting is read as before.
  */
+/** The cap its system routes with for these openings, when that cap fits them; null otherwise. */
+function systemCap(system: MepSystem, domain: RunSegment["domain"], ports: readonly RunPort[]): { readonly family: FittingFamily; readonly params?: Record<string, number | string> } | null {
+  const chosen = resolveFitting(system, { fittingType: "cap", ports, domain });
+  if (!chosen || familyMismatch(chosen.family, { fittingType: "cap", domain, sizes: ports.map((q) => q.size), systemKind: system.systemKind }) !== null) return null;
+  // A cap with no settings has none to keep (as `fileMake`).
+  return { family: chosen.family, ...(Object.keys(chosen.params).length > 0 ? { params: { ...chosen.params } } : {}) };
+}
+
 function fileMake(p: ImportProduct, fit: Parameters<typeof familyMismatch>[1], base?: Readonly<Record<string, number | string>>): { readonly family: FittingFamily; readonly params?: Record<string, number | string> } | null {
   const make = p.fittingMake;
   const family = make ? fittingFamily(make.family) : null;
@@ -1734,6 +1742,8 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   const ids = openingIds(p.ports);
   const ports: RunPort[] = sizedEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
   const make = fileMake(p, { fittingType: shape, domain, sizes: sizedEnds.map((e) => e.size), systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}) });
+  // A cap's one opening is at its own centre, so with no make it would draw nothing: it takes its system's cap, as a routed cap does.
+  const capMake = !make && shape === "cap" ? systemCap(system, domain, ports) : null;
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),
     fittingType: shape,
@@ -1741,7 +1751,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     position: a.at,
     ...(angleDeg !== undefined ? { angleDeg } : {}),
     ports,
-    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
+    ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : capMake ? { family: capMake.family.id, ...(capMake.params ? { params: capMake.params } : {}) } : {}),
   };
   return { ok: true, records: [record] };
 }

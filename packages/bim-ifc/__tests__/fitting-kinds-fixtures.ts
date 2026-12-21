@@ -34,6 +34,14 @@ export function rectDuct(t: IfcText, name: string, x0: number, x1: number, y: nu
   return { id, ports: Array.from({ length: ports }, (_, i) => port(t, id, `Port ${i + 1}`, null)) };
 }
 
+/** A rectangular duct from `a` along `dir` (a unit vector) for `length`, `w` wide and `h` high, its height up. */
+export function rectDuctAlong(t: IfcText, name: string, a: P3, dir: P3, length: number, w: number, h: number, ports = 2): Piece {
+  const shape = t.body([t.extrude(t.rect(h, w), length, t.axis3(a, dir, [0, 0, 1]))]);
+  const id = t.product("Level 1", "IFCDUCTSEGMENT", name, [0, 0, 0], shape, "$");
+  t.pset("Mechanical", [id], SUPPLY);
+  return { id, ports: Array.from({ length: ports }, (_, i) => port(t, id, `Port ${i + 1}`, null)) };
+}
+
 /** A fitting whose body is the box from `min` to `max`, no kind said, with `ports` connection points that have no place. */
 export function fitting(t: IfcText, name: string, min: P3, max: P3, ports: number): Piece {
   const box = t.extrude(t.rect(max[0] - min[0], max[1] - min[1], [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2]), max[2] - min[2], t.axis3([0, 0, min[2]]));

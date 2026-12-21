@@ -9,10 +9,10 @@
  * Fails before the fix: every cap and off-centre tap here stayed linked as "a kind of fitting that isn't read from
  * the file yet".
  */
-import { DEFAULT_SETTINGS, asRevision, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, fittingBody, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
-import { disc, duct, fitting, nearEndTap, rectDuct } from "./fitting-kinds-fixtures";
+import { disc, duct, fitting, nearEndTap, rectDuct, rectDuctAlong } from "./fitting-kinds-fixtures";
 import { join, linkedReasons, plan, start, type P3 } from "./revit-mep-fixtures";
 
 const NOT_READ = "it is a kind of fitting that isn't read from the file yet";
@@ -62,6 +62,38 @@ describe("end caps", () => {
     const p = plan(cappedDuct(cap));
     expect(linkedReasons(p)).toEqual([NOT_READ]);
     expect(ends(p)).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 900, y: 0, z: 3000 }]]);
+  });
+
+  it.each([
+    ["round", () => cappedDuct({ x0: 900, x1: 925, r: 100 })],
+    ["rectangular", () => {
+      const t = start();
+      const a = rectDuct(t, "A", 1000, 3000, 0, 3000, 400, 300);
+      const end = fitting(t, "Endcap", [975, -200, 2850], [1000, 200, 3150], 1);
+      join(t, a.ports[0]!, end.ports[0]!);
+      return t;
+    }],
+  ] as const)("gives a %s cap its system's cap, so it draws a plate on the duct's end", (_, file) => {
+    const landed = landImport(hostModel(), plan(file()).records);
+    expect(landed.dropped).toEqual([]);
+    const cap = Object.values(landed.model.elements).find((e): e is RunFitting => e.kind === "run_fitting");
+    expect(cap?.family).toEqual(expect.stringContaining("cap"));
+    const body = fittingBody(landed.model.elements, cap!);
+    expect(body.plates).toHaveLength(1);
+    expect(body.plates[0]?.ring.center).toEqual(cap!.position);
+  });
+
+  it("reads a disc as deep as the duct is wide, and leaves one 1 mm deeper linked", () => {
+    expect(fittings(plan(cappedDuct({ x0: 900, x1: 1100, r: 100 })))[0]?.position).toEqual({ x: 1100, y: 0, z: 3000 });
+    expect(linkedReasons(plan(cappedDuct({ x0: 900, x1: 1101, r: 100 })))).toEqual([NOT_READ]);
+  });
+
+  it("leaves a disc set 30 mm to one side of the duct's end linked", () => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
+    const end = disc(t, "Endcap", 900, 925, 100, 30);
+    join(t, a.ports[1]!, end.ports[0]!);
+    expect(linkedReasons(plan(t))).toEqual([NOT_READ]);
   });
 
   it("leaves a one-opening fitting on the middle of a duct linked", () => {
@@ -114,6 +146,42 @@ describe("taps off the centre of a rectangular duct's face", () => {
     const p = plan(offsetTap(branch));
     expect(fittings(p)).toHaveLength(0);
     expect(linkedReasons(p)).toEqual([NOT_READ]);
+  });
+
+  it("reads a branch whose side reaches the face's edge exactly, and leaves one 1 mm past it linked", () => {
+    expect(fittings(plan(offsetTap({ side: 3225 })))[0]?.host).toMatchObject({ s: 2000, t: -75 });
+    expect(linkedReasons(plan(offsetTap({ side: 3226 })))).toEqual([NOT_READ]);
+  });
+
+  it.each([
+    ["turned 30° in plan", 30, 0, true],
+    ["a hair off level", 0, 0.0000012, true],
+    ["0.11° off level", 0, 0.002, false],
+  ] as const)("on a trunk %s: read %s", (_, deg, rise, read) => {
+    const t = start();
+    const a = (deg * Math.PI) / 180;
+    const n = Math.hypot(1, rise);
+    const dir: P3 = [Math.cos(a) / n, Math.sin(a) / n, rise / n];
+    const left: P3 = [-Math.sin(a), Math.cos(a), 0];
+    const at = (s: number, out: number, up: number): P3 => [dir[0] * s + left[0] * out, dir[1] * s + left[1] * out, 3150 + dir[2] * s + up];
+    const trunk = rectDuctAlong(t, "Trunk", at(0, 0, 0), dir, 4000, 600, 300, 3);
+    const b = duct(t, "Branch", at(2000, 350, 60), at(2000, 1500, 60), 75);
+    const [lo, hi] = [at(2000, 300, 60), at(2000, 350, 60)];
+    const tap = fitting(t, "Takeoff", [Math.min(lo[0], hi[0]) - 150, Math.min(lo[1], hi[1]) - 150, lo[2] - 100], [Math.max(lo[0], hi[0]) + 150, Math.max(lo[1], hi[1]) + 150, lo[2] + 100], 2);
+    join(t, trunk.ports[2]!, tap.ports[0]!);
+    join(t, tap.ports[1]!, b.ports[0]!);
+    const p = plan(t);
+    if (!read) {
+      expect(fittings(p)).toHaveLength(0);
+      return;
+    }
+    expect(linkedReasons(p)).toEqual([]);
+    const host = fittings(p)[0]?.host;
+    expect(host?.s).toBeCloseTo(2000, 0);
+    expect(host?.t).toBeCloseTo(-60, 0);
+    const branch = segments(p)[1]!;
+    const want = at(2000, 300, 60);
+    expect(Math.hypot(branch.start.x - want[0], branch.start.y - want[1], branch.start.z - want[2])).toBeLessThan(1);
   });
 
   it("leaves a branch off the centre of a round trunk linked", () => {

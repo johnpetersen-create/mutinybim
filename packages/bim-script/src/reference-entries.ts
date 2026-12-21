@@ -4960,6 +4960,14 @@ export default defineScript({
     topics: ["ifc", "import", "opening", "IfcOpeningElement", "hole", "shaft", "pass-through"],
   },
   {
+    name: "ifc.fittings",
+    summary: "The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). Shows how an imported end cap or off-centre takeoff came in. Include `run_fitting` in `reads.kinds`. Read-only.",
+    signature: "fittings(ctx: ScriptContext, runId: string): IfcRunFittingsRead",
+    example: KIT_EXAMPLE_SOURCES["ifc-fittings"] ?? "",
+    searchPhrases: ["fittings on an imported duct", "end cap from the IFC file", "takeoff off the centre of a duct", "where does the tap sit on the run", "imported pipe fittings and their GlobalIds"],
+    topics: ["ifc", "import", "imported", "fitting", "IfcDuctFitting", "IfcPipeFitting", "end cap", "cap", "tap", "takeoff", "branch", "tap offset", "elbow", "transition"],
+  },
+  {
     name: "rendering.materials",
     summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).",
     signature: "materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]",

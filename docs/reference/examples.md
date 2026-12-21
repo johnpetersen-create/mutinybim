@@ -16674,6 +16674,51 @@ export default defineScript({
 });
 ```
 
+## List the fittings an imported duct run came in with
+
+Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Makes no edits.
+
+Run it: `npm run example -- ifc-fittings --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-fittings.ts`](../../packages/bim-script/examples/ifc-fittings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-fittings --showcase
+ *
+ * Lists the fittings an imported duct run came in with. Showcase sheet G-920
+ * has a supply duct from an IFC file that leaves its fittings' kind unsaid, as
+ * Revit's IFC2X3 export does: a 25 mm plate on its west end, a takeoff out of
+ * its side 60 mm above the centre line, and one up out of its top 150 mm off
+ * it. The plate comes in as an end cap; each takeoff as a tap set that far
+ * across the face it leaves through.
+ *
+ * `ifc.fittings` reads them: the cap on the run's start, then each branch with
+ * how far along the run it is, the face it leaves through and how far across
+ * that face. On an empty model the duct isn't there, so the script reports
+ * that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const TRUNK = "imp.showcase-ifc-fittings.3fItTiNgTrUnK0dQX3x8vU";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(TRUNK)) {
+      ctx.report("No imported duct", "This model has no imported supply trunk from G-920. Run with --showcase.");
+      return;
+    }
+    const run = ifc.fittings(ctx, TRUNK);
+    ctx.report("Supply trunk fittings", run.fittings.map((f) => ({
+      kind: f.fittingType, on: f.on, globalId: f.ifcGlobalId,
+      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t } : { at: f.at }),
+    })));
+  },
+});
+```
+
 ## Check floor finish coverage
 
 Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.
