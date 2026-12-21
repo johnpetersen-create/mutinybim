@@ -248,6 +248,7 @@ import { FOUNDATION_ANCHORS_GROUP, showcaseFoundationAnchors, showcaseFoundation
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
+import { STRUCTURAL_ANNOTATION_GROUP, showcaseStructuralAnnotationMembers, showcaseStructuralAnnotationSheet } from "./showcase-structural-annotation";
 import { ANCHORAGE_GROUP, showcaseAnchorage, showcaseAnchorageSheet } from "./showcase-anchorage";
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
@@ -316,9 +317,12 @@ const dbArea = conduitInternalAreas(pvc4).find((row) => row.type === "pvc40");
 // schedules, even when a demonstration unit uses a building mark or type.
 const EXCLUDE_PART_LEVEL_STUDY = { path: "group_id", op: "not_equals", value: PART_LEVEL_GROUP } as const;
 
+const OVERHEAD_DOOR_SUPPLY_SYSTEM = "showcase-ohdoor-supply";
+
 // These detail sheets illustrate isolated runs without equipment. Keep them out of
 // the building air schematics while preserving normal disconnected-unit checks.
 const STANDALONE_AIR_SYSTEMS = [
+  OVERHEAD_DOOR_SUPPLY_SYSTEM,
   RISER_TAKEOFF_SYSTEM,
   RISER_DATUM_SYSTEM,
   RISER_CAP_SYSTEM,
@@ -3825,6 +3829,7 @@ function buildShowcase(modelId: string): ModelState {
             { path: "group_id", op: "not_equals", value: SHOWCASE_PRECAST_GROUP },
             { path: "group_id", op: "not_equals", value: FOOTING_BODIES_GROUP },
             { path: "group_id", op: "not_equals", value: POST_ON_BEAM_GROUP },
+            { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP },
             { path: "group_id", op: "not_equals", value: DOUBLE_TEE_TROUGH_GROUP },
             { path: "group_id", op: "not_equals", value: FOUNDATION_ANCHORS_GROUP },
             { path: "group_id", op: "not_equals", value: ANCHORAGE_GROUP },
@@ -3833,7 +3838,7 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
     // Catalogue columns only (steel and S-501's precast): S-601's bearing-bay columns (#1226) are drawn as plain concrete envelopes with no section.
-    { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...COLUMN_SCHEDULE, filters: [...(COLUMN_SCHEDULE.filters ?? []), { path: "section", op: "present" }] } } },
+    { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...COLUMN_SCHEDULE, filters: [...(COLUMN_SCHEDULE.filters ?? []), { path: "section", op: "present" }, { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP }] } } },
     // Piece schedule by section (itemize off, grouped): QTY counts each section's pieces and TOTAL LENGTH,
     // a total column, shows the sum of their lengths on the grouped row; HEIGHT has no total, so it reads <varies>
     // where the pieces differ.
@@ -3852,7 +3857,7 @@ function buildShowcase(modelId: string): ModelState {
           groups: [{ path: "section", header: false, footer: false, totals: false }],
           sort: [{ path: "section", direction: "asc" }],
           // Steel only: a steel section has a grade (A992); the S-501 precast columns (PC24X24) have a section but none.
-          filters: [{ path: "section", op: "present" }, { path: "grade", op: "present" }],
+          filters: [{ path: "section", op: "present" }, { path: "grade", op: "present" }, { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP }],
           columns: [
             { id: "section", kind: "field", path: "section", heading: "SECTION" },
             { id: "grade", kind: "field", path: "grade", heading: "GRADE" },
@@ -3864,7 +3869,7 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
     // The steel framing schedule: precast members (ramp, precast bay) carry no steel grade and print on their own sheets.
-    { type: "create_view", viewId: "view-sched-beams", name: "Structural Beam Framing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...BEAM_SCHEDULE, filters: [...(BEAM_SCHEDULE.filters ?? []), { path: "grade", op: "present" }] } } },
+    { type: "create_view", viewId: "view-sched-beams", name: "Structural Beam Framing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...BEAM_SCHEDULE, filters: [...(BEAM_SCHEDULE.filters ?? []), { path: "grade", op: "present" }, { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP }] } } },
 
     { type: "create_sheet", sheetId: "sheet-s101", number: "S-101", name: "FOUNDATION & LEVEL 1 COLUMN PLAN", discipline: "structure", group: "Structural", sortOrder: 351 },
     { type: "place_viewport", viewportId: "vp-struct-fnd", sheetId: "sheet-s101", viewId: "view-struct-fnd", center: { x: 275, y: 300 } },
@@ -8146,15 +8151,20 @@ function buildShowcase(modelId: string): ModelState {
     { key: "ask", label: "ASK OF", widthMm: 29 },
     { key: "status", label: "STATUS", widthMm: 22 },
   ];
-  const source = (key: string) => `${refs.get("conflict." + key)} — ${refs.get("conflict." + key + ".says")}`;
+  const conflictRef = (key: string) => {
+    const value = refs.get("conflict." + key);
+    if (!value) throw new Error("Missing A-103 conflict reference: " + key);
+    return value;
+  };
+  const source = (key: string) => `${conflictRef(key)} — ${conflictRef(key + ".says")}`;
   m = runCmds(m, [
     {
       type: "create_view", viewId: "view-a103-conflict", name: "Door width RFI", viewType: "schedule",
       props: { discipline: "architecture", scheduleV2: {
         name: "DOCUMENT CONFLICTS AT ISSUE",
         source: { kind: "static", columns, rows: [{
-          number: conflict.number, about: refs.get("conflict.about")!, plan: source("a"), schedule: source("b"),
-          follows: refs.get("conflict." + refs.get("conflict.follows"))!, ask: conflict.askOf, status: conflict.status,
+          number: conflict.number, about: conflictRef("about"), plan: source("a"), schedule: source("b"),
+          follows: conflictRef(conflictRef("follows")), ask: conflict.askOf, status: conflict.status,
         }] },
         columns: columns.map(c => ({ kind: "field" as const, id: c.key, path: c.key, heading: c.label, widthMm: c.widthMm })),
         filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
@@ -8255,6 +8265,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseColumnResectionSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
+  // S-509: the compact structural annotation (beam keys, reference TOS, moment ends, column and footing annotations).
+  m = runCmds(m, showcaseStructuralAnnotationMembers());
+  m = runCmds(m, showcaseStructuralAnnotationSheet());
   // S-521: base plates with anchor rods from stated sizes: plan, section, 3D, an anchor rod schedule and a base plate schedule.
   m = runCmds(m, showcaseAnchorage());
   m = runCmds(m, showcaseAnchorageSheet(m));
@@ -8964,13 +8977,11 @@ function buildShowcase(modelId: string): ModelState {
 
   // M-404: a supply fan's external static pressure with the sound attenuator, balancing damper and diffuser on
   // the path counted from the pressure drop entered for each, and the diffuser with nothing entered named instead.
-  // After every other duct system, so the sheet's own air schematic can leave them all out.
   m = runCmds(m, showcaseDuctPressureRuns(m));
   m = runCmds(m, showcaseDuctPressureBranch(m));
   m = runCmds(m, showcaseDuctPressureAttenuator(m));
   m = runCmds(m, showcaseDuctPressureDamper(m));
   m = runCmds(m, showcaseDuctPressureValues());
-  m = runCmds(m, showcaseDuctPressureSheet(m));
   // Sheet A-1090: a line-of-sight study of the rooftop equipment from the street, computed last so every
   // screen, tree and building in the Showcase stands between the eye and the equipment.
   m = runCmds(m, showcaseSightlines(m));
@@ -9048,7 +9059,53 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "For the shortfall case, run fixture-count-review on a new model. Verify the adopted table and fixture eligibility with a licensed reviewer." }] },
     ],
   }]);
-  return m;
+
+  // Synthetic high-lift door example: its headroom zone catches the duct while
+  // the duct clears each fixed horizontal track by 70 mm vertically.
+  m = runCmds(m, [
+    { type: "create_element_type", typeId: "showcase-ohdoor-high-lift", name: "Synthetic 15 in high-lift sectional door", classId: "arch.sectional_door", forKinds: ["opening"], size: { widthMm: 3000, heightMm: 2400 }, values: {
+      "architecture.sectional_track_radius_mm": 381,
+      "architecture.sectional_lift_type": "high_lift",
+      "architecture.sectional_section_count": 6,
+      "architecture.sectional_operator": "jackshaft",
+      "architecture.keep_out_headroom_mm": 900,
+      "architecture.keep_out_backroom_mm": 2400 - 381,
+      "architecture.keep_out_sideroom_left_mm": 381,
+      "architecture.keep_out_sideroom_right_mm": 381,
+      "architecture.keep_out_operator_service_mm": 700,
+      "architecture.keep_out_operator_side": "right",
+    } },
+    { type: "create_element", elementId: "showcase-ohdoor-wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 5000 }, placement: { kind: "line", start: pt(100000, 50000), end: pt(112000, 50000) } },
+    { type: "create_hosted", elementId: "showcase-ohdoor-door", kind: "opening", openingType: "door", mark: "OH-1", hostId: "showcase-ohdoor-wall", s: 6000, side: 1, typeId: "showcase-ohdoor-high-lift", size: { widthMm: 3000, heightMm: 2400 }, values: { "architecture.door_operation": "ROLLINGUP" } },
+    { type: "set_element_class", elementIds: ["showcase-ohdoor-door"], classId: "arch.sectional_door" },
+    { type: "route_run", idPrefix: "showcase-ohdoor-duct", levelId: "L1", domain: "duct", size: { shape: "rect", width: 600, height: 400 }, elevationMm: 3300, insulation: null, system: { id: OVERHEAD_DOOR_SUPPLY_SYSTEM, kind: "supply_air", name: "Supply air" }, points: [pt(104300, 51000), pt(107700, 51000)] },
+    // A coordination plan must show the overhead run. The architectural
+    // floor-plan template deliberately hides it. Cut through the right track.
+    { type: "create_view", viewId: "view-ohdoor-high-lift", name: "Overhead duct at door OH-1", viewType: "floor_plan",
+      crop: { min: pt(102200, 48100), max: pt(109800, 54300) },
+      props: { level: "Level 1", scale: 24, discipline: "mechanical", viewTopMm: 5000, cutHeightMm: 1200, visualStyle: "hidden_line" } },
+    { type: "create_view", viewId: "view-ohdoor-track-section", name: "OH-1 • Section through the track", viewType: "section",
+      crop: { min: pt(0, -300), max: pt(4000, 4400) },
+      props: { scale: 12, discipline: "mechanical",
+        section: { start: pt(107525, 49500), end: pt(107525, 53500), direction: 1, depthMm: 450, referencingViewId: "view-ohdoor-high-lift" } } },
+    { type: "create_sheet", sheetId: "sheet-a109", number: "A-109", name: "HIGH-LIFT GARAGE DOOR CLEARANCES", discipline: "architecture", group: "Architectural", sortOrder: 109 },
+    { type: "place_viewport", viewportId: "vp-ohdoor-high-lift", sheetId: "sheet-a109", viewId: "view-ohdoor-high-lift", center: { x: 207, y: 245 } },
+    { type: "place_viewport", viewportId: "vp-ohdoor-section", sheetId: "sheet-a109", viewId: "view-ohdoor-track-section", center: { x: 585, y: 245 } },
+    { type: "create_text_note", itemId: "note-ohdoor-high-lift", ownerId: "sheet-a109", at: { x: 55, y: 488 }, width: 300, textSize: 4, paragraphs: [
+      { runs: [{ text: "OH-1   /   SUPPLY DUCT IN THE HEADROOM ZONE", bold: true }] },
+      { runs: [{ text: "The 600 × 400 mm duct clears the track by 70 mm but extends 200 mm into the reserved headroom. Coordinate the route before installation." }] },
+      { runs: [{ text: "Illustrative dimensions. Verify track geometry and required clearances with the selected manufacturer." }] },
+    ] },
+    { type: "create_text_note", itemId: "note-ohdoor-levels", ownerId: "sheet-a109", at: { x: 430, y: 488 }, width: 270, textSize: 4, paragraphs: [
+      { runs: [{ text: "HEIGHTS ABOVE GARAGE FLOOR", bold: true }] },
+      { runs: [{ text: "Headroom limit   3300 mm     /     Bottom of duct   3100 mm" }] },
+      { runs: [{ text: "Top of track   3030 mm     /     Door head   2400 mm" }] },
+    ] },
+  ]);
+
+  // Build M-404 last so its SF-1 schematic can exclude every other duct system,
+  // including standalone coordination studies such as A-109.
+  return runCmds(m, showcaseDuctPressureSheet(m));
 }
 
 /** The Showcase presentation flythrough: shots framed by the saved realistic views, captions, title cards and a soundtrack. */

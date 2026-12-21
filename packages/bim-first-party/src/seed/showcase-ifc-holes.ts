@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { landImport, planIfcImport, type Command, type ImportFeature, type ImportPoint, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { landImport, planIfcImport, polygonAreaAndCentroid, type Command, type ImportFeature, type ImportPoint, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * G-914: openings with nothing in them, brought in from an IFC file. A wall and a floor slab come in through the
@@ -25,9 +25,11 @@ const SLAB_GLOBAL_ID = "3hOlEsSlAb0dQX3x8vUa1L";
 export const IFC_HOLES_WALL_ID = `imp.${SOURCE_KEY}.${WALL_GLOBAL_ID}`;
 export const IFC_HOLES_SLAB_ID = `imp.${SOURCE_KEY}.${SLAB_GLOBAL_ID}`;
 /** The three openings in the wall, by their GlobalIds in the file. */
-export const IFC_HOLES_OPENING_IDS = ["3hOlEsPaSs0dQX3x8vUa1L", "3hOlEsDuCt0dQX3x8vUa1L", "3hOlEsArCh0dQX3x8vUa1L"].map((g) => `imp.${SOURCE_KEY}.${g}`);
+const OPENING_GLOBAL_IDS = ["3hOlEsPaSs0dQX3x8vUa1L", "3hOlEsDuCt0dQX3x8vUa1L", "3hOlEsArCh0dQX3x8vUa1L"] as const;
+export const IFC_HOLES_OPENING_IDS = OPENING_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
 /** The two-leaf wall: its inner leaf, whole, and its outer leaf in two pieces, one each side of the window. */
-export const IFC_CAVITY_LEAF_IDS = ["3hOlEsInNr0dQX3x8vUa1L", "3hOlEsOuTa0dQX3x8vUa1L", "3hOlEsOuTb0dQX3x8vUa1L"].map((g) => `imp.${SOURCE_KEY}.${g}`);
+const LEAF_GLOBAL_IDS = ["3hOlEsInNr0dQX3x8vUa1L", "3hOlEsOuTa0dQX3x8vUa1L", "3hOlEsOuTb0dQX3x8vUa1L"] as const;
+export const IFC_CAVITY_LEAF_IDS = LEAF_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
 /** The window in its cavity, by its GlobalId: it stays linked, so nothing lands for it. */
 export const IFC_CAVITY_WINDOW_GLOBAL_ID = "3hOlEsWiNd0dQX3x8vUa1L";
 
@@ -48,8 +50,10 @@ const pt = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
 /** An upright prism over `ring` (plan corners) from `z0` to `z1`, as the reader hands one over. */
 function prism(ring: readonly (readonly [number, number])[], z0: number, z1: number) {
   const base = ring.map(([x, y]) => pt(x, y, z0));
+  const [origin] = base;
+  if (!origin || base.length < 3) throw new Error("showcase: an IFC prism needs at least three base points");
   const points = [...base, ...ring.map(([x, y]) => pt(x, y, z1))];
-  return { extrusion: { base, along: pt(0, 0, z1 - z0) }, points, bounds: boundsOf(points) };
+  return { origin, extrusion: { base, along: pt(0, 0, z1 - z0) }, points, bounds: boundsOf(points) };
 }
 
 function boundsOf(points: readonly ImportPoint[]) {
@@ -61,8 +65,8 @@ function boundsOf(points: readonly ImportPoint[]) {
 /** An opening element with nothing in it, as the reader hands one over: its GlobalId, tag and body. */
 function emptyOpening(sourceId: string, tag: string | undefined, ring: readonly (readonly [number, number])[], z0: number, z1: number): ImportFeature {
   const p = prism(ring, z0, z1);
-  const area = Math.abs(ring.reduce((s, [x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]!; return s + x * v - u * y; }, 0) / 2);
-  return { kind: "empty", points: p.points, volume: area * (z1 - z0), sourceId, ...(tag ? { tag } : {}), extrusions: [p.extrusion] };
+  const { areaMm2 } = polygonAreaAndCentroid(p.extrusion.base);
+  return { kind: "empty", points: p.points, volume: areaMm2 * (z1 - z0), sourceId, ...(tag ? { tag } : {}), extrusions: [p.extrusion] };
 }
 
 /** A box through the wall, `from`..`to` along it and `bottom`..`top` up it, 400 deep. */
@@ -75,7 +79,7 @@ function product(sourceId: string, entity: string, name: string, tag: string, bo
     storeyId: "showcase-ifc-holes-level-1", // The wall takes the Showcase's plain "Wall" type, so it adds no row to A-103's wall type schedule.
     typeId: null, typeName: entity === "IfcWall" ? "Wall" : null, hostId: null, groupIds: [],
     geometry: { extrusions: [body.extrusion], bounds: body.bounds, unread: null },
-    placement: { origin: body.points[0]!, xAxis: pt(1, 0, 0), zAxis: pt(0, 0, 1), bounds: body.bounds },
+    placement: { origin: body.origin, xAxis: pt(1, 0, 0), zAxis: pt(0, 0, 1), bounds: body.bounds },
     openings: features.length, features,
     properties: {}, overall: { width: null, height: null }, material: null, ports: [],
   };
@@ -83,16 +87,16 @@ function product(sourceId: string, entity: string, name: string, tag: string, bo
 
 /** The wall and slab as the IFC reader hands them to the importer. */
 function importedProducts(): ImportProduct[] {
-  const [pass, duct, arch] = IFC_HOLES_OPENING_IDS.map((id) => id.slice(SOURCE_KEY.length + 5));
+  const [pass, duct, arch] = OPENING_GLOBAL_IDS;
   const wall = product(WALL_GLOBAL_ID, "IfcWall", "Imported wall with openings", "W-IFC-2",
     prism([[X0, Y0 - THICK / 2], [X0 + LENGTH, Y0 - THICK / 2], [X0 + LENGTH, Y0 + THICK / 2], [X0, Y0 + THICK / 2]], 0, HEIGHT),
     [
       // A 1200 x 2400 pass-through from the floor.
-      wallHole(pass!, "P-1", 900, 2100, 0, 2400),
+      wallHole(pass, "P-1", 900, 2100, 0, 2400),
       // A 400 x 300 services hole at 1800.
-      wallHole(duct!, "S-1", 3000, 3400, 1800, 2100),
+      wallHole(duct, "S-1", 3000, 3400, 1800, 2100),
       // A doorless doorway at the wall's end: the file's box runs 300 past it, and only what is in the wall is cut.
-      wallHole(arch!, "P-2", 4900, 6300, 0, 2100),
+      wallHole(arch, "P-2", 4900, 6300, 0, 2100),
     ], "STANDARD");
   // A 6000 x 4000 slab 200 thick, its top on the level, north of the wall: a 1000 x 1500 shaft and an L-shaped stair hole.
   const sx = X0, sy = Y0 + 1000;
@@ -102,7 +106,7 @@ function importedProducts(): ImportProduct[] {
       emptyOpening("3hOlEsShAf0dQX3x8vUa1L", "SH-1", [[sx + 4200, sy + 1200], [sx + 5200, sy + 1200], [sx + 5200, sy + 2700], [sx + 4200, sy + 2700]], -300, 100),
       emptyOpening("3hOlEsStAi0dQX3x8vUa1L", "ST-1", [[sx + 600, sy + 600], [sx + 2800, sy + 600], [sx + 2800, sy + 1500], [sx + 1500, sy + 1500], [sx + 1500, sy + 3400], [sx + 600, sy + 3400]], -300, 100),
     ], "FLOOR");
-  const [inner, outerLeft, outerRight] = IFC_CAVITY_LEAF_IDS.map((id) => id.slice(SOURCE_KEY.length + 5));
+  const [inner, outerLeft, outerRight] = LEAF_GLOBAL_IDS;
   const box = (x0: number, x1: number, y: number, thick: number, z0: number, z1: number) =>
     prism([[X0 + x0, Y0 + y - thick / 2], [X0 + x1, Y0 + y - thick / 2], [X0 + x1, Y0 + y + thick / 2], [X0 + x0, Y0 + y + thick / 2]], z0, z1);
   const leaf = (id: string, name: string, tag: string, from: number, to: number, y: number) => product(id, "IfcWall", name, tag, box(from, to, y, THICK, 0, HEIGHT), [], "STANDARD");
@@ -113,9 +117,9 @@ function importedProducts(): ImportProduct[] {
   };
   return [
     wall, slab,
-    leaf(inner!, "Imported inner leaf", "W-IFC-3", 0, LENGTH, CAVITY_Y),
-    leaf(outerLeft!, "Imported outer leaf, west", "W-IFC-4", 0, 2400, OUTER_Y),
-    leaf(outerRight!, "Imported outer leaf, east", "W-IFC-5", 3600, LENGTH, OUTER_Y),
+    leaf(inner, "Imported inner leaf", "W-IFC-3", 0, LENGTH, CAVITY_Y),
+    leaf(outerLeft, "Imported outer leaf, west", "W-IFC-4", 0, 2400, OUTER_Y),
+    leaf(outerRight, "Imported outer leaf, east", "W-IFC-5", 3600, LENGTH, OUTER_Y),
     window,
   ];
 }
