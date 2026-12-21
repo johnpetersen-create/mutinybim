@@ -80,7 +80,8 @@ describe("end caps", () => {
     expect(cap?.family).toEqual(expect.stringContaining("cap"));
     const body = fittingBody(landed.model.elements, cap!);
     expect(body.plates).toHaveLength(1);
-    expect(body.plates[0]?.ring.center).toEqual(cap!.position);
+    const plate = body.plates[0];
+    expect(plate?.kind === "disc" ? plate.ring.center : null).toEqual(cap!.position);
   });
 
   it("reads a disc as deep as the duct is wide, and leaves one 1 mm deeper linked", () => {
