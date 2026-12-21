@@ -33,12 +33,16 @@ import type { ProposalObjectFocus } from './proposal-object-focus'
 
 const POLL_MS = 1500
 
+// A prior receipt is immutable. Keep only the original pipe offers so a person
+// can explicitly review all of them again without inheriting earlier picks.
+type PipeOffers = Pick<ImportReportView, 'source' | 'pipeSizeReview' | 'pipeMaterialReview'> & { runId: string }
+
 type Phase =
   | { readonly kind: 'loading' }
   | { readonly kind: 'load_failed'; readonly message: string }
   | { readonly kind: 'ready'; readonly state: ProposeState }
   | { readonly kind: 'starting'; readonly state: ProposeState }
-  | { readonly kind: 'running'; readonly state: ProposeState; readonly runId: string; readonly jobId: string; readonly progress: ProposeProgress | null; readonly stopping: boolean }
+  | { readonly kind: 'running'; readonly state: ProposeState; readonly runId: string; readonly jobId: string; readonly progress: ProposeProgress | null; readonly stopping: boolean; readonly retrying?: boolean; readonly offers?: PipeOffers }
 
 export function ProposeChangesDialog({
   projectId,
@@ -56,7 +60,7 @@ export function ProposeChangesDialog({
   return (
     <Dialog open={reference !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="propose-changes-dialog">
-        {reference && <ProposeFlow key={reference.id} projectId={projectId} reference={reference} set={set} onClose={onClose} onInspectObject={onInspectObject} />}
+        {reference && <ProposeFlow key={JSON.stringify([projectId, reference.id])} projectId={projectId} reference={reference} set={set} onClose={onClose} onInspectObject={onInspectObject} />}
       </DialogContent>
     </Dialog>
   )
@@ -105,7 +109,14 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
         .then((progress) => {
           if (cancelled) return
           setPollError(null)
-          setPhase((p) => (p.kind === 'running' && p.runId === runId ? { ...p, progress } : p))
+          setPhase((p) => {
+            if (p.kind !== 'running' || p.runId !== runId) return p
+            if (p.offers && progress.report && p.offers.source.id !== progress.report.source.id) {
+              const { offers: _old, ...current } = p
+              return { ...current, progress }
+            }
+            return { ...p, progress }
+          })
         })
         .catch((err: unknown) => {
           console.error('[ProposeChangesDialog] checking progress failed', err)
@@ -122,18 +133,23 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
   }, [ifcImport, live, tick, projectId, reference.id, runId, jobId])
 
   async function start(state: ProposeState, retry?: ReviewSelection) {
-    if (retry && !running) return
+    const report = running?.progress?.report
+    if (running?.retrying || (retry && !report)) return
+    const offers = retry && running && report
+      ? running.offers ?? { runId: running.runId, source: report.source, pipeSizeReview: report.pipeSizeReview, pipeMaterialReview: report.pipeMaterialReview }
+      : undefined
     setStartError(null)
-    setPhase({ kind: 'starting', state })
+    // Keep the draft mounted until the server accepts the name and receipt.
+    setPhase(retry && running ? { ...running, retrying: true } : { kind: 'starting', state })
     try {
       const started = await startProposalFrom(ifcImport, projectId, reference.id, {
         agreementVersion: state.agreement.version,
         name: retry?.name ?? name.trim(),
-        ...(retry && running && retry.groupIds.length ? { reviewPipeSizesFromRun: { runId: running.runId, groupIds: retry.groupIds } } : {}),
-        ...(retry && running && retry.materialGroupIds.length ? { choosePipeMaterialsFromRun: { runId: running.runId, groupIds: retry.materialGroupIds } } : {}),
+        ...(retry && offers && retry.groupIds.length ? { reviewPipeSizesFromRun: { runId: offers.runId, groupIds: retry.groupIds } } : {}),
+        ...(retry && offers && retry.materialGroupIds.length ? { choosePipeMaterialsFromRun: { runId: offers.runId, groupIds: retry.materialGroupIds } } : {}),
       })
       if (retry) setName(retry.name)
-      setPhase({ kind: 'running', state, runId: started.runId, jobId: started.jobId, progress: null, stopping: false })
+      setPhase({ kind: 'running', state, runId: started.runId, jobId: started.jobId, progress: null, stopping: false, ...(offers ? { offers } : {}) })
     } catch (err) {
       console.error('[ProposeChangesDialog] starting failed', err)
       setStartError(err instanceof Error ? err.message : "The proposal couldn't be started.")
@@ -326,7 +342,7 @@ function RunningView({
         </Alert>
       )}
       {p?.report && <ImportReport report={p.report}
-        retrySizes={status === 'done' || status === 'failed' ? { runId: phase.runId, branchName, onRetry: onRetrySizes, error: startError } : undefined}
+        retrySizes={status === 'done' || status === 'failed' ? { runId: phase.runId, offers: phase.offers, pending: phase.retrying, branchName, onRetry: onRetrySizes, error: startError } : undefined}
         focus={status === 'done' && p.branchId && onInspectObject ? { branchId: p.branchId, inspect: onInspectObject } : undefined} />}
       <DialogFooter>
         {inFlight ? (
@@ -354,7 +370,7 @@ function RunningView({
             <Button variant="outline" onClick={onClose}>
               Close
             </Button>
-            <Button onClick={onAgain}>
+            <Button disabled={phase.retrying} onClick={onAgain}>
               <RefreshCw data-icon="inline-start" />
               {p?.report?.pipeSizeReview?.total || p?.report?.pipeMaterialReview?.materials.length ? 'Retry without size or material changes' : 'Try again'}
             </Button>
@@ -405,7 +421,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
           </ScrollArea>
         </details>
       )}
-      {((report.pipeSizeReview?.total ?? 0) > 0 || report.pipeMaterialReview) && (
+      {((report.pipeSizeReview?.total ?? 0) > 0 || report.pipeMaterialReview || retrySizes?.offers) && (
         <PipeReviews key={retrySizes?.runId} report={report} retry={retrySizes} />
       )}
       {report.pipeSlopeReview && (
@@ -438,7 +454,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
 /** Size groups and one material product a word, from the same report, sent together: a retry never carries earlier choices. */
 type ReviewSelection = { name: string; groupIds: string[]; materialGroupIds: string[] }
 type RetrySizes = (selection: ReviewSelection) => void
-type PipeSizeRetry = { runId: string; branchName: string; onRetry: RetrySizes; error: string | null }
+type PipeSizeRetry = { runId: string; offers?: PipeOffers | undefined; pending?: boolean | undefined; branchName: string; onRetry: RetrySizes; error: string | null }
 
 function mmRange(min: number, max: number) {
   const mm = (n: number) => Number(n.toPrecision(10))
@@ -447,6 +463,26 @@ function mmRange(min: number, max: number) {
 
 /** The size review and the material choices of one report, and the one retry that sends both. */
 function PipeReviews({ report, retry }: { report: ImportReportView; retry?: PipeSizeRetry }) {
+  const [reopen, setReopen] = useState(false)
+  const original = retry?.offers
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2" disabled={retry?.pending} aria-busy={retry?.pending}>
+      {original && !reopen ? (
+        <>
+          <PipeReviewForm report={report} />
+          <Button variant="outline" onClick={() => setReopen(true)}>Review pipe choices again</Button>
+        </>
+      ) : (
+        <>
+          {original && <p>Review the original file for a new branch. Select every size and material you want to use again. Earlier proposals stay unchanged.</p>}
+          <PipeReviewForm report={original ?? report} retry={retry} />
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function PipeReviewForm({ report, retry }: { report: Pick<ImportReportView, 'pipeSizeReview' | 'pipeMaterialReview'>; retry?: PipeSizeRetry }) {
   const id = useId()
   const [selected, setSelected] = useState<string[]>([])
   const [materials, setMaterials] = useState<ReadonlyMap<string, string>>(new Map())
@@ -485,7 +521,7 @@ function PipeReviews({ report, retry }: { report: ImportReportView; retry?: Pipe
           {retry.error && <Alert variant="destructive"><AlertTitle>Couldn&apos;t start the proposal</AlertTitle><AlertDescription>{retry.error}</AlertDescription></Alert>}
           <Button variant="outline" disabled={(!selected.length && !materialGroupIds.length) || !validName}
             onClick={() => retry.onRetry({ name: name.trim(), groupIds: selected, materialGroupIds })}>
-            {materialGroupIds.length && !selected.length ? 'Propose chosen materials' : materialGroupIds.length ? 'Propose selected sizes and materials' : 'Propose selected sizes'}
+            {retry.pending ? 'Starting proposal…' : materialGroupIds.length && !selected.length ? 'Propose chosen materials' : materialGroupIds.length ? 'Propose selected sizes and materials' : 'Propose selected sizes'}
           </Button>
         </>
       )}

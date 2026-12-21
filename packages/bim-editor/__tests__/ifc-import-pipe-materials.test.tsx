@@ -46,7 +46,7 @@ it('bounds the material choices a report and a start request can carry', () => {
   }
 })
 
-function mount(status: string, shown = report) {
+function mount(status: string, shown = report, subsequent = shown) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://localhost:9000' })
   const reference = { id: 'ref', label: 'Plumbing' }
   const start = jest.fn(async () => jsonAnswer({ runId, modelId: 'm', jobId: 'job' }))
@@ -54,7 +54,8 @@ function mount(status: string, shown = report) {
     state: async () => jsonAnswer({ agreement: { version: 'v1', title: 'Reviewed terms', body: 'Test source',
       sha256: 'a'.repeat(64), acceptedAt: '2026-01-02T00:00:00Z' },
     reference: { ...reference, disciplines: [], contributor: null }, blocked: null, defaultName: 'Plumbing' }),
-    start, progress: async () => jsonAnswer({ status, total: 0, landed: 0, branchId: status === 'done' ? 'b' : null, report: shown, error: null }),
+    start, progress: async () => jsonAnswer({ status, total: 0, landed: 0, branchId: status === 'done' ? 'b' : null,
+      report: start.mock.calls.length === 1 ? shown : subsequent, error: null }),
     stop: async () => jsonAnswer({ ok: true }),
   } } }
   function Subject() {
@@ -142,4 +143,47 @@ it('says which materials were left out', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
   const section = await screen.findByRole('region', { name: 'Pipe material choices' }, { timeout: 8000 })
   expect(within(section).getByText(/^3 more materials can't be chosen here, so their pipes stay linked: “Resin”, “Polymer” and 1 more\.$/)).toBeVisible()
+})
+
+it('revisits the original offers together without copying a previous proposal or losing an unsent retry', async () => {
+  const chosen = { ...plastic, products: [{ ...pvc, chosen: true, planned: 2 }, abs] }
+  const start = mount('done', report, { ...report, pipeMaterialReview: { materials: [chosen, none] } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
+  fireEvent.click(await screen.findByRole('radio', { name: /PVC DWV/ }, { timeout: 8000 }))
+  start.mockResolvedValueOnce(jsonAnswer({ runId: '00000002-ee6e-41d3-b33a-2ecf08518670', modelId: 'm', jobId: 'job2' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Propose chosen materials' }))
+  await screen.findByText(/Chosen for this proposal: PVC DWV/, {}, { timeout: 8000 })
+  expect(screen.queryByRole('radio')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Review pipe choices again' }))
+  const defaults = screen.getAllByRole('radio', { name: 'Keep linked' })
+  expect(defaults).toHaveLength(2)
+  for (const option of defaults) expect(option).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: /Copper tube/ })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('radio', { name: /ABS DWV/ }))
+  fireEvent.click(screen.getByRole('radio', { name: /Copper tube/ }))
+  fireEvent.click(screen.getByRole('checkbox', { name: /Copper tube/ }))
+  const submit = 'Propose selected sizes and materials'
+  start.mockResolvedValueOnce(jsonAnswer({ error: 'Name taken' }, 409))
+  fireEvent.click(screen.getByRole('button', { name: submit }))
+  await screen.findByText('Name taken')
+  expect(screen.getByRole('radio', { name: /ABS DWV/ })).toBeChecked()
+  fireEvent.change(screen.getByRole('textbox', { name: 'New proposal branch name' }), { target: { value: 'Revised' } })
+  fireEvent.click(screen.getByRole('button', { name: submit }))
+  await waitFor(() => expect(start).toHaveBeenNthCalledWith(4, {
+    projectId: 'p', referenceId: 'ref',
+    body: { agreementVersion: 'v1', name: 'Revised', reviewPipeSizesFromRun: { runId, groupIds: [size.id] },
+      choosePipeMaterialsFromRun: { runId, groupIds: [abs.id, copper.id] } },
+  }))
+})
+
+it('forgets the original offers when a new file version appears', async () => {
+  mount('done', report, { ...report, summary: 'File revision two.', source: { ...report.source, id: 'v2' }, pipeMaterialReview: { materials: [none] } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
+  fireEvent.click(await screen.findByRole('radio', { name: /PVC DWV/ }, { timeout: 8000 }))
+  fireEvent.click(screen.getByRole('button', { name: 'Propose chosen materials' }))
+  await screen.findByText('File revision two.', {}, { timeout: 8000 })
+  expect(screen.getByRole('radio', { name: /Copper tube/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Review pipe choices again' })).toBeNull()
+  expect(screen.queryByRole('radio', { name: /PVC DWV/ })).toBeNull()
+  expect(screen.getByRole('radio', { name: 'Keep linked' })).toBeChecked()
 })
