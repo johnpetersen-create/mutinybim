@@ -363,6 +363,7 @@ describe("i9 import service", () => {
     const body = {
       name: "Kitchen candidate", personName: rao.name, referenceId: "ref-kitchen", versionId: "ver-kitchen-1",
       label: "Synthetic kitchen", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/kitchen.ifc", sha256,
+      placement: { dx: 20, dy: -50, dz: 0, rotationDeg: 90 },
     };
     const waitForReport = async (id: string) => {
       for (let i = 0; i < 50; i++) {
@@ -385,6 +386,8 @@ describe("i9 import service", () => {
       ["site-1", login, { ...request, referenceId: "different-reference" }],
       ["site-1", login, { ...request, versionId: "later-version" }],
       ["site-1", login, { ...request, sha256: "f".repeat(64) }],
+      ["site-1", login, { ...request, disciplines: ["mechanical"] }],
+      ["site-1", login, { ...request, placement: { ...body.placement, rotationDeg: 0 } }],
       ["site-1", login, { ...request, reviewSlopeFromRun: { runId: priorId, groupIds: ["000000000000000000001A"] } }],
     ];
     for (const [model, actor, candidate] of refusedRequests) {
@@ -413,7 +416,7 @@ describe("i9 import service", () => {
     const text = t.text();
     const body = {
       name: "Water", personName: rao.name, referenceId: "ref-water", versionId: "ver-water-1",
-      label: "Synthetic water", disciplines: ["plumbing"], sourceUrl: "https://example.invalid/water.ifc",
+      label: "Synthetic water", disciplines: ["plumbing", "mechanical"], sourceUrl: "https://example.invalid/water.ifc",
       sha256: createHash("sha256").update(text).digest("hex"),
     };
     const host = await InMemoryBranchHost.start(main());
@@ -421,7 +424,7 @@ describe("i9 import service", () => {
     const runs = new InMemoryImportRuns();
     let readable = true;
     let revokeOnRead = false;
-    const service = new ImportService({
+    const makeService = () => new ImportService({
       runs, verify: async (token) => ({ userId: token }), canRead: async () => readable,
       servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
       convert: (input) => ({ result: fetchAndRead(input, async () => {
@@ -430,6 +433,7 @@ describe("i9 import service", () => {
       }), cancel: () => undefined }),
       allowedSource: (url) => url === body.sourceUrl,
     });
+    const service = makeService();
     const server = createServer(async (req, res) => {
       await service.handle(req, res, new URL(req.url ?? "/", "http://localhost"));
     });
@@ -465,6 +469,23 @@ describe("i9 import service", () => {
       for (const changed of [{ referenceId: "other" }, { versionId: "new" }, { sha256: "f".repeat(64) }]) {
         await post({ ...selected, ...changed }, 409);
       }
+      const originPlacement = { dx: 0, dy: 0, dz: 0, rotationDeg: 0 };
+      for (const change of [{ dx: 1 }, { dy: -100 }, { dz: 50 }, { rotationDeg: 90 }]) {
+        await post({ ...selected, placement: { ...originPlacement, ...change } }, 409);
+      }
+      await post({ ...selected, disciplines: ["plumbing"] }, 409);
+      // A saved report from an older server can still be read. Without the
+      // original placement, it cannot support a new clearance decision.
+      const stored = (await runs.get(prior.runId))?.report;
+      if (!stored || !prior.report) throw new Error("Expected a saved pipe review");
+      expect(prior.report).not.toHaveProperty("reviewScope");
+      const restored = makeService();
+      const receipt = async () => (await restored.progress(prior.runId, { userId: rao.id }, "site-1"))?.report;
+      await runs.update(prior.runId, { report: prior.report });
+      expect(await receipt()).toEqual(prior.report);
+      await post(selected, 409);
+      await runs.update(prior.runId, { report: JSON.parse(JSON.stringify(stored)) as typeof stored });
+      expect(await receipt()).toEqual(prior.report);
       await post(request([half.id, "unknown"]), 409);
       await post(request([half.id, half.id]), 409);
       for (const ids of [[], [""], ["x".repeat(513)], Array<string>(33).fill(half.id)]) await post(request(ids), 400);
@@ -490,7 +511,9 @@ describe("i9 import service", () => {
       expect(await host.registry.list("site-1")).toEqual([]);
       revokeOnRead = false;
       readable = true;
-      const valid = await finish(await post({ ...selected, name: "Reviewed copper" }, 202));
+      // The same set of disciplines and an explicit zero transform describe the same view.
+      const valid = await finish(await post({ ...selected, name: "Reviewed copper",
+        disciplines: ["mechanical", "plumbing"], placement: originPlacement }, 202));
       expect(valid.status).toBe("done");
       expect(valid.report?.pipeSizeReview?.groups).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: half.id, reviewed: true, planned: 2 }),

@@ -21,6 +21,7 @@ import { unitSystemOf, type UnitSystem } from "../display-units";
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
  */
+import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
@@ -1139,7 +1140,7 @@ export interface FindImpactedSheetsOptions {
  * `afterModel`, along with exact paper-space highlight boxes (mm) for changed
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
-function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number } {
+function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
   const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
   const discipline =
     (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
@@ -1150,7 +1151,7 @@ function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discip
       ? sheet.props.sortOrder
       : typeof legacy.sortOrder === "number" && Number.isFinite(legacy.sortOrder)
         ? legacy.sortOrder
-        : 9999;
+        : null;
   return {
     name: sheet.title || legacy.name || sheet.number,
     discipline,
@@ -1200,7 +1201,7 @@ export function findImpactedSheets(
 
   const beforeIdx = documentIndex(beforeModel);
   const afterIdx = documentIndex(afterModel);
-  const impacted: (ImpactedSheet & { readonly sortOrder: number })[] = [];
+  const impacted: (ImpactedSheet & { readonly sortOrder: number | null })[] = [];
   const matchedSheetIds = new Set<string>();
   const matchedDirectIds = new Set<string>();
 
@@ -1455,6 +1456,6 @@ export function findImpactedSheets(
     }
   }
 
-  impacted.sort((a, b) => a.sortOrder - b.sortOrder || a.number.localeCompare(b.number, undefined, { numeric: true }));
+  impacted.sort(compareSheetReportOrder);
   return impacted.map(({ sortOrder: _s, ...rest }) => rest);
 }

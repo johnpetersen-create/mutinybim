@@ -4,7 +4,7 @@ import { z } from "zod";
 import { BRANCHES_IMPORT_FEATURE, parseBranchModelId, type Actor, type BranchRef, type IfcImportReport, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
 import { ConvertRefusal, type ConvertInput, type RunningConvert } from "./convert";
-import { ImportRefusal, landImportOnBranch, pipeSizeReviewSchema, pipeSlopeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
+import { ImportRefusal, importReviewScope, landImportOnBranch, pipeSizeReviewSchema, pipeSlopeReviewSchema, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "./land";
 import type { ImportRunRow, ImportRunStore } from "./runs";
 
 /**
@@ -218,20 +218,22 @@ export class ImportService {
     return runId;
   }
 
-  /** A source label or IFC ID is not a review receipt. Use only a previous report for these exact bytes and this person. */
+  /** Reuse a choice only for the same person, source bytes, placement and discipline selection. */
   private async reviewedGroups(modelId: string, login: ImportLogin, body: ImportStartBody, kind: "slope" | "pipe size"): Promise<readonly string[] | undefined> {
     const request = kind === "slope" ? body.reviewSlopeFromRun : body.reviewPipeSizesFromRun;
     if (!request) return undefined;
     const prior = await this.deps.runs.get(request.runId);
     const matches = prior?.createdBy === login.userId && prior.baseModelId === modelId
-      && prior.referenceId === body.referenceId && prior.sourceVersionId === body.versionId && prior.sourceSha256 === body.sha256;
+      && prior.referenceId === body.referenceId && prior.sourceVersionId === body.versionId && prior.sourceSha256 === body.sha256
+      && prior.report?.reviewScope === importReviewScope(body.disciplines, body.placement);
     return reviewedImportGroups(kind, matches ? prior : null, request.groupIds);
   }
 
   private async run(live: Live, modelId: string, actor: Actor, body: ImportStartBody, reviewed: ReviewedPipeGroups, canRead: () => Promise<boolean>): Promise<void> {
+    const reviewScope = importReviewScope(body.disciplines, body.placement);
     const finish = async (patch: Partial<Pick<Live, "status" | "report" | "error">>) => {
       Object.assign(live, patch);
-      await this.deps.runs.update(live.run.id, { status: live.status, landed: live.landed, total: live.total, ...(live.branch ? { branchModelId: live.branch.modelId } : {}), ...(live.report ? { report: live.report } : {}), ...(live.error ? { error: live.error } : {}) });
+      await this.deps.runs.update(live.run.id, { status: live.status, landed: live.landed, total: live.total, ...(live.branch ? { branchModelId: live.branch.modelId } : {}), ...(live.report ? { report: { ...live.report, reviewScope } } : {}), ...(live.error ? { error: live.error } : {}) });
       console.log("[bim-authority/import] finished", { runId: live.run.id, status: live.status, landed: live.landed, total: live.total, branch: live.branch?.modelId ?? null });
     };
     let source: ImportSource;
@@ -309,7 +311,7 @@ export class ImportService {
     if (!row || row.baseModelId !== modelId || row.createdBy !== login.userId) return null;
     const stale = row.status === "converting" || row.status === "landing";
     const branch = row.branchModelId ? branchRefOf(row) : null;
-    return { runId, status: stale ? "failed" : row.status, total: row.total, landed: row.landed, branch, report: row.report, error: stale ? STOPPED_ON_RESTART : row.error, feature: BRANCHES_IMPORT_FEATURE };
+    return { runId, status: stale ? "failed" : row.status, total: row.total, landed: row.landed, branch, report: publicReport(row.report), error: stale ? STOPPED_ON_RESTART : row.error, feature: BRANCHES_IMPORT_FEATURE };
   }
 
   cancel(runId: string, login: ImportLogin, modelId: string): boolean {
@@ -320,6 +322,13 @@ export class ImportService {
     console.log("[bim-authority/import] cancel asked", { runId, status: live.status });
     return true;
   }
+}
+
+/** A restored run returns the same public receipt as a live one. */
+function publicReport(stored: ImportRunRow["report"]): IfcImportReport | null {
+  if (!stored) return null;
+  const { reviewScope: _scope, ...report } = stored;
+  return report;
 }
 
 /** A minimal branch reference from a finished run's row (the page only needs its id to open it). */

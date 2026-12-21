@@ -1681,10 +1681,24 @@ export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
   readonly source?: "generated" | "typed" | "nominal"; readonly viewId?: string; readonly dense?: boolean;
 }
+export interface PageProof {
+  readonly sheetNumber: string;
+  readonly sheetId: string;
+  readonly printHash: string;
+}
+export interface PageRevisionSet {
+  readonly latest: readonly PageProof[];
+  readonly added: readonly string[];
+  readonly changed: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly notReviewed: readonly string[];
+}
 export interface ProofSheetReport {
   readonly sheetId: string; readonly sheetNumber: string; readonly findings: readonly SheetProofFinding[]; readonly totalFindings: number;
   readonly counts: Readonly<Record<SheetProofKind, number>>; readonly crowdedLabels: number;
   readonly views: readonly { readonly viewId: string; readonly labels: number; readonly crowded: number; readonly dense: boolean }[];
+  /** sha384: of the native drawing as it prints. Not the model revision, linked backgrounds or host picture bytes. */
+  readonly printHash: string;
 }
 export type SourceCandidateStatus = "available" | "read-only" | "missing" | "disconnected" | "wrong" | "not-checked";
 export type SourceMountStatus = SourceCandidateStatus | "ambiguous";
@@ -2717,7 +2731,9 @@ export type TitleBlock = NonNullable<Extract<EditCommand, { type: "create_sheet"
 export type ViewportTitle = NonNullable<Extract<EditCommand, { type: "set_viewport_title" }>["title"]>;
 export type ScheduleEditStep = Extract<EditCommand, { type: "edit_schedule" }>["steps"][number];
 /** The kernel's refusal code and named element IDs (scriptRefusalOf). */
-export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[] }
+export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair_hint?: ScriptRepairHint }
+/** One fixed next step from what the script could see. The revision is the run's saved starting point. Nothing retries for you. */
+export interface ScriptRepairHint { readonly action: "use_fresh_id" | "add_to_reads" | "check_id"; readonly element_ids: readonly string[]; readonly revision: number; readonly text: string }
 /** A device an add-on's proposer would place (not in the model yet), with the requirement it meets. Positions are plan mm. */
 export interface GhostPlacement { readonly key: string; readonly roomId: string; readonly hostId?: string; readonly typeId: string; readonly position: { readonly x: number; readonly y: number }; readonly levelId?: string; readonly heightMm: number; readonly rotationDeg: number; readonly requirementId?: string; readonly reason: string; readonly cite?: string }
 export interface ProposerRequest { readonly typeId: string; readonly roomIds: readonly string[]; readonly options?: Readonly<Record<string, unknown>> }
@@ -3252,10 +3268,11 @@ export interface PlanAreaRead { readonly elementId: string; readonly kind: strin
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; hole?: OpeningHoleReach; values?: Record<string, string | number | boolean>; id?: string }
 export interface OpeningHoleReach { start?: Measure; end?: Measure; below?: Measure; above?: Measure }
 export interface OpeningHole { readonly reach: { readonly start: number; readonly end: number; readonly below: number; readonly above: number }; readonly width: number; readonly height: number; readonly from: number; readonly to: number; readonly bottom: number; readonly top: number }
+export interface CasedOpeningSpec extends OpeningSpec { width: Measure; height: Measure }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
 export interface BeamBlockout { readonly along: Measure; readonly side: "left" | "right"; readonly length: Measure; readonly depth: Measure }
-export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
+export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; pocket?: boolean; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
 export interface SectionalDoorSpec extends OpeningSpec { newTypeId?: string; trackRadiusIn: 12 | 15; liftType: "standard" | "high_lift"; highLift?: Measure; sections?: number; operator?: "trolley" | "jackshaft"; operatorSide?: "left" | "right" }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export type PassageSection = { readonly kind: "space_section"; readonly space: string; readonly from: PlanPoint; readonly to: PlanPoint } | { readonly kind: "door_opening"; readonly opening: string };
@@ -3308,7 +3325,10 @@ export interface PlanViewSpec {
 export interface CeilingViewSpec extends PlanViewSpec {
   showFloorUnderlay?: boolean;
 }
+type ViewLinkDisplay = NonNullable<Extract<EditCommand, { type: "create_3d_view" }>["references"]>[string];
 export interface ViewChanges {
+  /** Replace only the named placements. A null entry restores the default display. */
+  readonly references?: Readonly<Record<string, (Omit<ViewLinkDisplay, "hiddenElements"> & { readonly hiddenElements?: readonly string[] }) | null>>;
   viewTemplate?: string | null;
   discipline?: string | null; scale?: number; cutHeight?: Measure;
   viewTop?: Measure | null; viewTopRef?: "associated_level" | "level_above" | "unlimited" | null;
@@ -4761,6 +4781,18 @@ export interface TitleBlockGraphicSlotSpec {
 export interface TitleBlockGraphicImageSpec { readonly uri: string; readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly width?: TitleBlockLength; readonly height?: TitleBlockLength; readonly keepAspect?: boolean; readonly name?: string }
 /** A title block font face the host serves (documents.titleBlockFonts), ready for a title block definition's fonts. */
 export interface TitleBlockFontFace { readonly family: string; readonly weight: number; readonly file: string; readonly capHeight: number }
+export interface SheetPdfSpec {
+  /** Original PDF as a base64 data URI, one-based page and full displayed page width divided by height. */
+  readonly uri: string;
+  readonly page: number;
+  readonly aspect: number;
+  readonly crop?: { left: number; top: number; right: number; bottom: number };
+  readonly at: SheetPoint;
+  readonly width: Measure;
+  readonly name?: string;
+  readonly id?: string;
+}
+
 /** A picture for documents.placeImage: a PNG/JPEG data: URI (at most 200,000 characters; SVG refused), its top-left corner on the sheet (paper mm, y down), and a width and/or height. */
 export interface SheetImageSpec {
   readonly uri: string; readonly at: SheetPoint; readonly width?: Measure; readonly height?: Measure;
@@ -4771,6 +4803,7 @@ export interface SheetImageSpec {
 export interface PlacedSheetImage { readonly id: string; readonly widthMm: number; readonly heightMm: number; readonly widthPx: number; readonly heightPx: number; readonly dpi: number }
 export interface PictureInfo { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number }
 export interface TitleBlockDefinitionSpec {
+  readonly alignmentGuides?: { columns: number; rows: number; centerlines: boolean };
   readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
   readonly margins?: { readonly top?: TitleBlockLength; readonly right?: TitleBlockLength; readonly bottom?: TitleBlockLength; readonly left?: TitleBlockLength };
   readonly orientation?: "right" | "bottom"; readonly stripWidth?: TitleBlockLength; readonly stripWidthMm?: number; readonly stripHeight?: TitleBlockLength; readonly stripHeightMm?: number;
@@ -6210,6 +6243,24 @@ export interface DecisionTemplateItem {
   readonly defaultValue: string | number | boolean; readonly unit?: string; readonly reasoning: string;
   readonly publicNote?: string; readonly firmPrivateNote?: string; readonly confidence: "high" | "medium" | "low";
   readonly edition?: string; readonly codeCitations?: readonly string[]; readonly tags?: readonly string[];
+}
+export interface IntakeRequirementReceipt {
+  readonly id: string; readonly label: string; readonly discipline: string; readonly status: string;
+  readonly candidates: readonly { readonly id: string; readonly revision: string; readonly sha256: string }[];
+  readonly confirmed: { readonly requirementId: string; readonly reviewedBy: string; readonly pin: { readonly id: string; readonly revision: string; readonly sha256: string } } | null;
+}
+export interface ProjectIntakeBoardV1 {
+  readonly schema: "project-intake-board/v1"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[]; readonly requirements: readonly IntakeRequirementReceipt[];
+}
+export interface ProjectIntakeBoardV2 {
+  readonly schema: "project-intake-board/v2"; readonly basis: "supplied-metadata"; readonly sha256: string; readonly project: string;
+  readonly documents: readonly object[];
+  readonly requirements: readonly (IntakeRequirementReceipt & { readonly owner: string | null; readonly reviewClaim: IntakeRequirementReceipt["confirmed"] })[];
+  readonly counts: {
+    readonly documents: Readonly<Record<string, number>>; readonly requirements: Readonly<Record<string, number>>;
+    readonly requirementsWithoutOwner: number; readonly supplementRevisions: readonly { readonly revision: string; readonly count: number }[];
+  };
 }
 export interface CodeReferenceSummary {
   readonly id: string; readonly provider: string; readonly ruleId: string; readonly title: string;
