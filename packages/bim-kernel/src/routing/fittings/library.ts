@@ -229,10 +229,14 @@ function resolveAuthored(family: FittingFamily, given: RunFitting["params"]): Re
   return result;
 }
 
+// Capture the intrinsic once. Geometry and validation compare each parameter
+// repeatedly, including in isolated script and test realms. Keep signed zeros distinct.
+const sameValue = Object.is;
+
 // Stored fittings already have normalized values. Callers can also supply a
 // partial or edited record, so identity alone cannot stand in for its values.
 function matchesResolved(family: FittingFamily, given: NonNullable<RunFitting["params"]>, resolved: ResolvedFitting["params"]): boolean {
-  for (const { key } of family.params) if (!Object.is(given[key], resolved[key])) return false;
+  for (const { key } of family.params) if (!sameValue(given[key], resolved[key])) return false;
   return !family.pipe || given[PIPE_JOINT_END_TYPE_PARAM] === resolved[PIPE_JOINT_END_TYPE_PARAM];
 }
 
