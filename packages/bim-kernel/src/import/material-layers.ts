@@ -1,5 +1,5 @@
 import type { ServiceCatalogElement } from "../catalog/types";
-import { MATERIAL_EXTERIOR_SIDE_KEY, MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY } from "../materials/contract";
+import { MATERIAL_EXTERIOR_SIDE_KEY, MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, type MaterialDef } from "../materials/contract";
 import {
   MAX_PROJECT_LAYERS,
   PROJECT_ASSET_ID_MAX_LENGTH,
@@ -68,6 +68,16 @@ export const SOLID_COMPONENTS: ReadonlySet<string> = new Set(["footing", "pile",
 /** Whether an element is one body that shows one material: not a door, window or placed part, whose pieces have looks of their own. */
 function isOneBody(product: ImportProduct, own: BimElement): boolean {
   return own.kind === "beam" || own.kind === "column" || (own.kind === "component" && SOLID_COMPONENTS.has(own.category)) || layerHost(product, own) !== null;
+}
+
+/** Where a material shown only for display is indexed by name: apart, so a lookup by name for any other use passes it by. */
+const SHOWN = "\u0001";
+
+function indexMaterial(index: Map<string, string>, name: string, m: MaterialDef): void {
+  const at = m.displayColorOnly ? SHOWN : "";
+  if (!index.has(at + name)) index.set(at + name, m.id);
+  const look = at + namedLookKey(name, m);
+  if (!index.has(look)) index.set(look, m.id);
 }
 
 function withMaterial(own: BimElement, id: string): BimElement {
@@ -166,6 +176,7 @@ export interface ImportLayerPlannerContext {
  */
 export class ImportLayerPlanner {
   private readonly materials = new Map<string, string>();
+  private readonly plainMaterials = new Map<string, string>();
   private sets: Map<string, string> | null = null;
   private readonly nextSuffix = new Map<string, number>();
   private indexedRecords = 0;
@@ -234,7 +245,7 @@ export class ImportLayerPlanner {
       if (!sameLook(has, importedLook(one))) this.lookNotes.add("kept", name);
       return own;
     }
-    return withMaterial(own, this.material(one));
+    return withMaterial(own, this.plainMaterial(one));
   }
 
   /** One note per reason, counting the elements of each kind it left without their layers. */
@@ -306,9 +317,10 @@ export class ImportLayerPlanner {
       const lower = m.material.toLowerCase();
       const withLook = namedLookKey(lower, look);
       const project = this.projectMaterialsByName();
+      // A material shown only for display (as a plain element's is made) comes last, so layers resolve as they always have.
       id = m.sharedName
-        ? (project.get(withLook) ?? this.addOnMaterials.get(withLook))
-        : (project.get(withLook) ?? project.get(lower) ?? this.addOnMaterials.get(lower));
+        ? (project.get(withLook) ?? this.addOnMaterials.get(withLook) ?? project.get(SHOWN + withLook))
+        : (project.get(withLook) ?? project.get(lower) ?? this.addOnMaterials.get(lower) ?? project.get(SHOWN + withLook) ?? project.get(SHOWN + lower));
       if (m.sharedName) this.lookNotes.add("shared", m.material);
     }
     const name = (m.material ?? UNNAMED_MATERIAL).slice(0, 120);
@@ -327,16 +339,36 @@ export class ImportLayerPlanner {
     return id;
   }
 
+  /**
+   * The id of the material a plain element of `m` shows: always one made from the file's colour, marked
+   * `displayColorOnly`. An add-on's or a defined project material of that name would bring its heat, light and glass
+   * properties with it, so only a display-only one of the same name and look is reused (a second import makes no copy).
+   */
+  private plainMaterial(m: ImportMaterial): string {
+    const known = this.plainMaterials.get(m.materialKey);
+    if (known) return known;
+    const look = importedLook(m);
+    const name = (m.material ?? UNNAMED_MATERIAL).slice(0, 120);
+    let id = m.material === null ? undefined : this.projectMaterialsByName().get(SHOWN + namedLookKey(m.material.toLowerCase(), look));
+    if (m.sharedName && m.material !== null) this.lookNotes.add("shared", m.material);
+    if (!id) {
+      id = this.freeId(slug(name, "imported_material"), "material");
+      const entry = { type: PROJECT_MATERIAL_ENTRY_TYPE, id, name, ...look };
+      projectMaterialEntrySchema.parse(entry);
+      this.ctx.push(catalogRecord(projectMaterialRecordId(id), entry));
+      if (m.opacity === 0) this.lookNotes.add("invisible", name);
+    }
+    this.plainMaterials.set(m.materialKey, id);
+    return id;
+  }
+
   /** Project materials the model has, and those this import made, by lower-case name and by name and look. */
   private projectMaterialsByName(): ReadonlyMap<string, string> {
     if (!this.existingMaterials) {
       const byName = new Map<string, string>();
       for (const m of projectMaterials({ elements: this.ctx.elements })) {
         const n = m.name.trim().toLowerCase();
-        if (!n) continue;
-        if (!byName.has(n)) byName.set(n, m.id);
-        const look = namedLookKey(n, m);
-        if (!byName.has(look)) byName.set(look, m.id);
+        if (n) indexMaterial(byName, n, m);
       }
       this.existingMaterials = byName;
     }
@@ -348,11 +380,8 @@ export class ImportLayerPlanner {
       if (r.kind !== "service_catalog") continue;
       const entry = r.entry as unknown as Readonly<Record<string, unknown>>;
       if (entry.type === PROJECT_MATERIAL_ENTRY_TYPE && typeof entry.name === "string" && typeof entry.id === "string" && entry.name !== UNNAMED_MATERIAL) {
-        const n = entry.name.trim().toLowerCase();
-        if (!out.has(n)) out.set(n, entry.id);
         const def = materialDefOfEntry(entry);
-        const look = def ? namedLookKey(n, def) : n;
-        if (!out.has(look)) out.set(look, entry.id);
+        if (def) indexMaterial(out, entry.name.trim().toLowerCase(), def);
       }
     }
     return out;

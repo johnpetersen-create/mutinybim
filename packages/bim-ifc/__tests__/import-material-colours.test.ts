@@ -10,7 +10,7 @@
  * Fails before this change: every material came in as `#a6a6a6`, and an element of one plain material had none.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IMPORTED_MATERIAL_COLOR, landImport, layerSetIn, materialIn, resolveElementFaceMaterials, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { IMPORTED_MATERIAL_COLOR, allMaterials, isProjectAssetRef, landImport, layerSetIn, materialIn, resolveElementFaceMaterials, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { danglingReferences, exportIfc, importIfc, readStep } from "../src";
 import { importMaterialOf } from "../src/import/material-style";
 import { StyledMaterialWriter } from "../src/material-style";
@@ -370,12 +370,11 @@ describe("export and import again", () => {
     const f = start();
     const wall = f.wall("Level 1", "W", [0, 0], 3000, 200, 2700);
     const slab = f.product("Level 1", "IFCSLAB", "S", [0, 5000, -250], f.body([f.extrude(f.rect(4000, 4000, [2000, 2000]), 250)]), ".FLOOR.");
-    // A stated colour with an add-on's name: the add-on's material, as it is.
-    associate(f, coloured(f, "Gypsum board"), wall, slab);
-    const first = run(f.text()).records;
+    associate(f, material(f, "Plain"), wall, slab);
     const ids = (records: readonly BimElement[]) => ["wall", "slab"].map((k) => valueOf(records.find((r) => r.kind === k), "material.id"));
-    const [addOn] = ids(first);
-    expect(typeof addOn).toBe("string");
+    // Someone gives them an add-on's material.
+    const addOn = allMaterials().find((m) => m.name.toLowerCase() === "gypsum board" && !isProjectAssetRef(m.id))!.id;
+    const first = run(f.text()).records.map((r) => (r.kind === "wall" || r.kind === "slab" ? ({ ...r, values: { ...(r as { values?: object }).values, "material.id": addOn } } as BimElement) : r));
     expect(ids(first)).toEqual([addOn, addOn]);
     const { text, back } = roundTrip(landImport(hostModel(), first).model);
     expect(text).toMatch(/IFCMATERIAL\('Gypsum board'/i);
