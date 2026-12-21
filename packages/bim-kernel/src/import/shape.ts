@@ -72,6 +72,8 @@ export interface StraightSweep {
   readonly section: SweepSection;
   /** A rectangle's sides run up and across, not turned about the line. Always true for a circle. */
   readonly upright: boolean;
+  /** Unit direction of a rectangle's width, as the file draws it (either way round). Null for a circle. */
+  readonly across: ImportPoint | null;
 }
 
 /** The solid as a rectangle or circle pushed along a straight line (its centre line), or null. */
@@ -80,7 +82,7 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   if (!only || rest.length > 0 || geometry.unread) return null;
   if (len(only.along) < 1) return null;
   const sweep = (centre: ImportPoint) => ({ start: centre, end: { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z } });
-  if (only.circle) return { ...sweep(only.circle.centre), section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
+  if (only.circle) return { ...sweep(only.circle.centre), section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true, across: null };
   // A rectangle profile, or an outline that is one (a closed polyline, or the section of a brep read as a prism).
   const corners = only.rectangle ? only.base : rectangleCorners(only.base);
   if (!corners) return null;
@@ -90,11 +92,12 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const side1 = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
   const side1Up = Math.abs(side1.z) / Math.max(len(side1), 1e-9);
   const l1 = len(side1);
-  const l2 = len({ x: c.x - b.x, y: c.y - b.y, z: c.z - b.z });
+  const side2 = { x: c.x - b.x, y: c.y - b.y, z: c.z - b.z };
+  const l2 = len(side2);
   const [width, height] = side1Up > 0.5 ? [l2, l1] : [l1, l2];
   // Within about half a degree of up (or of level, for the side across).
   const upright = side1Up > 0.99996 || side1Up < 0.009;
-  return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright };
+  return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright, across: unit3(side1Up > 0.5 ? side2 : side1) };
 }
 
 /** Source readers and the sweep resolver must agree on which edges match the declared run length. */
@@ -111,14 +114,43 @@ export const BOX_LENGTH_UNREAD = "it is drawn as a box, and the length the file 
  * footprint pushed up by its depth, a short riser as its side pushed across, and a sloped one as its side pushed
  * level. The length the file states for the piece says which edge is its line: the push (read as drawn), or a side of
  * the section (`boxEdgeSweep`). A stated length that is none of them, a reason. With no stated length it is read as
- * drawn (other tools, and this one's own export, draw a run along its push). Null: not one straight piece.
+ * drawn (other tools, and this one's own export, draw a run along its push). Its width and height are then named the
+ * way a run here lies (`laidAsRun`). Null: not one straight piece.
  */
 export function runSweep(geometry: ImportGeometry, statedLengthMm: number | undefined): StraightSweep | string | null {
   const sweep = straightSweep(geometry);
-  if (!sweep || sweep.section.shape !== "rect" || statedLengthMm === undefined) return sweep;
-  if (matchesStatedRunLength(len(sub3(sweep.end, sweep.start)), statedLengthMm)) return sweep;
-  return boxEdgeSweep(geometry, statedLengthMm) ?? BOX_LENGTH_UNREAD;
+  if (!sweep || sweep.section.shape !== "rect") return sweep;
+  if (statedLengthMm === undefined || matchesStatedRunLength(len(sub3(sweep.end, sweep.start)), statedLengthMm)) return laidAsRun(sweep);
+  const box = boxEdgeSweep(geometry, statedLengthMm);
+  return box ? laidAsRun(box) : BOX_LENGTH_UNREAD;
 }
+
+/** A line this close to plumb has no level direction of its own to lay a section by (as the kernel's own risers). */
+const PLUMB = 0.999;
+/** The plan directions, degrees from x, an upright run's width is kept within: off 45 so runs set at 45 are all named alike. */
+const RISER_WIDTH_FROM_DEG = 40;
+
+/**
+ * A rectangular run's section with its width and height named the way a run lies. A level or sloped run carries its
+ * width level, however steep. An upright one has no level of its own, so which side the file lists first says
+ * nothing: its width is the side nearer north-south (the way a riser lies with nothing said, `RISER_DEFAULT_WIDTH_AXIS`),
+ * so risers that meet name the same side the same. The body is the file's either way: `across` turns with the names.
+ */
+function laidAsRun(sweep: StraightSweep): StraightSweep {
+  const { section: s, across } = sweep;
+  if (s.shape !== "rect" || !across) return sweep;
+  const u = unit3(sub3(sweep.end, sweep.start));
+  const other = unit3({ x: u.y * across.z - u.z * across.y, y: u.z * across.x - u.x * across.z, z: u.x * across.y - u.y * across.x });
+  const turned = { ...sweep, section: { shape: "rect", width: s.height, height: s.width }, across: other } as const;
+  if (Math.abs(u.z) < PLUMB) return Math.abs(other.z) < 0.009 && Math.abs(across.z) >= 0.009 ? { ...turned, upright: true } : sweep;
+  const deg = (((Math.atan2(across.y, across.x) * 180) / Math.PI) + 360) % 180;
+  return deg >= RISER_WIDTH_FROM_DEG && deg < RISER_WIDTH_FROM_DEG + 90 ? sweep : turned;
+}
+
+const unit3 = (p: ImportPoint): ImportPoint => {
+  const l = Math.max(len(p), 1e-9);
+  return { x: p.x / l, y: p.y / l, z: p.z / l };
+};
 
 const sub3 = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
 
@@ -152,7 +184,7 @@ function boxEdgeSweep(geometry: ImportGeometry, lengthMm: number): StraightSweep
   // Width the edge nearer level; the section stands upright when that edge is level.
   const slope = (v: ImportPoint): number => Math.abs(v.z) / Math.max(len(v), 1e-9);
   const [width, height] = slope(other) <= slope(push) ? [other, push] : [push, other];
-  return { start, end, section: { shape: "rect", width: len(width), height: len(height) }, upright: slope(width) < 0.009 };
+  return { start, end, section: { shape: "rect", width: len(width), height: len(height) }, upright: slope(width) < 0.009, across: unit3(width) };
 }
 
 /**
@@ -176,7 +208,7 @@ export function lyingSweep(geometry: ImportGeometry): StraightSweep | null {
   const [p, q] = ab >= bc ? [mid(a, d), mid(b, c)] : [mid(a, b), mid(d, c)];
   // A footprint has no direction of its own: the line starts at its west end (its south end, running north-south).
   const [start, end] = Math.abs(p.x - q.x) > SAME_LENGTH_MM ? (p.x < q.x ? [p, q] : [q, p]) : p.y < q.y ? [p, q] : [q, p];
-  return { start, end, section: { shape: "rect", width: Math.min(ab, bc), height: up }, upright: true };
+  return { start, end, section: { shape: "rect", width: Math.min(ab, bc), height: up }, upright: true, across: unit3(ab >= bc ? sub3(c, b) : sub3(b, a)) };
 }
 
 /**
