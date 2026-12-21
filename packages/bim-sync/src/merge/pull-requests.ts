@@ -124,5 +124,7 @@ export type PullRequestAction =
   | (Versioned & { action: "pullReview"; decision: "approved" | "changes_requested"; note?: string });
 export interface PullRequestPort {
   readonly live?: boolean;
+  /** Hosted human review only. The server resolves the source from the proposal and verifies every pin. */
+  land?(pin: Pick<PullRequestView, "id" | "version" | "proposalId" | "branchId" | "targetId" | "branchHead" | "mainHead">): Promise<void>;
   request(action: PullRequestAction): Promise<PullRequestResult>;
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { LintEngine } from "./engine";
+import { activeLintRules } from "./rules";
+import { rulesFor } from "./rules/registry";
+import { effectiveLintConfig } from "./settings";
 import { readLintConfig, type Finding, type Severity } from "./types";
 
 /**
@@ -58,7 +61,7 @@ export interface MergeProposalChecks {
   readonly version: typeof MERGE_CHECKS_VERSION;
   /** The branch revision checked. */
   readonly revision: number;
-  /** Changed elements still on the branch, which the checks read. */
+  /** Live changes submitted to the checks. See complete and each check's note for limits. */
   readonly checked: number;
   /** Changed elements the branch removed (nothing left to check). */
   readonly removed: number;
@@ -82,7 +85,7 @@ export interface MergeProposalCheckOptions {
   readonly top?: number;
   /** Optional total limit on sheets read. Skipped sheets keep the check incomplete. */
   readonly maxSheets?: number;
-  /** Most affected elements the clash check looks around (default 5000). */
+  /** Most affected elements in the clash check (default 5000). Paper-only changes do not use this budget. */
   readonly maxClashIds?: number;
   /** Printed on the title block for Print Proof. */
   readonly projectName?: string;
@@ -100,6 +103,7 @@ export const SHEET_PROOF_SEVERITY: Readonly<Record<SheetProofKind, Severity>> = 
   unit_leak: "warning",
   viewport_overhang: "warning",
   viewport_overlap: "warning",
+  note_overhang: "warning",
   tight: "info",
 };
 
@@ -120,19 +124,31 @@ function live(model: ModelState, id: string): BimElement | undefined {
 
 function clashFindings(model: ModelState, present: readonly string[], limit: number): { findings: MergeCheckFinding[]; note?: string } {
   if (present.length === 0) return { findings: [] };
+  // Print Proof and validation still see every document. Conserve the coordination
+  // budget for model changes, unless a configured rule also checks or reads documents.
+  const config = readLintConfig({ ruleset: "coordination" });
+  const rules = rulesFor(activeLintRules(), effectiveLintConfig(model, config));
+  const usesDocuments = rules.some(rule => rule.scope === "document" || (rule.scope === "edit" && !rule.kinds));
+  const inputs = new Set<string>(rules.flatMap(rule => [...(rule.kinds ?? []), ...(rule.reads ?? [])]));
+  const candidates = usesDocuments ? present : present.filter(id => {
+    const kind = model.elements[id]?.kind;
+    return !kind || inputs.has(kind) || kindRowOf(kind)?.nature !== "document";
+  });
+  // An empty id list would ask the engine to check the whole model.
+  if (!candidates.length) return { findings: [] };
   const engine = new LintEngine();
   engine.build(model);
   // A type-only edit can move a placed body or its clearance into another element.
   // Use the same indexed expansion as lintEdit, bounded by the proposal budget.
-  const affected = engine.withTypedInstances(present.slice(0, limit), model, model);
+  const affected = engine.withTypedInstances(candidates.slice(0, limit), model, model);
   const ids = affected.slice(0, limit);
   const changed = new Set(ids);
-  const raw: readonly Finding[] = engine.check({ config: readLintConfig({ ruleset: "coordination" }), ids });
+  const raw: readonly Finding[] = engine.check({ config, ids });
   const findings: MergeCheckFinding[] = raw
     .filter((f) => f.elementIds.some((id) => changed.has(id)) || f.dependencyIds?.some((id) => changed.has(id)))
     .map((f) => ({ check: "clash", rule: f.rule, severity: f.severity, message: f.message, elementIds: f.elementIds, ...(f.at.level ? { level: f.at.level } : {}) }));
-  if (present.length > limit) return { findings, note: `Looked around the first ${limit} of ${present.length} changed elements.` };
-  if (affected.length > limit) return { findings, note: `Looked around the first ${limit} of ${affected.length} affected elements, including instances of changed types.` };
+  if (candidates.length > limit) return { findings, note: `Clash checks covered the first ${limit} of ${candidates.length} eligible changes.` };
+  if (affected.length > limit) return { findings, note: `Clash checks covered the first ${limit} of ${affected.length} affected elements, including instances of changed types.` };
   return { findings };
 }
 
@@ -187,13 +203,13 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, MergeCheckSummary>>, checked: number, sheets: number): string {
-  const scope = `Checked ${plural(checked, "changed element")}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
   const notRun = MERGE_CHECK_KINDS.filter((k) => !by[k].ran);
   const limited = MERGE_CHECK_KINDS.flatMap((k) => by[k].ran && by[k].note ? [by[k].note] : []);
   const tail = (notRun.length > 0 ? ` The ${notRun.join(" and ")} check${notRun.length === 1 ? "" : "s"} couldn't run.` : "") +
     (limited.length ? ` ${limited.join(" ")}` : "");
+  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${plural(checked, "changed element")}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
   const total = counts.error + counts.warning + counts.info;
-  if (total === 0) return tail ? `${scope}. Checks incomplete.${tail}` : `${scope}: no findings.`;
+  if (total === 0) return tail ? `${scope}.${tail}` : `${scope}: no findings.`;
   const sev = [counts.error ? plural(counts.error, "error") : "", counts.warning ? plural(counts.warning, "warning") : "", counts.info ? plural(counts.info, "note") : ""].filter(Boolean).join(", ");
   const n = (k: MergeCheckKind) => by[k].error + by[k].warning + by[k].info;
   const kinds = [n("clash") ? plural(n("clash"), "clash", "clashes") : "", n("validation") ? plural(n("validation"), "validation issue") : "", n("sheet") ? plural(n("sheet"), "sheet finding") : ""].filter(Boolean).join(", ");
@@ -239,7 +255,7 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
   const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
-  const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000));
+  const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000) || 1);
   const topN = Math.max(1, Math.min(50, Math.round(options.top ?? 10)));
 
   const top: MergeCheckFinding[] = [];

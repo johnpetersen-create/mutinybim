@@ -23,6 +23,12 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "resize-door", title: "Resize door",
+    builds: "Widen a sample door in place. Set showcase to true to resize D102 on A-103.",
+    topics: ["resizeOpening", "door width", "A-103"] },
+  { name: "document-conflicts", title: "Record a drawing discrepancy",
+    builds: "Pin the conflicting plan and schedule widths to a door and print both statements in the RFI table.",
+    topics: ["conflict", "discrepancy", "request for information", "question", "rfi", "door schedule"] },
   { name: "drawing-offsets", title: "Drawing offsets",
     builds: "Check a wall against DWG and PDF backgrounds or review existing Showcase links.",
     topics: ["drawings", "off-linked-drawing", "PDF", "DWG", "DXF", "wall alignment", "compare model walls and columns", "linked architectural background"] },
@@ -132,6 +138,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "cleanout-equivalents", title: "Cleanout equivalents",
     builds: "Lays out a water closet, a hand sink and a floor drain on a 4 in. PVC building drain to a sewer manhole, then proposes and places the cleanouts the code asks for (plumbing.proposeCleanouts): the closet and sink have confirmed removable access to the first turn (VPC/IPC 708.1.6, 708.1.5 Exception 1). The 40 ft interval starts at that turn (708.1.4). The floor drain and sewer junction require separate access (708.1.3). The check (cleanout-required-missing) flags exactly the proposed spots and none once they are in. Each cleanout is PVC like its drain and keeps 18 in. clear in front of its plug (708.1.10).",
     topics: ["cleanout", "cleanouts", "cleanout equivalent", "propose cleanouts", "proposeCleanouts", "cleanout-required-missing", "IPC 708", "708.1.4", "708.1.6", "708.1.5", "708.1.3", "708.1.10", "VPC", "Virginia", "removable trap", "p-trap", "slip joint", "integral trap", "water closet", "change of direction", "40 ft", "sewer junction", "building drain", "manhole", "clearance", "PVC cleanout", "base of stack", "upper end", "code edition"] },
+  { name: "anchor-base-plates", title: "Base plates and anchor rods",
+    builds: "Models three steel base plates with anchor rods on pad footings: a rectangular 2 x 2 rod pattern, a plate turned 45 degrees with rods placed by edge distance, and a custom list of rod coordinates on a footing narrower than its plate (a warning, not an error). Every size, rod diameter, length and embedment is stated by the script and stored as given; nothing is designed or computed from a load. Puts an Anchor Rod Schedule and a Base Plate Schedule in the model (plate volume and weight come from the plate geometry) and reads their rows and the geometric findings back.",
+    topics: ["anchor rod", "anchor bolt", "base plate", "baseplate", "anchorage", "anchorage.assembly", "struct.anchor_assembly", "embedment", "rod pattern", "rod coordinates", "plate weight", "anchor rod schedule", "base plate schedule", "column base", "pedestal", "footing", "plate rotation"] },
   { name: "precast-parking-bay", title: "Precast parking bay",
     builds: "Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.",
     topics: ["precast", "prestressed", "double tee", "12DT30", "inverted tee", "L-beam", "spandrel", "parking garage", "parking structure", "precast column", "concrete volume", "cubic yards", "takeoff", "pricing", "cost"] },
@@ -159,6 +168,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "footing-clash", title: "Check a pipe through a footing", fixture: "showcase",
     builds: "Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.",
     topics: ["footing clash", "pipe through footing", "pipe below footing", "pad clash", "foundation clash", "S-101", "F2B", "checks.clashReport"] },
+  { name: "plan-visibility-explainer", title: "Why a plan draws what it draws",
+    builds: "Draws a column and two braces on Level 1 (one raised to 24 ft), a structure foundation plan with a bounded view range (cut 600 mm, bottom -1500 mm, top 1200 mm) and a tag on each brace, then reads documents.planVisibility: the raised brace and its tag are left off because they lie above the view range, and the report names the view setting that changes each result.",
+    topics: ["plan visibility", "view range", "foundation plan", "roof bracing on foundation plan", "tags on hidden elements", "annotation visibility", "view top", "cut height", "documents.planVisibility", "documents.planView", "why is it drawn", "discipline halftone"] },
   { name: "footing-concrete-volume", title: "Footing concrete volume",
     builds: "Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.",
     topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "CY", "qto.volume", "footing schedule", "struct.footing", "struct.footing_thickness_mm", "footing thickness", "imported footing", "IFC footing", "IfcFooting", "takeoff", "building.footing", "documents.schedule", "scheduleRows"] },
@@ -223,6 +235,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
   { name: "door-schedule-category", title: "Door schedule category", builds: "Create a door schedule with the mark and fire rating fields. An optional control refuses the unsupported door category without staging an edit.",
     topics: ["door schedule", "schedule category", "fire rating", "classes", "refusal"] },
+  { name: "part-headroom", title: "Check part limits before saving",
+    builds: "Report the room left for sketches, profiles, features, planes, polygon corners and outline edges. Check the 30-tooth wheel on Showcase E-001 or a sample box in an empty model.",
+    fixture: "showcase",
+    topics: ["part limits", "PartBuilder.headroom", "polygon corners", "sketches", "outline edges", "gear"] },
   { name: "piece-mark-schedule", title: "Precast piece-mark schedule",
     builds: "Places six precast columns under two piece marks, one cast 1 in. taller, and schedules them one row per mark (itemize off, grouped by mark) with a count and the summed length and volume of each mark's pieces on its grouped row instead of <varies>.",
     topics: ["piece mark", "precast", "schedule", "itemize", "grouped rows", "combined rows", "count", "totals", "sum", "volume", "qto.volume", "quantity takeoff", "<varies>", "Calculate totals"] },
@@ -282,6 +298,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
   },
   {
+    name: "which-elements-changed",
+    title: "Which added elements changed a result",
+    builds: "A landing lit by one luminaire, then a VAV box under it and a receptacle. Reruns the floor lighting without each in memory and names the VAV box.",
+    topics: ["ablation", "which changed", "lighting", "obstruction", "cross-trade", "snapshots"],
+  },
+  {
     name: "service-chase",
     title: "Check insulated pipes between two parallel walls",
     builds: "Check two wrapped runs against one named pair of walls with a 150 mm clear gap. Only the offset pipe lacks the 10 mm reserve.",
@@ -314,7 +336,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "print-proof",
     title: "Proof a printed sheet against the model",
-    builds: "A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.",
+    builds: "Print Proof locates two overlapping room labels and a sheet note printed across the left border (note_overhang).",
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
@@ -780,6 +802,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural", "load path", "reactions", "beam", "column", "footing", "check beam deflection", "gravity load", "struct.load_path", "S-301", "column loads", "unsupported beam ends", "add-on read"],
   },
   {
+    name: "structural-3d-discipline",
+    title: "Structural 3D discipline context",
+    builds: "Creates synthetic W-beam, wall and packaged-unit examples, then saves a Structural 3D view. The beam is shown in ink; architecture and mechanical context stay visible as halftone. Category visibility overrides remain available, and the script performs no design check.",
+    topics: ["structural", "3D view", "discipline", "halftone", "visibility", "category override"],
+  },
+  {
     name: "swap-terminal-neck-size",
     title: "Swap terminal neck size",
     builds: "A kitchen exhaust grille E2 with a 4\"x4\" inlet on a 4\"x4\" branch, swapped for the 50 CFM grille whose inlet is 6\"x4\". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.",
@@ -1214,6 +1242,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
   },
   {
+    name: "ifc-mesh",
+    title: "Read the mesh file of an object imported as a free-form mesh",
+    builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
+  },
+  {
     name: "ifc-holes",
     title: "List the holes an imported wall and slab came in with",
     builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",
@@ -1235,7 +1270,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "precast-bearing-check",
-    title: "Precast bearing and member clashes",
+    title: "Precast bearing and a beam-column clash",
     builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
     topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
   },
@@ -1266,8 +1301,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "wall-recess",
     title: "Flush outlet in a one-sided wall recess",
-    builds: "A wall-face electrical device with a recessed back box and a larger proud plate. Three type lengths describe the recess for clash checks without cutting a hole through the wall.",
-    topics: ["wall recess", "recessed box", "flush outlet", "recessed device", "wall pocket", "back box", "flush receptacle", "wall_recess_depth"],
+    builds: "A wall-face electrical device with a recessed back box and a larger proud plate. Three type lengths describe the recess for clash checks without cutting a hole through the wall. Preview with showcase=true and the Studio IFC to review a linked wall clash even when the native recess fits.",
+    topics: ["wall recess", "recessed box", "flush outlet", "recessed device", "wall pocket", "back box", "flush receptacle", "wall_recess_depth", "linked wall recess", "linked wall clash"],
   },
   {
     name: "window-trim-on-wall-face",
@@ -1318,10 +1353,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["3d view", "iso", "isometric", "pipe iso", "coordination", "fit elements", "zoom to pipes", "linked IFC walls", "crop box", "render view", "linked model", "ifc", "context", "construction documents", "paper mm"],
   },
   {
+    name: "annotated-3d-detail",
+    title: "Annotated isometric equipment detail",
+    builds: "Draws a rooftop unit on its curb as a locked isometric (`documents.setView(ctx, view, { locked: true })`), tags its four parts (`documents.autoTag`), adds two notes whose leaders follow model points (`drafting.note` with `to: { element, at }`, text placed with `documents.pointIn3dView`) and two dimensions that read true model length (`documents.dimension` with `along: { element, edge }`). Places the view on a sheet at 1/2\" = 1'-0\", takes it off (`documents.removeViewport`) and places it again at 3/4\" = 1'-0\": the annotation belongs to the view and comes back with it at the new scale, the same size on paper.",
+    topics: ["3d view", "annotate 3d view", "annotated isometric", "isometric detail", "equipment detail", "axonometric", "lock view", "locked view", "tag 3d view", "dimension 3d view", "note on 3d view", "leader", "true length", "rooftop unit", "roof curb", "remove viewport", "place again at another scale", "construction documents"],
+  },
+  {
     name: "printed-3d-floors",
     title: "Printed 3D views of floors, roofs and ceilings",
     builds: "Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.",
     topics: ["3d view", "printed 3d view", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
+  },
+  {
+    name: "hide-linked-elements",
+    title: "Hide one linked element in a view",
+    builds: "Finds an IFC class with two or more elements on a linked model (proxies first), makes a 3D view around them, hides the first by GlobalId with `documents.hideLinkedElements` and renders it: the hidden one is gone and its neighbours of the same category still print. On the Showcase with its linked IFC files it hides the Classroom's exterior wall of rooms.ifc, as G-918 does; with no linked IFC it changes nothing.",
+    topics: ["linked", "linked model", "ifc", "hide linked element", "hide in view", "GlobalId", "proxy", "IfcBuildingElementProxy", "stale object", "superseded", "3d view", "render view", "visibility"],
   },
   {
     name: "parking-ramp",
@@ -1340,6 +1387,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Jet fans in double tee troughs: clash by section",
     builds: "Draws two 12DT34 double tees side by side and four jet-fan-sized 24 x 18 in. boxes hung from them: one in a tee's trough between its stems, one in the joint trough between the two tees, one across a stem and one 3 in. below a stem. checks.clashes tests a precast tee by its real section (flange and tapered stems), so only the box across the stem is a hard clash, and the clear ones, 3 in. from the concrete, raise no clearance warning either. A plain rectangular beam is still tested as its box.",
     topics: ["double tee", "double tee clash", "tee section", "inverted tee", "stem", "stems", "trough", "between stems", "joint trough", "jet fan", "jet fans", "garage ventilation", "sprinkler main", "hung equipment", "headroom", "precast", "parking garage", "false clash", "hard clash", "clash", "clashes", "checks.clashes", "section", "12DT34"],
+  },
+  {
+    name: "structural-frame-parts",
+    title: "A frame drawn as parts: class it as structure",
+    builds: "Draws one bay of a frame as a supplier's model brings it in: four frame columns standing in two side walls, a base plate under each and two crossing roof-plane brace rods, all generic part types, with one duct through a rod and one under it. As generic parts every column, plate and rod in a wall or against the next piece is a hard clash. equipment.setClass gives them struct.framing_part (the columns by part type, the rest by part): they draw under Structure and checks.clashes reads them as an obstacle like a column or beam, so the walls and the frame's own connections read clean and the duct through the brace rod is the one hard clash left.",
+    topics: ["structural part", "part is structure", "frame part", "framing part", "struct.framing_part", "equipment.setClass", "set_element_class", "class", "steel frame", "metal building", "pre-engineered building", "frame column", "base plate", "cap plate", "brace rod", "rod bracing", "x brace", "purlin", "girt", "column in wall", "false clash", "hard clash", "clash", "clashes", "checks.clashes", "structure", "generic part"],
   },
   {
     name: "double-tee-column-blockout",

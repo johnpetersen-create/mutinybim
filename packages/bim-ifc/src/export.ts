@@ -48,7 +48,9 @@ import {
   mountedPositions,
   organizationOf,
   parameterOfParamDef,
-  partGeometryReady,
+  partModelReady,
+  meshFileBodyOf,
+  meshFileExact,
   partBodyMeshes,
   phaseStatusAt,
   pipeMaterialOf,
@@ -1314,11 +1316,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         let body: StepRef | null = null;
         if (type) {
           try {
-            if (type.definition.model && partGeometryReady()) {
+            if (type.definition.model && partModelReady(type.definition)) {
               // The same solid the screen, sheets and clash read; its feature boxes are for picking only.
               // One item per rigid piece: a part that doesn't move has one, a part that moves one per body.
               const bodies = partBodyMeshes(type.definition, el.values, "fine");
-              body = geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
+              // A mesh file's triangles are written with its own numbers, unrounded (`mesh-file.ts`).
+              const file = meshFileBodyOf(type.definition);
+              body = file ? geo.meshes([meshFileExact(file) ?? bodies[0]!.mesh].map((m) => ({ positions: mountedPositions(m.positions, el.mount), indices: m.indices })), true, true)
+                : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
             } else {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const solids = resolveGeometry(type.definition, el.values);
@@ -1718,6 +1723,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const height = componentHeightMm(el);
         const bottom = componentBaseMm(el) - offsetZ;
         if (height !== null) body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: bottom }, { x: el.size.x / 2, y: el.size.y / 2, z: bottom + height });
+      } else if (el.kind === "component" && p) {
+        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry, "check");
+        if (parts) {
+          body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
+          if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.

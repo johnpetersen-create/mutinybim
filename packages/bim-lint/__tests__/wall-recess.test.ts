@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { asElementId, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { config, engineFor, Model } from "./fixtures";
+import { config, engineFor, linkedBuilding, Model } from "./fixtures";
 
 function partition() {
   const m = new Model();
@@ -102,5 +102,43 @@ describe("one-sided device recess", () => {
     expect(hard(m)).toBe(false);
     m.ok({ type: "set_element_phases", ids: ["door"], phaseCreated: "phase-new", phaseDemolished: "phase-new" });
     expect(hard(m)).toBe(true);
+  });
+});
+
+describe("native recess at linked wall bounds", () => {
+  function findings(part: PartTypeDefinition, side: 1 | -1 = 1) {
+    const m = partition();
+    place(m, part, side);
+    const wall = (globalId: string, box: readonly [number, number, number, number, number, number]) =>
+      ({ globalId, name: globalId, ifcClass: "IFCWALL", kind: "wall" as const, storey: "Level 1", box });
+    const link = { ...linkedBuilding(), elements: [
+      wall("aligned", [-60, 0, 0, 60, 4000, 3000]),
+      wall("shifted", [-65, 0, 0, 55, 4000, 3000]),
+      wall("crossing", [-2000, 940, 0, 2000, 1060, 3000]),
+      wall("end", [-60, 990, 0, 60, 4000, 3000]),
+      wall("low", [-60, 0, 0, 60, 4000, 520]),
+    ] };
+    return engineFor(m.head, [link]).check({ config: config({ ruleset: "issue", include_linked: true }) })
+      .filter(f => f.rule === "clash-hard" && f.linked?.length);
+  }
+
+  it.each<[1 | -1, PartTypeDefinition]>([[1, device()], [-1, { ...device(), category: "mechanical_equipment" }]])(
+    "keeps every hit and advises checking only the aligned wall on side %i", (side, type) => {
+      const hits = findings(type, side);
+      expect(hits).toHaveLength(5);
+      expect(hits.every(f => f.severity === "error")).toBe(true);
+      expect(hits.filter(f => f.message.includes("native recess"))).toEqual([
+        expect.objectContaining({
+          linked: [expect.objectContaining({ globalId: "aligned" })],
+          fix: { tool: "bim_run_script", hint: expect.stringContaining("in section") },
+        }),
+      ]);
+    },
+  );
+
+  it("gives no fit advice when the declared depth is insufficient", () => {
+    const hits = findings(device(60, 100, 69));
+    expect(hits).toHaveLength(5);
+    expect(hits.some(f => f.message.includes("native recess"))).toBe(false);
   });
 });

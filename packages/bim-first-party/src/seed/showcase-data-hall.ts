@@ -997,12 +997,12 @@ export function showcaseDataHall(): readonly Command[] {
     {
       type: "set_element_values",
       elementIds: luminaires.map((light) => light.partId),
-      values: { ...demoBattery, "electrical.emergency_lumens": 1400 },
+      values: { ...demoBattery, "electrical.photometric_profile": "troffer_2x4_led", "electrical.emergency_lumens": 1400 },
     },
     {
       type: "set_element_values",
       elementIds: sconces.map((light) => light.partId),
-      values: { ...demoBattery, "electrical.emergency_lumens": 1200 },
+      values: { ...demoBattery, "electrical.photometric_profile": "exterior_wall_pack_led", "electrical.emergency_lumens": 1200 },
     },
 
     // Full Multi-Row Overhead Data Hall MEP Routes (Cable Tray Grid, 2N Busway A/B, Liquid Cooling Supply/Return)

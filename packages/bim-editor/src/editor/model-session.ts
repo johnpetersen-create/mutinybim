@@ -171,6 +171,10 @@ export type Selection =
   | {
       readonly kind: 'reference'
       readonly referenceLabel: string
+      /** The linked model (link id) the element is in. */
+      readonly referenceId?: string
+      /** The element's IFC GlobalId, once its properties are read; null when the file gives none (an unplaced marker has none either). */
+      readonly globalId?: string | null
       /** What the IFC file says (null for a device the IFC left out, or when it couldn't be read). */
       readonly properties: ReferenceItemProperties | null
       /** Plain-language reason when the properties could not be read. */
@@ -1650,8 +1654,49 @@ export class ModelSession {
       )
   }
 
+  /** The elements whose mesh files were last looked for, so a redraw asks again only after the model changes. */
+  private meshFilesFor: ModelState['elements'] | null = null
+
+  /**
+   * Fetch the mesh files the model names that this tab hasn't yet (an imported object's exact shape), each checked
+   * against its digest; redraw once any arrive. One that can't be had is said once: its parts draw nothing, never a box.
+   */
+  private loadMeshFiles(elements: ModelState['elements']) {
+    if (this.meshFilesFor === elements || !this.kernel) return
+    this.meshFilesFor = elements
+    const kernel = this.kernel
+    const port = this.references?.meshFile
+    const wanted = kernel.meshFileDigestsOf(elements).filter((d) => !kernel.meshFileBodies.has(d) && !this.meshFilesTried.has(d))
+    if (wanted.length === 0) return
+    for (const d of wanted) this.meshFilesTried.add(d)
+    const asking = new Set(wanted)
+    const store = {
+      get: async (digest: string): Promise<Uint8Array | null> => {
+        // One already asked for and not had isn't asked again until the tab reloads.
+        if (!port || !asking.has(digest)) return null
+        const answer = await port({ digest })
+        return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+      },
+    }
+    void kernel.loadMeshFiles(elements, store).then(
+      ({ loaded, missing: all }) => {
+        if (this.disposed) return
+        const missing = all.filter((m) => asking.has(m.digest))
+        if (loaded > 0) this.redraw()
+        if (missing.length > 0) {
+          console.error('[model-session] mesh files missing', missing)
+          this.events.onActivity(`${missing.length === 1 ? '1 imported shape' : `${missing.length} imported shapes`} couldn't be loaded (${missing[0]?.why ?? 'missing'}), so ${missing.length === 1 ? 'its parts are' : 'their parts are'} not drawn.`)
+        }
+      },
+      (err: unknown) => console.error('[model-session] mesh files failed to load', err),
+    )
+  }
+
+  private readonly meshFilesTried = new Set<string>()
+
   private redraw() {
     if (!this.accepted || !this.view) return
+    this.loadMeshFiles(this.accepted.elements)
     const shown = this.preview ?? this.view
     if (!this.is2dDrawingActive) {
       this.viewer?.setAuthored(this.accepted, shown)
@@ -1862,7 +1907,7 @@ export class ModelSession {
     const hasRevit = !!(ref?.parametersSource && this.revitParametersUrl)
     if (pick.source === 'marker') {
       const unplaced = this.unplaced.get(pick.referenceId)?.get(pick.markerId) ?? null
-      const base = { kind: 'reference', referenceLabel, properties: null, problem: null, unplaced } as const
+      const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId: null, properties: null, problem: null, unplaced } as const
       this.events.onSelection({ ...base, revit: hasRevit && unplaced ? { status: 'loading' } : null })
       if (ref && unplaced) void this.loadRevit(ref, { elementId: unplaced.elementId }, token, (revit) => this.events.onSelection({ ...base, revit }))
       return pick
@@ -1876,8 +1921,8 @@ export class ModelSession {
       problem = "This element's properties couldn't be read. Select it again; if it keeps happening, reload the page."
     }
     if (token !== this.selectionToken) return pick
-    const base = { kind: 'reference', referenceLabel, properties, problem, unplaced: null } as const
     const globalId = properties?.attributes.find((a) => a.name === 'GlobalId')?.value ?? null
+    const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null } as const
     if (!hasRevit || !ref || !properties) {
       this.events.onSelection({ ...base, revit: null })
     } else if (!globalId) {

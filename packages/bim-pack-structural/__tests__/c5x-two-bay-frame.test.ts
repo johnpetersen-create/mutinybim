@@ -111,7 +111,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review"]);
     expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column"]);
     expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
@@ -171,9 +171,11 @@ describe("c5x the Structural pack goes through the contract", () => {
 
   it("every class carries the IFC hint the exporter reads", () => {
     // The precast classes write as their parents' IfcBeam / IfcColumn: a hint of their own would claim every imported IfcBeam BEAM.
+    // A framing part writes as the generic model it is a child of (a proxy; an imported plate stays an IfcPlate). Export only: no imported proxy lands as structure by guessing.
+    expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
     const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
     expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
-    expect(ifc).toEqual({ "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR" });
+    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/" });
   });
 });
 

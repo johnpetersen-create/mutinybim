@@ -38,10 +38,10 @@ const pull: PullRequestView = {
 }
 const result: PullRequestResult = { viewerId: reviewer.id, canConfigure: false, candidates: [author, reviewer], pulls: [pull] }
 
-function mount(reply: (action: PullRequestAction) => PullRequestResult, options: Partial<DeskProps> = {}, live = false) {
+function mount(reply: (action: PullRequestAction) => PullRequestResult, options: Partial<DeskProps> = {}, live = false, land?: () => Promise<void>) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
   const request = jest.fn(async (action: PullRequestAction) => reply(action))
-  const host = { ...local, data: { ...local.data, pullRequests: { request, live } } }
+  const host = { ...local, data: { ...local.data, pullRequests: { request, live, land } } }
   render(<EditorHostProvider host={host}>
     <PullRequestDesk projectId="project" projectName="Studio" currentBranch={source} branches={[source]}
       model={{ modelId: source.modelId, revision: asRevision(5), settings: DEFAULT_SETTINGS, elements: {}, connections: [] }}
@@ -243,4 +243,22 @@ it('identifies partial coverage separately from the revision and finding count',
   expect(screen.getByText('Checked 5000 of 7029 changes.')).toBeVisible()
   expect(screen.getByText(/Rev 5 · 1 finding/)).toBeVisible()
   expect(screen.getAllByText('Complete')).toHaveLength(2)
+})
+
+
+it('confirms the exact reviewed pair from Main without navigating to the source', async () => {
+  const land = jest.fn(async () => {})
+  const onOpenPullRequestBranch = jest.fn()
+  const request = mount(() => ({ ...result, viewerId: author.id, pull: {
+    ...pull, canMerge: true, canManage: true, canReview: false, blockers: [],
+  } }), { currentBranch: null, focusRecordId: pull.id, onOpenPullRequestBranch }, false, land)
+  fireEvent.click(await screen.findByTestId('pr-merge'))
+  expect(land).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm merge' }))
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(land).toHaveBeenCalledWith({
+    id: 'review', version: 7, proposalId: 'approval-set', branchId: 'east', targetId: 'wing', branchHead: 5, mainHead: 9,
+  })
+  expect(onOpenPullRequestBranch).not.toHaveBeenCalled()
+  expect(request).toHaveBeenLastCalledWith({ action: 'pullGet', id: pull.id })
 })

@@ -160,6 +160,8 @@ export interface BranchProposalPlan {
   readonly conflicts: readonly { readonly elementId: string; readonly words: string }[];
   /** This person's open proposal for the branch, which saving refreshes. */
   readonly refreshes?: string;
+  /** A hosted discussion must keep its identity and version through approval. */
+  readonly pull?: { readonly id: string; readonly version: number };
   readonly checksWords?: string;
 }
 export type BranchProposalPlanResult =

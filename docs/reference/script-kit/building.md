@@ -44,6 +44,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.storeyWallFacePartCopy`](#buildingstoreywallfacepartcopy): Review one type-default native wall-face part, optionally with its dedicated single-device electrical branch, on a selected wall on another storey.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
+- [`building.resizeOpening`](#buildingresizeopening): Resize a door, window or opening in place.
 - [`building.moveOpening`](#buildingmoveopening): Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).
 - [`building.setWallEndAttachment`](#buildingsetwallendattachment): Record the end or side face of another straight wall that this straight wall end should meet.
 - [`building.moveWallEnd`](#buildingmovewallend): Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
@@ -1875,6 +1876,36 @@ export default defineScript({
     ] });
     // The changes from the same 4 m wall are +1 m and -1 m. Nothing is applied.
     ctx.report("Wall alternatives", result);
+  },
+});
+```
+
+</details>
+
+## building.resizeOpening
+
+Resize a door, window or opening in place. Keep the centre and sill. For round openings give the diameter twice.
+
+```ts
+resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void
+```
+
+Topics: set_opening_size, resize opening, architecture
+
+Search phrases: resize door, resize window, resize existing window, resize existing door, change door width, change door height, change window width, change window height, set opening size
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36) });
+    building.resizeOpening(ctx, door, { width: units.in(40) });
   },
 });
 ```

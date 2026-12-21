@@ -8,7 +8,7 @@ import { openDb } from "../src/db";
 import { mergeLogin, mergeRequest, type AgentMergeLogin } from "../src/hosted-merges";
 import { ModelStore } from "../src/models";
 
-test("the proposal, discussion, required reviewers and receipt share a single durable, authorized record", async () => {
+test.each(["socket","review"])("the proposal, discussion, required reviewers and receipt share a single durable, authorized record via %s", async (surface) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "hosted-pulls-"));
   const db = openDb(path.join(dir, "records.sqlite"));
   const projectId = "m-pull-history";
@@ -128,6 +128,16 @@ test("the proposal, discussion, required reviewers and receipt share a single du
     expect(pair.before?.elements.roof).toBeUndefined();
     expect(pair.after?.elements.roof?.kind).toBe("level");
     expect((await send({ action: "pullGet", id: pull.id })).pull?.branchHead).toBe(1);
+    // A live discussion must stay on the submitted pair until a person
+    // confirms the exact refresh. Reviewer access alone cannot submit it.
+    const authorAgent: AgentMergeLogin = { ...agent, actorId: "agent:" + owner.userId + ":run", userId: owner.userId };
+    const refresh = await book.planForAgent(authorAgent, branch.branchId);
+    expect(refresh).toMatchObject({ refreshes: pull.id, pin: { branchHead: 2, mainHead: 0, pull: ref() } });
+    await expect(book.planForAgent(agent, branch.branchId)).rejects.toMatchObject({ status: 403 });
+    await expect(book.forAgent(authorAgent, { action: "pullTransition", ...ref(), event: "refresh" })).rejects.toMatchObject({ status: 403 });
+    await expect(book.proposeForAgent({ ...authorAgent, current: async () => false }, refresh.pin)).rejects.toMatchObject({ status: 404 });
+    await expect(book.proposeForAgent(authorAgent, { ...refresh.pin, mainHead: 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(book.proposeForAgent(authorAgent, { ...refresh.pin, digests: ["0".repeat(64)] })).rejects.toMatchObject({ status: 409 });
     const commentId = pull.threads[0]!.comments[0]!.id;
     const react = { action: "pullReact" as const, commentId, kind: "heart" as const, active: true };
     await expect(send({ ...react, ...ref() }, stranger)).rejects.toMatchObject({ status: 404 });
@@ -137,6 +147,9 @@ test("the proposal, discussion, required reviewers and receipt share a single du
     await expect(send({ ...react, ...priorVersion, active: false }, reviewer)).rejects.toMatchObject({ status: 409 });
     pull = await mutate({ ...react, ...ref(), active: false }, reviewer);
     expect(pull.threads[0]?.comments[0]?.reactions).toEqual([]);
+    // Even with unchanged model heads a discussion edit invalidates the approved plan.
+    await expect(book.proposeForAgent(authorAgent, refresh.pin)).rejects.toMatchObject({ status: 409 });
+    expect((await send({ action: "pullGet", id: pull.id })).pull?.branchHead).toBe(1);
     expect((await send({ action: "pullList" })).pulls[0]).toMatchObject({ canReview: false, canMerge: false });
     await expect(send({ action: "pullReview", ...ref(), decision: "approved" }, reviewer)).rejects.toMatchObject({ status: 409 });
     pull = await mutate({ action: "pullTransition", ...ref(), event: "refresh" });
@@ -151,7 +164,27 @@ test("the proposal, discussion, required reviewers and receipt share a single du
     pull = await mutate({ action: "pullResolve", ...ref(), threadId, resolved: false });
     expect(pull.canMerge).toBe(false);
     pull = await mutate({ action: "pullResolve", ...ref(), threadId, resolved: true });
-    expect(await apply()).toMatchObject({ type: "merge_apply_result", allLanded: true });
+    if (surface === "socket") {
+      expect(await apply()).toMatchObject({ type: "merge_apply_result", allLanded: true });
+    } else {
+      // A signed-in author may merge the pinned review without an open source socket.
+      client.dispose();
+      const pin = { action: "landReview" as const, ...ref(), proposalId: pull.proposalId, branchId: pull.branchId,
+        targetId: pull.targetId, branchHead: pull.branchHead, mainHead: pull.mainHead };
+      const land = (input = pin, who = owner) => book.handle(who, mergeRequest.parse({ projectId, request: input }).request);
+      await expect(land({ ...pin, version: pin.version - 1 })).rejects.toMatchObject({ status: 409 });
+      await expect(land({ ...pin, mainHead: 42 })).rejects.toMatchObject({ status: 409 });
+      await expect(land({ ...pin, branchHead: 1 })).rejects.toMatchObject({ status: 409 });
+      await expect(land({ ...pin, targetId: "elsewhere" })).rejects.toMatchObject({ status: 409 });
+      await expect(land(pin, reviewer)).rejects.toMatchObject({ status: 404 });
+      await expect(land(pin, stranger)).rejects.toMatchObject({ status: 404 });
+      await expect(book.forAgent(agent, pin)).rejects.toMatchObject({ status: 400 });
+      expect((await store.head(projectId)).revision).toBe(0);
+      await expect(land()).resolves.toMatchObject({ allLanded: true });
+      await expect(land()).rejects.toBeDefined();
+      expect((await store.head(projectId)).revision).toBe(1);
+      expect((await send({ action: "pullGet", id: pin.id })).pull?.status).toBe("merged");
+    }
 
     // A second proposal from a departing editor can be replaced by the
     // owner, keeping its discussion but requiring fresh decisions.

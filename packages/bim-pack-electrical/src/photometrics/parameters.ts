@@ -283,6 +283,9 @@ export function emergencyEvidenceGaps(rating: EmergencyRating, durationMin: numb
 export interface ResolvedLuminairePhotometrics {
   readonly partId: string;
   readonly profileId: string;
+  /** A representative web inferred from family and type may only support a preview. */
+  readonly inferredProfile: boolean;
+  readonly wattBasis: "fixture_parameter" | "ies_header";
   readonly web: IesPhotometricWeb;
   /** Scale applied to web candela to align with luminaire's declared lumens (1.0 if identical). */
   readonly lumenScale: number;
@@ -454,7 +457,7 @@ function resolveProfileWeb(
   def: PartTypeDefinition,
   catalog: ReadonlyMap<string, IndexedPhotometricProfile>,
   trace?: { readonly source: ProfileTrace; readonly problem: (problem: SourceProblem) => void },
-): { readonly profileId: string; readonly web: IesPhotometricWeb; readonly customText: boolean } {
+): { readonly profileId: string; readonly web: IesPhotometricWeb; readonly customText: boolean; readonly inferred?: true } {
   // 1. Inline IES LM-63 payload on electrical.ies_file (or bare ies_file)
   if (iesField && looksLikeIesText(iesField)) {
     const parsed = tryParseIesFile(iesField);
@@ -494,7 +497,7 @@ function resolveProfileWeb(
   const inferred = inferBuiltinIesId(def.familyName, def.typeName);
   if (!iesField && !profileField) trace?.problem("no_authored_source");
   if (trace) trace.source("inferred_builtin", builtinIesProfile(inferred)!.iesText);
-  return { profileId: inferred, web: builtinIesWeb(inferred), customText: false };
+  return { profileId: inferred, inferred: true, web: builtinIesWeb(inferred), customText: false };
 }
 
 function fixtureProfileInputs(part: PartInstance, def: PartTypeDefinition) {
@@ -588,8 +591,8 @@ export function resolveLuminairePhotometrics(
   const emParts = emergencyCircuitParts ?? findEmergencyCircuitParts(model);
 
   const inputs = fixtureProfileInputs(part, def);
-  const { profileId, web, customText } = resolveProfileWeb(inputs.ies, inputs.profile, def, cat);
-  const { normalLumens, lumenScale, watts } = normalRatings(part, def, web, customText);
+  const { profileId, web, customText, inferred } = resolveProfileWeb(inputs.ies, inputs.profile, def, cat);
+  const { normalLumens, lumenScale, watts, wattBasis } = normalRatings(part, def, web, customText);
 
   const lld = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.lld) ?? DEFAULT_LLD;
   const ldd = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.ldd) ?? DEFAULT_LDD;
@@ -681,6 +684,8 @@ export function resolveLuminairePhotometrics(
   return {
     partId: part.id,
     profileId,
+    inferredProfile: inferred === true,
+    wattBasis,
     web,
     lumenScale,
     llf,

@@ -63,23 +63,23 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
   const materialId = material.id !== material.fallback ? material.id : undefined;
   const selection = { material: material.fallback, ...(materialId !== undefined ? { materialId } : {}), ...(spec !== undefined ? { spec } : {}) };
   let nominalMm = stated?.nominalMm;
-  if (nominalMm !== undefined && stated?.nominalFromLabel) {
-    // A label alone never authorizes a change to the drawn body.
+  const product = pipeSpec(material.id, spec);
+  if (nominalMm !== undefined && (stated?.nominalFromLabel || product?.nominalBodyReviewToleranceMm !== undefined)) {
+    // A typed IFC nominal outranks the label, but neither authorizes widening the body.
+    const claim = stated?.nominalFromLabel ? "the size its label gives" : "its stated nominal diameter";
     const size = { shape: "pipe" as const, nominalMm, ...selection };
-    const product = pipeSpec(material.id, spec);
     const result = reviewPipeBody(size, outsideMm);
-    if (!product || !result) return `the size its label gives isn't one this model lists for ${product?.name ?? material.label}`;
+    if (!product || !result) return `${claim} isn't one this model lists for ${product?.name ?? material.label}`;
     if (result.status !== "matches") {
       const row = pipeRow(size);
       // Invalidate a prior selection if the product or its physical dimensions change.
       const key = JSON.stringify([product.id, product.spec, nominalMm, result.outsideMm, row?.wallMm, row?.idMm, product.nominalBodyReviewToleranceMm]);
       if (result.status !== "review_required" || !review?.(key, result.product, nominalMm, result.outsideMm, outsideMm)) {
-        return "the size its label gives doesn't match how wide the file draws it";
+        return `${claim} doesn't match how wide the file draws it`;
       }
     }
   }
   if (nominalMm === undefined) {
-    const product = pipeSpec(material.id, spec);
     const listed = product?.sizes.filter((size) => Math.abs(size.odMm - outsideMm) < PIPE_BODY_MATCH_MM);
     const only = listed?.length === 1 ? listed[0] : undefined;
     if (!only) return "the file doesn't give a nominal diameter and its outside diameter doesn't identify a size in its material";

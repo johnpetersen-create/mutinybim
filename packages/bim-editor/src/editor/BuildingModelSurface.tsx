@@ -199,6 +199,7 @@ import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
@@ -4841,6 +4842,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onCrop={() => void crop3d.toSelection()}
             onNewView={() => void crop3d.newViewOfSelection()}
             visibility={(() => {
+              if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =
                 selection?.kind === 'authored'
                   ? [selection.element.id]
@@ -5097,7 +5099,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               )}
             </ModelFromStore>
           )}
-          <div ref={setSheetDiffHost} className="pointer-events-none absolute inset-0 z-20" />
           {focusIsolation && live3dOpen && (
             <div
               className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
@@ -5388,6 +5389,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                     branchChannel={syncChannel}
                     connected={socketLive}
+                    saving={save.pending > 0}
                     branches={knownBranches}
                     currentBranch={onBranch}
                     versions={(versionEntries ?? []).flatMap((e) =>
@@ -5647,6 +5649,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {workflows.overlays}
+          {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
+              X-Ray Focus (orientation options use a separate z-70 portal outside this host),
+              while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
+              comparison. */}
+          <div
+            ref={setSheetDiffHost}
+            data-testid="sheet-diff-host"
+            className="pointer-events-none absolute inset-0 z-30"
+          />
           {propertiesOpen && (
             // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail

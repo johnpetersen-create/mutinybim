@@ -11,6 +11,7 @@ import {
   checkUnderlayAlignment,
   commandIssueMessage,
   commandSchema,
+  compareElementRemovals,
   compareRegisters,
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
@@ -114,7 +115,7 @@ import {
   solveStormHydraulics,
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
-import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics } from "@permitzip/bim-pack-electrical";
+import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { convert, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { SCHOOL_LIGHTING_2020, SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
@@ -191,6 +192,7 @@ import { showcaseDoorHoles } from "./showcase-door-holes";
 import { showcaseWallTops } from "./showcase-wall-tops";
 import { SHOWCASE_PRECAST_GROUP, showcasePrecastBearing } from "./showcase-precast-bearing";
 import { DOUBLE_TEE_TROUGH_GROUP, showcaseDoubleTeeTroughs } from "./showcase-double-tee-trough";
+import { STRUCTURAL_FRAME_PARTS_SYSTEMS, showcaseStructuralFrameParts } from "./showcase-structural-frame-parts";
 import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
 import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
@@ -205,6 +207,8 @@ import { showcaseThermalShell, showcaseThermalShellSheet } from "./showcase-ther
 import { showcaseKeptIfcDataSheet, showcaseKeptIfcWall } from "./showcase-kept-ifc-data";
 import { showcaseIfcHoles, showcaseIfcHolesSheet } from "./showcase-ifc-holes";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
+import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
+import { showcaseIfcMeshParts, showcaseIfcMeshSheet } from "./showcase-ifc-mesh";
 import { showcasePathOfTravel } from "./showcase-path-of-travel";
 import { showcaseEnvelopeCodeSheet } from "./showcase-envelope-code";
 import { showcaseSheetImagesSheet } from "./showcase-sheet-images";
@@ -240,6 +244,7 @@ import { FOOTING_BODIES_GROUP, showcaseFootingBodies, showcaseFootingBodiesSheet
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
+import { ANCHORAGE_GROUP, showcaseAnchorage, showcaseAnchorageSheet } from "./showcase-anchorage";
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseTypeEditReach, showcaseTypeEditReachSheet } from "./showcase-type-edit-reach";
@@ -263,12 +268,14 @@ import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { showcaseWindowTrim, showcaseWindowTrimSheet } from "./showcase-window-trim";
+import { showcaseAnnotated3dView, showcaseAnnotated3dViewSheet, showcaseAnnotated3dViewTags } from "./showcase-annotated-3d-view";
 import { CURB_DROP_SCHEMATIC_HIDDEN, FAN_OVER_SHAFT_GROUP, showcaseFanOverShaft, showcaseFanOverShaftSheet } from "./showcase-fan-over-shaft";
 import { showcasePrinted3dFloors, showcasePrinted3dFloorsSheet } from "./showcase-printed-3d-floors";
 import { showcaseSchematicFitSheet, showcaseSchematicFitViews } from "./showcase-schematic-fit";
 import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_GROUP, VENT_HEADER_SYSTEM, showcaseVentHeaderDrains, showcaseVentHeaderFixtures, showcaseVentHeaderHeader, showcaseVentHeaderNames, showcaseVentHeaderSheet, showcaseVentHeaderSize, showcaseVentHeaderSizing, showcaseVentHeaderStackVents } from "./showcase-vent-header";
 import { VENT_HEADER_SLOPE_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, showcaseVentHeaderRegrade, showcaseVentHeaderRuns, showcaseVentHeaderSheet as showcaseVentHeaderSlopeSheet } from "./showcase-vent-header-slope";
 import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } from "./showcase-riser-datum";
+import { showcaseStructural3dDisciplineCommands } from "./showcase-structural-3d-discipline";
 
 /**
  * MutinyBIM flagship default showcase model:
@@ -328,6 +335,8 @@ const STANDALONE_AIR_SYSTEMS = [
   ...REGISTER_DETAIL_IDS,
   ...UNIT_DROP_SCHEMATIC_HIDDEN,
   ...Object.values(SMALL_AIR_TERMINALS_SYSTEMS),
+  // S-604's two trial ducts across a frame bay.
+  ...STRUCTURAL_FRAME_PARTS_SYSTEMS,
   // M-403's ERV and terminals, most of them unrouted: hidden by id, as the schematics would otherwise draw them.
   ...SMALL_AIR_TERMINALS_PART_IDS,
 ];
@@ -365,6 +374,46 @@ function runCmds(model: ModelState, commands: readonly Command[]): ModelState {
     cur = { ...res.model, revision: (cur.revision + 1) as Revision };
   }
   return cur;
+}
+
+/** G-025 runs a small landing study separately so none of its trial parts
+ * enter campus schedules or shade the building's lighting calculations. */
+function landingLightingStudy() {
+  const light = mustBuiltin("builtin:troffer-2x4-led@1");
+  const vav = mustBuiltin("builtin:vav-8@2");
+  const outlet = mustBuiltin("builtin:duplex-receptacle@1");
+  const levelId = "L1";
+  const baseline = runCmds({ modelId: "g025-landing", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId, name: "Level 1", elevationMm: 0 },
+    { type: "create_space", spaces: [{
+      spaceId: "landing", levelId, number: "S0", name: "Stair landing", ceilingHeightMm: 10 * FT,
+      outline: [pt(0, 0), pt(16 * FT, 0), pt(16 * FT, 8 * FT), pt(0, 8 * FT)],
+    }] },
+    { type: "save_part_types", types: [light, vav, outlet].map(({ id, definition }) => ({ typeId: id, definition })) },
+    { type: "place_part", partId: "L-1", typeId: light.id, levelId, position: pt(8 * FT, 4 * FT), offsetMm: Math.round(9 * FT), mark: "L-1" },
+  ]);
+  const added = runCmds(baseline, [
+    { type: "place_part", partId: "VAV-1", typeId: vav.id, levelId, position: pt(8 * FT, 4 * FT), offsetMm: Math.round(7 * FT), mark: "VAV-1" },
+    { type: "place_part", partId: "R-1", typeId: outlet.id, levelId, position: pt(0.5 * FT, 4 * FT), offsetMm: Math.round(1.5 * FT), mark: "R-1" },
+  ]);
+  const average = (model: ModelState) => evaluateNormalPhotometrics(model, {
+    spaceIds: ["landing"], gridSpacingFt: 2, workplaneHeightIn: 0, calculationMode: "detailed",
+  }).overallAvgFc;
+  const trials = ["VAV-1", "R-1"].map(group => ({
+    group, ids: [group], removed: true as const,
+    value: average(runCmds(added, [{ type: "delete_elements", ids: [group], policy: "cascade" }])),
+  }));
+  const before = average(baseline);
+  const comparison = compareElementRemovals(average(added), trials, 0.01, before);
+  const fc = (value: number) => value.toFixed(2) + " fc";
+  return [
+    "This 16 by 8 ft landing has no modeled walls. VAV-1 hangs below the light and receptacle R-1 sits near the edge.",
+    `Average lighting on a 2 ft floor grid was ${fc(before)} before and ${fc(comparison.now)} with both additions.`,
+    trials.map(t => `Without ${t.group} the average is ${fc(t.value)}.`).join(" "),
+    comparison.restoredBy.length
+      ? `Removing ${comparison.restoredBy.join(" or ")} restores the earlier reading within 0.01 fc. Try which-elements-changed for a walled room.`
+      : "Neither removal restores the earlier reading within 0.01 fc. Try which-elements-changed for a walled room.",
+  ];
 }
 
 function mustBuiltin(id: string) {
@@ -2580,6 +2629,8 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     // ---- STORM ROOF DRAINAGE (4" Roof Drain RD-1 → Vertical Cast-Iron Leader → Buried Exterior West Storm Connection to Site Storm Trunk) ----
+    // P-102 keeps the buried main on L1 after the coincident preliminary grade is retired.
+    { type: "create_level", levelId: "A-grade", name: "Preliminary grade", elevationMm: 0 },
     {
       type: "route_run",
       idPrefix: "storm-rd1",
@@ -2596,6 +2647,7 @@ function buildShowcase(modelId: string): ModelState {
         { x: Math.round(-13.0 * FT), y: Math.round(17.5 * FT), elevationMm: -1600 },
       ],
     },
+    { type: "delete_elements", ids: ["A-grade"], policy: "refuse" },
 
     // ---- CONDENSATE DRAINAGE (Condensing Tankless WH-2 → Calcium Carbonate Neutralizer CN-1 → Indirect Floor Drain Stub) ----
     {
@@ -3559,7 +3611,28 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     { type: "place_viewport", viewportId: "vp-sched-rooms", sheetId: "sheet-a103", viewId: "view-sched-rooms", center: { x: 225, y: 175 } },
+    {
+      type: "add_question",
+      questions: [{
+        questionId: "q-a103-d104-width", number: "RFI-104", type: "question", askOf: "Architect",
+        text: "The A-101 plan shows D104 at 42 in. The sample hardware schedule lists 36 in. The model follows A-101 pending review. Which width governs?",
+        anchor: { elementIds: ["d-104"] }, blocksIssue: false,
+        externalRefs: [
+          { provider: "conflict.about", ref: "D104 width" },
+          { provider: "conflict.a", ref: "A-101 plan" },
+          { provider: "conflict.a.says", ref: "42 in" },
+          { provider: "conflict.b", ref: "Sample hardware schedule" },
+          { provider: "conflict.b.says", ref: "36 in" },
+          { provider: "conflict.follows", ref: "a" },
+        ],
+      }],
+    },
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
+    {
+      type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
+      at: { x: 125, y: 565 }, width: 215, textSize: 2.5,
+      paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] }],
+    },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
@@ -3731,7 +3804,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "create_view", viewId: "view-sched-footings", name: "Footing and Pile Cap Schedule", viewType: "schedule",
       props: {
         discipline: "structure",
-        // Keep the S-601, S-505, S-508 and S-603 studies off S-101 even if their footing marks change.
+        // Keep the S-601, S-505, S-508, S-603 and S-521 studies off S-101 even if their footing marks change.
         scheduleV2: {
           ...FOOTING_SCHEDULE,
           filters: [
@@ -3740,6 +3813,7 @@ function buildShowcase(modelId: string): ModelState {
             { path: "group_id", op: "not_equals", value: FOOTING_BODIES_GROUP },
             { path: "group_id", op: "not_equals", value: POST_ON_BEAM_GROUP },
             { path: "group_id", op: "not_equals", value: DOUBLE_TEE_TROUGH_GROUP },
+            { path: "group_id", op: "not_equals", value: ANCHORAGE_GROUP },
           ],
         },
       },
@@ -4604,10 +4678,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e001", number: "E-001", name: "ELECTRICAL GENERAL NOTES & STANDARDS", discipline: "electrical", group: "Electrical", sortOrder: 500 },
 
     { type: "create_sheet", sheetId: "sheet-e101", number: "E-101", name: "POWER PLANS & PANEL SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 501 },
-    { type: "create_text_note", itemId: "note-e101-remap", ownerId: "sheet-e101", at: { x: 486, y: 318 }, width: 250, textSize: 2.5,
+    { type: "create_text_note", itemId: "note-e101-remap", ownerId: "sheet-e101", at: { x: 486, y: 302 }, width: 250, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "R-17 / DEDICATED BRANCH REMAP", bold: true }] },
         { runs: [{ text: "Run storey-wall-face-part-copy with showcase=true to review LP-1 position 17 to 19. Only the receptacle and its branch copy to Level 2." }] },
+        { runs: [{ text: "R-01 / WALL RECESS", bold: true }] },
+        { runs: [{ text: "Preview wall-recess with showcase=true and the Studio IFC. Check the linked wall in section even when the box fits its native recess." }] },
       ] },
     // The wall-symbol-under-run example reuses R-01 from this plan for
     // a side-by-side proof with and without a double-line overhead run.
@@ -5285,6 +5361,24 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "In a fresh demo copy an agent runs undo-own-revision (save), then undo: the preview lists the inset wall restored with its original id, and one undo step lands after approval. Another person's revision is refused." }] },
         { runs: [{ text: "SHOWCASE EXERCISE: DISCARD A BRANCH'S CHANGES", bold: true }] },
         { runs: [{ text: "Run discard-branch-changes: branch, then change (delete the inset wall, rename its view, add a level) and discard with branch \"Discard exercise\"; starting a branch never moves another agent. All three go back to Main at the branch's start in one step; the wall keeps its id. Refused on Main." }] },
+      ],
+    },
+    // The part-headroom script reads this 1:1 sheet outline as its actual extrusion profile.
+    {
+      type: "add_drawing_item", itemId: "e001-part-outline", ownerId: "sheet-e001", shape: "polyline", closed: true,
+      points: Array.from({ length: 120 }, (_, i) => {
+        const angle = 2 * Math.PI * i / 120;
+        const radius = i % 4 < 2 ? 24 : 20;
+        return { x: 70 + radius * Math.cos(angle), y: 520 + radius * Math.sin(angle) };
+      }),
+    },
+    {
+      type: "create_text_note", itemId: "note-e001-part-headroom", ownerId: "sheet-e001",
+      at: { x: 108, y: 510 }, width: 240,
+      paragraphs: [
+        { runs: [{ text: "PART LIMITS   /   30-TOOTH WHEEL   /   1:1", bold: true }] },
+        { runs: [{ text: "Run part-headroom to check a 5 mm extrusion of this outline. Each tooth uses four corners, filling all 120 polygon corners." }] },
+        { runs: [{ text: "Compare the remaining outline edges and sketches in the report. The script leaves the model unchanged." }] },
       ],
     },
     // Mark SD-1(E) as Existing (halftone solid) and SD-2(D) as Demolished (dashed halftone + TO BE DEMOLISHED) on the One-Line Diagram
@@ -7359,8 +7453,9 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // Keep y=189 free for verify-saved-edit directly below its instructions.
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 120 }, width: 290, textSize: 3.9,
+    type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 154.5 }, width: 290, textSize: 3.4,
     paragraphs: [
       { runs: [{ text: "CHECK A SAVED SCRIPT EDIT", bold: true }] },
       { runs: [{ text: "Preview verify-saved-edit on a disposable copy. It adds one draft note below and a Storybook entry. After approval, compare the response’s saved and read revisions, inspect any differences and reopen this sheet to check the note." }] },
@@ -7385,7 +7480,14 @@ function buildShowcase(modelId: string): ModelState {
     ],
   }]);
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 162 }, width: 290, textSize: 3.9,
+    type: "create_text_note", itemId: "note-g025-which-changed", ownerId: "sheet-g025-title", at: { x: 28, y: 120 }, width: 290, textSize: 3.4,
+    paragraphs: [
+      { runs: [{ text: "WHICH ADDED ELEMENTS CHANGED A RESULT", bold: true }] },
+      ...landingLightingStudy().map(text => ({ runs: [{ text }] })),
+    ],
+  }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 201 }, width: 290, textSize: 3.9,
     paragraphs: [
       { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
       { runs: [{ text: "Run sheet-values, then remove its ASSUMED comment and check again to see the typed 28 mm margin flagged." }] },
@@ -7958,6 +8060,38 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // A-103 prints an issue-time snapshot from the saved question. The question remains open for the architect.
+  const conflict = m.elements["q-a103-d104-width"];
+  if (conflict?.kind !== "question") throw new Error("A-103 needs the D104 width question");
+  const refs = new Map(conflict.externalRefs?.map(r => [r.provider, r.ref]));
+  const columns = [
+    { key: "number", label: "RFI", widthMm: 22 },
+    { key: "about", label: "SUBJECT", widthMm: 33 },
+    { key: "plan", label: "SOURCE A", widthMm: 42 },
+    { key: "schedule", label: "SOURCE B", widthMm: 84 },
+    { key: "follows", label: "MODEL FOLLOWS", widthMm: 42 },
+    { key: "ask", label: "ASK OF", widthMm: 29 },
+    { key: "status", label: "STATUS", widthMm: 22 },
+  ];
+  const source = (key: string) => `${refs.get("conflict." + key)} — ${refs.get("conflict." + key + ".says")}`;
+  m = runCmds(m, [
+    {
+      type: "create_view", viewId: "view-a103-conflict", name: "Door width RFI", viewType: "schedule",
+      props: { discipline: "architecture", scheduleV2: {
+        name: "DOCUMENT CONFLICTS AT ISSUE",
+        source: { kind: "static", columns, rows: [{
+          number: conflict.number, about: refs.get("conflict.about")!, plan: source("a"), schedule: source("b"),
+          follows: refs.get("conflict." + refs.get("conflict.follows"))!, ask: conflict.askOf, status: conflict.status,
+        }] },
+        columns: columns.map(c => ({ kind: "field" as const, id: c.key, path: c.key, heading: c.label, widthMm: c.widthMm })),
+        filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+        presentation: { kind: "list" }, display: { textSizeMm: 2.5, emptyText: "—" },
+        footerNotes: ["See document-conflicts for the script. Read documents.conflictTable for the current register."],
+      } },
+    },
+    { type: "place_viewport", viewportId: "vp-a103-conflict", sheetId: "sheet-a103", viewId: "view-a103-conflict", center: pt(550, 55) },
+  ]);
+
   // Show one measured offset once the linked plan and its column are both in the model.
   const planLink = m.elements["cad-arch-plan-l1"];
   const columnC2S = m.elements["col-l1-2s"];
@@ -7984,6 +8118,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePrecastBearing());
   // S-603: jet fans in double tee troughs, clash-tested by the tees' section.
   m = runCmds(m, showcaseDoubleTeeTroughs());
+  // S-604: a frame drawn as parts, classed as structure: clear in its walls, a duct through a brace rod still a clash.
+  m = runCmds(m, showcaseStructuralFrameParts());
   // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
   m = runCmds(m, showcaseWallHeadGap());
   m = runCmds(m, showcaseBuildingCodeGarage());
@@ -8039,6 +8175,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseColumnResectionSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
+  // S-521: base plates with anchor rods from stated sizes: plan, section, 3D, an anchor rod schedule and a base plate schedule.
+  m = runCmds(m, showcaseAnchorage());
+  m = runCmds(m, showcaseAnchorageSheet(m));
   // G-909: a sloping bar clears the sleeper and the pipe clears the L. Check the two inner faces separately.
   // TR-1, a transition between two rectangles of different proportions, has four flat sides.
   m = runCmds(m, showcasePartsOnSide());
@@ -8133,6 +8272,10 @@ function buildShowcase(modelId: string): ModelState {
   // A-1097: printed 3D views draw the pavilion's floors, roof and ceiling as solids that hide what is behind them.
   m = runCmds(m, showcasePrinted3dFloors());
   m = runCmds(m, showcasePrinted3dFloorsSheet());
+  // M-219: a locked isometric of RTU-1 that owns its dimensions, note and tags; they print with the view wherever it is placed.
+  m = runCmds(m, showcaseAnnotated3dView(m));
+  m = runCmds(m, showcaseAnnotated3dViewSheet(m));
+  m = runCmds(m, showcaseAnnotated3dViewTags(m));
   // A-1101: window surrounds and install kits on a facade's outside face; neither is outside the building, and a kit in a window's opening meets no wall.
   m = runCmds(m, showcaseWindowTrim());
   m = runCmds(m, showcaseWindowTrimSheet(m));
@@ -8761,10 +8904,16 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet G-913: an architect's linked IFC as a script reads it: rooms by number and name on their own outline, and
   // walls, windows and doors with what the file states about the envelope.
   m = runCmds(m, showcaseLinkedRoomDataSheet());
+  // Sheet G-918: the same linked file printed twice in 3D, the second view hiding one of its two exterior walls by
+  // GlobalId while the other, of the same category and type, still prints.
+  m = runCmds(m, showcaseHiddenLinkedElementsSheet());
   // Sheet G-914: a wall and a slab from an IFC file whose openings nothing fills, landed as the importer lands them:
   // the wall's openings are its own, the slab's are holes in it.
   m = showcaseIfcHoles(m);
   m = runCmds(m, showcaseIfcHolesSheet());
+  // Sheet G-921: site objects shaped by a free-form mesh in their IFC file, each kept exactly as a mesh file.
+  m = showcaseIfcMeshParts(m);
+  m = runCmds(m, showcaseIfcMeshSheet(m));
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.
   m = runCmds(m, showcasePathOfTravel(m));
   // E-203: compare a one-door scenario against the schedule without narrowing the building-wide check.
@@ -8791,6 +8940,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseHvacZonesSheet(m));
 
   m = addPresentationFlythrough(m);
+  m = runCmds(m, showcaseStructural3dDisciplineCommands());
   // G-029: path-traced stills a script asked the server for (rendering.renderStill), placed as sheet pictures:
   // the campus hero in sun, and the A-1102 amenity deck at dusk lit by its glowing lights.
   m = runCmds(m, showcasePresentationRenderSheet());

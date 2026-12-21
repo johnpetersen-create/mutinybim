@@ -66,6 +66,8 @@ export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidt
 export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
+export * from "./drawing/linked-3d";
+export * from "./drawing/plan-visibility";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
@@ -139,6 +141,7 @@ export * from "./annotation/glyph-fallback";
 export * from "./annotation/text-note";
 export * from "./annotation/text-note-commands";
 export * from "./annotation/annotations";
+export * from "./annotation/view3d-anchors";
 export * from "./annotation/auto-tag";
 export * from "./annotation/auto-dimension";
 export * from "./annotation/elbow-leader";
@@ -335,6 +338,7 @@ export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";
 export * from "./coordination/technical-room-fit";
+export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";

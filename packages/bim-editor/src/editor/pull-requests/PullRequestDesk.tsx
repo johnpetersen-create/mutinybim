@@ -16,6 +16,7 @@ import { PullRequestList, initialFilters } from './PullRequestList'
 import { PullRequestRules } from './PullRequestRules'
 
 export interface PullRequestActions {
+  readonly saving?: boolean
   readonly requestMergePreview?: () => Promise<MergePreview>
   readonly onOpenPullRequestBranch?: (branchId: string | null, pullId?: string) => void
   readonly onComparePullRequest?: (comparison: PinnedBranchComparison) => void
@@ -160,6 +161,13 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
   const open = (id: string) => void request({ action: 'pullGet', id })
   const save = (action: PullRequestAction) => request(action)
   const merge = () => {
+    if (!pull?.canMerge || !desk.connected || desk.saving) return
+    if (port.land) {
+      const { id, version, proposalId, branchId, targetId, branchHead, mainHead } = pull
+      const land = port.land
+      void request({ action: 'pullGet', id }, () => land({ id, version, proposalId, branchId, targetId, branchHead, mainHead }))
+      return
+    }
     const land = desk.onMergePullRequest
     if (pull?.canMerge && land) void request({ action: 'pullGet', id: pull.id }, () => land(pull.proposalId))
   }

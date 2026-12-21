@@ -271,6 +271,7 @@ export const branches = {
   /**
    * Requests a merge proposal into the parent branch or Main. Once the parent branch has merged into its own parent
    * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
+   * The author or owner can refresh a stale open pull request.
    * The person approves each apply; it never applies the merge.
    * Read available checks on the branch proposal in `branches.list`. The target branch can require complete checks with no errors on the latest revision.
    */

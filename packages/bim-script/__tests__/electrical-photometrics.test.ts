@@ -101,6 +101,12 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           mark: "EM-2",
         });
 
+        const inferred = electrical.runPhotometrics<{ run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {
+          calculationMode: "detailed",
+          workplaneHeight: units.in(0),
+        });
+        ctx.report("inferred_status", inferred.run.values.find((v) => v.key === "status")?.value);
+
         // Attach inline IES (>400 chars) on f1, and catalog-backed IES on f2
         electrical.setLuminaireIes(ctx, f1, {
           iesText: CUSTOM_TROFFER_IES,
@@ -152,6 +158,7 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     });
 
     expect(out.kind).toBe("edits");
+    expect(out.report?.find((r) => r.label === "inferred_status")?.value).toBe("NOT CHECKED");
     expect(out.report?.find((r) => r.label === "normal_ok")?.value).toBe(true);
     expect(out.report?.find((r) => r.label === "normal_status")?.value).toBe("PASS");
     expect(out.report?.find((r) => r.label === "advisory_status")?.value).toBe("NOT CHECKED");

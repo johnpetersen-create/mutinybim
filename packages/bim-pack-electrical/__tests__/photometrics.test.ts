@@ -400,6 +400,40 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     return runCmds(m, fixtures);
   }
 
+  it("retains normal grid previews without crediting inferred distributions or treating VA as watts", () => {
+    const m = buildCorridorModel({ emergencyMode: "none", fixtureCount: 2 });
+    const fixture = m.elements["em-1"];
+    if (fixture?.kind !== "part") throw new Error("Missing fixture");
+    const type = m.elements[fixture.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing type");
+    const model = { ...m, elements: { ...m.elements,
+      [fixture.id]: { ...fixture, values: { load_va: 97 } },
+      [type.id]: { ...type, definition: { ...type.definition, typeValues: {} } },
+    } };
+    const result = builtinCalcRegistry().run({ calc: "electrical.photometrics_normal", model, inputs: { calculationMode: "detailed" } });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.run.values).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "status", value: "NOT CHECKED" }),
+      expect.objectContaining({ key: "not_checked_spaces", value: 1 }),
+      expect.objectContaining({ key: "total_watts", value: null }),
+      expect.objectContaining({ key: "overall_lpd", value: null }),
+    ]));
+    expect(result.run.issues).toContainEqual(expect.objectContaining({ message: expect.stringMatching(/inferred.*em-1/i) }));
+    expect(result.run.detail).toMatchObject({ pass: false, passingSpaces: 0, failingSpaces: 0, spaces: [{
+      status: "not_checked", inferredFixtureIds: ["em-1"], inferredWattFixtureIds: ["em-1"],
+    }] });
+    const preview = evaluateNormalPhotometrics(model);
+    expect(preview.overallAvgFc).toBeGreaterThan(0);
+    expect(preview.gridPoints.length).toBeGreaterThan(0);
+    expect(preview.totalWatts).toBe(2 * BUILTIN_IES_PROFILES.troffer_2x4_led.inputWatts);
+    const schedule = evaluateFormSchedule(model, { kind: "photometric_summary", template: builtinFormTemplate("photometric_summary") });
+    expect(JSON.stringify(schedule.grid.rows[0])).toContain("NOT CHECKED");
+    expect(JSON.stringify(schedule.grid.rows[0])).not.toContain("0.36 /");
+    const named = evaluateNormalPhotometrics(m);
+    expect(named.spaces[0]).toMatchObject({ status: "pass", inferredFixtureIds: [], inferredWattFixtureIds: [] });
+    expect(named.totalWatts).toBe(64);
+  });
+
   it("separates unsampled routes, missing emergency fixtures, and measured threshold failures", () => {
     const registry = builtinCalcRegistry();
     const noRoutes = registry.run({ calc: "electrical.photometrics_egress", model: emptyModel(), inputs: {} });

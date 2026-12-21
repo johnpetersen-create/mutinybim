@@ -14,6 +14,8 @@ export interface ViewBackgroundDetail {
   readonly linkedAnchors?: readonly string[];
   /** Sorted linked-model ids explicitly hidden (`visible: false`) in this view, so the server skips cutting them. */
   readonly excludeReferenceIds?: readonly string[];
+  /** Per shown linked model (link id), the IFC GlobalIds the view hides one by one, sorted: the server leaves them out of the cut. */
+  readonly hiddenElements?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Optional model/project context for view-template-aware linked-model visibility in background cuts. */
@@ -75,9 +77,12 @@ export function backgroundCutFor(
     : (view.props ?? {});
   const refDisplay = effectiveProps.references;
   const hiddenIds: string[] = [];
+  const hiddenElements: Record<string, readonly string[]> = {};
   if (refDisplay) {
-    for (const [refId, disp] of Object.entries(refDisplay)) {
+    for (const refId of Object.keys(refDisplay).sort()) {
+      const disp = refDisplay[refId];
       if (disp && disp.visible === false) hiddenIds.push(refId);
+      else if (disp?.hiddenElements?.length) hiddenElements[refId] = [...new Set(disp.hiddenElements)].sort();
     }
   }
   const projectRefIds = context?.projectReferenceIds;
@@ -104,6 +109,7 @@ export function backgroundCutFor(
     ...cut,
     ...(linkedAnchors.length > 0 ? { linkedAnchors } : {}),
     ...(excludeReferenceIds.length > 0 ? { excludeReferenceIds } : {}),
+    ...(Object.keys(hiddenElements).length > 0 ? { hiddenElements } : {}),
   };
 }
 
