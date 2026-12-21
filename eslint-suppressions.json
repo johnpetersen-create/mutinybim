@@ -395,7 +395,7 @@
       "count": 2
     },
     "permitzip-mutinybim-data/no-unchecked-json": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/bim-editor/src/editor/hub/CodesGovernanceHubSection.tsx": {
