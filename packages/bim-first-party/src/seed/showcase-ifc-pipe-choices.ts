@@ -102,7 +102,7 @@ export function landIfcPipeChoices(model: ModelState): { readonly model: ModelSt
   const options = { model, referenceId: "g919-linked", sourceKey: IFC_PIPE_CHOICES_SOURCE_KEY };
   // First the report, as the dialog shows it; then the same file with what the person picked from it.
   const first = planIfcImport(source, options);
-  const product = first.report.pipeMaterialReview?.groups.find((g) => g.material === "Plastic" && g.product === IFC_PIPE_CHOICES_PRODUCT);
+  const product = first.report.pipeMaterialReview?.materials.find((m) => m.wordings.includes("Plastic"))?.products.find((g) => g.product === IFC_PIPE_CHOICES_PRODUCT);
   const size = first.report.pipeSizeReview?.groups.find((g) => g.nominalMm === 12.7);
   if (!product || !size) throw new Error("G-919: the import no longer offers the PVC product or the ½ in copper size");
   const plan = planIfcImport(source, { ...options, chosenPipeMaterialGroups: [product.id], reviewedPipeSizeGroups: [size.id], collectLinkedReasons: true });

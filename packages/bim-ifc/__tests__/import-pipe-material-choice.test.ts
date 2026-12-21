@@ -7,7 +7,8 @@
  * A choice that doesn't fit a pipe, two choices for one word, or a stale choice keep it linked with a true reason.
  * The run says what was chosen in place of the file's word, and an IFC export → import → export keeps the product.
  */
-import { landImport, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
+import { landImport, pipeMaterialWordKey, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
+import { reviewedImportGroups } from "@permitzip/bim-sync/import-land";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { linkedReasons, material, READ, segment, start } from "./revit-mep-fixtures";
@@ -20,7 +21,10 @@ const SANITARY = { "System Classification": "Sanitary", "System Name": "Sanitary
 
 type Plan = ReturnType<typeof importIfc>;
 const runs = (p: Plan) => p.records.filter((r): r is RunSegment => r.kind === "run_segment");
-const offered = (p: Plan, word: string | null) => (p.report.pipeMaterialReview?.groups ?? []).filter((g) => g.material === word);
+const materials = (p: Plan) => p.report.pipeMaterialReview?.materials ?? [];
+/** The products offered for the material the file writes as `word`, each with how many pipes that material has. */
+const offered = (p: Plan, word: string | null) => materials(p).filter((m) => (word === null ? m.key === "" : m.wordings.includes(word))).flatMap((m) => m.products);
+const pipesOf = (p: Plan, word: string | null) => materials(p).find((m) => (word === null ? m.key === "" : m.wordings.includes(word)))?.count;
 const groupFor = (p: Plan, word: string | null, product: string) => {
   const g = offered(p, word).find((row) => row.product === product);
   if (!g) throw new Error(`${product} is not offered for ${word}`);
@@ -53,8 +57,9 @@ describe("pipes of a material this model doesn't know", () => {
     const products = offered(p, "Plastic").map((g) => g.product);
     expect(products).toEqual(expect.arrayContaining(["PVC DWV, schedule 40", "ABS DWV, schedule 40", "CPVC, SDR 11", "PEX tubing, SDR 9"]));
     // Case and spacing of the word don't split a group; every pipe of the word counts once.
-    expect(offered(p, "PLASTIC")).toEqual([]);
-    for (const g of offered(p, "Plastic")) expect(g).toMatchObject({ ofMaterial: 3, chosen: false, planned: 0 });
+    expect(materials(p)).toHaveLength(1);
+    expect(materials(p)[0]).toMatchObject({ wordings: ["Plastic", "PLASTIC"], count: 3 });
+    for (const g of offered(p, "Plastic")) expect(g).toMatchObject({ chosen: false, planned: 0 });
     expect(groupFor(p, "Plastic", "PVC DWV, schedule 40").count).toBe(2);
     expect(groupFor(p, "Plastic", "CPVC, SDR 11").count).toBe(1);
     // Copper is offered for the ½ in pipe by its width; the person still picks.
@@ -73,7 +78,7 @@ describe("pipes of a material this model doesn't know", () => {
     expect(runs(p)[0]?.provenance?.importChoices).toEqual([choice]);
     expect(runs(p)[1]?.provenance?.importChoices).toEqual([{ ...choice, fileMaterial: "PLASTIC" }]);
     expect(linkedReasons(p)).toEqual(["it isn't drawn at a listed size of PVC DWV, schedule 40 chosen for its material"]);
-    expect(p.report.pipeMaterialReview?.groups).toContainEqual({ ...pvc, chosen: true, planned: 2 });
+    expect(offered(p, "Plastic")).toContainEqual({ ...pvc, chosen: true, planned: 2 });
   });
 
   it("a stale, unknown or foreign choice changes nothing; two for one word keep its pipes linked", () => {
@@ -110,8 +115,7 @@ describe("pipes of a material this model doesn't know", () => {
     const pvc = groupFor(first, "Plastic", "PVC DWV, schedule 40");
     expect(offered(first, "Resin").length).toBeGreaterThan(0);
     // Neither the contradiction nor the exact id of a material an add-on here lacks is offered.
-    expect(first.report.pipeMaterialReview?.groups.every((g) => g.material === "Plastic" || g.material === "Resin")).toBe(true);
-    for (const g of offered(first, "Plastic")) expect(g.ofMaterial).toBe(1);
+    expect(materials(first).map((m) => [m.wordings, m.count])).toEqual([[["Plastic"], 1], [["Resin"], 1]]);
     const p = run(body, [pvc.id]);
     expect(runs(p).map((r) => [r.provenance?.ifcGlobalId === undefined, r.size.shape === "pipe" ? r.size.material : null, r.provenance?.importChoices?.length ?? 0])).toEqual([
       [false, "pvc", 1],
@@ -152,19 +156,66 @@ describe("pipes of a material this model doesn't know", () => {
     expect(linkedReasons(p)).toEqual(["it isn't drawn at a listed size of PVC DWV, schedule 40 chosen for its material"]);
   });
 
-  it("a word of 120 letters is offered; one of 121, too long to key a choice, is only reported", () => {
-    const at = run(file([[0, OD_1_5, "P".repeat(120)]]));
-    expect(offered(at, "P".repeat(120)).length).toBeGreaterThan(0);
-    const over = run(file([[0, OD_1_5, "P".repeat(121)]]));
-    expect(over.report.pipeMaterialReview).toBeUndefined();
-    expect(runs(over)).toEqual([]);
+  it("a name of 255 characters, an IFC label's limit, is offered and chosen; a longer one is named as left out", () => {
+    const longest = "P".repeat(255);
+    const at = run(file([[0, OD_1_5, longest]]));
+    expect(at.report.pipeMaterialReview?.leftOut).toBeUndefined();
+    const chosen = run(file([[0, OD_1_5, longest]]), [groupFor(at, longest, "PVC DWV, schedule 40").id]);
+    expect(runs(chosen).map((r) => r.provenance?.importChoices?.[0])).toEqual([expect.objectContaining({ fileMaterial: longest })]);
+    for (const word of ["P".repeat(256), `P${"-".repeat(20_000)}`]) {
+      const over = run(file([[0, OD_1_5, word]]));
+      expect(over.report.pipeMaterialReview).toEqual({ materials: [], leftOut: { total: 1, names: [`${word.slice(0, 80)}…`] } });
+      expect(runs(over)).toEqual([]);
+    }
+  });
+
+  it("two long names that differ only at their end are two materials", () => {
+    const [x, y] = [`${"A".repeat(200)}x`, `${"A".repeat(200)}y`];
+    const body = file([[0, OD_1_5, x], [1000, OD_1_5, y]]);
+    const first = run(body);
+    const ids = [groupFor(first, x, "PVC DWV, schedule 40").id, groupFor(first, y, "ABS DWV, schedule 40").id];
+    expect(reviewedImportGroups("pipe material", { status: "done", report: first.report }, ids)).toEqual(ids);
+    expect(runs(run(body, ids)).map((r) => r.size.shape === "pipe" && r.size.material)).toEqual(["pvc", "abs"]);
+  });
+
+  it.each([["PVC 1/2", "PVC 12"], ["Type 1.1", "Type 11"], ["Plastic (+)", "Plastic (-)"], ["PVC-X", "PVCX"], ["हिन्दी", "हन्द"], ["#--", "--"]])(
+    "%s and %s are two materials, each chosen on its own", (a, b) => {
+      const body = file([[0, OD_1_5, a], [1000, OD_1_5, b]]);
+      const first = run(body);
+      expect(materials(first).map((m) => [m.wordings, m.count])).toEqual(expect.arrayContaining([[[a], 1], [[b], 1]]));
+      const only = run(body, [groupFor(first, a, "PVC DWV, schedule 40").id]);
+      expect(runs(only).map((r) => r.provenance?.importChoices?.[0])).toEqual([expect.objectContaining({ fileMaterial: a })]);
+    });
+
+  it("one material spelled two ways at two sizes is one group that lists both spellings, and hosts refuse two products for it", () => {
+    const body = file([[0, OD_1_5, "Plastic"], [1000, OD_CTS_HALF, "PLASTIC"], [2000, OD_1_5, "plastic   "]]);
+    const first = run(body);
+    expect(materials(first)).toHaveLength(1);
+    expect(materials(first)[0]).toMatchObject({ key: "plastic", wordings: ["Plastic", "PLASTIC", "plastic"], moreWordings: 0, count: 3 });
+    // PVC fits only the first spelling's pipe and CPVC only the second's: still one material.
+    const pvc = groupFor(first, "Plastic", "PVC DWV, schedule 40"), cpvc = groupFor(first, "PLASTIC", "CPVC, SDR 11");
+    const host = (ids: string[]) => reviewedImportGroups("pipe material", { status: "done", report: first.report }, ids);
+    expect(() => host([pvc.id, cpvc.id])).toThrow("Choose one product for each pipe material");
+    expect(host([pvc.id])).toEqual([pvc.id]);
+    expect(runs(run(body, [cpvc.id]))).toHaveLength(1);
+  });
+
+  it("spacing inside a name is ignored, and a blank name is no material", () => {
+    const p = run(file([[0, OD_1_5, "PVC  1/2"], [1000, OD_1_5, "pvc 1/2"], [2000, OD_1_5, null]]));
+    expect(materials(p).map((m) => [m.key, m.wordings, m.count])).toEqual([["pvc 1/2", ["PVC 1/2", "pvc 1/2"], 2], ["", [], 1]]);
+    expect(pipeMaterialWordKey("  ")).toBe(pipeMaterialWordKey(null));
+  });
+
+  it("lists ten spellings of a name and counts the rest", () => {
+    const spellings = Array.from({ length: 12 }, (_, i) => [..."plastic"].map((c, k) => ((i >> k) & 1 ? c.toUpperCase() : c)).join(""));
+    const [m] = materials(run(file(spellings.map((w, i) => [i * 1000, OD_1_5, w] as const))));
+    expect(m).toMatchObject({ wordings: spellings.slice(0, 10), moreWordings: 2, count: 12 });
   });
 
   it("a word of no letters is its own group, never one with the pipes that name no material", () => {
     const p = run(file([[0, OD_1_5, "--"], [1000, OD_1_5, null]]));
     const dashes = groupFor(p, "--", "PVC DWV, schedule 40");
-    expect(groupFor(p, null, "PVC DWV, schedule 40").ofMaterial).toBe(1);
-    expect(dashes.ofMaterial).toBe(1);
+    expect([pipesOf(p, null), pipesOf(p, "--")]).toEqual([1, 1]);
     const chosen = run(file([[0, OD_1_5, "--"], [1000, OD_1_5, null]]), [dashes.id]);
     expect(runs(chosen).map((r) => r.provenance?.importChoices?.[0])).toEqual([expect.objectContaining({ fileMaterial: "--" })]);
   });
@@ -173,7 +224,7 @@ describe("pipes of a material this model doesn't know", () => {
     const p = run(file([[0, OD_1_5 - 0.99, "Plastic"], [1000, OD_1_5 + 1, "Plastic"]]));
     const pvc = groupFor(p, "Plastic", "PVC DWV, schedule 40");
     expect(pvc.count).toBe(1);
-    expect(pvc.examples).toHaveLength(1);
+    expect(pipesOf(p, "Plastic")).toBe(2);
   });
 
   it("reads the word the same from an associated IFC material or the type's Revit set", () => {
@@ -186,20 +237,31 @@ describe("pipes of a material this model doesn't know", () => {
     t.pset("PSet_Revit_Type_Mechanical", [b.id], { Material: "Plastic" });
     const body = t.text();
     const pvc = groupFor(run(body), "Plastic", "PVC DWV, schedule 40");
-    expect(pvc).toMatchObject({ count: 2, ofMaterial: 2 });
+    expect([pvc.count, pipesOf(run(body), "Plastic")]).toEqual([2, 2]);
     expect(runs(run(body, [pvc.id])).map((r) => r.size)).toEqual(Array(2).fill({ shape: "pipe", nominalMm: 38.1, material: "pvc", spec: "dwv_sch40" }));
   });
 
-  it("shows at most 32 products, chosen first, and counts every one", () => {
-    const words = ["Plastic", "Resin", "Polymer", "Composite", "Synthetic", "Thermoplastic"];
-    const body = file(words.map((w, i) => [i * 1000, OD_1_5, w] as const));
+  it("offers every material with all of its products, however many products that is", () => {
+    // One name at twelve sizes, and forty more names: far past 32 products.
+    const sizes = [15.875, 21.336, 26.67, 33.401, 42.164, 48.26, 60.325, 73.025, 88.9, 114.3, 168.275, 219.075];
+    const pipes = [...sizes.map((od) => [od, "Plastic"] as const), ...Array.from({ length: 40 }, (_, i) => [OD_1_5, `Word ${i}`] as const)];
+    const body = file(pipes.map(([od, word], i) => [i * 1000, od, word] as const));
     const first = run(body);
-    const review = first.report.pipeMaterialReview;
-    expect(review?.total).toBeGreaterThan(32);
-    expect(review?.groups).toHaveLength(32);
-    const last = review?.groups[31];
-    if (!last) throw new Error("no last group");
-    expect(run(body, [last.id]).report.pipeMaterialReview?.groups[0]).toMatchObject({ id: last.id, chosen: true, planned: 1 });
+    expect(materials(first)).toHaveLength(41);
+    expect(first.report.pipeMaterialReview?.leftOut).toBeUndefined();
+    const alone = run(file([[0, OD_1_5, "Word 39"]]));
+    expect(offered(first, "Word 39").map((g) => g.product)).toEqual(offered(alone, "Word 39").map((g) => g.product));
+    const last = groupFor(first, "Word 39", "PVC DWV, schedule 40");
+    const chosen = run(body, [last.id]);
+    expect(runs(chosen)).toHaveLength(1);
+    expect(materials(chosen)[0]).toMatchObject({ key: "word 39", products: expect.arrayContaining([{ ...last, chosen: true, planned: 1 }]) });
+  });
+
+  it("past a hundred materials, names the ones it leaves out", () => {
+    const names = Array.from({ length: 123 }, (_, i) => `Word ${String(i).padStart(3, "0")}`);
+    const review = run(file(names.map((w, i) => [i * 1000, OD_1_5, w] as const))).report.pipeMaterialReview;
+    expect(review?.materials.map((m) => m.wordings[0])).toEqual(names.slice(0, 100));
+    expect(review?.leftOut).toEqual({ total: 23, names: names.slice(100, 120) });
   });
 
   it("a size review and a material choice in one proposal each say what they decided", () => {

@@ -27,13 +27,18 @@ export interface PipeMaterialOffer {
  */
 export type ChoosePipeMaterial = (fileMaterial: string | null, offers: readonly PipeMaterialOffer[]) => PipeMaterialOffer | string | null;
 
+/** A material name as a person reads it: its spacing evened out, otherwise as the file writes it. Null when it is blank. */
+export function pipeMaterialWording(word: string | null): string | null {
+  return word?.normalize("NFC").replace(/\s+/gu, " ").trim() || null;
+}
+
 /**
- * A material word as one group: letters and digits, case ignored ("PLASTIC", "plastic " → "plastic"). No material
- * at all is the empty key; a word of no letters or digits ("--") keys as itself, never with no material.
+ * The one key a pipe's material name is grouped, offered and chosen by. Only case and spacing are ignored
+ * ("PLASTIC", "plastic " → "plastic"); punctuation stays, so "PVC 1/2" is never "PVC 12". No material is the empty key.
+ * The planner puts it on the report (`ImportPipeMaterialGroup.key`); the hosts and the dialog compare that key.
  */
 export function pipeMaterialWordKey(word: string | null): string {
-  if (word === null) return "";
-  return word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") || `#${word.trim().toLowerCase()}`;
+  return pipeMaterialWording(word)?.toLowerCase() ?? "";
 }
 
 /** Every product this pipe could be, by its drawn outside diameter and any size it states; none on a guess. */
@@ -55,7 +60,7 @@ export function pipeMaterialOffers(p: ImportProduct, outsideMm: number): readonl
       shape: "pipe", nominalMm, material: row.fallback, ...(row.id !== row.fallback ? { materialId: row.id } : {}), spec: product.spec,
     });
     if (!parsed.success || parsed.data.shape !== "pipe") continue;
-    // Exactly the product's listed size, drawn at its real outside diameter: never a body the choice would widen.
+    // The product's listed size, drawn within `PIPE_BODY_MATCH_MM` of its real outside diameter.
     if (reviewPipeBody(parsed.data, outsideMm)?.status !== "matches") continue;
     offers.push({ productId: product.id, product: product.name, size: parsed.data });
   }

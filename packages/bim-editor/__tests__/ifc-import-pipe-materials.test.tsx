@@ -12,25 +12,36 @@ import { PortalContainerProvider } from '../src/ui/overlay-boundary'
  * products with any checked sizes, from the same run.
  */
 const runId = 'e17bf20c-ee6e-41d3-b33a-2ecf08518670'
-const pvc = { id: '["pipe_material","plastic","plumbing_gas.pvc_dwv_sch40"]', material: 'Plastic', productId: 'plumbing_gas.pvc_dwv_sch40', product: 'PVC DWV, schedule 40',
-  count: 3, ofMaterial: 4, planned: 0, chosen: false, examples: ['000000000000000000001A'] }
+const pvc = { id: '["pipe_material","plastic","plumbing_gas.pvc_dwv_sch40"]', productId: 'plumbing_gas.pvc_dwv_sch40', product: 'PVC DWV, schedule 40',
+  count: 3, planned: 0, chosen: false }
 const abs = { ...pvc, id: '["pipe_material","plastic","plumbing_gas.abs_dwv_sch40"]', productId: 'plumbing_gas.abs_dwv_sch40', product: 'ABS DWV, schedule 40' }
-const none = { ...pvc, id: '["pipe_material","","plumbing_gas.copper_type_l"]', material: null, productId: 'plumbing_gas.copper_type_l', product: 'Copper tube, type L', count: 1, ofMaterial: 1 }
+const copper = { ...pvc, id: '["pipe_material","","plumbing_gas.copper_type_l"]', productId: 'plumbing_gas.copper_type_l', product: 'Copper tube, type L', count: 1 }
+const plastic = { key: 'plastic', wordings: ['Plastic'], moreWordings: 0, count: 4, examples: ['000000000000000000001A'], products: [pvc, abs] }
+const none = { key: '', wordings: [] as string[], moreWordings: 0, count: 1, examples: [] as string[], products: [copper] }
+/** Another material with its own PVC and ABS. */
+const other = (word: string) => ({ ...plastic, key: word.toLowerCase(), wordings: [word],
+  products: [pvc, abs].map(p => ({ ...p, id: JSON.stringify(['pipe_material', word.toLowerCase(), p.productId]) })) })
+type Review = { materials: (typeof plastic)[]; leftOut?: { total: number; names: string[] } }
 const size = { id: '["Copper/L",12.7,15.875]', product: 'Copper tube, type L', nominalMm: 12.7, outsideMm: 15.875,
   minDrawnMm: 12.7, maxDrawnMm: 12.7, count: 2, planned: 0, reviewed: false, examples: [] }
 const report = {
   source: { id: 'v1', label: 'Plumbing', disciplines: [] }, converted: 0, stayLinked: 7, levelsAdded: [], classes: [], notes: [],
-  summary: 'Pipes remain linked.', pipeSizeReview: { total: 1, groups: [size] }, pipeMaterialReview: { total: 3, groups: [pvc, abs, none] },
+  summary: 'Pipes remain linked.', pipeSizeReview: { total: 1, groups: [size] }, pipeMaterialReview: { materials: [plastic, none] } as Review,
 }
 
 it('bounds the material choices a report and a start request can carry', () => {
   expect(importReportSchema.parse(report)).toEqual(report)
-  for (const groups of [[pvc, pvc], [{ ...pvc, count: 5 }], [{ ...pvc, planned: 4 }], [{ ...pvc, material: 'P'.repeat(121) }], [{ ...pvc, examples: ['a', 'b', 'c', 'd'] }]]) {
-    expect(importReportSchema.safeParse({ ...report, pipeMaterialReview: { total: 3, groups } }).success).toBe(false)
+  for (const bad of [{ products: [pvc, pvc] }, { products: [{ ...pvc, count: 5 }] }, { products: [{ ...pvc, planned: 4 }] }, { products: [] }, { key: 'p'.repeat(256) },
+    { wordings: ['P'.repeat(256)] }, { wordings: Array.from({ length: 11 }, (_, i) => `${i}`) }, { examples: ['a', 'b', 'c', 'd'] }]) {
+    expect(importReportSchema.safeParse({ ...report, pipeMaterialReview: { materials: [{ ...plastic, ...bad }] } }).success).toBe(false)
   }
+  const many = (n: number) => ({ ...report, pipeMaterialReview: { materials: Array.from({ length: n }, (_, i) => other(`Word ${i}`)) } })
+  expect(importReportSchema.safeParse(many(100)).success).toBe(true)
+  expect(importReportSchema.safeParse(many(101)).success).toBe(false)
+  expect(importReportSchema.safeParse({ ...report, pipeMaterialReview: { materials: [plastic, plastic] } }).success).toBe(false)
   const body = { agreementVersion: 'v1', name: 'Pipes', choosePipeMaterialsFromRun: { runId, groupIds: [pvc.id] } }
   expect(proposeStartBodySchema.parse(body)).toEqual(body)
-  for (const groupIds of [[], [pvc.id, pvc.id], ['x'.repeat(513)], Array.from({ length: 33 }, (_, i) => String(i))]) {
+  for (const groupIds of [[], [pvc.id, pvc.id], ['x'.repeat(2049)], Array.from({ length: 101 }, (_, i) => String(i))]) {
     expect(proposeStartBodySchema.safeParse({ ...body, choosePipeMaterialsFromRun: { runId, groupIds } }).success).toBe(false)
   }
 })
@@ -90,10 +101,45 @@ it('going back to Keep linked takes the choice out', async () => {
 })
 
 it('a cancelled run lists the products without a choice, and a word chosen earlier says what was planned', async () => {
-  mount('cancelled', { ...report, pipeMaterialReview: { total: 3, groups: [{ ...pvc, chosen: true, planned: 2 }, abs, none] } })
+  mount('cancelled', { ...report, pipeMaterialReview: { materials: [{ ...plastic, products: [{ ...pvc, chosen: true, planned: 2 }, abs] }, none] } })
   fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
   const section = await screen.findByRole('region', { name: 'Pipe material choices' }, { timeout: 8000 })
   expect(within(section).queryAllByRole('radio')).toHaveLength(0)
   expect(within(section).getByText('Chosen for this proposal: PVC DWV, schedule 40. 2 of 4 planned.')).toBeVisible()
   expect(within(section).getByText('Copper tube, type L · fits 1 of 1')).toBeVisible()
+})
+
+it('keeps a choice for each material, whatever the file calls it, and shows every spelling', async () => {
+  // Names that are also members of a plain object, and one the file spells three ways.
+  const names = ['constructor', '__proto__', 'toString', 'Resin']
+  const materials = [{ ...plastic, wordings: ['Plastic', 'PLASTIC'], moreWordings: 1 }, ...names.map(other)]
+  const start = mount('done', { ...report, pipeSizeReview: { total: 0, groups: [] }, pipeMaterialReview: { materials } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
+  const section = await screen.findByRole('region', { name: 'Pipe material choices' }, { timeout: 8000 })
+  // Past two materials each is a closed row that says what is picked for it.
+  const rows = within(section).getAllByRole('group').filter(el => el.tagName === 'DETAILS')
+  expect(rows).toHaveLength(5)
+  for (const row of rows) {
+    expect(row).not.toHaveAttribute('open')
+    expect(row.querySelector('summary')).toHaveTextContent('Keep linked')
+    fireEvent.click(row.querySelector('summary')!)
+  }
+  expect(rows[0]!.querySelector('summary')).toHaveTextContent('Pipes the file says are “Plastic”, “PLASTIC” or 1 more spelling · 4 pipes')
+  for (const name of names) {
+    const group = within(section).getByRole('radiogroup', { name: `Pipes the file says are “${name}”`, hidden: true })
+    expect(within(group).getByRole('radio', { name: 'Keep linked', hidden: true })).toBeChecked()
+    fireEvent.click(within(group).getByRole('radio', { name: 'ABS DWV, schedule 40 · fits 3 of 4', hidden: true }))
+  }
+  expect(rows.map(row => row.querySelector('summary')!.textContent!.includes('ABS DWV'))).toEqual([false, true, true, true, true])
+  fireEvent.click(screen.getByRole('button', { name: 'Propose chosen materials' }))
+  await waitFor(() => expect(start).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    body: expect.objectContaining({ choosePipeMaterialsFromRun: { runId, groupIds: names.map(n => other(n).products[1]!.id) } }),
+  })))
+})
+
+it('says which materials were left out', async () => {
+  mount('done', { ...report, pipeSizeReview: { total: 0, groups: [] }, pipeMaterialReview: { materials: [plastic], leftOut: { total: 3, names: ['Resin', 'Polymer'] } } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
+  const section = await screen.findByRole('region', { name: 'Pipe material choices' }, { timeout: 8000 })
+  expect(within(section).getByText(/^3 more materials can't be chosen here, so their pipes stay linked: “Resin”, “Polymer” and 1 more\.$/)).toBeVisible()
 })

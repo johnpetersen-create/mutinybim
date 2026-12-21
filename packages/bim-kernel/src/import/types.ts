@@ -641,25 +641,32 @@ export interface ImportPipeSizeGroup {
   readonly examples: readonly string[];
 }
 
-/**
- * One product offered for the pipes whose material the file names by a word this model doesn't know (or not at all).
- * The person picks at most one product a word; until then those pipes stay linked.
- */
-export interface ImportPipeMaterialGroup {
-  /** A selection key for this material word and product, never an element id. */
+/** One product a person can choose for the pipes of one unknown material. */
+export interface ImportPipeMaterialProduct {
+  /** A selection key for this material and product, never an element id. */
   readonly id: string;
-  /** The file's material word as it first wrote it; null for pipes that name no material. */
-  readonly material: string | null;
   readonly productId: string;
   readonly product: string;
-  /** Pipes of this material this product fits: a listed size drawn at its real outside diameter. */
+  /** Pipes of this material this product fits: drawn at the outside diameter of a size it lists. */
   readonly count: number;
-  /** Every pipe of this material that stayed linked for want of a known one, whether this product fits it or not. */
-  readonly ofMaterial: number;
-  /** Products planned for conversion as this product. A proposal can still be rejected at landing. */
+  /** Pipes planned for conversion as this product. A proposal can still be rejected at landing. */
   readonly planned: number;
   readonly chosen: boolean;
+}
+
+/** Pipes whose material this model doesn't know, by the name the file gives it, and every product that fits any of them. */
+export interface ImportPipeMaterialGroup {
+  /** `pipeMaterialWordKey` of the name: what makes two pipes one material. Empty for pipes that name none. */
+  readonly key: string;
+  /** Every way the file writes the name that shares the key ("Plastic", "PLASTIC"), bounded; none for pipes that name no material. */
+  readonly wordings: readonly string[];
+  /** Wordings past the bound. */
+  readonly moreWordings: number;
+  /** Every pipe of this material that needs a choice, whether a product fits it or not. */
+  readonly count: number;
   readonly examples: readonly string[];
+  /** Never cut short: every product the choice has. */
+  readonly products: readonly ImportPipeMaterialProduct[];
 }
 
 export interface IfcImportReport {
@@ -677,8 +684,14 @@ export interface IfcImportReport {
   readonly objectEvidence?: ImportObjectEvidence;
   /** Schematic bodies eligible for an explicit second proposal. Bounded independently of file size. */
   readonly pipeSizeReview?: { readonly total: number; readonly groups: readonly ImportPipeSizeGroup[] };
-  /** Products a person can choose for pipes of a material this model doesn't know. Bounded independently of file size. */
-  readonly pipeMaterialReview?: { readonly total: number; readonly groups: readonly ImportPipeMaterialGroup[] };
+  /**
+   * Materials this model doesn't know, each with the products a person can choose for its pipes. Bounded by material,
+   * independently of file size; `leftOut` names those that couldn't be offered, and their pipes stay linked.
+   */
+  readonly pipeMaterialReview?: {
+    readonly materials: readonly ImportPipeMaterialGroup[];
+    readonly leftOut?: { readonly total: number; readonly names: readonly string[] };
+  };
   /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
   readonly pipeSlopeReview?: {
     readonly total: number;

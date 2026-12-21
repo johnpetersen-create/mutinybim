@@ -405,6 +405,9 @@ describe("i9 import service", () => {
     const t = start();
     const drain = segment(t, "IFCPIPESEGMENT", "Drain", [0, 0, 3100], [3000, 0, 3000], { r: 48.26 / 2 });
     t.pset("Mechanical", [drain.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1", Material: "Plastic" });
+    // The same material spelled another way, at a size only CPVC makes of the two products chosen below.
+    const small = segment(t, "IFCPIPESEGMENT", "Small", [0, 1000, 3100], [3000, 1000, 3000], { r: 15.875 / 2 });
+    t.pset("Mechanical", [small.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1", Material: "PLASTIC" });
     const text = t.text();
     const body = {
       name: "Drains", personName: rao.name, referenceId: "ref-drain", versionId: "ver-drain-1",
@@ -443,19 +446,22 @@ describe("i9 import service", () => {
     };
     try {
       const prior = await finish(await post({}, 202));
-      const offers = prior.report?.pipeMaterialReview?.groups ?? [];
+      expect(prior.report?.pipeMaterialReview?.materials.map((m) => [m.wordings, m.count])).toEqual([[["Plastic", "PLASTIC"], 2]]);
+      const offers = prior.report?.pipeMaterialReview?.materials[0]?.products ?? [];
       const pvc = offers.find((g) => g.product === "PVC DWV, schedule 40");
       const abs = offers.find((g) => g.product === "ABS DWV, schedule 40");
-      if (!pvc || !abs) throw new Error("Missing a product offer");
+      const cpvc = offers.find((g) => g.product === "CPVC, SDR 11");
+      if (!pvc || !abs || !cpvc) throw new Error("Missing a product offer");
       const choose = (groupIds: string[], runId = prior.runId) => ({ choosePipeMaterialsFromRun: { runId, groupIds } });
       await post(choose([pvc.id]), 409, "other-person");
       await post({ ...choose([pvc.id]), sha256: "f".repeat(64) }, 409);
       await post(choose([pvc.id, abs.id]), 409);
+      await post(choose([pvc.id, cpvc.id]), 409);
       await post(choose([pvc.id, "unknown"]), 409);
-      for (const ids of [[], ["x".repeat(513)]]) await post(choose(ids), 400);
+      for (const ids of [[], ["x".repeat(2049)]]) await post(choose(ids), 400);
       const valid = await finish(await post({ ...choose([pvc.id]), name: "Chosen PVC" }, 202));
       expect(valid.status).toBe("done");
-      expect(valid.report?.pipeMaterialReview?.groups).toContainEqual({ ...pvc, chosen: true, planned: 1 });
+      expect(valid.report?.pipeMaterialReview?.materials[0]?.products).toContainEqual({ ...pvc, chosen: true, planned: 1 });
       const branch = await host.open(valid.branch?.modelId ?? "");
       const elements = Object.values((await branch?.sequencer.head())?.elements ?? {});
       expect(elements.flatMap((e) => e.kind === "run_segment" ? [[e.size, e.provenance?.importChoices]] : [])).toEqual([[

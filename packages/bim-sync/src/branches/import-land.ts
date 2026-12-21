@@ -84,15 +84,17 @@ export class ImportRefusal extends Error {
 }
 
 const maxReviewGroups = 32;
-const groupReview = (id: z.ZodString) => z.object({
+/** One product for each material a report can offer. */
+const maxMaterialChoices = 100;
+const groupReview = (id: z.ZodString, max = maxReviewGroups) => z.object({
   runId: z.string().uuid(),
-  groupIds: z.array(id).min(1).max(maxReviewGroups),
+  groupIds: z.array(id).min(1).max(max),
 }).optional();
 
 export const pipeSlopeReviewSchema = groupReview(z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/));
 export const pipeSizeReviewSchema = groupReview(z.string().min(1).max(512));
 /** Products chosen for pipes of a material the model doesn't know, from a previous report's `pipeMaterialReview`. */
-export const pipeMaterialChoiceSchema = groupReview(z.string().min(1).max(512));
+export const pipeMaterialChoiceSchema = groupReview(z.string().min(1).max(2048), maxMaterialChoices);
 
 /**
  * Each host binds the prior run to the person, model and linked file before
@@ -110,13 +112,13 @@ export function reviewedImportGroups(
     ? prior.report.pipeSlopeReview?.groups.filter((group) => group.status === "not_reviewed").map((group) => group.sourceGroupId)
     : kind === "pipe size"
       ? prior.report.pipeSizeReview?.groups.filter((group) => group.reviewed === false).map((group) => group.id)
-      : prior.report.pipeMaterialReview?.groups.filter((group) => group.chosen === false).map((group) => group.id));
-  if (!groupIds.length || groupIds.length > maxReviewGroups
+      : prior.report.pipeMaterialReview?.materials.flatMap((material) => material.products.some((p) => p.chosen) ? [] : material.products.map((p) => p.id)));
+  if (!groupIds.length || groupIds.length > (kind === "pipe material" ? maxMaterialChoices : maxReviewGroups)
     || new Set(groupIds).size !== groupIds.length || !groupIds.every((id) => candidates.has(id))) throw new ImportRefusal(mismatch);
   if (kind === "pipe material") {
-    // One product a material: the report's rows for one word all carry the same word.
-    const words = groupIds.map((id) => prior.report?.pipeMaterialReview?.groups.find((group) => group.id === id)?.material ?? null);
-    if (new Set(words).size !== words.length) throw new ImportRefusal("Choose one product for each pipe material. Nothing was started.");
+    // One product a material, by the planner's own key for it, however the file writes its name.
+    const chosen = new Set(groupIds);
+    if (prior.report.pipeMaterialReview?.materials.some((material) => material.products.filter((p) => chosen.has(p.id)).length > 1)) throw new ImportRefusal("Choose one product for each pipe material. Nothing was started.");
   }
   return [...groupIds];
 }

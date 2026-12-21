@@ -27,8 +27,8 @@ import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { ImportLayerPlanner } from "./material-layers";
-import { pipeMaterialWordKey } from "./pipe-material-choice";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialGroup, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
+import { pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialProduct, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -84,9 +84,14 @@ const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
 const GROUP_NAME_MAX = 80;
 const PIPE_SLOPE_GROUPS_SHOWN = 32;
-/** Products a report offers for pipes of unknown materials, and the longest material word a choice can key. */
-const PIPE_MATERIAL_GROUPS_SHOWN = 32;
-const PIPE_MATERIAL_WORD_MAX = 120;
+/** Unknown pipe materials one report offers products for, each with all of its products. Real files name a handful. */
+const PIPE_MATERIALS_SHOWN = 100;
+/** The longest material name a choice can key: an IFC label's own limit. */
+const PIPE_MATERIAL_WORD_MAX = 255;
+/** Ways of writing one material name a report lists before counting the rest. */
+const PIPE_MATERIAL_WORDINGS_SHOWN = 10;
+/** Materials left out that a report names before counting the rest, each cut to `GROUP_NAME_MAX`. */
+const PIPE_MATERIALS_LEFT_OUT_NAMED = 20;
 /** A material group's id: its word's key and the product, so a choice can't outlive either. */
 const pipeMaterialGroupId = (wordKey: string, productId: string): string => JSON.stringify(["pipe_material", wordKey, productId]);
 /** The material word key a group id names; null for anything that isn't one. */
@@ -393,10 +398,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
 
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
-  type MaterialGroup = { -readonly [K in keyof ImportPipeMaterialGroup]: K extends "examples" ? string[] : ImportPipeMaterialGroup[K] };
-  const materialGroups = new Map<string, MaterialGroup>();
-  /** Pipes of each unknown material word, and the group chosen for it (null: two were, so neither). */
-  const materialWords = new Map<string, number>();
+  type MaterialProduct = { -readonly [K in keyof ImportPipeMaterialProduct]: ImportPipeMaterialProduct[K] };
+  /** Pipes of each unknown material, by its key: every wording, and the products that fit any of them, by group id. */
+  const materialGroups = new Map<string, { readonly key: string; readonly wordings: Set<string>; count: number; readonly examples: string[]; readonly products: Map<string, MaterialProduct> }>();
+  /** Material names too long to choose by. */
+  const longMaterials = new Set<string>();
+  /** The group chosen for each material key (null: two were, so neither). */
   const chosenMaterial = new Map<string, string | null>();
   for (const id of opts.chosenPipeMaterialGroups ?? []) {
     const key = pipeMaterialGroupWord(id);
@@ -608,33 +615,36 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     let selectedGroup: string | undefined;
     let sizeChoice: ImportDecision | undefined;
-    let materialChoice: { readonly group: string; readonly choice: ImportDecision } | undefined;
+    let materialChoice: { readonly row: MaterialProduct; readonly choice: ImportDecision } | undefined;
     const ctx: ImportRuleContext = {
       choosePipeMaterial: (word, offers) => {
         const key = pipeMaterialWordKey(word);
-        // A word too long to key a selection is only reported as a reason.
-        if (key.length > PIPE_MATERIAL_WORD_MAX) return null;
-        materialWords.set(key, (materialWords.get(key) ?? 0) + 1);
+        const wording = pipeMaterialWording(word);
+        // A name too long to key a choice is reported as left out.
+        if (wording !== null && Math.max(key.length, wording.length) > PIPE_MATERIAL_WORD_MAX) {
+          if (offers.length) longMaterials.add(wording);
+          return null;
+        }
+        let group = materialGroups.get(key);
+        if (!group) materialGroups.set(key, (group = { key, wordings: new Set(), count: 0, examples: [], products: new Map() }));
+        group.count++;
+        if (wording !== null) group.wordings.add(wording);
+        if (group.examples.length < 3) group.examples.push(product.sourceId);
         for (const offer of offers) {
           const id = pipeMaterialGroupId(key, offer.productId);
-          let row = materialGroups.get(id);
-          if (!row) {
-            row = { id, material: word === null ? null : word.slice(0, PIPE_MATERIAL_WORD_MAX), productId: offer.productId, product: offer.product,
-              count: 0, ofMaterial: 0, planned: 0, chosen: chosenMaterial.get(key) === id, examples: [] };
-            materialGroups.set(id, row);
-          }
+          let row = group.products.get(id);
+          if (!row) group.products.set(id, (row = { id, productId: offer.productId, product: offer.product, count: 0, planned: 0, chosen: chosenMaterial.get(key) === id }));
           row.count++;
-          if (row.examples.length < 3) row.examples.push(product.sourceId);
         }
         const chosen = chosenMaterial.get(key);
         if (chosen === undefined) return null;
         if (chosen === null) return "two products were chosen for its material";
         const pick = offers.find((offer) => pipeMaterialGroupId(key, offer.productId) === chosen);
         if (!pick) {
-          const name = materialGroups.get(chosen)?.product;
+          const name = group.products.get(chosen)?.product;
           return `it isn't drawn at a listed size of ${name ?? "the product"} chosen for its material`;
         }
-        materialChoice = { group: chosen, choice: { kind: "pipe_material", fileMaterial: word, productId: pick.productId, product: pick.product } };
+        materialChoice = { row: group.products.get(chosen)!, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
         return pick;
       },
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
@@ -733,7 +743,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
     if (selectedGroup && own?.kind === "run_segment") sizeGroups.get(selectedGroup)!.planned++;
-    if (materialChoice && own?.kind === "run_segment") materialGroups.get(materialChoice.group)!.planned++;
+    if (materialChoice && own?.kind === "run_segment") materialChoice.row.planned++;
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {
@@ -892,6 +902,11 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       if (record.kind === "mep_system" && record.design?.pipe?.slopes && record.provenance?.ifcGlobalId) plannedSlopeGroups.add(record.provenance.ifcGlobalId);
     }
   }
+  const materialChosen = (m: { readonly products: ReadonlyMap<string, MaterialProduct> }): number => Number([...m.products.values()].some((p) => p.chosen));
+  // Only a material some product fits can be chosen for; the others' pipes are listed with their reason.
+  const offeredMaterials = [...materialGroups.values()].filter((m) => m.products.size > 0)
+    .sort((a, b) => materialChosen(b) - materialChosen(a) || b.count - a.count || (a.key < b.key ? -1 : 1));
+  const materialsLeftOut = [...offeredMaterials.slice(PIPE_MATERIALS_SHOWN).map((m) => [...m.wordings][0] ?? "no material"), ...longMaterials];
   const report: IfcImportReport = {
     source: { id: source.id, label: source.label, disciplines: source.disciplines },
     converted: convertedCount,
@@ -904,11 +919,13 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       total: sizeGroups.size,
       groups: [...sizeGroups.values()].sort((a, b) => Number(b.reviewed) - Number(a.reviewed)).slice(0, 32),
     } } : {}),
-    ...(materialGroups.size ? { pipeMaterialReview: {
-      total: materialGroups.size,
-      groups: [...materialGroups.values()].map((row) => ({ ...row, ofMaterial: materialWords.get(pipeMaterialGroupWord(row.id) ?? "") ?? 0 }))
-        .sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.ofMaterial - a.ofMaterial || (a.material ?? "").localeCompare(b.material ?? "") || b.count - a.count || a.product.localeCompare(b.product))
-        .slice(0, PIPE_MATERIAL_GROUPS_SHOWN),
+    ...(offeredMaterials.length || longMaterials.size ? { pipeMaterialReview: {
+      materials: offeredMaterials.slice(0, PIPE_MATERIALS_SHOWN).map(({ key, wordings, count, examples, products }) => ({
+        key, wordings: [...wordings].slice(0, PIPE_MATERIAL_WORDINGS_SHOWN), moreWordings: Math.max(0, wordings.size - PIPE_MATERIAL_WORDINGS_SHOWN), count, examples,
+        products: [...products.values()].sort((a, b) => Number(b.chosen) - Number(a.chosen) || b.count - a.count || a.product.localeCompare(b.product) || a.productId.localeCompare(b.productId)),
+      })),
+      ...(materialsLeftOut.length ? { leftOut: { total: materialsLeftOut.length,
+        names: materialsLeftOut.slice(0, PIPE_MATERIALS_LEFT_OUT_NAMED).map((name) => name.length > GROUP_NAME_MAX ? `${name.slice(0, GROUP_NAME_MAX)}…` : name) } } : {}),
     } } : {}),
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {

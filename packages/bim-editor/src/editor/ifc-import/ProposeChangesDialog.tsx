@@ -356,7 +356,7 @@ function RunningView({
             </Button>
             <Button onClick={onAgain}>
               <RefreshCw data-icon="inline-start" />
-              {p?.report?.pipeSizeReview?.total || p?.report?.pipeMaterialReview?.total ? 'Retry without size or material changes' : 'Try again'}
+              {p?.report?.pipeSizeReview?.total || p?.report?.pipeMaterialReview?.materials.length ? 'Retry without size or material changes' : 'Try again'}
             </Button>
           </>
         )}
@@ -386,7 +386,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
         <ScrollArea className={reportScrollClass}>
           <ul className="flex flex-col gap-1">
             {left.map((c) => (
-              <li key={c.classId ?? c.label}>
+              <li key={c.classId ?? c.label} className="wrap-anywhere">
                 <span className="font-medium">{c.label}</span>
                 {c.converted > 0 ? ` (${c.converted} converted)` : ''}: {c.linked.map((r) => `${r.count} ${r.count === 1 ? 'stays' : 'stay'} linked because ${r.reason}`).join('; ')}.
               </li>
@@ -405,7 +405,7 @@ export function ImportReport({ report, focus, retrySizes }: { readonly report: I
           </ScrollArea>
         </details>
       )}
-      {((report.pipeSizeReview?.total ?? 0) > 0 || (report.pipeMaterialReview?.total ?? 0) > 0) && (
+      {((report.pipeSizeReview?.total ?? 0) > 0 || report.pipeMaterialReview) && (
         <PipeReviews key={retrySizes?.runId} report={report} retry={retrySizes} />
       )}
       {report.pipeSlopeReview && (
@@ -449,7 +449,7 @@ function mmRange(min: number, max: number) {
 function PipeReviews({ report, retry }: { report: ImportReportView; retry?: PipeSizeRetry }) {
   const id = useId()
   const [selected, setSelected] = useState<string[]>([])
-  const [materials, setMaterials] = useState<Record<string, string>>({})
+  const [materials, setMaterials] = useState<ReadonlyMap<string, string>>(new Map())
   const [name, setName] = useState(() => {
     if (!retry) return ''
     const suffix = ` · Pipe review ${retry.runId.slice(0, 8)}`
@@ -457,18 +457,18 @@ function PipeReviews({ report, retry }: { report: ImportReportView; retry?: Pipe
   })
   const sizes = report.pipeSizeReview
   const choices = report.pipeMaterialReview
-  const canRetry = retry && (sizes?.groups.some(g => !g.reviewed) || choices?.groups.some(g => !g.chosen))
+  const canRetry = retry && (sizes?.groups.some(g => !g.reviewed) || choices?.materials.some(m => !m.products.some(p => p.chosen)))
   const validName = name.trim().length > 0 && name.trim() !== retry?.branchName
-  const materialGroupIds = Object.values(materials)
+  const materialGroupIds = [...materials.values()]
   return (
     <>
       {sizes && sizes.total > 0 && <PipeSizeReview review={sizes} retry={retry} selected={selected} setSelected={setSelected} />}
-      {choices && choices.total > 0 && (
+      {choices && (
         <PipeMaterialChoices review={choices} canChoose={!!retry} chosen={materials}
-          onChoose={(word, groupId) => setMaterials(m => {
-            const next = { ...m }
-            if (groupId === null) delete next[word]
-            else next[word] = groupId
+          onChoose={(key, groupId) => setMaterials(m => {
+            const next = new Map(m)
+            if (groupId === null) next.delete(key)
+            else next.set(key, groupId)
             return next
           })} />
       )}
