@@ -224,11 +224,10 @@ export class ImportLayerPlanner {
     if (!one || !isOneBody(product, own)) return own;
     const name = (one.material ?? UNNAMED_MATERIAL).slice(0, 120);
     const has = resolveElementMaterial({ elements: this.ctx.elements }, own);
+    // Without a stated colour the element comes in as it always has.
     if (one.color === undefined) {
       if (one.lookUnclear) this.lookNotes.add("unclearPlain", name);
-      // With no colour, only an add-on's material of exactly that name is taken: how an export names one.
-      const addOn = has || one.lookUnclear || one.material === null ? undefined : this.addOnMaterials.get(one.material.toLowerCase());
-      return addOn ? withMaterial(own, addOn) : own;
+      return own;
     }
     // A `project.…` id is this model's own word: one from another model's file may name something else here.
     if (has && !(isProjectAssetRef(has.id) && has.name.trim().toLowerCase() !== one.material?.toLowerCase())) {

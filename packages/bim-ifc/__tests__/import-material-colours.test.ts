@@ -366,11 +366,12 @@ describe("export and import again", () => {
     expect(back.records.find((r) => r.kind === "column")).toMatchObject({ material: "steel" });
   });
 
-  it("an add-on's material on a plain wall and slab goes out by name and comes back as that material", () => {
+  it("an add-on's material on a plain wall and slab goes out by name; read back with no colour, they come in as on main", () => {
     const f = start();
     const wall = f.wall("Level 1", "W", [0, 0], 3000, 200, 2700);
     const slab = f.product("Level 1", "IFCSLAB", "S", [0, 5000, -250], f.body([f.extrude(f.rect(4000, 4000, [2000, 2000]), 250)]), ".FLOOR.");
-    associate(f, material(f, "Gypsum board"), wall, slab);
+    // A stated colour with an add-on's name: the add-on's material, as it is.
+    associate(f, coloured(f, "Gypsum board"), wall, slab);
     const first = run(f.text()).records;
     const ids = (records: readonly BimElement[]) => ["wall", "slab"].map((k) => valueOf(records.find((r) => r.kind === k), "material.id"));
     const [addOn] = ids(first);
@@ -378,7 +379,8 @@ describe("export and import again", () => {
     expect(ids(first)).toEqual([addOn, addOn]);
     const { text, back } = roundTrip(landImport(hostModel(), first).model);
     expect(text).toMatch(/IFCMATERIAL\('Gypsum board'/i);
-    expect(ids(back.records)).toEqual([addOn, addOn]);
+    // The file now names it with no colour, and a name alone gives a plain wall or slab no material.
+    expect(ids(back.records)).toEqual([undefined, undefined]);
     expect(entries(back.records)).toEqual([]);
   });
 
@@ -426,5 +428,21 @@ describe("what converts", () => {
     const withColours = shapes(run(styled).records);
     expect(withColours.map((r) => r.kind)).toEqual(expect.arrayContaining(["wall", "slab", "beam", "column"]));
     expect(withColours).toEqual(shapes(run(plain).records));
+  });
+
+  it("a file that states no colours gives what it did before, names like an add-on's too", () => {
+    const f = start();
+    const wall = f.wall("Level 1", "W", [0, 0], 3000, 200, 2700);
+    const other = f.wall("Level 1", "W2", [0, 3000], 3000, 200, 2700);
+    const slab = f.product("Level 1", "IFCSLAB", "S", [0, 5000, -250], f.body([f.extrude(f.rect(4000, 4000, [2000, 2000]), 250)]), ".FLOOR.");
+    associate(f, material(f, "Gypsum board"), wall, slab);
+    associate(f, material(f, "Plain"), other);
+    layeredWall(f, material(f, "Gypsum board"), material(f, "Plain"));
+    const p = run(f.text());
+    // A layer's "Gypsum board" is the add-on's, by name, as before; "Plain" is made, grey.
+    expect(looks(p.records)).toEqual([["Plain", IMPORTED_MATERIAL_COLOR]]);
+    for (const r of p.records) if (r.kind === "wall" || r.kind === "slab") expect(valueOf(r, "material.id")).toBeUndefined();
+    expect(entries(p.records).some((e) => "displayColorOnly" in e)).toBe(false);
+    expect(p.report.notes.filter((n) => /colour/.test(n))).toEqual([]);
   });
 });
