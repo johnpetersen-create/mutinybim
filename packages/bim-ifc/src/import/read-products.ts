@@ -1225,19 +1225,23 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   /** Every property and quantity set of an object, its type's first, as the file writes them (`mergeKeptSets` reads them). */
   const keptSetsOf = (type: ReadEntity | undefined, own: readonly number[]): IfcKeptSet[] =>
     [...(type ? refs(type.args[5]) : []), ...own].flatMap((id) => keptSetOnce(id) ?? []);
+  const lengthMetres = (measured: ReadValue): Quantity<"length"> | undefined => {
+    if (measured.quantity !== null && measured.quantity !== "IFCQUANTITYLENGTH") return undefined;
+    const unit = measured.unit?.unit;
+    if (typeof measured.value !== "number" || !measured.unit || !unit || !isUnitCode(unit) || !unitAllowed("length", unit)) return undefined;
+    const si = toSI(measured.value * measured.unit.scale, unit);
+    return Number.isFinite(si) ? fromCanonical("length", si) : undefined;
+  };
   /** Every length property or quantity in some sets whose unit the file settles, in SI metres. Later sets override earlier ones. */
   const readLengths = (values: readonly ReadValue[]): Record<string, Record<string, Quantity<"length">>> | undefined => {
     let out: Record<string, Record<string, Quantity<"length">>> | undefined;
     for (const measured of values) {
       if (measured.quantity !== null && measured.quantity !== "IFCQUANTITYLENGTH") continue;
-      const unit = measured.unit?.unit;
-      if (typeof measured.value === "number" && measured.unit && unit && isUnitCode(unit) && unitAllowed("length", unit)) {
-        const si = toSI(measured.value * measured.unit.scale, unit);
-        if (Number.isFinite(si)) {
-          out ??= {};
-          (out[measured.set] ??= {})[measured.name] = fromCanonical("length", si);
-          continue;
-        }
+      const length = lengthMetres(measured);
+      if (length !== undefined) {
+        out ??= {};
+        (out[measured.set] ??= {})[measured.name] = length;
+        continue;
       }
       const existing = out?.[measured.set];
       if (existing && Object.hasOwn(existing, measured.name)) {
@@ -1606,7 +1610,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const lengths = readLengths(runValues);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
     // A straight piece's stated length: it says which way a piece drawn as a box runs.
-    const runLength = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment") ? statedRunLengthMm(lengths) : undefined;
+    const run = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment");
+    const stated = run ? statedRunLengthMm(ownRunValues, typeRunValues, lengthMetres) : undefined;
+    if (stated === null) shape.unread ??= "a run with conflicting lengths in the file";
+    const runLength = stated ?? undefined;
     // A box read from flat faces runs along the one edge its stated length names; with no such edge, which way it runs is unknown.
     if (shape.facedBoxEdges && shape.facedBoxEdges.filter((edge) => matchesStatedRunLength(edge, runLength)).length !== 1) shape.unread ??= FACED_BOX_UNREAD;
     // A pipe the file names no material for, whose Revit properties do (`revitPipeMaterialOf`).

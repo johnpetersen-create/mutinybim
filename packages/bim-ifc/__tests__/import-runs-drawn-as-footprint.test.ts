@@ -22,11 +22,7 @@ function boxDuct(t: IfcText, name: string, centre: readonly [number, number], z:
   const shape = t.body([t.extrude(t.rect(x, y, centre), up, t.axis3([0, 0, z]))]);
   const id = t.product("Level 1", "IFCDUCTSEGMENT", name, [0, 0, 0], shape, "$");
   t.pset("Mechanical", [id], SUPPLY);
-  if (lengthMm !== undefined) {
-    const prop = t.add("IFCPROPERTYSINGLEVALUE", `'Length',$,IFCLENGTHMEASURE(${lengthMm}.),$`);
-    const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Dimensions',$,(#${prop})`);
-    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
-  }
+  if (lengthMm !== undefined) dimension(t, id, lengthMm);
   return id;
 }
 
@@ -34,8 +30,7 @@ function boxDuct(t: IfcText, name: string, centre: readonly [number, number], z:
 function turnedBox(t: IfcText, name: string, at: readonly [number, number, number], push: readonly [number, number, number], xDir: readonly [number, number, number], x: number, y: number, depth: number, lengthMm: number): number {
   const id = t.product("Level 1", "IFCDUCTSEGMENT", name, [0, 0, 0], t.body([t.extrude(t.rect(x, y), depth, t.axis3(at, push, xDir))]), "$");
   t.pset("Mechanical", [id], SUPPLY);
-  const prop = t.add("IFCPROPERTYSINGLEVALUE", `'Length',$,IFCLENGTHMEASURE(${lengthMm}),$`);
-  t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${t.add("IFCPROPERTYSET", `${t.guid()},$,'Dimensions',$,(#${prop})`)}`);
+  dimension(t, id, lengthMm);
   return id;
 }
 
@@ -93,11 +88,56 @@ describe("a rectangular duct drawn as a box", () => {
   });
 });
 
+const real = (value: number): string => Number.isInteger(value) ? `${value}.` : String(value);
+
 function quantityLength(t: IfcText, id: number, value: number, unit?: number): void {
-  const q = t.add("IFCQUANTITYLENGTH", `'Length',$,${unit ? "#" + unit : "$"},${value}.,$`);
+  const q = t.add("IFCQUANTITYLENGTH", `'Length',$,${unit ? "#" + unit : "$"},${real(value)},$`);
   const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${q})`);
   t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
 }
+
+function lengthSet(t: IfcText, name: string, mm: number): number {
+  const prop = t.add("IFCPROPERTYSINGLEVALUE", `'Length',$,IFCLENGTHMEASURE(${real(mm)}),$`);
+  return t.add("IFCPROPERTYSET", `${t.guid()},$,'${name}',$,(#${prop})`);
+}
+
+function dimension(t: IfcText, id: number, mm: number, name = "Dimensions"): void {
+  t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${lengthSet(t, name, mm)}`);
+}
+
+it.each([false, true])("keeps contradictory peer lengths linked regardless of order (reversed %s)", (reverse) => {
+  const t = start();
+  const metres = t.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.");
+  // On this box the first length makes a horizontal duct, the second a riser.
+  const quantity = boxDuct(t, "Quantities", [2000, 0], 3000, 4000, 400, 300);
+  const aliases = boxDuct(t, "Aliases", [2000, 1000], 3000, 4000, 400, 300);
+  const duplicate = boxDuct(t, "Repeated", [2000, 2000], 3000, 4000, 400, 300);
+  for (const mm of reverse ? [300, 4000] : [4000, 300]) {
+    quantityLength(t, quantity, mm === 4000 ? 4 : mm, mm === 4000 ? metres : undefined);
+    dimension(t, aliases, mm, mm === 300 ? "PSet_Revit_Dimensions" : "Dimensions");
+    dimension(t, duplicate, mm);
+  }
+  // A lower-priority property cannot settle a conflict in the base quantities.
+  dimension(t, quantity, 4000);
+  const p = plan(t);
+  expect(runs(p)).toEqual([]);
+  expect(linkedReasons(p)).toEqual(Array(3).fill("its shape is a run with conflicting lengths in the file"));
+});
+
+it("accepts equivalent quantities, prefers them over Dimensions, and honors an occurrence override", () => {
+  const t = start();
+  const metres = t.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.");
+  const q = boxDuct(t, "Base quantity", [2000, 0], 3000, 4000, 400, 300, 300);
+  quantityLength(t, q, 4, metres);
+  quantityLength(t, q, 4000);
+  dimension(t, q, 400, "PSet_Revit_Dimensions");
+  const own = boxDuct(t, "Occurrence", [2000, 1000], 3000, 4000, 400, 300, 4000);
+  const type = t.add("IFCDUCTSEGMENTTYPE", `${t.guid()},$,'Duct',$,$,(#${lengthSet(t, "Dimensions", 300)}),$,$,$,.RIGIDSEGMENT.`);
+  t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${own}),#${type}`);
+  const p = plan(t);
+  expect(linkedReasons(p)).toEqual([]);
+  expect(runs(p).map(r => r.end.x - r.start.x)).toEqual([4000, 4000]);
+});
 
 it("uses an actual base quantity before Dimensions, resolving the quantity's own length unit", () => {
   const t = start();
@@ -113,7 +153,7 @@ it("uses an actual base quantity before Dimensions, resolving the quantity's own
   })));
 });
 
-it("takes the axis of a faced box from IfcQuantityLength alone", () => {
+it.each([false, true])("takes a faced box axis only from agreeing base quantities (conflict %s)", (conflict) => {
   const t = start();
   const corners = [3000, 3300].flatMap(z => [[0, 0], [4000, 0], [4000, 400], [0, 400]].map(([x, y]) => t.pt(x!, y!, z)));
   const faces = [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]].map(ids => {
@@ -124,7 +164,13 @@ it("takes the axis of a faced box from IfcQuantityLength alone", () => {
   const id = t.product("Level 1", "IFCDUCTSEGMENT", "Box", [0, 0, 0], t.body([solid], "Body", "Brep"), "$");
   t.pset("Mechanical", [id], SUPPLY);
   quantityLength(t, id, 4000);
+  if (conflict) quantityLength(t, id, 300);
   const p = plan(t);
+  if (conflict) {
+    expect(runs(p)).toEqual([]);
+    expect(linkedReasons(p)).toEqual(["its shape is a run with conflicting lengths in the file"]);
+    return;
+  }
   expect(linkedReasons(p)).toEqual([]);
   expect(runs(p)).toHaveLength(1);
   const run = runs(p)[0]!;
