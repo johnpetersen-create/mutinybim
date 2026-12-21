@@ -632,11 +632,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         if (chosen === undefined) return null;
         if (chosen === null) return "two products were chosen for its material";
         const pick = offers.find((offer) => pipeMaterialGroupId(token, offer.productId) === chosen);
-        if (!pick) {
-          const name = group.products.get(chosen)?.product;
-          return `it isn't drawn at a listed size of ${name ?? "the product"} chosen for its material`;
-        }
-        materialChoice = { row: group.products.get(chosen)!, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
+        const row = group.products.get(chosen);
+        if (!pick || !row) return `it isn't drawn at a listed size of ${row?.product ?? "the product"} chosen for its material`;
+        materialChoice = { row, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
         return pick;
       },
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
