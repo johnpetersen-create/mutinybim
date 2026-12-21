@@ -43,7 +43,9 @@ it("lands both leaves of the two-leaf wall whole, and leaves the window in its c
     expect(hostVoidsOf(model.elements, id)).toEqual([]);
   }
   expect(Object.keys(model.elements).filter((id) => id.includes(IFC_CAVITY_WINDOW_GLOBAL_ID))).toEqual([]);
-  const plan = planShowcaseIfcHoles(createShowcaseDemoModel("showcase-g914-plan"));
+  // Planned again as it was before it landed: the importer won't make a record that is already there.
+  const before: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !demoIds.has(id))) };
+  const plan = planShowcaseIfcHoles(before);
   expect(plan.converted.has(IFC_CAVITY_WINDOW_GLOBAL_ID)).toBe(false);
   expect(plan.report.classes.flatMap((c) => c.linked)).toEqual([{ reason: expect.stringContaining("stands in front of its wall, not in it"), count: 1 }]);
 });
