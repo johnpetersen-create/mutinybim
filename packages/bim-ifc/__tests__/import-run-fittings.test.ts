@@ -531,13 +531,13 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     const control = planIfcImport(read, { model: empty(), ...PLAN });
     expect(twins(model, report.globalIds, control).twin(tee.id)).toMatchObject({ family: tee.family });
 
-    // The riser is 2 inches. Preserve both headings and joins, but specify a 3 inch second arm.
-    const products = read.products.map((p) => p.sourceId === report.globalIds[arm.elementId]
-      ? { ...p, runSizing: { ...p.runSizing, nominalMm: 3 * 25.4 } }
-      : p);
-    const plan = planIfcImport({ ...read, products }, { model: empty(), ...PLAN });
-    const { twin } = twins(model, report.globalIds, plan);
-    expect(twin(arm.elementId)).toMatchObject({ kind: "run_segment", size: { nominalMm: 3 * 25.4 } });
+    // The riser is 2 inches. Give the second arm a real 3 inch body and designation,
+    // preserving both headings and joins so the fitting itself must reject the mismatch.
+    const leg = model.elements[arm.elementId];
+    if (leg?.kind !== "run_segment" || leg.size.shape !== "pipe") throw new Error("missing second arm pipe");
+    const wider = { ...leg, size: { ...leg.size, nominalMm: 3 * 25.4 } };
+    const { plan, twin } = roundTrip({ ...model, elements: { ...model.elements, [leg.id]: wider } });
+    expect(twin(arm.elementId)).toMatchObject({ kind: "run_segment", size: { nominalMm: expect.closeTo(3 * 25.4) } });
     expect(twin(tee.id)).toBeUndefined();
     expect(JSON.stringify(fittingLine(plan))).toContain("second branch is larger");
     for (const { link } of tee.ports) {
