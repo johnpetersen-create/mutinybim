@@ -9,7 +9,7 @@ import { SHEET_INLINE_IMAGES_FEATURE } from "../drawing/inline-picture";
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { recomputeDerivedAfter } from "../derived";
-import { recordDirectTouched, type ExecuteOk } from "../command-core";
+import { guard, recordDirectTouched, refuseMissing, type ExecuteOk } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
@@ -1053,7 +1053,7 @@ function fail(message: string, ids: readonly string[] = [], code: "invalid_value
 
 function live<K extends "view" | "view_template" | "sheet" | "viewport" | "drawing_item">(reader: TrackedReader, elementId: string, kind: K, label: string): Extract<BimElement, { kind: K }> {
   const el = reader.find(asElementId(elementId));
-  if (!el || ("deleted" in el && el.deleted)) fail(`${label} no longer exists. Someone may have removed it.`, [elementId], "element_not_found");
+  if (!el || ("deleted" in el && el.deleted)) refuseMissing(`${label} no longer exists. Someone may have removed it.`, [{ id: asElementId(elementId), kind }]);
   if (!isKind(el, kind)) fail(`${elementId} is a ${el.kind}, not a ${label.toLowerCase()}`, [elementId], "wrong_kind");
   return el;
 }
@@ -1781,15 +1781,6 @@ function finishDocs(reader: TrackedReader, working: Record<string, BimElement>, 
   return recordDirectTouched(res, touched);
 }
 
-function guarded(fn: () => ExecuteResult): ExecuteResult {
-  try {
-    return fn();
-  } catch (err) {
-    if (err instanceof KernelError) return { ok: false, error: { code: err.code, message: err.message, elementIds: err.elementIds } };
-    throw err;
-  }
-}
-
 const NEW_META = { version: 0, authoredRev: {} } as const;
 
 /** What a document edit outside this file (block commands) writes through: the same reader, working set and authored list a view command uses. */
@@ -1806,7 +1797,7 @@ export interface DocumentEditContext {
  * cross-element document rules. A KernelError thrown by `edit` is a refusal.
  */
 export function executeDocumentEdit(model: ModelState, edit: (ctx: DocumentEditContext) => void): ExecuteResult {
-  return guarded(() => {
+  return guard(() => {
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const touched: ElementId[] = [];
@@ -1830,7 +1821,7 @@ export function executeDocumentEdit(model: ModelState, edit: (ctx: DocumentEditC
 }
 
 export function executeViewCommand(model: ModelState, command: ViewCommand): ExecuteResult {
-  return guarded(() => {
+  return guard(() => {
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const touched: ElementId[] = [];

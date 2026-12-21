@@ -913,7 +913,7 @@
   },
   "packages/bim-ifc/src/geometry.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 8
+      "count": 7
     }
   },
   "packages/bim-ifc/src/import-score.ts": {
@@ -1123,11 +1123,6 @@
   "packages/bim-kernel/src/coordination/native-subsystems.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 6
-    }
-  },
-  "packages/bim-kernel/src/coordination/project-intake.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
     }
   },
   "packages/bim-kernel/src/coordination/technical-room-fit.ts": {
