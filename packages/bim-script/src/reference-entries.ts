@@ -5092,11 +5092,11 @@ export default defineScript({
   },
   {
     name: "pullRequests.get",
-    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
+    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
     signature: "get(ctx: ScriptContext): ScriptPullRequest | null",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
-    ctx.report("Review", pr ? { title: pr.title, version: pr.version, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
-    searchPhrases: ["read pull request discussion", "read model PR", "show pull request checks", "who reviewed this pull request"],
+    ctx.report("Review", pr ? { title: pr.title, version: pr.version, mergePolicy: pr.mergePolicy ?? null, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
+    searchPhrases: ["read pull request discussion", "read model PR", "show pull request checks", "who reviewed this pull request", "who can merge", "model owner merge", "merge admins", "branch protection rules"],
     topics: ["model PR", "pull request", "review history", "checks", "discussion", "reviewers"],
   },
   {

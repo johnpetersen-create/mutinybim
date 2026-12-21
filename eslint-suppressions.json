@@ -29,7 +29,7 @@
   },
   "apps/mutinybim-web/src/hosted-merges.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/mutinybim-web/src/ifc-elevations.ts": {
