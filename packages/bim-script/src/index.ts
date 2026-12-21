@@ -45,6 +45,7 @@ export * from "./conformance";
 export * from "./schemas";
 export * from "./kit-parts";
 export * from "./kit-acoustics";
+export * from "./kit-anchorage";
 export * from "./kit-routes";
 export * from "./kit-building";
 export type { StoreyWallFacePartCopyBasis, StoreyWallFacePartCopySpec, StoreyWallFacePartCopyReview } from "./storey-wall-face-part-copy";

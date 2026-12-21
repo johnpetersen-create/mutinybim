@@ -1628,6 +1628,53 @@ export interface TitleBlockReview {
   readonly fields: readonly { readonly field: TitleReviewField; readonly status: "match" | "mismatch" | "unobserved" | "required_blank" | "required_text_present" | "exception_blank" | "unexpected_text"; readonly reason?: string }[];
   readonly evidenceOrigin: "supplied_observations_only";
 }
+export type PlanVisibilityReason =
+  | "drawn"
+  | "another discipline's run, left out of this discipline's plan"
+  | "its category is hidden in this view"
+  | "outside the view range"
+  | "hidden by a group, phase or hidden-element setting";
+
+export interface PlanVisibilityElement {
+  readonly id: string;
+  readonly kind: string;
+  readonly mark: string | null;
+  readonly discipline: string;
+  readonly drawn: boolean;
+  /** halftone is another discipline's work printed as reference; ink the view's own. Null when not drawn. */
+  readonly tone: "ink" | "halftone" | null;
+  /** True when the element stands on another level and reaches into the view's range. */
+  readonly fromOtherLevel: boolean;
+  readonly reason: PlanVisibilityReason;
+}
+
+export interface PlanVisibilityTag {
+  readonly itemId: string;
+  readonly hostId: string;
+  readonly hostDrawn: boolean;
+  /** A tag on an element the plan doesn't draw is left off the plan too. */
+  readonly drawn: boolean;
+}
+
+export interface PlanVisibilityFinding {
+  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "tags_on_hidden_elements";
+  readonly severity: "setting" | "info";
+  readonly message: string;
+  /** The view setting that changes it. */
+  readonly fix: string;
+}
+
+export interface PlanVisibilityReport {
+  readonly viewId: string;
+  readonly viewName: string;
+  readonly level: string | null;
+  readonly discipline: string | null;
+  readonly range: { readonly mode: "unset" | "bounded"; readonly lowMm: number | null; readonly highMm: number | null; readonly auto: string | null };
+  readonly elements: readonly PlanVisibilityElement[];
+  readonly tags: readonly PlanVisibilityTag[];
+  readonly findings: readonly PlanVisibilityFinding[];
+}
+
 export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "note_overhang";
 export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
@@ -2430,6 +2477,88 @@ export type AcousticTakeoff = {
   cuts: (AcousticCut & { typeId: string; product: string; count: number })[];
   faceArea: Measure;
 };
+export interface AnchorFinding { readonly code: string; readonly severity: "error" | "warning"; readonly message: string; readonly rods?: readonly number[] }
+export type AnchorRodPattern = { readonly kind: "rectangular"; readonly nx: number; readonly ny: number; readonly spacingXMm: number | null; readonly spacingYMm: number | null } | { readonly kind: "custom" };
+/** Rods in a rectangular pattern centred on the plate: counts, and per direction a spacing, an edge distance or both. */
+export interface AnchorRectangularPattern {
+  readonly nx: number;
+  readonly ny: number;
+  /** Rod centre to rod centre along the plate's width / depth. */
+  readonly spacingX?: Measure;
+  readonly spacingY?: Measure;
+  /** Plate edge to the nearest rod centre along the plate's width / depth. */
+  readonly edgeX?: Measure;
+  readonly edgeY?: Measure;
+}
+
+export interface AnchorRodSpec {
+  readonly diameter: Measure;
+  /** Overall rod length. */
+  readonly length: Measure;
+  /** Embedment below the plate's bearing surface; at most length. */
+  readonly embedment: Measure;
+  /** Either a rectangular pattern or an explicit list; not both. */
+  readonly pattern?: AnchorRectangularPattern;
+  /** Rod centres in the plate frame: origin at the plate centre, x along its width, y along its depth, before its rotation. */
+  readonly coordinates?: readonly PlanPoint[];
+  /** The count meant, checked against the pattern or the list. */
+  readonly count?: number;
+  readonly mark?: string;
+  /** A free label; no strength is read from it. */
+  readonly material?: string;
+}
+
+export interface AnchorPlateSpec {
+  readonly width: Measure;
+  readonly depth: Measure;
+  readonly thickness: Measure;
+  /** Diameter of every rod hole. */
+  readonly holeDiameter: Measure;
+  readonly mark?: string;
+  readonly material?: string;
+}
+
+export interface AnchorAssemblySpec {
+  readonly id?: string;
+  readonly level: string;
+  /** The plate's centre. */
+  readonly at: PlanPoint;
+  readonly rotationDeg?: number;
+  /** The plate's underside (the bearing surface) above the level; 0 when left out. */
+  readonly baseOffset?: Measure;
+  readonly plate: AnchorPlateSpec;
+  readonly rods: AnchorRodSpec;
+  /** Id of the column that stands on the plate: any element, its class is not read. */
+  readonly column?: string;
+  /** Id of the pedestal or footing under the plate: any element, its class is not read. */
+  readonly support?: string;
+}
+
+export interface AnchorAssemblyUpdate {
+  readonly at?: PlanPoint;
+  readonly rotationDeg?: number;
+  readonly baseOffset?: Measure;
+  readonly plate?: Partial<AnchorPlateSpec>;
+  readonly rods?: Partial<AnchorRodSpec>;
+  /** An id, or null to clear. */
+  readonly column?: string | null;
+  readonly support?: string | null;
+}
+
+export interface AnchorAssemblyRead {
+  readonly id: string;
+  readonly mark: string | null;
+  readonly center: { readonly x: Measure; readonly y: Measure };
+  readonly rotationDeg: number;
+  readonly plate: { readonly width: Measure; readonly depth: Measure; readonly thickness: Measure | null; readonly holeDiameter: Measure | null; readonly material: string | null };
+  readonly rods: { readonly diameter: Measure | null; readonly length: Measure | null; readonly embedment: Measure | null; readonly projection: Measure | null; readonly count: number; readonly mark: string | null; readonly material: string | null; readonly coordinates: readonly { readonly x: Measure; readonly y: Measure }[]; readonly planCoordinates: readonly { readonly x: Measure; readonly y: Measure }[]; readonly pattern: AnchorRodPattern | null };
+  readonly column: string | null;
+  readonly support: string | null;
+  /** Geometry-derived, at nominal steel density; null when the plate is not fully sized. */
+  readonly plateVolume: Measure | null;
+  readonly plateWeight: Measure | null;
+  readonly findings: readonly AnchorFinding[];
+}
 export type PartTypeDefinition = Extract<EditCommand, { type: "save_part_types" }> extends { types: (infer T)[] } ? (T extends { definition: infer D } ? D : never) : never;
 export interface PartTypeReloadSpec { readonly typeId: string; readonly partId: string; readonly replacement: PartTypeDefinition }
 export type PartReloadRows<T> = { readonly total: number; readonly rows: readonly T[] };
@@ -6587,6 +6716,17 @@ export interface IfcKeptSetsRead {
   readonly elementId: string; readonly ifcGlobalId: string | null;
   /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
   readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
+}
+/** A part whose shape is a mesh kept from its IFC file, as ifc.mesh reads it. Box, volume (mm³) and surface (mm²) in the part's own frame, millimetres. */
+export interface IfcMeshRead {
+  readonly elementId: string; readonly typeId: string; readonly fileId: string; readonly digest: string; readonly format: "mbmesh";
+  readonly bytes: number; readonly vertices: number; readonly triangles: number; readonly unit: "mm";
+  readonly bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
+  readonly volumeMm3: number; readonly areaMm2: number;
+  /** Whether this host has the file loaded, so the part draws. */
+  readonly loaded: boolean;
+  /** Always false: the part moves, copies and deletes, but its shape can't be edited. */
+  readonly shapeEditable: false;
 }
 /** A hole in a wall (its opening, kind, file GlobalId, span along and up) or a slab (its plan corners and area). */
 export interface IfcHole {

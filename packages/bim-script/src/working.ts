@@ -30,6 +30,17 @@ interface Working {
 }
 
 const WORKING = new WeakMap<ScriptContext, Working>();
+const REPORT_KEYS = new WeakMap<ScriptContext, Set<string>>();
+
+/** Once-per-run warnings are part of the reports restored by a local undo. */
+export function reportKeys(ctx: ScriptContext): Set<string> {
+  let keys = REPORT_KEYS.get(ctx);
+  if (!keys) {
+    keys = new Set<string>();
+    REPORT_KEYS.set(ctx, keys);
+  }
+  return keys;
+}
 
 export function bindWorking(ctx: ScriptContext, working: Working): void {
   WORKING.set(ctx, working);

@@ -643,7 +643,7 @@ export function planViewRangeExcludes(model: ModelState, view: Pick<ViewElement,
   const range = planHeightRange(view, floor, model);
   if (range.lowMm === null && range.highMm === null) return null;
   return (el) => {
-    const z = elementHeightRange(model, el, floor);
+    const z = cachedHeightRange(model, el, floor) ?? cachedMemberHeightRange(model, el);
     return z !== null && ((range.lowMm !== null && z[1] < range.lowMm) || (range.highMm !== null && z[0] > range.highMm));
   };
 }
@@ -729,8 +729,10 @@ export function planAutoTopDescription(
   if (!isPlan || !view.props?.level) return null;
   const floor = viewFloorMm(model, view.props.level, view.props.levelElevationMm) ?? 0;
   const auto = planAutoTopLimit(model, floor);
-  const deltaFt = Math.round(((auto.elevationMm - floor) / 304.8) * 10) / 10;
-  return auto.levelName ? `Auto (to ${auto.levelName}, ${deltaFt} ft)` : `Auto (${deltaFt} ft)`;
+  const delta = auto.elevationMm - floor;
+  const units = unitSystemOf(model);
+  const reach = units === "metric" ? lengthText(delta, units) : `${Math.round((delta / 304.8) * 10) / 10} ft`;
+  return auto.levelName ? `Auto (to ${auto.levelName}, ${reach})` : `Auto (${reach})`;
 }
 
 /**
@@ -774,6 +776,39 @@ function cachedHeightRange(model: ModelState, el: BimElement, floorMm: number): 
   if (held && held.floorMm === floorMm && held.type === type) return held.z;
   const z = elementHeightRange(model, el, floorMm);
   HEIGHTS.set(el, { floorMm, type, z });
+  return z;
+}
+
+/**
+ * A framing or foundation member's heights from its class body, measured from its own level's floor; null for any other
+ * element or one with no body. Only the plan's own range test reads it: work on other levels still reaches into a plan
+ * by `otherLevelReach`, as it always has.
+ */
+function memberHeightRange(model: ModelState, el: BimElement): [number, number] | null {
+  if (!RANGE_CLIPPED_MEMBER_KINDS.has(el.kind)) return null;
+  const solid = elementSolid(model, el, ownFloor(model, el, 0));
+  if (!solid) return null;
+  let lo = Infinity;
+  let hi = -Infinity;
+  const take = (z: number) => {
+    if (z < lo) lo = z;
+    if (z > hi) hi = z;
+  };
+  for (const piece of solid.pieces) for (const q of [...piece.r0, ...piece.r1]) take(q.z);
+  if (solid.mesh) for (let i = 2; i < solid.mesh.positions.length; i += 3) take(solid.mesh.positions[i] ?? 0);
+  return Number.isFinite(lo) ? [lo, hi] : null;
+}
+
+const MEMBER_HEIGHTS = new WeakMap<BimElement, { readonly floorMm: number | undefined; readonly type: BimElement | undefined; readonly z: readonly [number, number] | null }>();
+
+function cachedMemberHeightRange(model: ModelState, el: BimElement): readonly [number, number] | null {
+  if (!RANGE_CLIPPED_MEMBER_KINDS.has(el.kind)) return null;
+  const floorMm = levelOf(model.elements, el)?.elevationMm;
+  const type = "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
+  const held = MEMBER_HEIGHTS.get(el);
+  if (held && held.floorMm === floorMm && held.type === type) return held.z;
+  const z = memberHeightRange(model, el);
+  MEMBER_HEIGHTS.set(el, { floorMm, type, z });
   return z;
 }
 
@@ -847,6 +882,28 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
     shows: (el) =>
       !leftOutOfDisciplineView(view, el) && elementLook(model, view, el).visible && (reached.has(el.id) || !outsideRange?.(el)) && shownAs(el).visible,
   };
+}
+
+/**
+ * Framing and foundation members have no kind-row solid, but their class bodies state a real height. A view range
+ * clips them by it, measured from their own level's floor: a brace filed under the foundation level but raised to the
+ * roof is above a foundation plan's top, and a beam below its bottom is under it.
+ */
+const RANGE_CLIPPED_MEMBER_KINDS: ReadonlySet<string> = new Set(["beam", "column", "component"]);
+
+/** The plan and its script report suppress the same member tags. Other tags retain their independent display. */
+export function planTagDrawn(host: BimElement | undefined, hostsDrawn: ReadonlySet<string>): boolean {
+  return !host || !RANGE_CLIPPED_MEMBER_KINDS.has(host.kind) || hostsDrawn.has(host.id);
+}
+
+/** Resolve phase, group, category and discipline tone once per plan traversal. */
+export function planToneResolver(model: ModelState, view: ViewElement): (el: BimElement) => "ink" | "halftone" {
+  const shownAs = organizationDisplay(model, view);
+  return el => planElementTone(view, el, elementLook(model, view, el), shownAs(el).halftone);
+}
+
+function planElementTone(view: ViewElement, el: BimElement, look: ReturnType<typeof elementLook>, halftone: boolean): "ink" | "halftone" {
+  return halftone ? "halftone" : lookTone(look, disciplineTone(view, el));
 }
 
 /** Lowest and highest point of an element with a body, mm; null for drafting-like kinds that always draw on their level. */
@@ -1480,7 +1537,7 @@ function drawPlan(
     if (excluded && !isUnderlayBelow) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    const baseTone = shown.halftone ? "halftone" : lookTone(look, disciplineTone(view, el));
+    const baseTone = planElementTone(view, el, look, shown.halftone);
     const tone: Tone = isUnderlayBelow ? "screened" : baseTone;
     p.dash = shown.dashed ? PHASE_DASH : patternDash(look);
     const category = elementViewCategory(model.elements, el);
@@ -2629,7 +2686,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const rs = resolveTextStyle(model, "space_label");
     const positioned = spaceLabelLines(model, space, anchor, p.scale);
     if (positioned.length === 0) continue;
-    const spaceTone = shown.halftone ? "halftone" : lookTone(look, disciplineTone(view, space));
+    const spaceTone = planElementTone(view, space, look, shown.halftone);
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
@@ -3418,7 +3475,16 @@ function drawView3dAnnotations(p: Painter, model: ModelState, view: ViewElement,
 
 // ── Detail views (drawing-only) ──────────────────────────────────────────────
 
-function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement): void {
+/**
+ * The elements a plan draws, for its placed tags: a tag on an element the plan doesn't draw (another discipline's run
+ * left out, a category the view hides, a member outside its view range, work on a level it doesn't reach) is not drawn
+ * either, the way an element's own labels leave with it. Elements are drawn or not by `visibleViewLevelElements`.
+ */
+function tagHostsDrawn(model: ModelState, view: ViewElement): ReadonlySet<string> {
+  return new Set(visibleViewLevelElements(model, view).map((e) => e.id));
+}
+
+function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null = null): void {
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims };
   // Detailing linework clips to the view's window on paper, like the model's own.
   const lo = p.toPaper({ x: p.min.x, y: p.max.y });
@@ -3429,6 +3495,11 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
     if (!a) continue;
     const look = categoryLook(view, draftingCategoryId(categoryOf(item)));
     if (!look.visible) continue;
+    // A tag on a beam, column or component that this plan doesn't draw stays off it. Other hosts (rooms, spaces, runs) and tags with no element keep their old drawing.
+    if (hostsDrawn && item.shape === "tag" && item.tag) {
+      const tagged = model.elements[item.tag.elementId];
+      if (!planTagDrawn(tagged, hostsDrawn)) continue;
+    }
     if (item.shape === "tag" && item.tag && explicitTagsHidden(view)) {
       const host = model.elements[item.tag.elementId];
       // Room and space name tags count as room labels; `explicit_tags` hides every other placed tag.
@@ -3828,7 +3899,7 @@ function drawViewBody(
   // Plans, sections and elevations carry their own notes, dimensions and tags, drawn over the model at paper size.
   if (view.viewType === "floor_plan" || view.viewType === "ceiling_plan" || view.viewType === "section" || view.viewType === "elevation") {
     const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
-    if (items.length > 0) drawItemsInModel(p, items, model, view);
+    if (items.length > 0) drawItemsInModel(p, items, model, view, view.viewType === "floor_plan" || view.viewType === "ceiling_plan" ? tagHostsDrawn(model, view) : null);
   }
   if (clipId && clipRegions && clipRegion) {
     let needsClip = Boolean(clipRegion.polygon);

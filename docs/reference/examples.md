@@ -4,6 +4,40 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Resize door
+
+Widen a sample door in place. Set showcase to true to resize D102 on A-103.
+
+Run it: `npm run example -- resize-door`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/resize-door.ts`](../../packages/bim-script/examples/resize-door.ts).
+
+```ts
+// Set showcase to true on a disposable Showcase. Review D102 on the A-103 door schedule.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "wall", "element_type"] },
+  parameters: { showcase: { type: "boolean", label: "Use D102 on Showcase", default: false } },
+  run(ctx, { showcase }) {
+    if (!showcase) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }],
+        thickness: units.in(6), height: units.ft(9) });
+      const id = building.door(ctx, { wall: walls.element(1), along: units.ft(6), width: units.in(36), mark: "X102" });
+      building.resizeOpening(ctx, id, { width: units.in(40) });
+      ctx.report("Review X102", { id });
+      return;
+    }
+    const door = ctx.model.get("d-102");
+    if (door.kind !== "opening" || door.openingType !== "door" || door.mark !== "D102")
+      throw new Error("Choose the Showcase with door D102.");
+    ctx.note({ publicNote: "Demonstrate an in-place door size change on the A-103 schedule." });
+    building.resizeOpening(ctx, door.id, { width: units.in(40) });
+    ctx.report("Review D102", { id: door.id, host: door.hostId, fromMm: door.width, toMm: 1016 });
+  },
+});
+```
+
 ## Record a drawing discrepancy
 
 Pin the conflicting plan and schedule widths to a door and print both statements in the RFI table.
@@ -2566,6 +2600,101 @@ export default defineScript({
 });
 ```
 
+## Base plates and anchor rods
+
+Models three steel base plates with anchor rods on pad footings: a rectangular 2 x 2 rod pattern, a plate turned 45 degrees with rods placed by edge distance, and a custom list of rod coordinates on a footing narrower than its plate (a warning, not an error). Every size, rod diameter, length and embedment is stated by the script and stored as given; nothing is designed or computed from a load. Puts an Anchor Rod Schedule and a Base Plate Schedule in the model (plate volume and weight come from the plate geometry) and reads their rows and the geometric findings back.
+
+Run it: `npm run example -- anchor-base-plates`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/anchor-base-plates.ts`](../../packages/bim-script/examples/anchor-base-plates.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Base plates with anchor rods: modeled, scheduled and checked, never designed.
+ *
+ * Three assemblies on pad footings. Every size, rod diameter, length and
+ * embedment below is a number this script types; the kit picks none and
+ * computes none from a load. This models steel and concrete geometry. It is
+ * not an anchor design, a base plate design or a check against any code.
+ *
+ * - BP1: a 16 x 12 x 1 in. plate under an 8 x 8 in. column, four 3/4 in. rods in a
+ *   2 x 2 rectangular pattern 10 x 6 in. apart, 18 in. long, 12 in. embedded.
+ * - BP2: a 14 x 14 x 3/4 in. plate turned 45 degrees, rods from edge distances
+ *   (3 x 2 pattern, 2 in. from the plate edges), on a pedestal wide enough for
+ *   its turned corners.
+ * - BP3: a custom arrangement of three rods at stated coordinates, on a 12 in.
+ *   square footing narrower than its 16 in. plate. That is a warning to look
+ *   at, not an error: the report lists it.
+ *
+ * The Anchor Rod Schedule and the Base Plate Schedule are separate views of
+ * the same assemblies. Plate volume and weight come from the plate's own
+ * geometry (net of its holes, at steel's nominal density), not from a table.
+ * Anything the kit refuses (a hole smaller than its rod, a rod off the plate,
+ * two rods in one place, embedment longer than the rod) says why and draws
+ * nothing.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- anchor-base-plates`.
+ */
+import { anchorage, building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other structural examples.
+const X0 = 940;
+const Y0 = 700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // Pedestals: ordinary pad footings here; any element id works as the support.
+    building.footing(ctx, { id: "anc-f1", level: l1, at: at(0, 0), width: ft(3), depth: ft(3), thickness: inch(24), mark: "F1" });
+    building.footing(ctx, { id: "anc-f2", level: l1, at: at(10, 0), width: ft(3), depth: ft(3), thickness: inch(24), mark: "F2" });
+    building.footing(ctx, { id: "anc-f3", level: l1, at: at(20, 0), width: ft(1), depth: ft(1), thickness: inch(24), mark: "F3" });
+
+    // A column on the first plate: its base sits on the plate's top.
+    building.column(ctx, { id: "anc-c1", level: l1, at: at(0, 0), width: inch(8), depth: inch(8), height: ft(10), baseOffset: inch(1), mark: "C1" });
+
+    anchorage.assembly(ctx, {
+      id: "anc-bp1", level: l1, at: at(0, 0),
+      plate: { width: inch(16), depth: inch(12), thickness: inch(1), holeDiameter: inch(1), mark: "BP1", material: "plate, as specified" },
+      rods: { diameter: inch(0.75), length: inch(18), embedment: inch(12), mark: "AR1", material: "rod, as specified", count: 4, pattern: { nx: 2, ny: 2, spacingX: inch(10), spacingY: inch(6) } },
+      column: "anc-c1", support: "anc-f1",
+    });
+
+    anchorage.assembly(ctx, {
+      id: "anc-bp2", level: l1, at: at(10, 0), rotationDeg: 45,
+      plate: { width: inch(14), depth: inch(14), thickness: inch(0.75), holeDiameter: inch(1), mark: "BP2" },
+      rods: { diameter: inch(0.75), length: inch(16), embedment: inch(10), mark: "AR2", pattern: { nx: 3, ny: 2, edgeX: inch(2), edgeY: inch(2) } },
+      support: "anc-f2",
+    });
+
+    anchorage.assembly(ctx, {
+      id: "anc-bp3", level: l1, at: at(20, 0),
+      plate: { width: inch(16), depth: inch(12), thickness: inch(1), holeDiameter: inch(1), mark: "BP3" },
+      rods: { diameter: inch(0.75), length: inch(18), embedment: inch(12), mark: "AR3", coordinates: [{ x: inch(-5), y: inch(0) }, { x: inch(0), y: inch(3) }, { x: inch(5), y: inch(-3) }], count: 3 },
+      support: "anc-f3",
+    });
+
+    anchorage.schedules(ctx, { anchorRods: "anc-sched-rods", basePlates: "anc-sched-plates" });
+
+    const plates = documents.scheduleRows(ctx, "anc-sched-plates");
+    const rods = documents.scheduleRows(ctx, "anc-sched-rods");
+    ctx.report("Schedules", {
+      basePlates: plates.rows.map((r) => r.display),
+      anchorRods: rods.rows.map((r) => r.display),
+      findings: ["anc-bp1", "anc-bp2", "anc-bp3"].map((id) => ({ id, findings: anchorage.findings(ctx, id).map((f) => `${f.severity}: ${f.message}`) })),
+    });
+    ctx.note({ publicNote: "Model base plates and anchor rods from stated sizes. Nothing is designed or checked against a capacity." });
+    ctx.label("Base plates and anchor rods: two schedules, three assemblies, one warning to review");
+  },
+});
+```
+
 ## Precast parking bay
 
 Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.
@@ -3280,6 +3409,68 @@ export default defineScript({
       ctx.report("Check limitations", { warning: report.warning, disabled: report.turned_off, skipped: report.not_checked });
     }
     ctx.label("Discard this preview after checking the trial pipes against F2B");
+  },
+});
+```
+
+## Why a plan draws what it draws
+
+Draws a column and two braces on Level 1 (one raised to 24 ft), a structure foundation plan with a bounded view range (cut 600 mm, bottom -1500 mm, top 1200 mm) and a tag on each brace, then reads documents.planVisibility: the raised brace and its tag are left off because they lie above the view range, and the report names the view setting that changes each result.
+
+Run it: `npm run example -- plan-visibility-explainer`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plan-visibility-explainer.ts`](../../packages/bim-script/examples/plan-visibility-explainer.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Why does a foundation plan show roof-level bracing and tags?
+ *
+ * `documents.planVisibility(plan)` says, element by element and tag by tag, what
+ * a plan draws and why, and names the view setting that changes it. This script
+ * builds a small synthetic warehouse bay (a column and a tie beam 1 ft above
+ * Level 1 (PV-BR1), a brace raised to 24 ft on the same level (PV-BR2), a tag on each) and a
+ * "foundation" plan with a bounded view range (cut 600 mm, bottom -1500 mm,
+ * top 1200 mm, structure discipline). The raised brace (PV-BR2) is above that range and
+ * is left off, and its tag with it; the column, PV-BR1 and its tag stay.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- plan-visibility-explainer`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1200;
+const Y0 = 900;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  run(ctx) {
+    const l1 = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    building.column(ctx, { level: l1, at: at(0, 0), width: ft(1), depth: ft(1), height: ft(20), mark: "PV-C1" });
+    const low = building.beam(ctx, { level: l1, from: at(0, 0), to: at(20, 0), mark: "PV-BR1", baseOffset: ft(1) });
+    const high = building.beam(ctx, { level: l1, from: at(0, 10), to: at(20, 10), mark: "PV-BR2", baseOffset: ft(24) });
+
+    const plan = documents.planView(ctx, {
+      level: l1,
+      name: "Visibility Example Foundation Plan",
+      discipline: "structure",
+      cutHeight: units.mm(600),
+      viewBottom: units.mm(-1500),
+      viewTop: units.mm(1200),
+    });
+    documents.tag(ctx, { view: plan, element: low, at: at(10, 2) });
+    documents.tag(ctx, { view: plan, element: high, at: at(10, 12) });
+
+    const report = documents.planVisibility(ctx, plan);
+    ctx.report("Plan visibility", {
+      range: report.range,
+      elements: report.elements.map((e) => ({ mark: e.mark ?? e.id, drawn: e.drawn, reason: e.reason })),
+      tags: report.tags.map((t) => ({ host: t.hostId, drawn: t.drawn })),
+      findings: report.findings.map((f) => ({ code: f.code, fix: f.fix })),
+    });
   },
 });
 ```
@@ -6327,6 +6518,44 @@ export default defineScript({
     if (draftId) drafting.note(ctx, { view: draftId, at: { x: units.mm(90), y: units.mm(100) }, width: units.mm(435), textHeight: units.mm(4),
       text: ["SYNTHETIC PUBLICATION DRAFT  /  NOT ISSUED",
         ...report.fields.map((field) => `${field.label}: ${field.state}`)].join("\n") });
+  },
+});
+```
+
+## Undo a local trial and place a custom wall device
+
+Mount a synthetic pull station with an inline definition on a new wall. Discard a trial placement before preview and put the box back face at the insertion origin.
+
+Run it: `npm run example -- wall-device-trial`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-device-trial.ts`](../../packages/bim-script/examples/wall-device-trial.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The trial stays local. Only the retained edits reach the normal approval preview. */
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Mount a sample pull station on a short demonstration wall");
+    ctx.note({ publicNote: "Check the device origin and retain only the second placement." });
+    const mm = units.mm;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Trial level", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, from: { x: mm(-8000), y: mm(-8000) }, to: { x: mm(-6000), y: mm(-8000) },
+      thickness: mm(150), height: mm(2600) });
+    const device = parts.part("Sample pull station", { type: "Training box", category: "electrical_device", hosting: "wall_face" });
+    // The local origin touches the finish face. Local +Y points into the room.
+    device.box({ length: mm(110), width: mm(60), height: mm(140) }, { y: mm(30) });
+    const definition = device.build();
+    const mount = (along: number) => equipment.place(ctx, { level, type: "sample.pull-station", definition,
+      height: mm(1100), onWall: { wall, along: mm(along), side: 1 } });
+    ctx.history.begin();
+    const trial = mount(350);
+    ctx.history.commit();
+    ctx.history.undo();
+    const kept = mount(1200);
+    ctx.report("Wall device trial", { wall, discarded: trial.id, kept: kept.id, stationMm: 1200 });
   },
 });
 ```
@@ -16809,6 +17038,55 @@ export default defineScript({
     ctx.report("Transmission loss (a table)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "TransmissionLoss"));
     ctx.report("Net side area", ifc.keptValue(ctx, WALL, "Qto_WallBaseQuantities", "NetSideArea"));
     ctx.report("Quantities still describe the wall", kept.quantitiesCurrent);
+  },
+});
+```
+
+## Read the mesh file of an object imported as a free-form mesh
+
+Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.
+
+Run it: `npm run example -- ifc-mesh --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-mesh.ts`](../../packages/bim-script/examples/ifc-mesh.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-mesh --showcase
+ *
+ * Reads the mesh files of objects imported from an IFC file. Showcase sheet
+ * G-921 has two planters and a faceted boulder whose shape in their file was a
+ * free-form mesh (triangles, not a box or an extrusion). Each came in as a
+ * native part whose shape is a mesh file: named by its content digest, kept
+ * beside the model, never inside it. The two planters share one file.
+ *
+ * `ifc.mesh` gives the file's digest, its triangle and corner counts, its box,
+ * the volume and surface measured from the mesh, and whether this host has it
+ * loaded. Such a part can be moved, copied, deleted and scheduled, but its
+ * shape can't be edited (`shapeEditable` is always false). On an empty model
+ * the objects aren't there, so the script reports that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const PLANTERS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002"];
+const BOULDER = "imp.showcase-mesh.3mEsH0Boulder000000003";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003"] },
+  parameters: {},
+  run(ctx) {
+    let planters;
+    try {
+      planters = PLANTERS.map((id) => ifc.mesh(ctx, id));
+    } catch {
+      ctx.report("No imported meshes", "This model has no planters PL-1 and PL-2. Run with --showcase.");
+      return;
+    }
+    const boulder = ifc.mesh(ctx, BOULDER);
+    ctx.report("Planter mesh", planters[0] && { triangles: planters[0].triangles, vertices: planters[0].vertices, volumeM3: planters[0].volumeMm3 / 1e9, bounds: planters[0].bounds });
+    ctx.report("Planters share one file", planters[0]?.digest === planters[1]?.digest);
+    ctx.report("Boulder mesh", boulder && { triangles: boulder.triangles, volumeM3: boulder.volumeMm3 / 1e9, areaM2: boulder.areaMm2 / 1e6 });
+    ctx.report("Shape editable", planters[0]?.shapeEditable);
   },
 });
 ```

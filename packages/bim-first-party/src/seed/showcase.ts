@@ -40,7 +40,6 @@ import {
   querySurfaceElevation,
   START_INVERT_KEY,
   tagStylePreset,
-  takeoffScheduleDefinition,
   TILE_2FT_MM,
   TILE_4FT_MM,
   titleBlockRowSchema,
@@ -70,6 +69,7 @@ import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
+import { EXCLUDE_WALL_DEVICE_TRIAL, isShowcaseStudyGroup, showcaseTakeoffSchedule, WALL_DEVICE_TRIAL_GROUP } from "./showcase-takeoff";
 import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE, sprinkleredDecision, sprinkleredEvidence } from "@permitzip/bim-pack-architecture";
 import {
   BUILD_GRADING_SURFACE,
@@ -208,6 +208,7 @@ import { showcaseKeptIfcDataSheet, showcaseKeptIfcWall } from "./showcase-kept-i
 import { showcaseIfcHoles, showcaseIfcHolesSheet } from "./showcase-ifc-holes";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
 import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
+import { showcaseIfcMeshParts, showcaseIfcMeshSheet } from "./showcase-ifc-mesh";
 import { showcasePathOfTravel } from "./showcase-path-of-travel";
 import { showcaseEnvelopeCodeSheet } from "./showcase-envelope-code";
 import { showcaseSheetImagesSheet } from "./showcase-sheet-images";
@@ -243,6 +244,7 @@ import { FOOTING_BODIES_GROUP, showcaseFootingBodies, showcaseFootingBodiesSheet
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
+import { ANCHORAGE_GROUP, showcaseAnchorage, showcaseAnchorageSheet } from "./showcase-anchorage";
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseTypeEditReach, showcaseTypeEditReachSheet } from "./showcase-type-edit-reach";
@@ -3570,7 +3572,11 @@ function buildShowcase(modelId: string): ModelState {
       ],
     } } },
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WINDOW_SCHEDULE } },
-    { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WALL_TYPES_SCHEDULE } },
+    { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
+      ...WALL_TYPES_SCHEDULE,
+      // The G-058 demonstration wall is a device host, outside the building inventory.
+      filters: [...WALL_TYPES_SCHEDULE.filters, EXCLUDE_WALL_DEVICE_TRIAL],
+    } } },
 
     { type: "create_sheet", sheetId: "sheet-a101", number: "A-101", name: "LEVEL 1 ARCHITECTURAL FLOOR PLAN", discipline: "architecture", group: "Architectural", sortOrder: 101 },
     { type: "place_viewport", viewportId: "vp-plan-l1", sheetId: "sheet-a101", viewId: "view-plan-l1", center: { x: 410, y: 305 } },
@@ -3627,6 +3633,11 @@ function buildShowcase(modelId: string): ModelState {
       }],
     },
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
+    {
+      type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
+      at: { x: 125, y: 565 }, width: 215, textSize: 2.5,
+      paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] }],
+    },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
@@ -3798,7 +3809,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "create_view", viewId: "view-sched-footings", name: "Footing and Pile Cap Schedule", viewType: "schedule",
       props: {
         discipline: "structure",
-        // Keep the S-601, S-505, S-508 and S-603 studies off S-101 even if their footing marks change.
+        // Keep the S-601, S-505, S-508, S-603 and S-521 studies off S-101 even if their footing marks change.
         scheduleV2: {
           ...FOOTING_SCHEDULE,
           filters: [
@@ -3807,6 +3818,7 @@ function buildShowcase(modelId: string): ModelState {
             { path: "group_id", op: "not_equals", value: FOOTING_BODIES_GROUP },
             { path: "group_id", op: "not_equals", value: POST_ON_BEAM_GROUP },
             { path: "group_id", op: "not_equals", value: DOUBLE_TEE_TROUGH_GROUP },
+            { path: "group_id", op: "not_equals", value: ANCHORAGE_GROUP },
           ],
         },
       },
@@ -3946,6 +3958,50 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "MECHANICAL ROOM: the same contract checks the air-handler-to-supply-terminal route." }] },
         { runs: [{ text: "Run native-equipment-interface for mounted ports across two levels. Verified geometry and reciprocal joins are reported separately." }] },
         { runs: [{ text: "Aligned references are not connections. This review does not select, size or approve equipment." }] },
+      ],
+    },
+    // Show only the retained placement from wall-device-trial, outside the campus and hidden on other views.
+    { type: "create_group", groupId: WALL_DEVICE_TRIAL_GROUP, name: "G-058 Wall device", defaultVisibility: "hide" },
+    {
+      type: "create_element", elementId: "g058-wall", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: pt(528000, -520000), end: pt(530000, -520000) },
+      size: { thicknessMm: 150, heightMm: 2600 },
+    },
+    {
+      type: "place_part", partId: "g058-station", typeId: "g058.sample.pull-station", levelId: "L1",
+      position: pt(529200, -519925), offsetMm: 1100, mark: "PS-1",
+      host: { kind: "wall_face", elementId: "g058-wall", stationMm: 1200, side: 1 },
+      partType: {
+        familyName: "Sample pull station", typeName: "Training box", category: "electrical_device", hosting: "wall_face",
+        typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+        geometry: [{ kind: "box", center: [0, 30, 0], size: [110, 60, 140] }],
+        symbol: [{ kind: "rect", center: [0, 30], size: [110, 60] }],
+        source: { kind: "builtin", libraryVersion: "showcase" },
+      },
+    },
+    { type: "assign_elements_to_group", groupId: WALL_DEVICE_TRIAL_GROUP, ids: ["g058-wall", "g058-station"] },
+    {
+      type: "create_view", viewId: "view-g058-trial", name: "G-058 Retained wall device", viewType: "floor_plan",
+      crop: { min: pt(527500, -520500), max: pt(530500, -519500) },
+      props: { level: "Level 1", scale: 6, discipline: "electrical", groupDisplay: { [WALL_DEVICE_TRIAL_GROUP]: "show" }, hiddenCategories: ["part_marks", "grids"] },
+    },
+    {
+      type: "add_drawing_item", itemId: "tag-g058-station", ownerId: "view-g058-trial", shape: "tag",
+      points: [pt(529510, -519670)], tag: { elementId: "g058-station", template: "mark", leader: true, textSizeMm: 4 },
+    },
+    { type: "place_viewport", viewportId: "vp-g058-trial", sheetId: "sheet-g058", viewId: "view-g058-trial", center: pt(370, 375) },
+    {
+      type: "create_text_note",
+      itemId: "note-g058-wall-device-trial",
+      ownerId: "sheet-g058",
+      at: { x: 70, y: 200 },
+      width: 650,
+      textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "WALL DEVICE TRIAL", bold: true }] },
+        { runs: [{ text: "The wall-device-trial example uses ctx.history.undo to discard the 350 mm trial. The plan below shows PS-1 retained at 1,200 mm from the left end of the wall." }] },
+        { runs: [{ text: "The pull station type is defined inline in equipment.place. The back of its box touches the wall finish face." }] },
+        { runs: [{ text: "The trial never leaves the script run. To take back a saved revision of your own, use branches.undo." }] },
       ],
     },
     // ---- Mechanical Views & Sheets (M-101 + M-201) ----
@@ -7926,7 +7982,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, SHOWCASE_ISSUE_VARIANT_COMMANDS);
   const hero = m.elements["view-3d-hero"] as ViewElement | undefined;
   if (!hero) throw new Error("showcase: missing view-3d-hero");
-  const takeoff = takeoffScheduleDefinition();
+  const takeoff = showcaseTakeoffSchedule();
   // The discipline files the schedule in Showcase's browser; its rows still cover every trade.
   m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { discipline: "architecture", scheduleV2: takeoff } }]);
 
@@ -7954,7 +8010,7 @@ function buildShowcase(modelId: string): ModelState {
   // Demonstrates 3D-placed CAD backgrounds in 3D, floor plans, and sections plus AI alignment verification.
   const l1WallSegs: Array<readonly [number, number, number, number, number]> = [];
   for (const el of elementValues(m.elements)) {
-    if (el.kind === "wall" && (el.partition?.level === "Level 1" || el.partition?.level === "L1")) {
+    if (el.kind === "wall" && !isShowcaseStudyGroup(el.groupId) && (el.partition?.level === "Level 1" || el.partition?.level === "L1")) {
       const dx = el.end.x - el.start.x;
       const dy = el.end.y - el.start.y;
       const len = Math.hypot(dx, dy);
@@ -8168,6 +8224,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseColumnResectionSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
+  // S-521: base plates with anchor rods from stated sizes: plan, section, 3D, an anchor rod schedule and a base plate schedule.
+  m = runCmds(m, showcaseAnchorage());
+  m = runCmds(m, showcaseAnchorageSheet(m));
   // G-909: a sloping bar clears the sleeper and the pipe clears the L. Check the two inner faces separately.
   // TR-1, a transition between two rectangles of different proportions, has four flat sides.
   m = runCmds(m, showcasePartsOnSide());
@@ -8901,6 +8960,9 @@ function buildShowcase(modelId: string): ModelState {
   // the wall's openings are its own, the slab's are holes in it.
   m = showcaseIfcHoles(m);
   m = runCmds(m, showcaseIfcHolesSheet());
+  // Sheet G-921: site objects shaped by a free-form mesh in their IFC file, each kept exactly as a mesh file.
+  m = showcaseIfcMeshParts(m);
+  m = runCmds(m, showcaseIfcMeshSheet(m));
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.
   m = runCmds(m, showcasePathOfTravel(m));
   // E-203: compare a one-door scenario against the schedule without narrowing the building-wide check.

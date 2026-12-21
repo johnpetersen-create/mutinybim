@@ -27,6 +27,10 @@ import {
   insulationEnvelope,
   nextStoryLevel,
   partGeometryReady,
+  partModelReady,
+  importedBodiesEpoch,
+  meshFileBodyOf,
+  meshFileLoaded,
   partMaterialMeshes,
   partMesh,
   lyingMesh,
@@ -225,8 +229,10 @@ export function partSolids(part: PartInstance, type: PartTypeElement, levelEleva
   // Keep unnamed pieces unpainted so elementSolids can apply the type's finish.
   const base = { elementId: part.id, version: part.version, group };
   // Until the geometry engine has loaded, a modeled part draws as its features' bounding boxes (below); the session says so and redraws once it is ready.
+  // A part shaped by a mesh file this host hasn't loaded draws nothing (the session says which), never a box.
+  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return [];
   const out =
-    type.definition.model && partGeometryReady()
+    type.definition.model && partModelReady(type.definition)
       ? [...modeledPartSolids(part, type, levelElevationMm, base), ...primitiveSolids(part, placedIntakePrimitives(type, part), levelElevationMm, base)]
       : primitiveSolids(part, placedGeometry(type, part), levelElevationMm, base);
   const visualAsset = type.definition.visualAsset;
@@ -1820,7 +1826,7 @@ function cachedElementSolids(
     if (typeEl?.kind !== "part_type") return [];
     const floor = fastFloorOf(el, rules, model, levelElevByKey, hasLevels);
     const matId = fastMaterialId(model, el);
-    const ready = partGeometryReady();
+    const ready = `${partGeometryReady()}:${importedBodiesEpoch()}`;
     const hit = elementSolidsMemo.get(el);
     if (
       hit &&
@@ -1930,7 +1936,7 @@ interface ModelSolidsSnapshot {
   readonly classRegistry: unknown;
   readonly fittingFamilies: readonly FittingFamilyRow[];
   readonly hasClass: boolean;
-  readonly partReady: boolean;
+  readonly partReady: string;
   readonly byId: Map<string, readonly Solid[]>;
 }
 
@@ -2006,7 +2012,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
   const classRegistry = activeClassRegistry();
   // Fitting-only add-ons can share a class registry. PackSet caches these rows until the base changes.
   const fittingFamilies = activePackSet().packItems(FITTING_FAMILY_POINT);
-  const partReady = partGeometryReady();
+  const partReady = `${partGeometryReady()}:${importedBodiesEpoch()}`;
   const elements = model.elements;
 
   const snap = lastModelSolids;

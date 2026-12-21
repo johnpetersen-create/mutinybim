@@ -172,7 +172,7 @@ import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-prev
 export type { SpaceImpact } from "./space-impact";
 export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
-import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, reportKeys, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { prepareHostedFinish, type HostedFinishSpec, type HostedFinishResult } from "./hosted-finish";
 export type { HostedFinishReceipt, HostedFinishResult, HostedFinishSpec } from "./hosted-finish";
@@ -1248,7 +1248,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
   values: true, id: true,
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
-  level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
+  level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
 
@@ -2648,6 +2648,14 @@ export const building = {
   compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult {
     return compareWallAlternatives(ctx, spec);
   },
+  /** Resize about the existing centre station and sill. Give both dimensions for a round opening. */
+  resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void {
+    ctx.edit({
+      type: "set_opening_size", elementIds: [openingId],
+      ...(size.width !== undefined ? { widthMm: mm(size.width, "Opening width") } : {}),
+      ...(size.height !== undefined ? { heightMm: mm(size.height, "Opening height") } : {}),
+    });
+  },
   /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });
@@ -4000,15 +4008,13 @@ export interface WallMountSpec {
   readonly offset?: Measure;
 }
 
-const supersededNoted = new WeakMap<ScriptContext, Set<string>>();
-
 /** A script placing an earlier built-in version (kept readable for models that have it) is told, once, which version the library offers now. */
 function noteSupersededType(ctx: ScriptContext, typeId: string): void {
   if (!supersededBuiltinPartTypes().some((t) => t.id === typeId)) return;
-  const seen = supersededNoted.get(ctx) ?? new Set<string>();
-  if (seen.has(typeId)) return;
-  seen.add(typeId);
-  supersededNoted.set(ctx, seen);
+  const seen = reportKeys(ctx);
+  const key = `superseded:${typeId}`;
+  if (seen.has(key)) return;
+  seen.add(key);
   const base = typeId.replace(/@\d+$/, "@");
   const current = builtinPartTypes().find((t) => t.id.startsWith(base));
   ctx.report("Earlier part type version", current
@@ -4026,6 +4032,10 @@ export interface PlaceSpec {
    * definition with it.
    */
   readonly type: string;
+  /** Inline definition for this type ID. The kernel refuses a conflicting existing definition.
+   * For onWall the origin touches the finish face. Keep the body at local Y >= 0,
+   * for example a centred box with y equal to half its width. */
+  readonly definition?: PlacePart["partType"];
   /** Plan position. Required unless `onWall` names a wall with `along` or `toward`. */
   readonly at?: PlanPoint;
   /**
@@ -4173,7 +4183,7 @@ export const equipment = {
       type: "place_part",
       partId: spec.id ?? ctx.id("part"),
       typeId: spec.type,
-      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+      ...(spec.definition !== undefined ? { partType: spec.definition } : libraryDefinition ? { partType: libraryDefinition } : {}),
       levelId,
       position,
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),

@@ -772,6 +772,27 @@ export default defineScript({
     topics: ["random", "deterministic"],
   },
   {
+    name: "ctx.history.begin",
+    summary: "Start a single working-copy checkpoint for layout or route edits. A new trial replaces the prior committed checkpoint. Close it before returning.",
+    signature: "history.begin(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["local trial", "discard trial", "local history", "checkpoint", "trial placement"],
+  },
+  {
+    name: "ctx.history.commit",
+    summary: "Keep trial edits in the working copy for normal approval. This never saves a revision. Undo remains available until the next edit or trial.",
+    signature: "history.commit(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["local trial", "discard trial", "local history", "checkpoint", "trial placement"],
+  },
+  {
+    name: "ctx.history.undo",
+    summary: "Discard the open or last committed local trial, including its queued reports, notes and exports. Generated IDs stay consumed. To take back one of your own saved revisions, use branches.undo in a script of its own.",
+    signature: "history.undo(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["local trial", "discard trial", "local history", "checkpoint", "trial placement"],
+  },
+  {
     name: "ctx.edit",
     summary: "One kernel command, applied at once to the script's working copy (later steps see it). Every command a person or the agent can send is accepted; bim_script_reference({ command }) shows a command's fields.",
     signature: "edit(command: EditCommand): void",
@@ -1152,6 +1173,48 @@ export default defineScript({
     signature: "takeoff(ctx: ScriptContext, ids: readonly string[]): AcousticTakeoff",
     example: KIT_EXAMPLE_SOURCES["acoustic-treatment"]!,
     topics: ["acoustics", "acoustic treatment", "absorption", "cut list", "BOM", "takeoff"],
+  },
+  {
+    name: "anchorage.assembly",
+    summary: "Model one base plate with its anchor rods as one element (struct.anchor_assembly): plate width, depth, thickness and hole diameter; rod diameter, length and embedment; rods by rectangular pattern (nx, ny, spacing and/or edge distance) or an explicit coordinate list in the plate frame; plate rotation and placement; optional ids of the supported column and the concrete under it. Everything is stored as given. Nothing is designed, defaulted or computed from a capacity. Refuses in words on invalid geometry; a plate larger than its support is only a warning. Draws plan, section and 3D; feeds anchorage.schedules.",
+    signature: "assembly(ctx: ScriptContext, spec: AnchorAssemblySpec): string",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["anchor rod", "anchor bolt", "base plate", "anchorage", "embedment", "rod pattern", "rod coordinates", "column base", "pedestal", "struct.anchor_assembly"],
+  },
+  {
+    name: "anchorage.update",
+    summary: "Change an assembly: placement, rotation, plate or rod values, rod pattern or coordinates, or the column and support it names (null clears). The same checks as assembly. A new plate width or depth recreates the element under the same id.",
+    signature: "update(ctx: ScriptContext, id: string, patch: AnchorAssemblyUpdate): void",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["anchor rod", "base plate", "edit", "move", "rotate", "resize"],
+  },
+  {
+    name: "anchorage.read",
+    summary: "Read an assembly back: placement, plate and rod values, rod coordinates in the plate frame and in plan, projection, net plate volume and weight (geometry only, at steel's nominal density), the names it carries and its findings.",
+    signature: "read(ctx: ScriptContext, id: string): AnchorAssemblyRead",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["anchor rod", "base plate", "plate weight", "plate volume", "rod coordinates"],
+  },
+  {
+    name: "anchorage.findings",
+    summary: "The geometric findings for one assembly: errors (non-positive sizes, hole smaller than rod, rods off the plate or overlapping, duplicate coordinates, count mismatch, embedment over length, missing referenced element) and warnings (plate larger than its support, column larger than plate, no projection). Capacity is never judged.",
+    signature: "findings(ctx: ScriptContext, id: string): AnchorFinding[]",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["anchor rod", "base plate", "validation", "edge distance", "overlap", "duplicate rods"],
+  },
+  {
+    name: "anchorage.patternCoordinates",
+    summary: "The rod centres a rectangular pattern gives on a plate, in the plate frame (origin at its centre), from counts and spacing and/or edge distance, so a custom list can start from one.",
+    signature: "patternCoordinates(plate: { width: Measure; depth: Measure }, pattern: AnchorRectangularPattern): { x: Measure; y: Measure }[]",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["rod pattern", "rod coordinates", "edge distance", "spacing"],
+  },
+  {
+    name: "anchorage.schedules",
+    summary: "Create the Anchor Rod Schedule and the Base Plate Schedule as two live schedule views. Plate volume and weight are geometry-derived; material columns are free labels. Rows update when an assembly is edited.",
+    signature: "schedules(ctx: ScriptContext, ids: { anchorRods: string; basePlates: string }): { anchorRods: string; basePlates: string }",
+    example: KIT_EXAMPLE_SOURCES["anchor-base-plates"]!,
+    topics: ["anchor rod schedule", "base plate schedule", "schedule", "anchorage"],
   },
   {
     name: "parts.part",
@@ -1714,6 +1777,15 @@ export default defineScript({
     topics: ["design alternatives", "compare proposed edits", "wall centreline", "saved base", "dry run"],
   },
   {
+    name: "building.resizeOpening",
+    summary: "Resize a door, window or opening in place. Keep the centre and sill. For round openings give the diameter twice.",
+    signature: "resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void",
+    example: layout(`${WALLS}\n    const door = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36) });\n    building.resizeOpening(ctx, door, { width: units.in(40) });`),
+    topics: ["set_opening_size", "resize opening", "architecture"],
+    // Keep edits discoverable without displacing placement queries about a dimension.
+    searchPhrases: ["resize door", "resize window", "resize existing window", "resize existing door", "change door width", "change door height", "change window width", "change window height", "set opening size"],
+  },
+  {
     name: "building.moveOpening",
     summary: "Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).",
     signature: "moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void",
@@ -2138,10 +2210,10 @@ export default defineScript({
   },
   {
     name: "equipment.place",
-    summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 3 (`builtin:panelboard-125-208-1ph@3`, `builtin:panelboard-225-480@3`, `builtin:panelboard-225-mcb@3`, `builtin:panelboard-225-480-mcb@3`, `builtin:switchboard-800-480@3`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6\" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 uses the enclosure bottom and keeps its earlier overhead-only check ending at a suspended ceiling. Version 3 checks dedicated space in the equipment footprint (floor to 6 ft above the enclosure or to the lower structural ceiling, including the space above removable tiles), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face \"left\" (part frame: x along the part, y to its left). `onSlab` (a slab id) makes the slab its host. Over an opening in that slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`. A part on a wall face is held up by that wall, on either face: checks.clashes types ['placement'] never reads it as outside the building, and touching that face is no clash. So is a part placed free (with `at` and `rotationDeg`, no `onWall`) whose body touches the outside face of a wall within tolerance_in: an eave bracket row, a pergola's ledger, a sunshade (example `facade-bracket-placement`). For a sill pan or frame anchor, set the boolean type parameter `opening_accessory` to true with `PartBuilder.param` (example `window-trim-on-wall-face`). The part must fit the rough opening in its host wall. Other parts still clash with a window or door, even when wall-mounted.",
-    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, \"as_drawn\">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
+    summary: "Pass definition from a custom part builder alongside its type ID. On a wall face, the origin is the back of the part and local +Y faces the room. Centre a box at y equal to half its width to keep it outside the wall. Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 3 (`builtin:panelboard-125-208-1ph@3`, `builtin:panelboard-225-480@3`, `builtin:panelboard-225-mcb@3`, `builtin:panelboard-225-480-mcb@3`, `builtin:switchboard-800-480@3`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6\" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 uses the enclosure bottom and keeps its earlier overhead-only check ending at a suspended ceiling. Version 3 checks dedicated space in the equipment footprint (floor to 6 ft above the enclosure or to the lower structural ceiling, including the space above removable tiles), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face \"left\" (part frame: x along the part, y to its left). `onSlab` (a slab id) makes the slab its host. Over an opening in that slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`. A part on a wall face is held up by that wall, on either face: checks.clashes types ['placement'] never reads it as outside the building, and touching that face is no clash. So is a part placed free (with `at` and `rotationDeg`, no `onWall`) whose body touches the outside face of a wall within tolerance_in: an eave bracket row, a pergola's ledger, a sunshade (example `facade-bracket-placement`). For a sill pan or frame anchor, set the boolean type parameter `opening_accessory` to true with `PartBuilder.param` (example `window-trim-on-wall-face`). The part must fit the rough opening in its host wall. Other parts still clash with a window or door, even when wall-mounted.",
+    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; definition?: PartTypeDefinition; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, \"as_drawn\">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
     example: route(`    const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });`),
-    topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall face", "window trim", "window surround", "sill pan", "facade trim", "wall host", "onWall", "onSlab", "slab host", "over an opening", "receptacle", "switch", "connect equipment", "library part", "built-in part", "panel mounting height", "panelboard height", "bottom of enclosure", "dedicated space", "NEC 110.26", "values", "has no parameter", "wall cap", "sidewall register"],
+    topics: ["inline definition", "pull station", "place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall face", "window trim", "window surround", "sill pan", "facade trim", "wall host", "onWall", "onSlab", "slab host", "over an opening", "receptacle", "switch", "connect equipment", "library part", "built-in part", "panel mounting height", "panelboard height", "bottom of enclosure", "dedicated space", "NEC 110.26", "values", "has no parameter", "wall cap", "sidewall register"],
   },
   {
     name: "equipment.hostOnWall",
@@ -3720,6 +3792,14 @@ export default defineScript({
     topics: ["lint coverage", "grouped findings", "clash report", "coordination", "unchecked", "unsupported"],
   },
   {
+    name: "documents.planVisibility",
+    summary: "Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view range, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow their hosts); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`) with the view property that changes it. Use a complete read to diagnose roof bracing or MEP tags on a foundation plan.",
+    signature: "planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport",
+    example: layout(`${PLAN}\n    const report = documents.planVisibility(ctx, plan);
+    ctx.report("Why it shows", { range: report.range, findings: report.findings.map((f) => [f.code, f.fix]), hidden: report.elements.filter((e) => !e.drawn).map((e) => [e.id, e.reason]) });`, "{ all: true }"),
+    topics: ["view range", "plan view range", "foundation plan shows roof", "roof bracing in foundation plan", "mep tags in structural plan", "why is this element on my plan", "plan visibility", "discipline filter", "cut plane", "view top", "view bottom", "tags on hidden elements", "hidden tags", "why is a beam visible", "reference halftone"],
+  },
+  {
     name: "documents.scheduleRows",
     summary: "A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: \"display\" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`. Form schedules (panels, feeders) are add-on reads (`electrical.loads`).",
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows",
@@ -5013,6 +5093,14 @@ export default defineScript({
     example: KIT_EXAMPLE_SOURCES["ifc-kept"] ?? "",
     searchPhrases: ["fire rating from the IFC file", "one imported IFC property", "imported net side area"],
     topics: ["ifc", "import", "imported", "property", "quantity", "pset", "qto", "fire rating", "net side area"],
+  },
+  {
+    name: "ifc.mesh",
+    summary: "The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws). Parts of one shape share one file. Such a part can be moved, copied, deleted and scheduled; `shapeEditable` is always false. Null for any other element. Read-only.",
+    signature: "mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null",
+    example: KIT_EXAMPLE_SOURCES["ifc-mesh"] ?? "",
+    searchPhrases: ["imported mesh object", "what mesh file does this part use", "volume of an imported mesh", "triangle count of an imported object", "object imported as triangles", "IFC faceted brep imported as a part"],
+    topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "tessellation", "volume", "surface area", "digest", "free-form"],
   },
   {
     name: "ifc.holes",

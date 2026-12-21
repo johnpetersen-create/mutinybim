@@ -74,7 +74,7 @@ import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
-import { ScriptBuildError, bindWorking } from "./working";
+import { ScriptBuildError, bindWorking, reportKeys } from "./working";
 
 export { ScriptBuildError };
 
@@ -220,6 +220,12 @@ export interface ScriptContext {
    */
   readonly model: SliceReader;
   partTravelContact(partId: string, positionId: string, target: number): PartTravelContact;
+  /** One local trial on the working copy. No access to saved history or other authors' edits. */
+  readonly history: {
+    begin(): void;
+    commit(): void;
+    undo(): void;
+  };
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
   /** Seeded randomness in [0, 1): use this, never Math.random. */
@@ -528,7 +534,51 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     const issue = decisionReadIssue(input.slice, working, call, ask);
     if (issue) throw new ScriptReadError(issue);
   };
+  // Keep only the most recent trial. The working models are immutable and
+  // share untouched records. Restoring a trial must also restore its authority
+  // to amend determinations and discard queued outputs referring to the trial.
+  let trial: { restore(): void; committedAt?: number } | undefined;
+  const history: ScriptContext["history"] = {
+    begin() {
+      readsOnly("ctx.history.begin");
+      if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
+      if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
+      const model = working;
+      const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
+      // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
+      const savedReports = reports.slice();
+      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
+      const superseded = [...supersededInRun];
+      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
+      trial = { restore() {
+        working = model;
+        calcKeys.clear();
+        for (const { items, length } of queues) items.length = length;
+        reports.splice(0, reports.length, ...savedReports);
+        for (const { set, saved } of sets) {
+          set.clear();
+          for (const id of saved) set.add(id);
+        }
+        supersededInRun.clear();
+        for (const [from, to] of superseded) supersededInRun.set(from, to);
+        ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
+      } };
+    },
+    commit() {
+      readsOnly("ctx.history.commit");
+      if (!trial || trial.committedAt !== undefined) throw new ScriptRunError("Begin a local trial before committing it.");
+      trial.committedAt = steps.length;
+    },
+    undo() {
+      readsOnly("ctx.history.undo");
+      if (!trial) throw new ScriptRunError("No local trial to undo. To undo a saved revision, use branches.undo.");
+      if (trial.committedAt !== undefined && steps.length !== trial.committedAt) throw new ScriptRunError("Later edits depend on that trial. Undo it before making another edit.");
+      trial.restore();
+      trial = undefined;
+    },
+  };
   const ctx: ScriptContext = {
+    history,
     kind,
     model: sliceReader(input.slice, () => working),
     partTravelContact(partId, positionId, target) {
@@ -1082,7 +1132,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
     recordBranchAction(action) {
       readsOnly("Branch actions");
-      if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
+      if (trial || steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {
         throw new ScriptBuildError("A script can emit at most one branch action per run. Create, switch, rebase, or merge a branch in separate scripts.");
       }
@@ -1091,6 +1141,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   });
   try {
     await definition.runWith(ctx, input.values);
+    if (trial && trial.committedAt === undefined) throw new ScriptRunError("A local trial is still open. Call ctx.history.commit() to keep its edits in the preview or ctx.history.undo() to discard them.");
     // The host renders the final preview, including any edits made after a crop was queued.
     for (const refresh of refreshCrops) refresh();
   } catch (err) {

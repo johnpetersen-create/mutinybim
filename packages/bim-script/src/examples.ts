@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "resize-door", title: "Resize door",
+    builds: "Widen a sample door in place. Set showcase to true to resize D102 on A-103.",
+    topics: ["resizeOpening", "door width", "A-103"] },
   { name: "document-conflicts", title: "Record a drawing discrepancy",
     builds: "Pin the conflicting plan and schedule widths to a door and print both statements in the RFI table.",
     topics: ["conflict", "discrepancy", "request for information", "question", "rfi", "door schedule"] },
@@ -135,6 +138,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "cleanout-equivalents", title: "Cleanout equivalents",
     builds: "Lays out a water closet, a hand sink and a floor drain on a 4 in. PVC building drain to a sewer manhole, then proposes and places the cleanouts the code asks for (plumbing.proposeCleanouts): the closet and sink have confirmed removable access to the first turn (VPC/IPC 708.1.6, 708.1.5 Exception 1). The 40 ft interval starts at that turn (708.1.4). The floor drain and sewer junction require separate access (708.1.3). The check (cleanout-required-missing) flags exactly the proposed spots and none once they are in. Each cleanout is PVC like its drain and keeps 18 in. clear in front of its plug (708.1.10).",
     topics: ["cleanout", "cleanouts", "cleanout equivalent", "propose cleanouts", "proposeCleanouts", "cleanout-required-missing", "IPC 708", "708.1.4", "708.1.6", "708.1.5", "708.1.3", "708.1.10", "VPC", "Virginia", "removable trap", "p-trap", "slip joint", "integral trap", "water closet", "change of direction", "40 ft", "sewer junction", "building drain", "manhole", "clearance", "PVC cleanout", "base of stack", "upper end", "code edition"] },
+  { name: "anchor-base-plates", title: "Base plates and anchor rods",
+    builds: "Models three steel base plates with anchor rods on pad footings: a rectangular 2 x 2 rod pattern, a plate turned 45 degrees with rods placed by edge distance, and a custom list of rod coordinates on a footing narrower than its plate (a warning, not an error). Every size, rod diameter, length and embedment is stated by the script and stored as given; nothing is designed or computed from a load. Puts an Anchor Rod Schedule and a Base Plate Schedule in the model (plate volume and weight come from the plate geometry) and reads their rows and the geometric findings back.",
+    topics: ["anchor rod", "anchor bolt", "base plate", "baseplate", "anchorage", "anchorage.assembly", "struct.anchor_assembly", "embedment", "rod pattern", "rod coordinates", "plate weight", "anchor rod schedule", "base plate schedule", "column base", "pedestal", "footing", "plate rotation"] },
   { name: "precast-parking-bay", title: "Precast parking bay",
     builds: "Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.",
     topics: ["precast", "prestressed", "double tee", "12DT30", "inverted tee", "L-beam", "spandrel", "parking garage", "parking structure", "precast column", "concrete volume", "cubic yards", "takeoff", "pricing", "cost"] },
@@ -162,6 +168,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "footing-clash", title: "Check a pipe through a footing", fixture: "showcase",
     builds: "Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.",
     topics: ["footing clash", "pipe through footing", "pipe below footing", "pad clash", "foundation clash", "S-101", "F2B", "checks.clashReport"] },
+  { name: "plan-visibility-explainer", title: "Why a plan draws what it draws",
+    builds: "Draws a column and two braces on Level 1 (one raised to 24 ft), a structure foundation plan with a bounded view range (cut 600 mm, bottom -1500 mm, top 1200 mm) and a tag on each brace, then reads documents.planVisibility: the raised brace and its tag are left off because they lie above the view range, and the report names the view setting that changes each result.",
+    topics: ["plan visibility", "view range", "foundation plan", "roof bracing on foundation plan", "tags on hidden elements", "annotation visibility", "view top", "cut height", "documents.planVisibility", "documents.planView", "why is it drawn", "discipline halftone"] },
   { name: "footing-concrete-volume", title: "Footing concrete volume",
     builds: "Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.",
     topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "CY", "qto.volume", "footing schedule", "struct.footing", "struct.footing_thickness_mm", "footing thickness", "imported footing", "IFC footing", "IfcFooting", "takeoff", "building.footing", "documents.schedule", "scheduleRows"] },
@@ -366,6 +375,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Source-reviewed publication metadata",
     builds: "Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.",
     topics: ["publication", "project metadata", "address", "contact", "contract", "project code", "title block", "draft", "mask"],
+  },
+  {
+    name: "wall-device-trial",
+    title: "Undo a local trial and place a custom wall device",
+    builds: "Mount a synthetic pull station with an inline definition on a new wall. Discard a trial placement before preview and put the box back face at the insertion origin.",
+    topics: ["local trial", "discard trial", "local history", "wall face", "inline definition", "pull station", "equipment.place"],
   },
   {
     name: "reviewed-title-block",
@@ -1224,6 +1239,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reads the imported partition on Showcase G-912: every property and quantity set its IFC file gave it (a list, a range, a choice, a table, a group and its base quantities, its type's sets merged under its own), one value by set and name, and whether its kept quantities still describe it. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
+  },
+  {
+    name: "ifc-mesh",
+    title: "Read the mesh file of an object imported as a free-form mesh",
+    builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
   },
   {
     name: "ifc-holes",

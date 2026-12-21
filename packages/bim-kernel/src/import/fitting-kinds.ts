@@ -6,12 +6,12 @@ import type { StraightSweep } from "./shape";
  * `fitting-meets.ts` reads bends, transitions and taps: from what their openings join and where their bodies are.
  *
  * - An end cap: a fitting with one opening, on the end of a straight piece, whose body is a plate over that end
- *   (Revit's "Endcap" families: a plate as wide as the duct, 25 mm thick): wholly beyond the end, thin along the
+ *   (Revit's "Endcap" families: a plate as wide as the run, 25 mm thick): wholly beyond the end, thin along the
  *   piece, and its outline the piece's own, side by side. The piece is drawn on to the cap's far face, so the run ends
  *   where the file's cap does, and the cap sits there (a cap here is a disc at the run's end). A smaller nipple, a
  *   plenum or an elbow with one opening written isn't a cap.
  * - A tap off the centre of a flat face: a branch square to a level rectangular run whose line meets the run's face
- *   but not its centre line (Revit's rectangular and round takeoffs, set to one edge of the duct's side or top). The
+ *   but not its centre line (Revit's rectangular and round takeoffs, set to one edge of the run's side or top). The
  *   tap is placed that far across the face (`HostedOn.t`), when the branch fits within the face there.
  */
 

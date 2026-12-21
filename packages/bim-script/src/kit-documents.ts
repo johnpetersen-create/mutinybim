@@ -1,5 +1,6 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
+import { explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   reviewTitleBlockFields,
@@ -3740,6 +3741,21 @@ export const documents = {
     if ("classes" in spec) onWorking(ctx, "documents.schedule", (model) => openRows(model, definition, viewId));
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
+  },
+  /**
+   * Why a plan draws what it draws, read-only: for each element on the plan's level (and each reaching in from another
+   * level) whether it is drawn, in ink or as halftone reference, or the reason it isn't; each placed tag and whether its
+   * element is drawn; and findings that name the view setting responsible (no view range, no discipline, another
+   * discipline's reference, other levels reaching in). The script must read the plan's elements and the views and
+   * placed tags: `reads.kinds` with `view`, `drawing_item` and the kinds in the plan.
+   */
+  planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport {
+    return onWorking(ctx, "documents.planVisibility", (model) => {
+      const view = viewIn(model, plan, "plan");
+      const report = explainPlanVisibility(model, view.id);
+      if (!report) throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a floor or ceiling plan.`);
+      return report;
+    });
   },
   /** A schedule's rows as numbers and formatted display strings (the model as the script has it so far): from `offset`, at most `limit` (default 200). Pass `{ units: "display" }` to also convert numeric `cells`/`totals` into each column's display unit. */
   scheduleRows(ctx: ScriptContext, schedule: string, window: ScheduleRowsOptions = {}): ScheduleRows {

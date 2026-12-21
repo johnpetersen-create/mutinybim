@@ -190,6 +190,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_model_addon`](#set_model_addon) | kernel |
 | [`set_model_unit_system`](#set_model_unit_system) | kernel |
 | [`set_mounting_plane`](#set_mounting_plane) | kernel |
+| [`set_opening_size`](#set_opening_size) | kernel |
 | [`set_parameters`](#set_parameters) | kernel |
 | [`set_part_clearances`](#set_part_clearances) | kernel |
 | [`set_part_host`](#set_part_host) | kernel |
@@ -1687,6 +1688,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - heightMm?: number
 - corner1?: { x: number; y: number }
 - corner2?: { x: number; y: number }
+
+## set_opening_size
+
+- elementIds: string[]
+- widthMm?: number
+- heightMm?: number
 
 ## set_parameters
 

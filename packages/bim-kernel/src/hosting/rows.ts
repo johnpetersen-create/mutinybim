@@ -104,7 +104,7 @@ function cutMm(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-function roundOpening(el: OpeningSource, elements: Elements): boolean {
+export function roundOpening(el: OpeningSource, elements: Elements): boolean {
   return el.openingType === "opening" && elementTypeValue(elements, el as BimElement, OPENING_SHAPE_KEY) === "round";
 }
 

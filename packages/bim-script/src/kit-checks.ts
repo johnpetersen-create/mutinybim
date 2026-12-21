@@ -69,7 +69,7 @@ import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
@@ -774,9 +774,6 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
 }
 
 const PARTIAL_CLASH_WARNING = "Clashes with omitted elements can be missed. To check the whole model, use reads: { all: true } without a level or zone filter.";
-const warnedContexts = new WeakSet<ScriptContext>();
-// A later check can cover other rules or a setting changed earlier in this script.
-const offReported = new WeakMap<ScriptContext, Set<string>>();
 
 /** Formats clash findings into a summary, compact, or full report for scripts and `bim_run_script`. */
 export function evaluateClashReport(
@@ -1195,18 +1192,18 @@ export const checks = {
       if (!comparingResults(ctx)) {
         const cut = touchedScopeWarning(reach);
         if (cut) ctx.report("Clash check scope cut short", cut);
-        if (slice && !slice.complete && !warnedContexts.has(ctx)) {
+        const seen = reportKeys(ctx);
+        if (slice && !slice.complete && !seen.has("partial-clashes")) {
           ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
-          warnedContexts.add(ctx);
+          seen.add("partial-clashes");
         }
         const turnedOff = clashRulesTurnedOff(model, raw);
         if (turnedOff.length > 0) {
-          const seen = offReported.get(ctx) ?? new Set<string>();
+          // A later check can cover other rules or a setting changed earlier in this script.
           const added = turnedOff.filter((entry) => !seen.has(JSON.stringify(entry)));
           if (added.length > 0) {
             ctx.report("Rules the stored settings turned off", added);
             for (const entry of added) seen.add(JSON.stringify(entry));
-            offReported.set(ctx, seen);
           }
         }
       }
