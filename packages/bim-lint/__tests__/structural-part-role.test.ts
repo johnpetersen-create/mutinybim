@@ -200,7 +200,9 @@ describe("the role follows the kernel's view category, one rule", () => {
   it("structure exactly when the part draws under Structure; a class of another discipline changes nothing", () => {
     const m = bay();
     place(m, "col", COLUMN, { x: AT, y: 0 });
-    expect(roleOf(m, "col")).toEqual({ role: "mep", view: "equipment" });
+    // A generic part still clashes as before, but has no fixed Equipment view category.
+    expect(roleOf(m, "col")).toEqual({ role: "mep", view: null });
+    expect(clashes(m)).toEqual(["clash-hard: col + wall"]);
     classify(m, ["col"], STRUCTURE_CLASS);
     expect(roleOf(m, "col")).toEqual({ role: "structure", view: "structure" });
     // A site class on a part (a manhole, a bollard) is not structure.
@@ -214,7 +216,9 @@ describe("the role follows the kernel's view category, one rule", () => {
     for (const [i, category] of PART_CATEGORIES.entries()) {
       place(m, `p-${category}`, boxType(`Part ${category}`, [200, 200, 200], category), { x: 1000 + i * 800, y: 3000 });
       const equipment = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture";
-      expect([category, roleOf(m, `p-${category}`).role]).toEqual([category, equipment ? "equipment" : "mep"]);
+      const { role, view } = roleOf(m, `p-${category}`);
+      expect([category, role]).toEqual([category, equipment ? "equipment" : "mep"]);
+      if (category === "mechanical_equipment") expect(view).toBe("equipment");
     }
   });
 

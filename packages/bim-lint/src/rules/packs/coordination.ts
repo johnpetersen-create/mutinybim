@@ -1,13 +1,15 @@
 import { wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
+import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
+import { boxGap, measureBodyPair } from "../../measure-bodies";
 import type { BodyRecord } from "../../index-state";
 import { clashSize, boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 import { linkedDrawingRules } from "./linked-drawings";
 import { bearsOnThisWall } from "./footprint";
+import { bearingContact } from "./bearing-contact";
 
 /**
  * Clashes between solids: ours against ours, ours against linked models.
@@ -88,13 +90,6 @@ function isHardOverlap(p: PairResult, tolMm: number): boolean {
 
 const cache = new WeakMap<RuleContext, Map<string, PairResult[]>>();
 
-function boxGap(a: BodyRecord["box"], b: BodyRecord["box"]): number {
-  const dx = Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x);
-  const dy = Math.max(0, a.min.y - b.max.y, b.min.y - a.max.y);
-  const dz = Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z);
-  return Math.hypot(dx, dy, dz);
-}
-
 function isSurfaceKind(b: BodyRecord, ctx: RuleContext): boolean {
   if (b.linkedKind === "slab" || b.linkedKind === "roof") return true;
   if (b.elementId) return ctx.model.elements[b.elementId]?.kind === "slab";
@@ -135,10 +130,11 @@ function systemOf(el: BimElement | undefined): string | null {
 }
 
 function measureNeighbor(ctx: RuleContext, body: BodyRecord, other: BodyRecord, far: number): PairMeasure {
-  const a = body.pieces();
-  const b = other.pieces();
-  const element = b.length > 1 && other.elementId !== null ? ctx.model.elements[other.elementId] : undefined;
-  return element?.kind === "slab" ? measureSlabPair(a, b, element, other.box, far) : measurePair(a, b, far);
+  const element = other.elementId !== null ? ctx.model.elements[other.elementId] : undefined;
+  if (element?.kind === "slab" && other.pieces().length > 1) {
+    return measureSlabPair(body.pieces(), other.pieces(), element, other.box, far);
+  }
+  return measureBodyPair(ctx.model, body, other, far);
 }
 
 /** The indexed wall box starts at its midpoint base. Preserve its world
@@ -826,7 +822,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
         if (p.linkedFace || linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
-        if (supportContact(ctx, el, p)) continue;
+        if (supportContact(ctx, el, p) || bearingContact(ctx, el, p.other, p.measure, SERVICE_OVERLAP_EPS_MM)) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);

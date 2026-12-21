@@ -2,7 +2,8 @@ import { canonicalJson, CONTENT_DIGEST_RE, contentDigestOf, matchesContentDigest
 import { z } from "zod";
 import { decisionCameraPath } from "./decision-camera";
 import { LintEngine } from "./engine";
-import { measurePair, sharedCentre } from "./geometry/convex";
+import { sharedCentre } from "./geometry/convex";
+import { measureBodyPair } from "./measure-bodies";
 import { activeLintRules } from "./rules";
 import { SERVICE_OVERLAP_EPS_MM } from "./rules/packs/coordination";
 import { DEFAULT_LINT_CONFIG, readLintConfig, type LintConfig } from "./types";
@@ -111,7 +112,7 @@ export function prepareClashDecision(model: ModelState, request: InspectClashReq
   const finding = findings.find(f => f.rule === rule.id && !f.linked?.length && f.elementIds.length === 2 &&
     f.elementIds.includes(ids.subjectId) && f.elementIds.includes(ids.obstacleId));
   if (!finding) {
-    const gap = measurePair(subject.pieces(), obstacle.pieces(), Infinity);
+    const gap = measureBodyPair(model, subject, obstacle, Infinity);
     if (gap.kind !== "gap" || !Number.isFinite(gap.gapMm) || gap.gapMm <= 0) {
       throw new Error("No hard clash was reported, but separation could not be established.");
     }
