@@ -16,7 +16,7 @@ import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
-import { partViewCategory } from "../view-categories";
+import { elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
@@ -57,7 +57,8 @@ export type SolidRole = "mep" | "architecture" | typeof EQUIPMENT_CATEGORY;
 
 export interface ElementSolid {
   readonly owner: string;
-  readonly category: ViewCategory;
+  /** Fixed view category for legacy pen settings; null leaves category styling to the element's class overrides. */
+  readonly category: ViewCategory | null;
   readonly role: SolidRole;
   readonly pieces: readonly Piece[];
   /** Duct and pipe centreline, for single-line (coarse) drawing. */
@@ -217,7 +218,9 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const z = levelElevation(model, el.levelId) + el.offsetMm;
       const drawnAs = PART_CATEGORY[type.definition.category] ?? EQUIPMENT_CATEGORY;
       const role: SolidRole = drawnAs === "air_terminal" || drawnAs === EQUIPMENT_CATEGORY ? EQUIPMENT_CATEGORY : "mep";
-      const category = partViewCategory(model, el) ?? drawnAs;
+      // Clash roles describe the body. Drawing categories follow the same class
+      // precedence as Visibility/Graphics, including explicit classifications.
+      const category = elementViewCategory(model.elements, el);
       // A curb is real: drawn from the host up to the base under the part's footprint, so 3D, sections and elevations show what it stands on.
       const curb: Piece[] = [];
       if (el.curbMm && el.curbMm > 0) {

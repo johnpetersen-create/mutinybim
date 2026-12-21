@@ -574,7 +574,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, blocked);
       continue;
     }
-    let selectedGroup: string | undefined;
+    let selectedGroup: SizeGroup | undefined;
     const ctx: ImportRuleContext = {
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
         if (id.length > 512) return false;
@@ -588,7 +588,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         row.minDrawnMm = Math.min(row.minDrawnMm, drawnMm);
         row.maxDrawnMm = Math.max(row.maxDrawnMm, drawnMm);
         if (row.examples.length < 3) row.examples.push(product.sourceId);
-        if (row.reviewed) selectedGroup = id;
+        if (row.reviewed) selectedGroup = row;
         return row.reviewed;
       },
       units,
@@ -663,7 +663,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
-    if (selectedGroup && own?.kind === "run_segment") sizeGroups.get(selectedGroup)!.planned++;
+    if (selectedGroup && own?.kind === "run_segment") selectedGroup.planned++;
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {

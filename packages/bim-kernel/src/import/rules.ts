@@ -44,7 +44,7 @@ import { pipeMaterialRow } from "../routing/pipe/material-rows";
 import { pipeProductTable } from "../registry/pipe-product-point";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
-import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
+import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
@@ -468,11 +468,18 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
 function squareBox(points: readonly ImportPoint[], along: (q: ImportPoint) => number, across: (q: ImportPoint) => number): { min: [number, number, number]; max: [number, number, number] } | null {
   if (points.length < 8) return null;
   const qs = points.map((q) => [along(q), across(q), q.z] as const);
-  const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!))) as [number, number, number];
-  const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!))) as [number, number, number];
+  const axes = [0, 1, 2] as const;
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const q of qs) {
+    for (const axis of axes) {
+      min[axis] = Math.min(min[axis], q[axis]);
+      max[axis] = Math.max(max[axis], q[axis]);
+    }
+  }
   const corners = new Set<string>();
   for (const q of qs) {
-    const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+    const code = axes.map((i) => (Math.abs(q[i] - min[i]) <= CUT_MATCH_MM ? "0" : Math.abs(q[i] - max[i]) <= CUT_MATCH_MM ? "1" : "x")).join("");
     if (code.includes("x")) return null;
     corners.add(code);
   }
@@ -712,15 +719,17 @@ function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] 
     const [solid] = f.extrusions ?? [];
     if (!solid || f.extrusions?.length !== 1) return SLAB_OPENING_NOT_PRISM;
     if (solid.circle) return SLAB_OPENING_ROUND;
+    const first = solid.base[0], last = solid.base.at(-1);
+    if (!first || !last || solid.base.length < 3) return SLAB_OPENING_NOT_PRISM;
     const up = solid.along;
     const rise = Math.abs(up.z);
     // Upright: straight up or down, its corners all on one level; within 1 mm over its height, as a wall is read.
-    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - (solid.base[0] as ImportPoint).z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
+    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - first.z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
     if (prism) {
-      const z0 = Math.min(solid.base[0]!.z, solid.base[0]!.z + up.z), z1 = Math.max(solid.base[0]!.z, solid.base[0]!.z + up.z);
+      const z0 = Math.min(first.z, first.z + up.z), z1 = Math.max(first.z, first.z + up.z);
       if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
     }
-    const ring = solid.base.length > 1 && Math.hypot(solid.base[0]!.x - solid.base[solid.base.length - 1]!.x, solid.base[0]!.y - solid.base[solid.base.length - 1]!.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
+    const ring = Math.hypot(first.x - last.x, first.y - last.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
     // Under 1 mm across, as a wall's hole is too small to bring in; a slab has no allowance to leave it out by.
     const xs = ring.map((q) => q.x), ys = ring.map((q) => q.y);
     if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return SLAB_OPENING_TINY;
@@ -2850,10 +2859,21 @@ const component: ImportRuleDef = {
     if (category === "footing") return footingRecord(p, ctx, level, b);
     // A standing component exports as a solid. The complete body must match that box,
     // including any turn inside the product's own frame. A plan envelope is insufficient.
-    const standing = keepsOwnHeight(category);
-    const box = standing ? productBox(p) : null;
+    // An add-on can store a proven upright solid through its own height and
+    // shape parameters. Geometry remains authoritative without vendor properties.
+    const { heightField, shapeField, boxValue, cylinderValue } = ctx.options;
+    const parameterized = typeof heightField === "string";
+    const standing = keepsOwnHeight(category) || parameterized;
+    const cylinderAllowed = parameterized && typeof shapeField === "string" && typeof cylinderValue === "string";
+    const prism = cylinderAllowed ? prismFromEvidence(p.geometry, fileTurnDeg(p)) : null;
+    const cylinder = prism && typeof prism !== "string" && !prism.lying && prism.shape.kind === "cylinder"
+      ? { origin: prism.origin, rotationDeg: prism.rotationDeg, size: { x: 2 * prism.shape.radius, y: 2 * prism.shape.radius, z: prism.height } }
+      : null;
+    const box = cylinder ?? (standing ? productBox(p) : null);
     if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
-    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(COMPONENT_NOT_A_BOX);
+    if (standing && (!box || p.openings || p.features?.length || (!cylinder && !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size)))) {
+      return fail(cylinderAllowed ? "the complete body must be one upright rectangular block or circular cylinder without cuts" : COMPONENT_NOT_A_BOX);
+    }
     const height = box ? steady(box.size.z) : null;
     if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
     const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
@@ -2861,15 +2881,19 @@ const component: ImportRuleDef = {
     const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
     if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
     const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
+    const member = memberBase(ctx, p, level);
+    const shape = cylinder ? cylinderValue : boxValue;
     const record: Component = {
-      ...memberBase(ctx, p, level),
+      ...member,
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
       size,
       rotationDeg: turn?.rotationDeg ?? 0,
-      ...(height !== null ? { height } : {}),
+      ...(parameterized && height !== null ? {
+        values: { ...member.values, [heightField]: height, ...(typeof shapeField === "string" && typeof shape === "string" ? { [shapeField]: shape } : {}) },
+      } : height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
@@ -2881,6 +2905,38 @@ const component: ImportRuleDef = {
  * field its class names (`depthField`), where its body, quantity and export read it.
  */
 function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const upright = (q: ImportProduct) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null);
+  // A footing that states its own polygon outline and whose body is exactly that outline: native and editable. One that
+  // states none is judged as a block below, however its shape looks; a statement the body doesn't match is refused.
+  const outlineOption = ctx.options[OUTLINE_PROPERTY_OPTION];
+  if (typeof outlineOption === "string" && outlineOption.includes(".")) {
+    const dot = outlineOption.indexOf(".");
+    const stated = p.properties?.[outlineOption.slice(0, dot)]?.[outlineOption.slice(dot + 1)];
+    if (stated !== undefined && stated !== null && stated !== "") {
+      const drawn = statedOutlineBlock(p, stated, upright);
+      if ("reason" in drawn) return fail(drawn.reason);
+      const { origin: o, outline, depthMm, bottomZ, rotationDeg: turned } = drawn.block;
+      const xs = outline.map((c) => c.x);
+      const ys = outline.map((c) => c.y);
+      const position = roundPlan(o);
+      const rotation = Math.round(turned * 1000) / 1000;
+      const field = ctx.options[DEPTH_FIELD_OPTION];
+      const record = memberBase(ctx, p, level);
+      const polygonal: Component = {
+        ...record,
+        ...(typeof field === "string" ? { values: { ...record.values, [field]: steady(depthMm) } } : {}),
+        kind: "component",
+        category: "footing",
+        typeName: typeNameOf(p, nameOf(p)),
+        position,
+        // A footing with an outline keeps its outline's bounding box as its size, as the one that wrote it does.
+        size: { x: steady(Math.max(...xs) - Math.min(...xs)), y: steady(Math.max(...ys) - Math.min(...ys)) },
+        rotationDeg: rotation,
+        placement: { kind: "point", levelId: level.id, position, offsetMm: round(bottomZ + depthMm - level.elevationMm), rotationDeg: rotation },
+      };
+      return { ok: true, records: [polygonal] };
+    }
+  }
   const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
   if ("reason" in found) return fail(found.reason);
   const { origin, size } = found.block;

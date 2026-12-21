@@ -1584,16 +1584,28 @@ export class GeometryReader {
     // point falls on the angle wrap. The face proof below also checks the actual edges, not just the vertices.
     const far = [...to].sort((p, q) => angle(p) - angle(q));
     const matches = (p: ImportPoint, q: ImportPoint) => Math.hypot(q.x - p.x - along.x, q.y - p.y - along.y, q.z - p.z - along.z) <= MESH_PRISM_MM;
-    const offset = far.findIndex((q) => matches(base[0]!, q));
+    const anchor = base[0];
+    if (!anchor) return "ends of different sections";
+    const offset = far.findIndex((q) => matches(anchor, q));
     if (offset < 0) return "ends of different sections";
     const indices = new Map<string, number>();
     for (const [i, p] of base.entries()) {
-      const q = far[(i + offset) % far.length]!;
-      if (!matches(p, q)) return "ends of different sections";
+      const q = far[(i + offset) % far.length];
+      if (!q || !matches(p, q)) return "ends of different sections";
       indices.set(key(p), i);
       indices.set(key(q), i + base.length);
     }
-    if (!completePrismFaces(loops.map((loop) => loop.map((p) => indices.get(key(p))!)), base.length, closed)) return "missing or inconsistent faces";
+    const indexedLoops: number[][] = [];
+    for (const loop of loops) {
+      const face: number[] = [];
+      for (const p of loop) {
+        const index = indices.get(key(p));
+        if (index === undefined) return "missing or inconsistent faces";
+        face.push(index);
+      }
+      indexedLoops.push(face);
+    }
+    if (!completePrismFaces(indexedLoops, base.length, closed)) return "missing or inconsistent faces";
     return roundSection({ base, along });
   }
 
@@ -2121,15 +2133,20 @@ const ROUND_SECTION_MM = 0.5;
 function tiledFace(parts: readonly number[][], count: number): boolean {
   const edges = new Set<number>();
   for (const face of parts) {
-    if (new Set(face).size !== face.length) return false;
-    let wraps = 0;
-    for (const [i, a] of face.entries()) if (a > face[(i + 1) % face.length]!) wraps++;
+    const last = face[face.length - 1];
+    if (last === undefined || face.length < 3 || new Set(face).size !== face.length) return false;
+    let wraps = 0, previous = last;
+    for (const vertex of face) {
+      if (previous > vertex) wraps++;
+      previous = vertex;
+    }
     if (wraps !== 1 && wraps !== face.length - 1) return false;
-    for (const [i, a] of face.entries()) {
-      const b = face[(i + 1) % face.length]!;
-      const edge = wraps === 1 ? a * count + b : b * count + a;
+    previous = last;
+    for (const vertex of face) {
+      const edge = wraps === 1 ? previous * count + vertex : vertex * count + previous;
       if (edges.has(edge)) return false;
       edges.add(edge);
+      previous = vertex;
     }
   }
   for (let a = 0; a < count; a++) if (!edges.delete(a * count + (a + 1) % count)) return false;
@@ -2148,11 +2165,13 @@ function completePrismFaces(loops: readonly number[][], n: number, closed: boole
     else if (face.every((i) => i >= n)) far.push(face.map((i) => i - n));
     else {
       const pair = [...new Set(face.map((i) => i % n))];
-      if (pair.length !== 2) return false;
-      const left = (pair[0]! + 1) % n === pair[1] ? pair[0]! : pair[1]!;
-      if (!pair.includes((left + 1) % n)) return false;
+      const [a, b] = pair;
+      if (pair.length !== 2 || a === undefined || b === undefined) return false;
+      const left = (a + 1) % n === b ? a : b;
+      const side = sides[left];
+      if (!side || !pair.includes((left + 1) % n)) return false;
       // A side's cyclic order is near-left, near-right, far-right, far-left.
-      sides[left]!.push(face.map((i) => i < n ? (i === left ? 0 : 1) : (i - n === left ? 3 : 2)));
+      side.push(face.map((i) => i < n ? (i === left ? 0 : 1) : (i - n === left ? 3 : 2)));
     }
   }
   if (!sides.every((side) => tiledFace(side, 4))) return false;
@@ -2171,10 +2190,15 @@ export function roundSection(prism: ImportExtrusion): ImportExtrusion {
   const [least, radius] = spanOf(pts.map((p) => Math.hypot(p.x - centre.x, p.y - centre.y, p.z - centre.z)));
   if (radius - least > ROUND_SECTION_MM) return prism;
   // Points clustered on opposite arcs of a thin polygon can all lie on a circle.
-  const [short, long] = spanOf(pts.map((p, i) => {
-    const q = pts[(i + 1) % pts.length]!;
-    return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
-  }));
+  let short = Infinity, long = 0;
+  let previous = pts[pts.length - 1];
+  if (!previous) return prism;
+  for (const p of pts) {
+    const chord = Math.hypot(p.x - previous.x, p.y - previous.y, p.z - previous.z);
+    short = Math.min(short, chord);
+    long = Math.max(long, chord);
+    previous = p;
+  }
   return long - short > ROUND_SECTION_MM ? prism : { ...prism, circle: { centre, radius } };
 }
 
