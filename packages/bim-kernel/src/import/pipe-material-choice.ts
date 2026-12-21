@@ -45,8 +45,11 @@ export function pipeMaterialWordKey(word: string | null): string {
 export function pipeMaterialOffers(p: ImportProduct, outsideMm: number): readonly PipeMaterialOffer[] {
   if (!Number.isFinite(outsideMm) || outsideMm <= 0) return [];
   const stated = p.runSizing?.nominalMm;
+  const spec = p.runSizing?.spec?.trim();
   const offers: PipeMaterialOffer[] = [];
   for (const product of pipeProductTable(activePackSet()).rows) {
+    // A choice supplies the missing material. It must never replace an explicit product spec.
+    if (spec && product.spec !== spec) continue;
     const row = pipeMaterialRow(product.materialId);
     if (!row) continue;
     let nominalMm = stated;

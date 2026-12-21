@@ -1,4 +1,4 @@
-import { inchesOfDn, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
+import { inchesOfDn, pipeMaterialWordKey, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * What Revit writes on each pipe, duct and fitting in its own property sets, read where the IFC objects for it are
@@ -87,7 +87,7 @@ export function revitPipeMaterialOf(values: readonly Property[]): { readonly mat
     if (name !== "Material" || !MECHANICAL_SET.test(set) || typeof value !== "string") continue;
     const words = value.trim();
     if (!words || /^(?:material|n\/a|<by category>)$/i.test(words)) continue;
-    const key = words.toLowerCase().replace(/\s+/g, " ");
+    const key = pipeMaterialWordKey(words);
     const material = Object.hasOwn(PIPE_MATERIALS, key) ? PIPE_MATERIALS[key] ?? null : null;
     const current = material ?? key;
     if (identity !== undefined && current !== identity) return null;

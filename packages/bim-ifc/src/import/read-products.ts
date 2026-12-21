@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, matchesStatedRunLength, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint, type ImportMesh } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, matchesStatedRunLength, paramUnitBinding, pipeMaterialWordKey, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint, type ImportMesh } from "@permitzip/bim-kernel";
 import { UNITS, parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity, PIECED_ENTITIES } from "../mapping";
@@ -1018,6 +1018,25 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     /** Quantity entity, or null for a property set value. */
     readonly quantity: string | null;
   }
+  /** Compare each stored identifier before flattening same-named sets. The occurrence
+   * overrides its type per field. A materialId can intentionally have a different
+   * fallback material, so only compare repeated values of the same identifier. */
+  function conflictingRunProduct(own: readonly ReadValue[], inherited: readonly ReadValue[]): boolean {
+    for (const key of ["material", "materialId", "spec"]) {
+      for (const values of [own, inherited]) {
+        let first: string | undefined;
+        for (const { set, name, value } of values) {
+          if (set !== "MutinyBIM_Run" || name !== key || typeof value !== "string") continue;
+          const id = value.trim();
+          if (first !== undefined && id !== first) return true;
+          first = id;
+        }
+        if (first !== undefined) break;
+      }
+    }
+    return false;
+  }
+
   /** Every value in some sets, with the unit the file settles for each number. */
   const readValues = (setIds: readonly number[]): ReadValue[] => {
     const out: ReadValue[] = [];
@@ -1620,7 +1639,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const revitMaterial = pipe && fileMaterial === null && typeof storedRun?.material !== "string" && typeof storedRun?.materialId !== "string" ? revitPipeMaterialOf(runValues) : undefined;
     // A type supplies the material only in the absence of an occurrence assignment.
     const materialOwner = ownMaterial.has(e.id) ? e.id : type?.id;
-    const conflictingMaterial = revitMaterial === null || (pipe && materialOwner !== undefined && conflictingMaterials.has(materialOwner));
+    const conflictingMaterial = revitMaterial === null || (pipe && materialOwner !== undefined && conflictingMaterials.has(materialOwner))
+      || (storedRun !== undefined && conflictingRunProduct(ownRunValues, typeRunValues));
     const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
     const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
     const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;
@@ -1754,8 +1774,7 @@ function numberOf(t: StepToken | undefined, scale: number): number | null {
 }
 
 function sameMaterialName(a: string, b: string): boolean {
-  const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
-  return key(a) === key(b);
+  return pipeMaterialWordKey(a) === pipeMaterialWordKey(b);
 }
 
 /** Retain the original representative label for display. An aggregate cannot identify

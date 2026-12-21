@@ -128,6 +128,43 @@ describe("pipes of a material this model doesn't know", () => {
     ]);
   });
 
+  it("does not turn a punctuation variant into a catalog material without review", () => {
+    const text = file([[0, OD_1_5, "PVC+"], [1000, OD_1_5, "PVC"]]);
+    const first = run(text);
+    expect(runs(first)).toHaveLength(1);
+    const choice = groupFor(first, "PVC+", "ABS DWV, schedule 40");
+    expect(runs(run(text, [choice.id])).map((r) => r.size.shape === "pipe" && r.size.material)).toEqual(["abs", "pvc"]);
+  });
+
+  it("only offers a product with the file's stored spec even when the material is unknown", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Unknown", [0, 0, 3000], [3000, 0, 3000], { r: OD_1_5 / 2 });
+    t.pset("Mechanical", [a.id], { ...SANITARY, Material: "Plastic" });
+    t.pset("MutinyBIM_Run", [a.id], { spec: "sch40" });
+    const first = run(t.text());
+    expect(offered(first, "Plastic").map((g) => g.product)).toContain("Steel pipe, schedule 40");
+    expect(offered(first, "Plastic").map((g) => g.product)).not.toContain("PVC DWV, schedule 40");
+    const pvc = groupFor(run(file([[0, OD_1_5, "Plastic"]])), "Plastic", "PVC DWV, schedule 40");
+    expect(runs(run(t.text(), [pvc.id]))).toEqual([]);
+  });
+
+  it.each([
+    ["material", "pvc", "abs"],
+    ["materialId", "pvc", "abs"],
+    ["spec", "dwv_sch40", "sch40"],
+  ])("keeps conflicting stored %s linked in either property order", (key, left, right) => {
+    for (const values of [[left, right], [right, left]]) {
+      const t = start();
+      const a = segment(t, "IFCPIPESEGMENT", "Conflicting", [0, 0, 3000], [3000, 0, 3000], { r: OD_1_5 / 2 });
+      t.pset("Mechanical", [a.id], { ...SANITARY, Material: "Plastic" });
+      for (const value of values) t.pset("MutinyBIM_Run", [a.id], { [key]: value });
+      const p = run(t.text());
+      expect(linkedReasons(p)).toEqual(["its material labels disagree"]);
+      expect(materials(p)).toEqual([]);
+      expect(runs(p)).toEqual([]);
+    }
+  });
+
   it("a pipe that names no material is offered and chosen the same way, as its own group", () => {
     const body = file([[0, OD_1_5, null]]);
     const first = run(body);

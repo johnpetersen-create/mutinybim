@@ -2,12 +2,11 @@ import { activePackSet } from "../packs/scope";
 import { PIPE_BODY_MATCH_MM, pipeDims, pipeProductTable, pipeRow, pipeSpec, reviewPipeBody } from "../routing/pipe/specs";
 import { PIPE_MATERIAL_POINT, pipeMaterialRow, type PipeMaterialRow } from "../routing/pipe/material-rows";
 import { runSizeSchema, type RunSize } from "../routing/types";
-import { pipeMaterialOffers, type ChoosePipeMaterial } from "./pipe-material-choice";
+import { pipeMaterialOffers, pipeMaterialWordKey, type ChoosePipeMaterial } from "./pipe-material-choice";
 import type { ImportRuleContext } from "./rule-point";
 import type { ImportProduct } from "./types";
 
 type MaterialMatch = { readonly material: PipeMaterialRow; readonly spec?: string };
-const nameKey = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Match names the active material and product tables actually declare. An ambiguous name settles neither. */
 function namedMaterial(name: string): MaterialMatch | null {
@@ -16,7 +15,7 @@ function namedMaterial(name: string): MaterialMatch | null {
     const rows = new Map(set.items(PIPE_MATERIAL_POINT).map((material) => [material.id, material]));
     const byName = new Map<string, MaterialMatch | null>();
     const add = (name: string, match: MaterialMatch) => {
-      const key = nameKey(name);
+      const key = pipeMaterialWordKey(name);
       if (!key) return;
       const was = byName.get(key);
       if (was === undefined) byName.set(key, match);
@@ -34,7 +33,7 @@ function namedMaterial(name: string): MaterialMatch | null {
     }
     return byName;
   });
-  return names.get(nameKey(name)) ?? null;
+  return names.get(pipeMaterialWordKey(name)) ?? null;
 }
 
 /** A stated nominal diameter wins. Otherwise preserve the drawn outside diameter of a listed size. */

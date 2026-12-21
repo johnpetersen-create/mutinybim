@@ -121,13 +121,12 @@ export const ifc = {
     const read = (el: BimElement): IfcImportChoicesRead => {
       const provenance = "provenance" in el ? el.provenance : undefined;
       const globalId = provenance?.ifcGlobalId;
-      return { elementId: el.id, ifcGlobalId: typeof globalId === "string" ? globalId : null, choices: provenance?.importChoices ?? [] };
+      return { elementId: el.id, ifcGlobalId: typeof globalId === "string" ? globalId : null, choices: provenance?.importChoices?.map((choice) => ({ ...choice })) ?? [] };
     };
     if (elementId !== undefined) return [read(elementOf(ctx, "ifc.importChoices", elementId))];
     return onWorking(ctx, "ifc.importChoices", (model) => Object.values(model.elements)
-      .filter((el) => !("deleted" in el && el.deleted))
+      .filter((el) => !("deleted" in el && el.deleted) && "provenance" in el && el.provenance?.importChoices?.length)
       .map(read)
-      .filter((row) => row.choices.length > 0)
       .sort((a, b) => a.elementId.localeCompare(b.elementId)));
   },
 
