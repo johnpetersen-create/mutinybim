@@ -1,4 +1,5 @@
-import { meshBounds, type TriangleMesh } from "@permitzip/bim-geometry";
+import type { TriangleMesh } from "@permitzip/bim-geometry";
+import { meshBounds } from "./mat4";
 import { parseContentDigest } from "../authorship/canonical";
 import { sha384Digest } from "../authorship/sha384";
 import { mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
