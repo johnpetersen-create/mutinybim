@@ -171,9 +171,11 @@ describe("c5x the Structural pack goes through the contract", () => {
 
   it("every class carries the IFC hint the exporter reads", () => {
     // The precast classes write as their parents' IfcBeam / IfcColumn: a hint of their own would claim every imported IfcBeam BEAM.
+    // A framing part writes as the generic model it is a child of (a proxy; an imported plate stays an IfcPlate). Export only: no imported proxy lands as structure by guessing.
+    expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
     const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
     expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
-    expect(ifc).toEqual({ "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR" });
+    expect(ifc).toEqual({ "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/" });
   });
 });
 

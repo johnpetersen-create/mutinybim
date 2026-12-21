@@ -30,6 +30,7 @@ import {
 } from "../view3d";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { lockedViewWords } from "../annotation/anchor3d";
 
 /**
  * Saved 3D view commands. They run inside the views/sheets executor (so they
@@ -123,9 +124,11 @@ export interface View3dContext {
   readonly partition: () => Partition;
   /** After a view's crop changed: its viewport on a sheet follows. */
   readonly follow: (before: ViewElement, after: ViewElement) => void;
+  /** How many notes, tags and dimensions a view owns. */
+  readonly annotations: (viewId: string) => number;
 }
 
-function fail(message: string, ids: readonly string[], code: "invalid_value" | "already_exists" | "wrong_kind" = "invalid_value"): never {
+function fail(message: string, ids: readonly string[], code: "invalid_value" | "already_exists" | "wrong_kind" | "in_use" = "invalid_value"): never {
   throw new KernelError(code, message, ids.map(asElementId));
 }
 
@@ -166,6 +169,11 @@ function threeD(ctx: View3dContext, viewId: string): ViewElement {
   return view;
 }
 
+/** A locked view's picture is frozen: the notes, tags and dimensions it holds were placed for it (`annotation/anchor3d.ts`). */
+function refuseLocked(ctx: View3dContext, view: ViewElement, what: string): void {
+  if (view.props?.locked === true) fail(lockedViewWords(view.name, what, ctx.annotations(view.id)), [view.id], "in_use");
+}
+
 export function executeView3dCommand(ctx: View3dContext, command: View3dCommand): void {
   const { model, write, authored } = ctx;
   switch (command.type) {
@@ -202,6 +210,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     }
     case "set_3d_view_camera": {
       const view = threeD(ctx, command.viewId);
+      refuseLocked(ctx, view, "camera");
       const camera = roundCamera(command.camera);
       const { walkProfile: prior, ...rest } = view.props ?? {};
       const walkProfile = command.walkProfile === undefined ? prior : command.walkProfile;
@@ -217,6 +226,8 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     }
     case "set_3d_crop_box": {
       const view = threeD(ctx, command.viewId);
+      // Showing or hiding the box's outline changes nothing that prints; everything else moves the picture.
+      if (command.box || command.fit || command.align || (command.enabled !== undefined && command.enabled !== (view.props?.cropView !== false))) refuseLocked(ctx, view, "crop box");
       if (command.box && command.fit) fail("Send a crop box or ask to fit it, not both.", [view.id]);
       if (command.align && command.box) fail("Send a crop box or ask to align it, not both. A sent box already says how it is turned.", [view.id]);
       if (!command.fit && (command.elementIds || command.region || command.extent)) fail("Elements, a region or an extent only make sense with fit.", [view.id]);

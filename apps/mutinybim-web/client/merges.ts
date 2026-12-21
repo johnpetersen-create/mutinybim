@@ -29,6 +29,14 @@ export function hostedPullRequests(modelId: string, userId: string, send: typeof
   const post = mergeTransport(modelId, userId, send)
   return {
     live: true,
+    async land(pin) {
+      const response = await post(modelId, { action: 'landReview', ...pin })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || body?.viewerId !== userId || body?.allLanded !== true) {
+        throw Object.assign(new Error(typeof body?.error === 'string' ? body.error :
+          'The merge may be incomplete. Reload the review before trying again.'), { status: response.status })
+      }
+    },
     async request(action) {
       const response = await post(modelId, action.action === 'pullGet' ? { ...action, live: true } : action)
       const body = await response.json().catch(() => null)

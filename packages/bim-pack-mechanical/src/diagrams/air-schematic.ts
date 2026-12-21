@@ -27,7 +27,7 @@ import type { BimElement, DiagramBuildContext, DiagramEdge, DiagramGraph, Diagra
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { systemPressure, type SystemPressureReport } from "../routing/pressure";
 import { AIR_SCHEMATIC_KIND } from "../ui";
-import { EDGE_LABEL_CHAR_MM, edgeLabelTopY } from "./edge-labels";
+import { EDGE_LABEL_CHAR_MM, EDGE_LABEL_LINE_MM, edgeLabelTopY } from "./edge-labels";
 
 /**
  * The air schematic: each duct system drawn from its unit through the mains
@@ -489,6 +489,7 @@ const HOOD_H = 7;
 /** A part on the line (a damper, a fitting that splits the air): its box. */
 const DEVICE_W = 7;
 const DEVICE_H = 5;
+const MARK_GAP_MM = 1.2;
 /** The bar that closes a capped or open end. */
 const END_MARK_H = 5;
 /** A continuation mark (the letter that joins two rows or two sheets). */
@@ -919,6 +920,12 @@ function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressu
       childYs.push(assignY(c, depth + 1));
     });
     const y = r2(((childYs[0] ?? 0) + (childYs[childYs.length - 1] ?? 0)) / 2);
+    // A pressure line under an inline mark may reach the duct label above
+    // the next leaf. Open just that gap, once for the lowest mark in a chain.
+    if (isInlinePart(n) && n.lines.length > 1) {
+      const bottom = y - DEVICE_H / 2 - MARK_GAP_MM - n.lines.length * EDGE_LABEL_LINE_MM;
+      cursorY = Math.min(cursorY, bottom - MARK_GAP_MM - edgeLabelTopY(0, spacing.stacked ? 2 : 1));
+    }
     yOf.set(n.id, y);
     return y;
   };
@@ -965,7 +972,7 @@ function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressu
   const markUnder = (n: DiagramNode, centerX: number, y: number, symbolH: number) => {
     if (n.lines.length === 0) return;
     const w = textBoxWidth(n.lines);
-    items.push({ shape: "text", at: pt(centerX - w / 2, y - symbolH / 2 - 1.2), widthMm: w, lines: n.lines, nodeId: n.id, role: "equipment", align: "center" });
+    items.push({ shape: "text", at: pt(centerX - w / 2, y - symbolH / 2 - MARK_GAP_MM), widthMm: w, lines: n.lines, nodeId: n.id, role: "equipment", align: "center" });
   };
 
   /** A lettered continuation mark with its words (where the line carries on, or where it comes from). */

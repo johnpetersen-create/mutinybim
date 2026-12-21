@@ -89,6 +89,24 @@ describe("a pipe's Revit size label", () => {
     expect(nominals(p)).toEqual([9.525]);
   });
 
+  it("requires the same review for an explicit IFC nominal as for the matching label", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Nominal body", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+    const diameter = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCLENGTHMEASURE(12.7),$");
+    const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${diameter})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    t.pset("Mechanical", [a.id], COLD);
+    material(t, "Copper", [a.id]);
+    const text = t.text();
+    const run = (reviewedPipeSizeGroups: string[]) => importIfc(text, { model: hostModel(), ...READ, reviewedPipeSizeGroups });
+    const pending = run([]);
+    expect(nominals(pending)).toEqual([]);
+    const group = pending.report.pipeSizeReview?.groups[0];
+    expect(group).toMatchObject({ nominalMm: 12.7, outsideMm: 15.875, reviewed: false, planned: 0 });
+    if (!group) throw new Error("No review group");
+    expect(nominals(run([group.id]))).toEqual([12.7]);
+  });
+
   it("uses the kernel DN mapping above DN400 before an outside diameter can settle the size", () => {
     const t = start();
     // The 15.875 mm OD alone matches half-inch copper. DN450 explicitly says 18 inches.

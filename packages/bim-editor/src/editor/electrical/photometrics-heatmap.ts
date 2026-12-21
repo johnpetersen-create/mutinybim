@@ -244,7 +244,9 @@ export function buildPhotometricsHeatmap(
   const summary =
     res.spaces.length === 0
       ? `Normal 3D heatmap (${modeLabel}): no active rooms or spaces on this level.`
-      : `Normal 3D heatmap — ${modeLabel} (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingSpaces}/${res.spaces.length} spaces pass — avg ${res.overallAvgFc.toFixed(1)} fc, min ${res.overallMinFc.toFixed(1)} fc, LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/sf.`
+      : res.status === 'not_checked'
+        ? `Normal 3D heatmap — ${modeLabel} (NOT CHECKED): ${res.uncheckedSpaces} space(s) use inferred photometry. Preview only.`
+        : `Normal 3D heatmap — ${modeLabel} (${res.pass ? 'PASS' : 'FAIL'}): ${res.passingSpaces}/${res.spaces.length} spaces pass — avg ${res.overallAvgFc.toFixed(1)} fc, min ${res.overallMinFc.toFixed(1)} fc, LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/sf.`
   return { overlay, summary, pass: res.pass }
 }
 
