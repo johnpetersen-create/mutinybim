@@ -52,7 +52,7 @@ import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, re
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
-import { TURNED_APART, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
+import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
@@ -1488,9 +1488,10 @@ const runSegment: ImportRuleDef = {
     // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
     const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
-    const sweep = runSweep(p.geometry, p.runLength);
-    if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
-    if (typeof sweep === "string") return fail(sweep);
+    const read = runSweep(p.geometry, p.runLength);
+    if (!read) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    if (typeof read === "string") return fail(read);
+    const sweep = namedAsJoined(read, p, ctx);
     const trade = p.runSizing?.tradeSize;
     if (trade && (sweep.section.shape !== "round" || Math.abs(drawnWidth(trade) - sweep.section.diameter) > 0.1)) {
       return fail("the run section doesn't match the envelope for its stated trade size and type");

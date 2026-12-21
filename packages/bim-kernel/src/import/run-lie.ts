@@ -3,7 +3,9 @@ import { dir3, dot3, sub3 } from "../routing/geometry";
 import { hasSides, levelWidthAxis, onItsSide } from "../routing/orientation";
 import { sameSize } from "../routing/rules";
 import type { RunPoint, RunSegment, RunSize } from "../routing/types";
-import type { StraightSweep } from "./shape";
+import type { ImportRuleContext } from "./rule-point";
+import { runSweep, type StraightSweep } from "./shape";
+import type { ImportProduct } from "./types";
 
 /** Which way a rectangular run's section lies about its own line, read from the file and compared where two runs meet. */
 
@@ -23,6 +25,53 @@ export function uprightWidthAxis(sweep: StraightSweep, size: RunSize): RunPoint 
   if (!hasSides(size) && Math.min(Math.abs(axis.x), Math.abs(axis.y)) < 1e-3) return null;
   // One way round for the same line, so the same run always reads the same.
   return axis.y < 0 ? { x: -axis.x + 0, y: -axis.y, z: 0 } : axis;
+}
+
+/**
+ * An upright rectangular run with its width and height named the way the run it joins lies, as the kernel draws a
+ * riser (`segmentWidthAxis`): out of an elbow, or through a transition or offset, from a level or sloped run, its
+ * width is that run's level width; joined straight to another upright run, the way that one is named. The body is
+ * the file's either way; only which side is called the width changes. With nothing to follow, as `runSweep` names it
+ * (the side nearer north-south), the way the kernel draws a riser that joins nothing.
+ */
+export function namedAsJoined(sweep: StraightSweep, p: ImportProduct, ctx: Pick<ImportRuleContext, "joinedTo">): StraightSweep {
+  const { section: s, across } = sweep;
+  if (s.shape !== "rect" || !across || !isPlumbRun(sweep.start, sweep.end)) return sweep;
+  const follow = joinedLevelWidth(p, ctx, new Set([p.sourceId]), 0);
+  if (!follow) return sweep;
+  const u = dir3(sub3(sweep.end, sweep.start));
+  const other = { x: u.y * across.z - u.z * across.y, y: u.z * across.x - u.x * across.z, z: u.x * across.y - u.y * across.x };
+  return Math.abs(dot3(other, follow)) > Math.abs(dot3(across, follow)) ? { ...sweep, section: { shape: "rect", width: s.height, height: s.width }, across: other } : sweep;
+}
+
+const isSegment = (p: ImportProduct): boolean => /Segment$/.test(p.entity) || !!p.generalEntities?.includes("IfcFlowSegment");
+const isFitting = (p: ImportProduct): boolean => /Fitting$/.test(p.entity) || !!p.generalEntities?.includes("IfcFlowFitting");
+/** How many pieces away a run is looked for: a riser in a few stacked pieces, each joined by a fitting. */
+const FOLLOW_PIECES = 8;
+
+/** The level width of the first level or sloped run reached from `p` through upright runs and two-opening fittings. */
+function joinedLevelWidth(p: ImportProduct, ctx: Pick<ImportRuleContext, "joinedTo">, seen: Set<string>, depth: number): RunPoint | null {
+  if (depth >= FOLLOW_PIECES) return null;
+  for (const port of p.ports) {
+    for (const { product: n } of ctx.joinedTo(port)) {
+      if (seen.has(n.sourceId)) continue;
+      seen.add(n.sourceId);
+      if (isFitting(n)) {
+        // A tee or a cross doesn't carry one run's width on to another (nor does the kernel).
+        const w = n.ports.length === 2 ? joinedLevelWidth(n, ctx, seen, depth + 1) : null;
+        if (w) return w;
+        continue;
+      }
+      if (!isSegment(n)) continue;
+      const run = runSweep(n.geometry, n.runLength);
+      if (!run || typeof run === "string") continue;
+      const along = sub3(run.end, run.start);
+      if (!isPlumbRun(run.start, run.end)) return levelWidthAxis(along);
+      const w = joinedLevelWidth(n, ctx, seen, depth + 1);
+      if (w) return w;
+    }
+  }
+  return null;
 }
 
 const isPlumbRun = (a: RunPoint, b: RunPoint): boolean => Math.abs(dir3(sub3(b, a)).z) >= 0.999;

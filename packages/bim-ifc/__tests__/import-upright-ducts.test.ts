@@ -174,6 +174,77 @@ describe("next to an elbow", () => {
   });
 });
 
+describe("a riser names its sides the way the run it joins lies, as the kernel draws it (#222)", () => {
+  /** The level leg heading `deg`, an elbow, a riser `x` by `y` with its x along `riserX`, and, if `upper`, a second riser on top of it. */
+  function bendUp(deg: number, riserX: P3, x: number, y: number, upper = false): IfcText {
+    const t = start();
+    const h = X(deg);
+    const at: P3 = [h[0] * 3000, h[1] * 3000, 5000];
+    const leg = box(t, [0, 0, 5000], h, Y(deg), 600, 300, 3000, undefined, "Leg");
+    const riser = box(t, at, [0, 0, 1], riserX, x, y, 2000);
+    const bend = fitting(t, "IFCDUCTFITTING", "Elbow", at, [[at[0] - h[0] * 0.5, at[1] - h[1] * 0.5, at[2]], [at[0], at[1], at[2] + 0.5]]);
+    t.pset("Mechanical", [bend.id], SUPPLY);
+    join(t, port(t, leg, "End", at, h), bend.ports[0]!);
+    join(t, port(t, riser, "Start", at, [0, 0, -1]), bend.ports[1]!);
+    if (upper) {
+      const top: P3 = [at[0], at[1], 7000];
+      // The upper riser lists its sides the other way round from the lower one: the same body.
+      const second = box(t, top, [0, 0, 1], [-riserX[1], riserX[0], 0], y, x, 2000, undefined, "Upper");
+      join(t, port(t, riser, "End", top, [0, 0, 1]), port(t, second, "Start", top, [0, 0, -1]));
+    }
+    return t;
+  }
+  const within = (a: { x: number; y: number; z: number } | undefined, b: P3) => Math.abs((a?.x ?? 0) * b[0] + (a?.y ?? 0) * b[1] + (a?.z ?? 0) * b[2]);
+
+  it.each([0, 30, 90, 135, 200])("out of a leg heading %d°, its width is the leg's width, whichever side the file lists first", (deg) => {
+    for (const [riserX, x, y] of [[Y(deg), 600, 300], [X(deg + 180), 300, 600]] as Array<[P3, number, number]>) {
+      const t = bendUp(deg, riserX, x, y);
+      expect(linkedReasons(plan(t))).toEqual([]);
+      const model = landed(t);
+      const riser = runsOf(model).find(isPlumb)!;
+      expect(riser.size).toEqual({ shape: "rect", width: 600, height: 300 });
+      expect(within(segmentWidthAxis(model.elements, riser), Y(deg))).toBeCloseTo(1, 6);
+      sameCorners(drawn(model, riser), filed(600, 300, deg + 90));
+    }
+  });
+
+  it("our own export of such a riser reads back with the same width, height and lie, at any heading", () => {
+    for (const deg of [0, 30, 90, 135, 200]) {
+      const model = landed(bendUp(deg, Y(deg), 600, 300));
+      const riser = runsOf(model).find(isPlumb)!;
+      const back = importIfc(exportIfc({ model, project: PROJECT, timeStamp: "2026-12-21T00:00:00" }).text, { model: hostModel(), referenceId: "ref2", sourceKey: "v1", sourceId: "v1", label: "Back", disciplines: ["mechanical"] });
+      const again = landImport(hostModel(), back.records).model;
+      const second = runsOf(again).find(isPlumb)!;
+      expect(second.size).toEqual(riser.size);
+      expect(within(segmentWidthAxis(again.elements, second), Y(deg))).toBeCloseTo(1, 6);
+      sameCorners(drawn(again, second), filed(600, 300, deg + 90));
+    }
+  });
+
+  it("a riser on top of that one, joined straight to it, is named the same way, and the two join", () => {
+    for (const deg of [0, 90]) {
+      const model = landed(bendUp(deg, Y(deg), 600, 300, true));
+      const risers = runsOf(model).filter(isPlumb);
+      expect(risers).toHaveLength(2);
+      for (const r of risers) {
+        expect(r.size).toEqual({ shape: "rect", width: 600, height: 300 });
+        expect(within(segmentWidthAxis(model.elements, r), Y(deg))).toBeCloseTo(1, 6);
+      }
+      const upper = risers.find((r) => r.start.z > 6000)!;
+      expect(upper.links.start?.elementId).toBe(risers.find((r) => r !== upper)!.id);
+    }
+  });
+
+  it("with nothing level to follow, it is named as before: its width is the side nearer north-south", () => {
+    for (const [xDir, x, y] of [[X(0), 600, 300], [X(90), 300, 600]] as Array<[P3, number, number]>) {
+      const t = start();
+      box(t, [0, 0, 0], [0, 0, 1], xDir, x, y, 2000);
+      const [run] = runsOf(landed(t));
+      expect(run!.size).toEqual({ shape: "rect", width: 300, height: 600 });
+    }
+  });
+});
+
 describe("two upright ducts in one line", () => {
   function stack(second: readonly [number, number, number], transition: boolean): IfcText {
     const t = start();
