@@ -66,6 +66,9 @@ export function holedPrism(geometry: ImportGeometry): HoledPrism | null {
 
 export type SweepSection = { readonly shape: "rect"; readonly width: number; readonly height: number } | { readonly shape: "round"; readonly diameter: number };
 
+/** Sine of the section angle tolerated for file rounding, about half a degree. */
+const SECTION_SINE = 0.009;
+
 export interface StraightSweep {
   readonly start: ImportPoint;
   readonly end: ImportPoint;
@@ -96,7 +99,7 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const l2 = len(side2);
   const [width, height] = side1Up > 0.5 ? [l2, l1] : [l1, l2];
   // Within about half a degree of up (or of level, for the side across).
-  const upright = side1Up > 0.99996 || side1Up < 0.009;
+  const upright = side1Up > 0.99996 || side1Up < SECTION_SINE;
   return { ...sweep(centroid3(corners)), section: { shape: "rect", width, height }, upright, across: unit3(side1Up > 0.5 ? side2 : side1) };
 }
 
@@ -136,13 +139,20 @@ const RISER_WIDTH_FROM_DEG = 40;
  * nothing: its width is the side nearer north-south (the way a riser lies with nothing said, `RISER_DEFAULT_WIDTH_AXIS`),
  * so risers that meet name the same side the same. The body is the file's either way: `across` turns with the names.
  */
-function laidAsRun(sweep: StraightSweep): StraightSweep {
+function laidAsRun(sweep: StraightSweep): StraightSweep | string {
   const { section: s, across } = sweep;
   if (s.shape !== "rect" || !across) return sweep;
   const u = unit3(sub3(sweep.end, sweep.start));
   const other = unit3({ x: u.y * across.z - u.z * across.y, y: u.z * across.x - u.x * across.z, z: u.x * across.y - u.y * across.x });
   const turned = { ...sweep, section: { shape: "rect", width: s.height, height: s.width }, across: other } as const;
-  if (Math.abs(u.z) < PLUMB) return Math.abs(other.z) < 0.009 && Math.abs(across.z) >= 0.009 ? { ...turned, upright: true } : sweep;
+  if (Math.abs(u.z) < PLUMB) {
+    // A section side's vertical component is sin(roll) times the centreline's
+    // horizontal projection. Test the same roll angle even on steep slopes.
+    const level = SECTION_SINE * Math.hypot(u.x, u.y);
+    if (Math.abs(across.z) < level) return sweep;
+    if (Math.abs(other.z) < level) return { ...turned, upright: true };
+    return "its rectangular section is turned about its own length";
+  }
   const deg = (((Math.atan2(across.y, across.x) * 180) / Math.PI) + 360) % 180;
   return deg >= RISER_WIDTH_FROM_DEG && deg < RISER_WIDTH_FROM_DEG + 90 ? sweep : turned;
 }
@@ -184,7 +194,7 @@ function boxEdgeSweep(geometry: ImportGeometry, lengthMm: number): StraightSweep
   // Width the edge nearer level; the section stands upright when that edge is level.
   const slope = (v: ImportPoint): number => Math.abs(v.z) / Math.max(len(v), 1e-9);
   const [width, height] = slope(other) <= slope(push) ? [other, push] : [push, other];
-  return { start, end, section: { shape: "rect", width: len(width), height: len(height) }, upright: slope(width) < 0.009, across: unit3(width) };
+  return { start, end, section: { shape: "rect", width: len(width), height: len(height) }, upright: slope(width) < SECTION_SINE, across: unit3(width) };
 }
 
 /**

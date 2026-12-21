@@ -135,6 +135,39 @@ describe("ducts with no turn to keep", () => {
   });
 });
 
+describe("turn about a level or sloped run", () => {
+  // Roll the section around the run centreline. A side extrusion represents
+  // the same box with its stated length on a profile edge instead of the push.
+  function rolled(slope: number, roll: number, side: boolean) {
+    const t = start();
+    const c = Math.cos(rad(slope)), s = Math.sin(rad(slope));
+    const along: P3 = [c, 0, s];
+    const width: P3 = [-s * Math.sin(rad(roll)), Math.cos(rad(roll)), c * Math.sin(rad(roll))];
+    if (side) box(t, [0, 0, 3000], width, along, 2000, 300, 600, 2000);
+    else box(t, [0, 0, 3000], along, width, 600, 300, 2000);
+    return plan(t);
+  }
+
+  it.each([[0, 20], [30, -20], [86, 5]])("leaves a run at %d° with a %d° roll linked instead of straightening its body", (slope, roll) => {
+    for (const side of [false, true]) {
+      const result = rolled(slope, roll, side);
+      expect(result.records.filter((r) => r.kind === "run_segment")).toHaveLength(0);
+      expect(linkedReasons(result)).toEqual(["its rectangular section is turned about its own length"]);
+    }
+  });
+
+  it.each([0, 30, 86])("at %d° accepts either side as the level width, including file rounding", (slope) => {
+    for (const side of [false, true]) {
+      for (const roll of [0.1, 90]) {
+        const result = rolled(slope, roll, side);
+        expect(linkedReasons(result)).toEqual([]);
+        const run = result.records.find((r): r is RunSegment => r.kind === "run_segment");
+        expect(run?.size).toEqual(roll === 90 ? { shape: "rect", width: 300, height: 600 } : { shape: "rect", width: 600, height: 300 });
+      }
+    }
+  });
+});
+
 describe("next to an elbow", () => {
   /** A level 600 x 300 duct heading `deg` to the corner, a bend, and a riser `x` along the leg's own width by `y`, turned `twist` more. */
   function corner(deg: number, x: number, y: number, twist = 0, up = 1): IfcText {
