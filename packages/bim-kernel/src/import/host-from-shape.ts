@@ -14,9 +14,14 @@ import type { ImportProduct } from "./types";
  * It has to look like a frame: a slim strip, or one that goes round the sized door or window (or stands in the same
  * place). A full-size door beside a window is neither, and is looked for in a wall like any other.
  *
+ * The model draws a door or window on the middle of its wall's thickness; it has no place of its own across the wall.
+ * One in the wall's thickness, on either side of that middle, still fills its hole there. One standing in front of the
+ * wall would be drawn beside where the file has it, so it stays linked as `STANDS_IN_FRONT`.
+ *
  * A door or window that no wall holds may stand in the cavity of a two-leaf wall, its middle in neither leaf (ArchiCAD
- * writes the outer leaf as pieces round the window and the inner leaf as one wall). It goes in the one wall on its level
- * that it stands in front of: parallel to it, its back face within `CAVITY_MM` of the wall's face, its width inside
+ * writes the outer leaf as pieces round the window and the inner leaf as one wall). The wall it belongs to is the one on
+ * its level that it stands in front of, and it goes in that wall only when its body also reaches the wall's middle (a
+ * frame deep enough to cross the cavity). Such a wall is parallel to it, its back face within `CAVITY_MM` of the wall's face, its width inside
  * the wall's length (leaving some beside it) and its middle between the wall's bottom and top, with another leaf (whole
  * or in pieces) on its other side. With several such walls (both leaves whole) it stays linked: which one isn't clear,
  * and a hole in each would be two holes the file doesn't have. Its depth and place are read in the wall's own direction
@@ -55,6 +60,11 @@ const FRAME_STRIP_MM = 200;
 /** How far in front of a wall's face a door or window that no wall holds may stand and still go in it (a cavity). */
 export const CAVITY_MM = 150;
 export const CAVITY_LINKED_HOST = "the wall it stands in front of stays on the linked model";
+/** Its wall is known, but it stands in front of it, where the model can't draw it (a door or window has no depth of its own in its wall). */
+export const STANDS_IN_FRONT =
+  "it stands in front of its wall, not in it, and a door or window here is always drawn in the middle of its wall, so it would come in at the wrong depth";
+/** A body that reaches a wall's face or middle by no more than this only touches it: the file's own rounding. */
+const TOUCH_MM = 1;
 
 /**
  * The wall a door or window is in, or why none: `linked` names the one wall it is in when that wall stays linked.
@@ -116,7 +126,7 @@ export function hostFinder(
     for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) for (const e of grid.get(`${i},${j}`) ?? []) near.add(e);
     const z = { min: b.min.z, max: b.max.z };
     const width = opening.overall.width ?? 0;
-    const fronts: { sourceId: string; wall: Wall | null; off: number }[] = [];
+    const fronts: { sourceId: string; wall: Wall | null; off: number; reaches: boolean }[] = [];
     for (const entry of near) {
       const { product, level: on } = entry;
       const w = product.geometry.bounds;
@@ -130,13 +140,14 @@ export function hostFinder(
       // Only in a cavity: a second leaf, or pieces of one, on its other side. A door hung in front of a plain room
       // wall (a barn door) isn't cut into it.
       const backed = [...near].some((o) => o !== entry && o.level?.id === own.id && behind(frame, front, z, o, converted));
-      if (backed) fronts.push({ sourceId: product.sourceId, wall, off: front.gap });
+      if (backed) fronts.push({ sourceId: product.sourceId, wall, off: front.gap, reaches: front.gap <= -frame.thickness / 2 - TOUCH_MM });
     }
     if (fronts.length === 0) return null;
     if (fronts.length > 1) return { reason: `${NO_HOST_IN_FILE}, and it stands in front of ${fronts.length} walls, so which one isn't clear` };
     const [one] = fronts;
     if (!one) return null;
-    return one.wall ? { sourceId: one.sourceId, wall: one.wall, standsOffMm: Math.round(one.off) } : { reason: CAVITY_LINKED_HOST, linked: one.sourceId };
+    if (!one.wall) return { reason: CAVITY_LINKED_HOST, linked: one.sourceId };
+    return one.reaches ? { sourceId: one.sourceId, wall: one.wall, standsOffMm: Math.round(one.off) } : { reason: STANDS_IN_FRONT };
   };
   return (opening) => {
     const b = opening.geometry.bounds;
@@ -173,7 +184,8 @@ export function hostFinder(
     if (holds.length > 1) return { reason: `${NO_HOST_IN_FILE}, and it is inside ${holds.length} walls, so which one isn't clear` };
     const [one] = holds;
     if (!one) return none;
-    return one.wall ? { sourceId: one.sourceId, wall: one.wall } : { reason: LINKED_HOST, linked: one.sourceId };
+    if (!one.wall) return { reason: LINKED_HOST, linked: one.sourceId };
+    return clearOf(one.wall, opening) ? { reason: STANDS_IN_FRONT } : { sourceId: one.sourceId, wall: one.wall };
   };
 }
 
@@ -290,6 +302,11 @@ function spanIn(f: Frame, p: ImportProduct): Span | null {
   return spanOf(f, points);
 }
 
+/** A door's or window's span in a frame, all of its body: when only some of its solids were read (a sill, a handle), its box's. */
+function bodySpan(f: Frame, p: ImportProduct): Span | null {
+  return spanIn(f, p.geometry.unread ? { ...p, geometry: { ...p.geometry, extrusions: [] } } : p);
+}
+
 function spanOf(f: Frame, points: readonly Turn[]): Span | null {
   if (points.length === 0) return null;
   let aLo = Infinity;
@@ -315,7 +332,7 @@ function spanOf(f: Frame, points: readonly Turn[]): Span | null {
  */
 function standsInFront(f: Frame, p: ImportProduct, width: number, turn: Turn | null): { readonly gap: number; readonly side: 1 | -1; readonly span: Span } | null {
   if (turn && !alignedWith(turn, f.u.x, f.u.y)) return null;
-  const span = spanIn(f, p);
+  const span = bodySpan(f, p);
   if (!span) return null;
   const extent = span.aHi - span.aLo;
   if (extent <= span.cHi - span.cLo) return null;
@@ -328,6 +345,13 @@ function standsInFront(f: Frame, p: ImportProduct, width: number, turn: Turn | n
   const side = across > 0 ? 1 : -1;
   const gap = side > 0 ? span.cLo - f.thickness / 2 : -f.thickness / 2 - span.cHi;
   return gap <= CAVITY_MM ? { gap, side, span } : null;
+}
+
+/** Whether a door's or window's body stands wholly in front of a wall's face: none of it is in the wall. */
+function clearOf(wall: Wall, opening: ImportProduct): boolean {
+  const f = frameOfWall(wall);
+  const span = f && bodySpan(f, opening);
+  return !!span && (span.cLo >= f.thickness / 2 - TOUCH_MM || span.cHi <= -f.thickness / 2 + TOUCH_MM);
 }
 
 /** How far past a door's or window's ends and top and bottom a second leaf's piece may stop and still back it. */

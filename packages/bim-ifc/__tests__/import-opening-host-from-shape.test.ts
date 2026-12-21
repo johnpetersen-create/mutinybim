@@ -292,14 +292,16 @@ describe("a door or window the file puts in an element that isn't a wall", () =>
 /**
  * A two-leaf (cavity) wall: some exporters (ArchiCAD's Schependomlaan sample) write the outer leaf as pieces round a
  * window and the inner leaf as one wall, and stand the window in the cavity between them, its middle in neither leaf.
- * Such a window, with no link to a wall, goes in the one converted wall on its level that it stands parallel to and
+ * Such a window, with no link to a wall, belongs to the one converted wall on its level that it stands parallel to and
  * within 150 mm of, whose length takes its width and whose height takes its middle, when another leaf (whole or in
- * pieces) stands on its other side. The hole is cut in that wall only. With none, or more than one, such wall it stays
- * linked with the reason. Option 2 suggested in #927; still open for the maintainers there: the 150 mm, whether the
- * thicker leaf should win when both leaves qualify (here it stays linked), and the need for a second leaf.
+ * pieces) stands on its other side. The model draws a window in the middle of its wall, so it goes in that wall only
+ * when its body reaches that middle. One that stands in front of it stays linked: it would come in as far off as it
+ * stands from the wall's middle (it did, by 230 mm in the first case here). With none, or more than one, such wall it
+ * stays linked with the reason. Refs #927.
  */
 describe("a door or window standing in the cavity of a two-leaf wall", () => {
   const NONE = "the file doesn't say which wall it is in, and it isn't inside a wall on its level, lined up with it";
+  const IN_FRONT = "it stands in front of its wall, not in it, and a door or window here is always drawn in the middle of its wall, so it would come in at the wrong depth";
   const ONE_NOTE = "1 door or window: the file doesn't say which wall it is in, and it stands in a wall's cavity, so it was put in the leaf it stands in front of; check it";
 
   /** Inner leaf 214 thick on y = 0; outer leaf 100 thick on y = -230, in pieces round a 1200 × 1200 window at x 2400..3600, z 900..2100. */
@@ -315,34 +317,114 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     wall(f, "Level 1", "Outer above", [2400, -230], 1200, 100, 900, 0, 2100);
   }
 
-  it("goes in the inner leaf it stands 66 mm in front of, and only that leaf gets the hole", () => {
+  it("stays linked when it stands 66 mm in front of the inner leaf, and no leaf gets a hole", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     cavityWall(f);
-    // 114 deep, its back face 66 mm in front of the inner leaf's face (y -107): y -287..-173, middle in the outer leaf's line.
+    // 114 deep, its back face 66 mm in front of the inner leaf's face (y -107): y -287..-173, 230 mm from its middle.
     loose(f, "Level 1", "window", "C", [3000, -230], 900, 1200, 1200, 0, 114);
     const { byName, landed, notes, linked } = plan(f.text());
-    const inner = get(byName, "Inner leaf");
-    const window = get(byName, "C");
-    expect(window).toMatchObject({ kind: "opening", openingType: "window", hostId: inner.id, offset: 3000, width: 1200, height: 1200 });
-    expect(hostVoidsOf(landed.elements, inner.id).map((v) => v.elementId)).toEqual([window.id]);
-    // Every outer piece still converts as a wall, with no hole of its own.
-    for (const name of ["Outer left", "Outer right", "Outer below", "Outer above"]) {
+    expect(byName.has("C")).toBe(false);
+    for (const name of ["Inner leaf", "Outer left", "Outer right", "Outer below", "Outer above"]) {
       expect(get(byName, name).kind).toBe("wall");
       expect(hostVoidsOf(landed.elements, get(byName, name).id)).toEqual([]);
     }
-    expect(notes).toEqual([ONE_NOTE]);
+    expect(notes).toEqual([]);
+    expect(linked).toEqual([{ label: "Windows", reason: IN_FRONT, count: 1 }]);
+  });
+
+  /** An inner leaf 214 thick and an outer leaf in pieces round a window 1200 wide, whose body runs `near`..`far` from the leaf's middle on `side` of it; the leaf drawn at `deg`. */
+  function cavityAt(deg: number, side: 1 | -1, near: number, far: number) {
+    const a = (deg * Math.PI) / 180;
+    const at = (along: number, across: number): [number, number] => [along * Math.cos(a) - across * Math.sin(a), along * Math.sin(a) + across * Math.cos(a)];
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    wall(f, "Level 1", "Inner", at(0, 0), 6000, 214, 3000, deg);
+    wall(f, "Level 1", "Outer left", at(0, side * 230), 2400, 100, 3000, deg);
+    wall(f, "Level 1", "Outer right", at(3600, side * 230), 2400, 100, 3000, deg);
+    loose(f, "Level 1", "window", "W", at(3000, (side * (near + far)) / 2), 900, 1200, 1200, deg, far - near);
+    return plan(f.text());
+  }
+
+  const EVERY_WAY = [0, 90, 180, 270, 25].flatMap((deg) => ([1, -1] as const).map((side) => [deg, side] as const));
+
+  it.each(EVERY_WAY)("leaf drawn at %i degrees, window on side %i: linked in front of the leaf, in it once its body reaches the leaf's middle", (deg, side) => {
+    // In the cavity; reaching 57 mm into the leaf, its middle still outside; and stopping 7 mm short of the leaf's middle.
+    for (const [near, far] of [[173, 287], [50, 287], [7, 287]] as const) {
+      const out = cavityAt(deg, side, near, far);
+      expect(out.byName.has("W")).toBe(false);
+      expect(hostVoidsOf(out.landed.elements, get(out.byName, "Inner").id)).toEqual([]);
+      expect(out.linked).toEqual([{ label: "Windows", reason: IN_FRONT, count: 1 }]);
+    }
+    // A frame deep enough to cross the cavity and the leaf's middle was right already: it stays in the leaf.
+    const deep = cavityAt(deg, side, -20, 300);
+    expect(get(deep.byName, "W")).toMatchObject({ hostId: get(deep.byName, "Inner").id, offset: 3000, width: 1200 });
+    expect(deep.notes).toEqual([ONE_NOTE]);
+    expect(deep.linked).toEqual([]);
+  });
+
+  it.each(EVERY_WAY)("leaf drawn at %i degrees, a slim window on side %i: in the leaf anywhere in its thickness, linked when it stands just off its face", (deg, side) => {
+    // 30 deep. Against the leaf's middle, near its face, and standing half out of it.
+    for (const near of [0, 70, 95]) {
+      const out = cavityAt(deg, side, near, near + 30);
+      expect(get(out.byName, "W")).toMatchObject({ hostId: get(out.byName, "Inner").id, offset: 3000 });
+      expect(out.linked).toEqual([]);
+    }
+    // Touching the face (107 mm from the middle), and 5 mm off it: none of it is in the leaf.
+    for (const near of [107, 112]) {
+      const out = cavityAt(deg, side, near, near + 30);
+      expect(out.byName.has("W")).toBe(false);
+      expect(hostVoidsOf(out.landed.elements, get(out.byName, "Inner").id)).toEqual([]);
+      expect(out.linked).toEqual([{ label: "Windows", reason: IN_FRONT, count: 1 }]);
+    }
+  });
+
+  it("a window only partly read is placed by its whole box, not by the one piece of it that was read", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    wall(f, "Level 1", "Wall", [0, 0], 6000, 200, 3000);
+    // A sill board standing wholly in front of the wall (y 105..145), read exactly, and a meshed frame in it (y -45..45), which isn't.
+    const corners = [0, 1200].flatMap((z) => [[-600, -45], [600, -45], [600, 45], [-600, 45]].map(([x, y]) => `(${num(x!)},${num(y!)},${num(z)})`));
+    const points = f.add("IFCCARTESIANPOINTLIST3D", `(${corners.join(",")})`);
+    const faces = [[1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8]];
+    const frame = f.add("IFCTRIANGULATEDFACESET", `#${points},$,.T.,(${faces.map((t) => `(${t.join(",")})`).join(",")}),$`);
+    const shape = f.body([f.extrude(f.rect(1200, 40, [0, 125]), 40), frame]);
+    f.product("Level 1", "IFCWINDOW", "W", [3000, 0, 900], shape, "1200.,1200.", { tag: "W" });
+    const { byName, linked } = plan(f.text());
+    expect(get(byName, "W")).toMatchObject({ hostId: get(byName, "Wall").id, offset: 3000 });
     expect(linked).toEqual([]);
   });
 
-  it("one note counts them all, not one note each", () => {
+  it("a wall of several layers holds the window in its thickness, on either side of its middle, and not the one in front of it", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // One wall of three layer solids: 100 brick, 60 insulation, 140 block (y -150..150), middle at y 0.
+    const layer = (y0: number, y1: number) => f.extrude(f.rect(8000, y1 - y0, [4000, (y0 + y1) / 2]), 3000);
+    f.product("Level 1", "IFCWALL", "Layered", [0, 0, 0], f.body([layer(-150, -50), layer(-50, 10), layer(10, 150)]), ".STANDARD.");
+    // A second leaf in pieces, beyond the third window.
+    wall(f, "Level 1", "Outer left", [4000, -300], 2000, 100, 3000);
+    wall(f, "Level 1", "Outer right", [7200, -300], 800, 100, 3000);
+    loose(f, "Level 1", "window", "In the brick", [1500, -100], 900, 1200, 1200, 0, 60);
+    loose(f, "Level 1", "window", "In the block", [3200, 80], 900, 1200, 1200, 0, 60);
+    loose(f, "Level 1", "window", "In front", [6600, -250], 900, 1200, 1200, 0, 60);
+    const { byName, landed, linked } = plan(f.text());
+    const host = get(byName, "Layered");
+    expect(host).toMatchObject({ kind: "wall", thickness: 300 });
+    expect(get(byName, "In the brick")).toMatchObject({ hostId: host.id, offset: 1500 });
+    expect(get(byName, "In the block")).toMatchObject({ hostId: host.id, offset: 3200 });
+    expect(byName.has("In front")).toBe(false);
+    expect(hostVoidsOf(landed.elements, host.id)).toHaveLength(2);
+    expect(linked).toEqual([{ label: "Windows", reason: IN_FRONT, count: 1 }]);
+  });
+
+  it("one note counts every one put in its leaf, not one note each", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     for (let i = 0; i < 3; i++) {
       wall(f, "Level 1", `Inner ${i}`, [0, i * 2000], 6000, 214, 3000);
       wall(f, "Level 1", `Outer left ${i}`, [0, i * 2000 - 230], 2400, 100, 3000);
       wall(f, "Level 1", `Outer right ${i}`, [3600, i * 2000 - 230], 2400, 100, 3000);
-      loose(f, "Level 1", "window", `C${i}`, [3000, i * 2000 - 230], 900, 1200, 1200, 0, 114);
+      loose(f, "Level 1", "window", `C${i}`, [3000, i * 2000 - 140], 900, 1200, 1200, 0, 320);
     }
     const { byName, notes } = plan(f.text());
     for (let i = 0; i < 3; i++) expect(get(byName, `C${i}`)).toMatchObject({ hostId: get(byName, `Inner ${i}`).id });
@@ -407,11 +489,11 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     expect(linked).toEqual([{ label: "Doors", reason: NONE, count: 3 }, { label: "Windows", reason: NONE, count: 1 }]);
   });
 
-  it.each([10, 20, 30])("at %i degrees, reads its depth along the wall's own direction: in at 100 mm, not at 170 mm or more", (deg) => {
+  it.each([10, 20, 30])("at %i degrees, reads its depth along the wall's own direction: in front of it at 100 mm, no wall's at 170 mm or more", (deg) => {
     const a = (deg * Math.PI) / 180;
     /** A point `along` the turned wall's axis and `across` to its right. */
     const at = (along: number, across: number): [number, number] => [along * Math.cos(a) + across * Math.sin(a), along * Math.sin(a) - across * Math.cos(a)];
-    for (const [off, hosted] of [[230, true], [300, false], [500, false], [700, false]] as const) {
+    for (const [off, reason] of [[230, IN_FRONT], [300, NONE], [500, NONE], [700, NONE]] as const) {
       const f = IfcText.start();
       f.storey("Level 1", 0);
       wall(f, "Level 1", "Inner", [0, 0], 6000, 200, 3000, deg);
@@ -421,18 +503,15 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
       // 1200 × 60, parallel to the wall, its middle `off` from the wall's axis: its back face `off` - 130 from the wall's face.
       loose(f, "Level 1", "window", "W", at(3000, off), 900, 1200, 1200, deg, 60);
       const { byName, linked } = plan(f.text());
-      if (hosted) expect(get(byName, "W")).toMatchObject({ hostId: get(byName, "Inner").id, offset: 3000 });
-      else {
-        expect(byName.has("W")).toBe(false);
-        expect(linked).toEqual([{ label: "Windows", reason: NONE, count: 1 }]);
-      }
+      expect(byName.has("W")).toBe(false);
+      expect(linked).toEqual([{ label: "Windows", reason, count: 1 }]);
     }
   });
 
   it.each([-177, -77])("finds the same turned cavity across a plan cell edge (y shift %i mm)", (shift) => {
     const a = Math.PI / 6;
     const at = (along: number, across: number): [number, number] => [along * Math.cos(a) - across * Math.sin(a), shift + along * Math.sin(a) + across * Math.cos(a)];
-    for (const [gap, hosted] of [[149, true], [151, false]] as const) {
+    for (const [gap, reason] of [[149, IN_FRONT], [151, NONE]] as const) {
       const f = IfcText.start();
       f.storey("Level 1", 0);
       wall(f, "Level 1", "Inner", at(0, 0), 6000, 200, 3000, 30);
@@ -441,11 +520,8 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
       wall(f, "Level 1", "Outer", at(3699, 260 + gap + 50), 2301, 100, 3000, 30);
       loose(f, "Level 1", "window", "W", at(3000, 230), 900, 1200, 1200, 30, 60);
       const { byName, linked } = plan(f.text());
-      if (hosted) expect(get(byName, "W")).toMatchObject({ hostId: get(byName, "Inner").id, offset: 3000 });
-      else {
-        expect(byName.has("W")).toBe(false);
-        expect(linked).toEqual([{ label: "Windows", reason: NONE, count: 1 }]);
-      }
+      expect(byName.has("W")).toBe(false);
+      expect(linked).toEqual([{ label: "Windows", reason, count: 1 }]);
     }
   });
 
@@ -463,9 +539,9 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     const { byName, landed, linked } = plan(f.text());
     const pieces = get(byName, "Pieces");
     expect(get(byName, "D")).toMatchObject({ hostId: pieces.id, offset: 1950 });
-    expect(get(byName, "W")).toMatchObject({ hostId: pieces.id, offset: 4200 });
-    expect(hostVoidsOf(landed.elements, pieces.id).map((v) => v.elementId).sort()).toEqual([get(byName, "D").id, get(byName, "W").id].sort());
-    expect(linked).toEqual([]);
+    expect(byName.has("W")).toBe(false);
+    expect(hostVoidsOf(landed.elements, pieces.id).map((v) => v.elementId)).toEqual([get(byName, "D").id]);
+    expect(linked).toEqual([{ label: "Windows", reason: IN_FRONT, count: 1 }]);
   });
 
   it("stays linked when the wall it stands in front of is on another level", () => {
@@ -496,7 +572,7 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     expect(linked).toContainEqual({ label: "Doors", reason: "the wall it stands in front of stays on the linked model", count: 1 });
   });
 
-  it("a sub-frame standing in the cavity against the leaf isn't put in it: only the window is", () => {
+  it("a sub-frame standing in the cavity against the leaf keeps its own reason, beside the window's", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     cavityWall(f);
@@ -506,8 +582,10 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     f.product("Level 1", "IFCWINDOW", "stelkozijn", [2385, -145, 870], shape(30), "$,$");
     f.product("Level 1", "IFCWINDOW", "stelkozijn", [3615, -145, 870], shape(30), "$,$");
     const { byName, landed, linked } = plan(f.text());
-    const inner = get(byName, "Inner leaf");
-    expect(hostVoidsOf(landed.elements, inner.id).map((v) => v.elementId)).toEqual([get(byName, "C").id]);
-    expect(linked).toEqual([{ label: "Windows", reason: expect.stringContaining("part of that one's frame"), count: 2 }]);
+    expect(byName.has("C")).toBe(false);
+    expect(hostVoidsOf(landed.elements, get(byName, "Inner leaf").id)).toEqual([]);
+    expect(linked).toHaveLength(2);
+    expect(linked).toContainEqual({ label: "Windows", reason: IN_FRONT, count: 1 });
+    expect(linked).toContainEqual({ label: "Windows", reason: expect.stringContaining("part of that one's frame"), count: 2 });
   });
 });
