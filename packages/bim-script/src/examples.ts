@@ -1144,6 +1144,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "duplicate-review",
+    title: "Check for coincident elements and duplicate pipes",
+    builds: "Review overlapping slabs, two diffusers and parallel pipes. The clear option separates the placements.",
+    topics: ["duplicate footprint", "coincident elements", "slab overlap", "duplicate pipe", "double counting", "nearby family", "duplicate review", "same category"],
+  },
+  {
     name: "passage-widths",
     title: "Compare a passage section with a door opening",
     builds: "Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.",
