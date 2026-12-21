@@ -194,12 +194,12 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
   return null;
 }
 
-/** An end cap (`capFace`): one opening, on a piece's end, the piece drawn on to the cap's far face. Null otherwise. */
+/** A cap closes the source joint. Its own plate reaches the far face, without extending the run. */
 function readCap(fitting: ImportProduct, meetings: readonly Meeting[]): Reading | null {
   const [only] = meetings;
   if (meetings.length !== 1 || fitting.ports.length !== 1 || !only?.end || !only.at) return null;
   const to = capFace(fitting, only.far, only.at, only.out, only.sweep);
-  return to ? { type: CAP, points: new Map([[only.port.id, to], [only.farPort.id, to]]), moves: [{ meeting: only, to }] } : null;
+  return to ? { type: CAP, points: new Map([[only.port.id, only.at], [only.farPort.id, only.at]]), moves: [] } : null;
 }
 
 /**

@@ -47,6 +47,7 @@ import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
+import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { solidFromPiece } from "./piece-evidence";
@@ -468,11 +469,18 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
 function squareBox(points: readonly ImportPoint[], along: (q: ImportPoint) => number, across: (q: ImportPoint) => number): { min: [number, number, number]; max: [number, number, number] } | null {
   if (points.length < 8) return null;
   const qs = points.map((q) => [along(q), across(q), q.z] as const);
-  const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!))) as [number, number, number];
-  const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!))) as [number, number, number];
+  const axes = [0, 1, 2] as const;
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const q of qs) {
+    for (const axis of axes) {
+      min[axis] = Math.min(min[axis], q[axis]);
+      max[axis] = Math.max(max[axis], q[axis]);
+    }
+  }
   const corners = new Set<string>();
   for (const q of qs) {
-    const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+    const code = axes.map((i) => (Math.abs(q[i] - min[i]) <= CUT_MATCH_MM ? "0" : Math.abs(q[i] - max[i]) <= CUT_MATCH_MM ? "1" : "x")).join("");
     if (code.includes("x")) return null;
     corners.add(code);
   }
@@ -712,15 +720,17 @@ function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] 
     const [solid] = f.extrusions ?? [];
     if (!solid || f.extrusions?.length !== 1) return SLAB_OPENING_NOT_PRISM;
     if (solid.circle) return SLAB_OPENING_ROUND;
+    const first = solid.base[0], last = solid.base.at(-1);
+    if (!first || !last || solid.base.length < 3) return SLAB_OPENING_NOT_PRISM;
     const up = solid.along;
     const rise = Math.abs(up.z);
     // Upright: straight up or down, its corners all on one level; within 1 mm over its height, as a wall is read.
-    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - (solid.base[0] as ImportPoint).z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
+    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - first.z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
     if (prism) {
-      const z0 = Math.min(solid.base[0]!.z, solid.base[0]!.z + up.z), z1 = Math.max(solid.base[0]!.z, solid.base[0]!.z + up.z);
+      const z0 = Math.min(first.z, first.z + up.z), z1 = Math.max(first.z, first.z + up.z);
       if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
     }
-    const ring = solid.base.length > 1 && Math.hypot(solid.base[0]!.x - solid.base[solid.base.length - 1]!.x, solid.base[0]!.y - solid.base[solid.base.length - 1]!.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
+    const ring = Math.hypot(first.x - last.x, first.y - last.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
     // Under 1 mm across, as a wall's hole is too small to bring in; a slab has no allowance to leave it out by.
     const xs = ring.map((q) => q.x), ys = ring.map((q) => q.y);
     if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return SLAB_OPENING_TINY;
@@ -1752,11 +1762,21 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
   const ids = openingIds(p.ports);
   const ports: RunPort[] = sizedEnds.map((e, i) => ({ id: ids[i] ?? String(i), position: e.at, direction: e.away, size: e.size, link: e.link }));
   const make = fileMake(p, { fittingType: shape, domain, sizes: sizedEnds.map((e) => e.size), systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}) });
+  // A finite cap has two useful points. The connection remains at the end of the measured
+  // straight run. The fitting owns the material from there to its closing face.
+  let position = a.at;
+  if (shape === CAP_SHAPE && !make) {
+    const sweep = runSweep(run.product.geometry, run.product.runLength);
+    const out = { x: -a.away.x, y: -a.away.y, z: -a.away.z };
+    const joint = { ...a.at, z: a.at.z + level.elevationMm };
+    const face = sweep && typeof sweep !== "string" && capFace(p, run.product, joint, out, sweep);
+    if (face) position = importedRunPoint(face, level.elevationMm, runSize);
+  }
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),
     fittingType: shape,
     label: (p.name?.trim() || fittingLabel(shape, systemRules(system.systemKind), null, angleDeg)).slice(0, 120),
-    position: a.at,
+    position,
     ...(angleDeg !== undefined ? { angleDeg } : {}),
     ports,
     ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
@@ -2850,10 +2870,21 @@ const component: ImportRuleDef = {
     if (category === "footing") return footingRecord(p, ctx, level, b);
     // A standing component exports as a solid. The complete body must match that box,
     // including any turn inside the product's own frame. A plan envelope is insufficient.
-    const standing = keepsOwnHeight(category);
-    const box = standing ? productBox(p) : null;
+    // An add-on can store a proven upright solid through its own height and
+    // shape parameters. Geometry remains authoritative without vendor properties.
+    const { heightField, shapeField, boxValue, cylinderValue } = ctx.options;
+    const parameterized = typeof heightField === "string";
+    const standing = keepsOwnHeight(category) || parameterized;
+    const cylinderAllowed = parameterized && typeof shapeField === "string" && typeof cylinderValue === "string";
+    const prism = cylinderAllowed ? prismFromEvidence(p.geometry, fileTurnDeg(p)) : null;
+    const cylinder = prism && typeof prism !== "string" && !prism.lying && prism.shape.kind === "cylinder"
+      ? { origin: prism.origin, rotationDeg: prism.rotationDeg, size: { x: 2 * prism.shape.radius, y: 2 * prism.shape.radius, z: prism.height } }
+      : null;
+    const box = cylinder ?? (standing ? productBox(p) : null);
     if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
-    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(COMPONENT_NOT_A_BOX);
+    if (standing && (!box || p.openings || p.features?.length || (!cylinder && !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size)))) {
+      return fail(cylinderAllowed ? "the complete body must be one upright rectangular block or circular cylinder without cuts" : COMPONENT_NOT_A_BOX);
+    }
     const height = box ? steady(box.size.z) : null;
     if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
     const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
@@ -2861,15 +2892,19 @@ const component: ImportRuleDef = {
     const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
     if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
     const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
+    const member = memberBase(ctx, p, level);
+    const shape = cylinder ? cylinderValue : boxValue;
     const record: Component = {
-      ...memberBase(ctx, p, level),
+      ...member,
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
       size,
       rotationDeg: turn?.rotationDeg ?? 0,
-      ...(height !== null ? { height } : {}),
+      ...(parameterized && height !== null ? {
+        values: { ...member.values, [heightField]: height, ...(typeof shapeField === "string" && typeof shape === "string" ? { [shapeField]: shape } : {}) },
+      } : height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };

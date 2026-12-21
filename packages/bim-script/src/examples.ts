@@ -1,4 +1,5 @@
 import { KIT_EXAMPLE_SOURCES } from "./examples.generated";
+import { kitExampleSource } from "./example-source";
 
 export { KIT_EXAMPLE_SOURCES };
 
@@ -262,6 +263,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
+  { name: "saved-straight-slider", title: "Saved straight slider and travel",
+    builds: "A synthetic shuttle saves its named Rail and Shoe alignment, Home and Transfer poses, and checks a post that blocks only mid-travel.",
+    topics: ["workcells", "parts", "slider", "datum", "travel", "clearance"] },
+  { name: "sectional-door", title: "High-lift sectional door clearance", builds: "A synthetic 15 in high-lift door with six panels, fixed clearance zones and a duct that clears the modeled track by 70 mm while entering headroom by 200 mm.", topics: ["sectional door", "overhead door", "clearance", "headroom", "duct", "coordination"] },
   { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
@@ -1141,6 +1146,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "duplicate-review",
+    title: "Check for coincident elements and duplicate pipes",
+    builds: "Review overlapping slabs, two diffusers and parallel pipes. The clear option separates the placements.",
+    topics: ["duplicate footprint", "coincident elements", "slab overlap", "duplicate pipe", "double counting", "nearby family", "duplicate review", "same category"],
+  },
+  {
     name: "passage-widths",
     title: "Compare a passage section with a door opening",
     builds: "Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.",
@@ -1200,6 +1211,30 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "L-shaped footing and joined footings",
     builds: "A 12 x 4 ft strip footing and a 4 x 10 ft footing overlapping at one end, joined with building.joinFootings into one exact L footprint (area 72 sq ft, not the 120 sq ft bounding rectangle), beside an L footing drawn directly from its corners. Two columns stand on the joined footing. An 18 in. and a 24 in. footing at the same top join into one footing with a stepped bottom (each depth keeps its own area; the overlap is counted once at the deeper depth).",
     topics: ["footing", "L-shaped footing", "polygon footing", "join footings", "combined footing", "irregular footing", "stepped footing", "different thickness footings", "foundation", "concrete volume", "structure"],
+  },
+  {
+    name: "rfi-drawing-references",
+    title: "RFI that names the detail it is about",
+    builds: "A footing pinned to an RFI that also names detail 4 on sheet S-RFI-501 (documentRefs). The RFI stays a native question in the model (number, text, who it is asked of, threads, status); it lists on the sheet's linked records, and nothing is submitted to anyone.",
+    topics: ["rfi", "question", "construction admin", "sheet reference", "detail reference", "document refs", "coordination", "linked records"],
+  },
+  {
+    name: "foundation-pedestals",
+    title: "Foundation pedestals on pad footings",
+    builds: "Two pad footings, each with a 30 in. concrete pedestal (one 24 in. square, one 24 in. round) standing on its top, and a steel column on each pedestal. Pedestals stay out of the footing schedule, report their own concrete volume, and pass the column load to the footing below.",
+    topics: ["pedestal", "pier", "foundation pedestal", "concrete pier", "footing", "foundation", "round pier", "structure", "concrete volume"],
+  },
+  {
+    name: "structural-tag-styles",
+    title: "Structural tag styles: beam section and camber",
+    builds: "Draws two steel beams, one with a 3/4 in. camber, starts a tag style from the structural preset \"Beam size and camber\", and tags both beams with it. The cambered beam reads W14X22 C=3/4\"; the other reads W16X26, with no gap or dash where the camber would be. Only these two tags take the style.",
+    topics: ["tag style", "structural tag", "beam tag", "beam size", "camber", "conditional field", "optional field", "documents.tagStyle", "documents.tagStylePresets", "documents.assignTagStyle", "struct.section", "struct.camber", "preset", "structure"],
+  },
+  {
+    name: "structural-annotation",
+    title: "Compact structural annotation: reactions, studs, moment ends, reference TOS",
+    builds: "Two steel beams and a column on a framing plan set to compact notation with a reference top of steel. G-1 prints W18X35 24 ST C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its mark, section and base plate. Everything printed was entered; nothing is calculated.",
+    topics: ["structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
   },
   {
     name: "sleeve-openings",
@@ -1487,7 +1522,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
 ];
 
-export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: KIT_EXAMPLE_SOURCES[a.name] ?? "" }));
+export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: kitExampleSource(a.name) }));
 
 export function kitExample(name: string): KitExample | undefined {
   const key = name.trim().toLowerCase().replace(/\.ts$/, "");

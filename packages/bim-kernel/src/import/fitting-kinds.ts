@@ -1,5 +1,5 @@
 import type { ImportPoint, ImportProduct } from "./types";
-import type { StraightSweep } from "./shape";
+import { straightSweep, type StraightSweep } from "./shape";
 
 /**
  * More fittings the file draws with length and leaves the kind of unsaid (round 9 I9, step 11), read the way
@@ -7,8 +7,8 @@ import type { StraightSweep } from "./shape";
  *
  * - An end cap: a fitting with one opening, on the end of a straight piece, whose body is a plate over that end
  *   (Revit's "Endcap" families: a plate as wide as the run, 25 mm thick): wholly beyond the end, thin along the
- *   piece, and its outline the piece's own, side by side. The piece is drawn on to the cap's far face, so the run ends
- *   where the file's cap does, and the cap sits there (a cap here is a disc at the run's end). A smaller nipple, a
+ *   piece, and its outline the piece's own, side by side. The plate reaches the far face. Its opening stays
+ *   on the original joint so its depth never becomes straight material. A smaller nipple, a
  *   plenum or an elbow with one opening written isn't a cap.
  * - A tap off the centre of a flat face: a branch square to a level rectangular run whose line meets the run's face
  *   but not its centre line (Revit's rectangular and round takeoffs, set to one edge of the run's side or top). The
@@ -86,12 +86,17 @@ function coversRect(points: readonly ImportPoint[], run: readonly ImportPoint[])
  */
 export function capFace(fitting: ImportProduct, run: ImportProduct, at: ImportPoint, out: ImportPoint, sweep: StraightSweep): ImportPoint | null {
   const g = fitting.geometry;
-  if (!g.unread && g.extrusions.length > 0 && g.extrusions.every((x) => (x.holes?.length ?? 0) > 0 || x.outerBound)) return null;
+  // Corner coverage alone would close an open frame or the bounds of an unread body.
+  // Require a single, fully read plate before measuring the face along the run.
+  const [solid] = g.extrusions;
+  if (!solid || solid.outerBound || solid.negativeDepth || solid.holes?.length || solid.footCuts?.length ||
+      solid.topCuts?.length || fitting.openings || fitting.features?.length || !straightSweep(g)) return null;
   const from = bodyCorners(fitting).map((c) => sub(c, at));
-  if (from.length === 0 || from.some((v) => dot(v, out) < -MEET_MM)) return null;
+  const near = Math.min(...from.map((v) => dot(v, out)));
+  if (Math.abs(near) > MEET_MM) return null;
   const s = sweep.section;
   const depth = Math.max(...from.map((v) => dot(v, out)));
-  if (depth > Math.min(CAP_DEEP_MM, s.shape === "round" ? s.diameter : Math.max(s.width, s.height)) + 1e-6) return null;
+  if (!(depth > 0) || depth > Math.min(CAP_DEEP_MM, s.shape === "round" ? s.diameter : Math.max(s.width, s.height)) + 1e-6) return null;
   const square = (v: ImportPoint) => sub(v, mul(out, dot(v, out)));
   const points = from.map(square);
   const covers = s.shape === "round" ? coversRound(points, out, s.diameter / 2) : coversRect(points, bodyCorners(run).map((c) => square(sub(c, at))));
@@ -112,7 +117,7 @@ export function offsetFaceHit(run: StraightSweep, from: ImportPoint, dir: Import
   if (Math.abs(axis.z) > SQUARE || Math.abs(dot(dir, axis)) > SQUARE) return null;
   const plan = Math.hypot(dir.x, dir.y);
   // The face it comes in through (its outward normal is -dir), and the run's half size square to it and along it.
-  const upDown = Math.abs(dir.z) >= 1 - SQUARE;
+  const upDown = plan <= SQUARE;
   if (!upDown && Math.abs(dir.z) > SQUARE) return null;
   if (!upDown && plan < 1 - SQUARE) return null;
   const [halfOut, halfAcross] = upDown ? [s.height / 2, s.width / 2] : [s.width / 2, s.height / 2];

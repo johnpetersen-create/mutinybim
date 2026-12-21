@@ -911,18 +911,26 @@ function grownRound(size: RunSize, by: number): RunSize {
 
 // ------------------------------------------------------------------ caps and pipe
 
+/** The closing plate has a measured position separate from the connected run end. */
+export function hasCapDepth(f: RunFitting): boolean {
+  const [port] = f.ports;
+  return f.fittingType === "cap" && !f.family && !!port && len3(sub3(f.position, port.position)) > 1e-6;
+}
+
 function capBody(elements: Elements, f: RunFitting, rf: ResolvedFitting | null): FittingBody {
   const port = f.ports[0];
   if (!port) return emptyBody(f, rf?.family ?? null);
   const into = unit3(port.direction);
   const w = widthAxisFor(into, linkedWidthAxisOf(elements, f, port) ?? unturnedWidthAxisOf(elements, f) ?? RISER_DEFAULT_WIDTH_AXIS);
-  const sleeve = 25.4;
-  const face = ring(f.position, into, w, port.size, 1.02, 1.02);
+  const finite = hasCapDepth(f);
+  const factor = finite ? 1 : 1.02;
+  const joint = finite ? port.position : add3(f.position, scale3(into, 25.4));
+  const face = ring(f.position, into, w, port.size, factor, factor);
   return {
     family: rf?.family ?? null,
-    tubes: [{ rings: [face, ring(add3(f.position, scale3(into, sleeve)), into, w, port.size, 1.02, 1.02)], faceted: true }],
+    tubes: [{ rings: [face, ring(joint, into, w, port.size, factor, factor)], faceted: true }],
     plates: [{ kind: "disc", ring: face }],
-    faces: { [port.id]: { center: f.position, normal: port.direction, size: port.size } },
+    faces: { [port.id]: { center: port.position, normal: port.direction, size: port.size } },
     takeoffs: { [port.id]: 0 },
   };
 }
@@ -991,6 +999,7 @@ export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
 function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
   const rf = resolveFitting(systemOf(elements, f), f);
   if (!rf) return emptyBody(f, null);
+  if (hasCapDepth(f)) return capBody(elements, f, rf);
   if (rf.family.geometry === "pipe_fitting") return pipeFittingBody(elements, f, rf);
   switch (f.fittingType) {
     case "elbow": {
