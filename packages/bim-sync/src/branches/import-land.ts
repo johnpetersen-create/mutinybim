@@ -83,6 +83,16 @@ export class ImportRefusal extends Error {
   }
 }
 
+/** Parts of a linked file review that can change without a new file version.
+ * The discipline selection is a set. An omitted placement is the identity.
+ * Keep the transform exact in the reader's units (millimetres and degrees). */
+export function importReviewScope(
+  disciplines: readonly string[],
+  placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number },
+): string {
+  return JSON.stringify([[...new Set(disciplines)].sort(), placement?.dx ?? 0, placement?.dy ?? 0, placement?.dz ?? 0, placement?.rotationDeg ?? 0]);
+}
+
 const maxReviewGroups = 32;
 const groupReview = (id: z.ZodString) => z.object({
   runId: z.string().uuid(),

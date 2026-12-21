@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Actor, BranchRef, IfcImportReport, ImportSource, ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
-import { ImportRefusal, landImportOnBranch, pipeSizeReviewSchema, reviewedImportGroups, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
+import { ImportRefusal, importReviewScope, landImportOnBranch, pipeSizeReviewSchema, reviewedImportGroups, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
 import { z } from "zod";
 import { localOnlyRefusal, requestJson, send, type LinkedProposalSource } from "./linked-models";
 
@@ -59,6 +59,11 @@ export type LinkedReader = (input: {
   readonly read: { readonly sourceId: string; readonly label: string; readonly disciplines: readonly string[]; readonly collectObjectEvidence: boolean;
     readonly placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } };
 }) => { readonly result: Promise<ImportSource>; cancel(): void };
+
+/** Use the same transform for reading the file and checking the review. */
+function readerPlacement({ x, y, z, rotationDeg }: LinkedProposalSource["adjustment"]) {
+  return { dx: x * 1000, dy: y * 1000, dz: z * 1000, rotationDeg };
+}
 
 /** A refusal the person reads. */
 export class ReadFailed extends Error {}
@@ -207,11 +212,10 @@ export class LocalProposals {
   // editor echoes the version string on Start, so also bind that round trip
   // to the source and placement it displayed, without another checkbox.
   private proposalVersion(projectId: string, userId: string, source: LinkedProposalSource): string {
-    const { x, y, z, rotationDeg } = source.adjustment;
     const context = [
       this.sessionId, AGREEMENT.version, AGREEMENT.sha256, projectId, userId, source.referenceId,
-      source.version?.id, source.version?.sha256, source.label, source.disciplines, source.contributor,
-      x, y, z, rotationDeg,
+      source.version?.id, source.version?.sha256, source.label, source.contributor,
+      importReviewScope(source.disciplines, readerPlacement(source.adjustment)),
     ];
     return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 40);
   }
@@ -267,13 +271,13 @@ export class LocalProposals {
     this.runs.set(run.id, run);
     console.log("[bim-devserver/proposals] started", { runId: run.id, referenceId: run.referenceId, versionId: source.version.id });
     const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
-    const a = source.adjustment;
-    const moved = a.x !== 0 || a.y !== 0 || a.z !== 0 || a.rotationDeg !== 0;
+    const placement = readerPlacement(source.adjustment);
+    const moved = placement.dx !== 0 || placement.dy !== 0 || placement.dz !== 0 || placement.rotationDeg !== 0;
     const request = {
       ifcPath: source.ifcPath, expectedSha256: source.version.sha256,
       // Where the 3D view puts the file (metres there, millimetres here).
       read: { sourceId: source.version.id, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
-        ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
+        ...(moved ? { placement } : {}) },
     };
     void this.run(run, request, input.name, actor, reviewedPipeSizeGroups).catch((err: unknown) => {
       console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });

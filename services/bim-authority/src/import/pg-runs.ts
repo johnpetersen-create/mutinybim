@@ -1,5 +1,4 @@
 import type postgres from "postgres";
-import type { IfcImportReport } from "@permitzip/bim-kernel";
 import type { QuerySql } from "../pg-store";
 import type { ImportRunRow, ImportRunStatus, ImportRunStore } from "./runs";
 
@@ -19,7 +18,7 @@ interface Row {
   status: ImportRunStatus;
   total: number;
   landed: number;
-  report: IfcImportReport | null;
+  report: ImportRunRow["report"];
   error: string | null;
 }
 

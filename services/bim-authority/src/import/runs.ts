@@ -15,7 +15,8 @@ export interface ImportRunRow {
   readonly status: ImportRunStatus;
   readonly total: number;
   readonly landed: number;
-  readonly report: IfcImportReport | null;
+  /** Stored alongside the report in JSON. Older runs have no review scope and are read-only. */
+  readonly report: (IfcImportReport & { readonly reviewScope?: string }) | null;
   readonly error: string | null;
 }
 
