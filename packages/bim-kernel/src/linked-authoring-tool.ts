@@ -89,7 +89,7 @@ export interface LinkedPropertiesAdvice {
   readonly body: string;
 }
 
-/** What the properties panel says about a linked element with no properties, for the program that wrote its file (null: unknown). */
+/** What the properties view says about a linked element with no properties, for the program that wrote its file (null: unknown). */
 export function linkedPropertiesAdvice(tool: string | null): LinkedPropertiesAdvice {
   if (tool === "Revit") {
     return {
