@@ -1134,6 +1134,7 @@ describe("createShowcaseDemoModel", () => {
       "G-917",
       "G-918",
       "G-921",
+      "G-922",
       "M-101",
       "M-152",
       "M-201",
@@ -1423,6 +1424,12 @@ describe("createShowcaseDemoModel", () => {
         // Three small imported meshes in a plan and a section, their table and the note: a sparse sheet.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("MESH FILE");
+      } else if (sh.number === "G-922") {
+        // One table of every object of a linked file as a script on the local demo reads it, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("NAME IN THE FILE");
+        expect(text).toContain("Floor:Concrete 200:9000");
       } else if (sh.number === "G-913") {
         // Two tables read from a linked file's index (its rooms, then its walls, windows and doors), plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);

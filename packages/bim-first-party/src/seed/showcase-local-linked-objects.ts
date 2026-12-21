@@ -67,7 +67,7 @@ export function showcaseLocalLinkedObjectsSheet(): Command[] {
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-922", name: "LINKED OBJECTS ON THIS COMPUTER", discipline: "general", group: "General", sortOrder: 922, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-922", name: "LOCAL LINKED OBJECTS", discipline: "general", group: "General", sortOrder: 922, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g922-local-linked-objects", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
