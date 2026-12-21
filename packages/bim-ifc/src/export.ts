@@ -28,6 +28,7 @@ import {
   columnVerticalSpan,
   wallBaseAtMm,
   slabTop,
+  readSlabEdgeThickenings,
   wallBodyProfile,
   fittingBody,
   fittingMesh,
@@ -97,6 +98,8 @@ import {
   type Zone,
   keptSetsCurrent,
   keptSetsOf,
+  roomBody,
+  roomFloorPlacement,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
@@ -1026,18 +1029,32 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const ids: unknown = typeof bounds === "object" && bounds !== null && Reflect.get(bounds, "kind") === "rooms" ? Reflect.get(bounds, "roomIds") : null;
     return Array.isArray(ids) ? ids.filter((r): r is string => typeof r === "string") : [];
   };
-  for (const sp of spaces) for (const r of roomIdsOf(sp)) if (!roomsInSpaces.has(r)) roomsInSpaces.set(r, sp.id);
+  const roomAreaLevel = (room: BimElement | undefined): string | null => {
+    const levelId = room?.kind === "room" ? roomFloorPlacement(room)?.levelId : null;
+    return levelId && (storeys.has(levelId) || levelElevations.has(levelId)) ? levelId : null;
+  };
+  // A stale parent space must not derive its body from a room explicitly moved to another storey.
+  const roomFitsSpaceLevel = (id: string, sp: Space): boolean => {
+    const areaLevel = roomAreaLevel(els[id]);
+    return areaLevel === null || (areaLevel === sp.levelId && storeys.has(areaLevel));
+  };
+  for (const sp of spaces) for (const r of roomIdsOf(sp)) {
+    if (roomFitsSpaceLevel(r, sp) && !roomsInSpaces.has(r)) roomsInSpaces.set(r, sp.id);
+  }
   const writeRoom = (room: Extract<BimElement, { readonly kind: "room" }>): void => {
     const guid = guids.record(room);
-    const levelId = levelOf(room);
-    const placement = geo.placement(frameOf(placementLevelOf(room)), geo.axis({ x: 0, y: 0, z: 0 }));
+    const areaLevel = roomAreaLevel(room);
+    const frameLevel = areaLevel ?? placementLevelOf(room);
+    const levelId = areaLevel === null ? levelOf(room) : (storeys.has(areaLevel) ? areaLevel : null);
+    const placement = geo.placement(frameOf(frameLevel), geo.axis({ x: 0, y: 0, z: 0 }));
     const cls = resolveIfcClass(registry, index, room);
     const pt = cls.entity === "IfcSpace" && cls.predefinedType && predefinedTypes("IfcSpace").has(cls.predefinedType) ? cls.predefinedType : "INTERNAL";
-    const height = bodyHeight(undefined, placementLevelOf(room), room.id);
+    // Its own height and floor offset when it states them (a room brought in from a file does), else a fallback it names.
+    const own = roomBody(room);
+    const height = own.heightMm !== null ? { mm: own.heightMm, source: "Room height" } : bodyHeight(undefined, frameLevel, room.id);
     // Shafts and other holes in an area-placed room stay open, so the body matches its net area.
-    const placed: unknown = Reflect.get(room, "placement");
-    const holes = typeof placed === "object" && placed !== null && Reflect.get(placed, "kind") === "area" ? Reflect.get(placed, "holes") : undefined;
-    const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, 0, height.mm, Array.isArray(holes) ? holes : []) : null;
+    const holes = roomFloorPlacement(room)?.holes;
+    const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, own.floorOffsetMm, height.mm, Array.isArray(holes) ? holes : []) : null;
     const ref = g.add("IFCSPACE", [str(guid), $, str255(room.number), $, $, placement, body ?? $, str255(room.name), en("ELEMENT"), en(pt), $]);
     spaceRefs.set(room.id, { ref, guid, levelId });
     counts.spaces++;
@@ -1045,6 +1062,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     bag.set("Pset_SpaceCommon", { kind: "text", name: "Reference", value: room.number });
     const area = Number.isFinite(room.areaSqM) && room.areaSqM > 0 ? room.areaSqM : null;
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
+    if (body && own.heightMm !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: own.heightMm, unit: "mm" });
     bag.set("MutinyBIM_Space", { kind: "text", name: "Source", value: "Architect's room" });
     if (body) bag.set("MutinyBIM_Space", { kind: "text", name: "BodyHeightSource", value: height.source });
     attachSets(ref, guid, room.id, bag);
@@ -1055,18 +1073,23 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const guid = guids.record(sp);
     const levelId = sp.levelId && storeys.has(sp.levelId) ? sp.levelId : null;
     const placement = geo.placement(frameOf(sp.levelId ?? null), geo.axis({ x: 0, y: 0, z: 0 }));
-    const outlines = spaceOutlines(els, sp);
+    // Only the children actually assigned to this space supply its floor geometry and quantities.
+    const bounds = sp.bounds;
+    const forGeometry = bounds.kind === "rooms"
+      ? { ...sp, bounds: { ...bounds, roomIds: bounds.roomIds.filter((id) => roomsInSpaces.get(id) === sp.id) } }
+      : sp;
+    const outlines = spaceOutlines(els, forGeometry);
     const height = sp.ceilingHeightMm ?? null;
     const swept = outlines.length === 1 && outlines[0] ? bodyHeight(height, sp.levelId ?? null, sp.id) : null;
     const body = swept && outlines[0] ? geo.prism(outlines[0], 0, swept.mm) : null;
     const ref = g.add("IFCSPACE", [str(guid), $, str255(sp.number), $, $, placement, body ?? $, str255(sp.name), en("ELEMENT"), en("SPACE"), $]);
     spaceRefs.set(sp.id, { ref, guid, levelId });
     counts.spaces++;
-    const rooms = sp.bounds.kind === "rooms" ? sp.bounds.roomIds.filter((r) => roomsInSpaces.get(r) === sp.id).map((r) => spaceRefs.get(r)?.ref).filter((r): r is StepRef => !!r) : [];
+    const rooms = forGeometry.bounds.kind === "rooms" ? forGeometry.bounds.roomIds.map((r) => spaceRefs.get(r)?.ref).filter((r): r is StepRef => !!r) : [];
     aggregate(ref, guid, rooms);
     const bag = new PropertyBag();
     bag.set("Pset_SpaceCommon", { kind: "text", name: "Reference", value: sp.number });
-    const area = spaceAreaM2(els, sp);
+    const area = spaceAreaM2(els, forGeometry);
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
     if (height) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: height, unit: "mm" });
     if (sp.occupants !== undefined) bag.set("Pset_SpaceOccupancyRequirements", { kind: "number", name: "OccupancyNumber", value: sp.occupants, unit: "ea" });
@@ -1389,6 +1412,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       product = writeElement(el, cls, null, null, placement, geo.prism(el.outline, -el.thickness, el.thickness, holes, plane.tilt));
       // Placed at its top face, its body below: a sloped one's layers don't run straight down.
       if (!plane.tilt) layerPlace = flatLayerPlace(0);
+      // The body is the slab's own prism. Turned-down edges hang below it and aren't in the file; the slab itself is unchanged.
+      const turned = readSlabEdgeThickenings(el).resolved.length;
+      if (turned > 0) warn(`${el.id}: its ${turned} turned-down edge${turned === 1 ? "" : "s"} below the slab (concrete the model measures) ${turned === 1 ? "is" : "are"} not in the file; the slab is written at its stated thickness`);
     } else if (el.kind === "opening") {
       // Turned with its host and boxed through it, from its sill to its head, so a reader sees the door's own shape.
       const hostEl = els[el.hostId];
@@ -1673,6 +1699,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const line = row?.shape?.polyline3d;
       const placement = solidFace || line ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 })) : p ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation)) : null;
       let body: StepRef | null = null;
+      let dimensions: Readonly<Record<string, number>> | undefined;
       if (solidFace || line) {
         // A skipped storey still contributes its elevation to the placement frame.
         // Convert world geometry into that same frame even when containment falls back to the building.
@@ -1715,6 +1742,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         } else {
           warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
         }
+      } else if (el.kind === "component" && cls.entity === "IfcReinforcingBar" && el.placement?.kind === "point") {
+        // Straight bars are centered on local X. The occurrence placement already
+        // carries the rotation and level offset. Leave grade, role and surface unspecified.
+        const { x: length, y: diameter } = el.size;
+        body = geo.sweep({ x: -length / 2, y: 0, z: 0 }, { x: length / 2, y: 0, z: 0 }, { diameter });
+        dimensions = { NominalDiameter: diameter, BarLength: length };
       } else if (el.kind === "component" && pileLengths.has(el.id)) {
         const lengthMm = pileLengths.get(el.id)!;
         body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
@@ -1733,7 +1766,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
       const name = mark ?? stringField(el, "label") ?? stringField(el, "name") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
-      product = writeElement(el, cls, name, mark, placement, body);
+      product = writeElement(el, cls, name, mark, placement, body, dimensions);
     }
 
     // A hole has no type here: its type's values stay on the model.

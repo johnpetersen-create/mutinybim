@@ -32,7 +32,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
-import { ceilingBody, slabBody, type LayerBody } from "./layer-bodies";
+import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
 /**
  * Elements as 3D solids for sections, 3D views and plan hiding. A solid is a
@@ -423,7 +423,24 @@ export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number):
   if (solid) return solid;
   if (el.kind === "slab") {
     const body = slabBody(el, floorMm);
-    return body ? layerSolid(el.id, body) : null;
+    const floor = body ? layerSolid(el.id, body) : null;
+    const edges = slabEdgeBodies(el, floorMm);
+    if (edges.length === 0) return floor;
+    // Turned-down edges: one loft per slab edge, from its underside width to its bottom width, beside the slab's own body.
+    const pieces: Piece[] = edges.flatMap((e) =>
+      e.segments.map((s): Piece => {
+        const at = (q: Vec2, z: number) => p3(q.x, q.y, tiltedZ(z, e.tilt, q));
+        return {
+          r0: [s.outerA, s.outerB, s.innerTopB, s.innerTopA].map((q) => at(q, e.underZ)),
+          r1: [s.outerA, s.outerB, s.innerBotB, s.innerBotA].map((q) => at(q, e.bottomZ)),
+          smooth: false,
+          edge0: true,
+          edge1: true,
+        };
+      }),
+    );
+    const base = floor ?? { owner: el.id, category: "structure" as const, role: BUILDING_ROLE, pieces: [] };
+    return { ...base, pieces: [...base.pieces, ...pieces] };
   }
   const c = asCeiling(el);
   if (!c) return null;

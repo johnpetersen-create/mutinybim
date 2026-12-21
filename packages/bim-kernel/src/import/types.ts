@@ -48,6 +48,11 @@ export interface ImportExtrusion {
    * was read.
    */
   readonly footCuts?: readonly ImportTopCut[];
+  /**
+   * Set when the file gives the extrusion a negative depth. IFC doesn't allow one (`Depth` is a positive length), so
+   * `along` runs against the file's extrusion direction: the body as drawn, for a rule that wants to say so.
+   */
+  readonly negativeDepth?: true;
 }
 
 /**

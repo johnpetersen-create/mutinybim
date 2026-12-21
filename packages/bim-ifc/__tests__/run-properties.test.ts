@@ -68,27 +68,42 @@ it("exports material and nominal dimensions for a pipe with no mapped field or s
   expect(text(material, 0)).toBe("Copper tube, type L");
 });
 
-it.each(["property", "outside diameter"])("imports a foreign copper pipe using its %s", (source) => {
+function foreignCopperPipe(outsideMm: number, source: "property" | "outside diameter") {
   const t = IfcText.start("ft");
   const storey = "Level 1";
   t.storey(storey, 0);
-  const body = t.body([t.extrude(t.circle(22.225 / 2 / 304.8), 5, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
+  const body = t.body([t.extrude(t.circle(outsideMm / 2 / 304.8), 5, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
   const pipe = t.product(storey, "IFCPIPESEGMENT", "Cold-water run", [0, 0, 5], body, ".RIGIDSEGMENT.");
   t.assign(t.system("Domestic Cold Water", "DOMESTICCOLDWATER"), [pipe]);
   const material = t.add("IFCMATERIAL", "'Copper - Type L',$,$");
   t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${pipe}),#${material}`);
   if (source === "property") {
-    // The property states a 1-inch nominal size, intentionally different from what the catalog infers from the sweep OD.
+    // The file uses feet. One inch nominal is 1/12 ft and Type L has a 1⅛-inch (28.575 mm) OD.
     const nominal = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(0.083333333333333333),$");
     const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${nominal})`);
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe}),#${set}`);
   }
   const input = t.text();
   expect(input).not.toContain("MutinyBIM_Run");
-  const plan = importIfc(input, { model: hostModel(), referenceId: "ref", sourceKey: "external", sourceId: "external", label: "External pipe", disciplines: ["plumbing"] });
+  return importIfc(input, { model: hostModel(), referenceId: "ref", sourceKey: "external", sourceId: "external", label: "External pipe", disciplines: ["plumbing"] });
+}
+
+it.each(["property", "outside diameter"] as const)("imports a foreign copper pipe using its %s", (source) => {
+  const plan = foreignCopperPipe(source === "property" ? 28.575 : 22.225, source);
+  expect(plan.report.pipeSizeReview?.total ?? 0).toBe(0);
   const converted = plan.records.find((e) => e.kind === "run_segment");
   const expectedNominalMm = source === "property" ? 25.4 : 19.05;
   expect(converted?.size).toEqual({ shape: "pipe", material: "copper", spec: "type_l", nominalMm: expect.closeTo(expectedNominalMm, 8) });
+});
+
+it("keeps a one-inch nominal property on a ¾-inch Type L body linked instead of widening or silently resizing it", () => {
+  // This same 22.225 mm sweep identifies ¾-inch tubing only when no nominal is stated.
+  const plan = foreignCopperPipe(22.225, "property");
+  expect(plan.records.some((e) => e.kind === "run_segment")).toBe(false);
+  expect(plan.report.classes.flatMap((c) => c.linked)).toContainEqual({
+    reason: "its stated nominal diameter doesn't match how wide the file draws it", count: 1,
+  });
+  expect(plan.report.pipeSizeReview?.total ?? 0).toBe(0);
 });
 
 it("imports a storm pipe with its registered pack material", () => {

@@ -213,6 +213,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_site_crs`](#set_site_crs) | kernel |
 | [`set_site_location`](#set_site_location) | kernel |
 | [`set_site_visual_context`](#set_site_visual_context) | kernel |
+| [`set_slab_edge_thickening`](#set_slab_edge_thickening) | kernel |
 | [`set_slope`](#set_slope) | kernel |
 | [`set_stack_checks`](#set_stack_checks) | add-on |
 | [`set_stage_plan`](#set_stage_plan) | kernel |
@@ -1851,6 +1852,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - surroundingMassing?: { id: string; label?: string; outline: { x: number; y: number }[]; baseElevationMm?: number; heightMm: number; materialId?: string }[] | null
 - scatterGroups?: { id: string; assetId: string; label?: string; instances: { x: number; y: number; z?: number; scale?: number; rotationDeg?: number }[] }[] | null
 - decals?: { id: string; label?: string; imageUri: string; positionMm: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; widthMm: number; heightMm: number; rotationDeg?: number; opacity?: number; roughness?: number; kind?: "signage"|"artwork"|"marking"|"pavement"|"custom" }[] | null
+
+## set_slab_edge_thickening
+
+- slabId: string
+- thickeningId: string
+- thickening: { edge?: number; edgeCount?: number; widthMm: number; depthMm: number; profile?: "rectangular"|"tapered"; bottomWidthMm?: number } | null
 
 ## set_slope
 

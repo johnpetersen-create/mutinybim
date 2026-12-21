@@ -1,6 +1,6 @@
 import { MESH_FILE_LIMITS, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, type ImportExtrusion, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
-import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
+import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
@@ -878,6 +878,7 @@ export class GeometryReader {
           ...(profile.outerBound ? { outerBound: true as const } : {}),
           // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
           ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),
+          ...(length < 0 ? { negativeDepth: true as const } : {}),
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));
@@ -1081,7 +1082,7 @@ export class GeometryReader {
    */
   static meshPrismOf(input: readonly MeshFace[]): ImportExtrusion | string {
     if (input.length < 5) return "fewer than five faces";
-    if (input.length > MESH_PRISM_MAX_FACES) return "too many faces";
+    if (input.length > MESH_PRISM_MAX_FACES) return overLimit(input.length, "faces", MESH_PRISM_MAX_FACES, "searched for a prism");
     // Each face's corners, its outer loop's and its holes' together.
     const faces = input.map((f) => ({ pts: f.loops.flat(), holed: f.loops.length > 1 }));
     let zMin = Infinity;
@@ -1208,7 +1209,7 @@ export class GeometryReader {
   shellFaces(shellRef: StepToken | undefined, frame: Frame, room = false, maxFaces = MESH_MAX_PIECES): MeshFace[] | string {
     const shell = this.entity(shellRef);
     const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
-    if (faceRefs.length > maxFaces) return "too many faces";
+    if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
     const faces: MeshFace[] = [];
     for (const f of faceRefs) {
       const bounds = this.entity(f)?.args[0];
@@ -1252,7 +1253,7 @@ export class GeometryReader {
     if (closed?.kind !== "null" && !(closed?.kind === "enum" && closed.value.toUpperCase() === "T")) return "an open or invalid face set";
     const faceRefs = triangles ? (e.args[3]?.kind === "list" ? e.args[3].items : []) : e.args[2]?.kind === "list" ? e.args[2].items : [];
     if (faceRefs.length === 0) return "no faces";
-    if (faceRefs.length > maxFaces) return "too many faces";
+    if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
     const list = this.entity(e.args[0]);
     const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
     const points = coords.map((c) => {
@@ -1269,6 +1270,11 @@ export class GeometryReader {
       return typeof at === "number" && Number.isInteger(at) ? (points[at - 1] ?? null) : null;
     };
     let corners = 0;
+    // Stop reading at the configured budget. We only know a lower bound
+    // because later faces and holes have not been visited.
+    const loopProblem = () => corners > maxCorners
+      ? overLimit(corners, "face corners", maxCorners, "read as faces", "minimum")
+      : "a face that couldn't be read";
     const loopOf = (t: StepToken | undefined): ImportPoint[] | null => {
       const items = t?.kind === "list" ? t.items : [];
       corners += items.length;
@@ -1280,21 +1286,21 @@ export class GeometryReader {
     for (const f of faceRefs) {
       if (triangles) {
         const loop = loopOf(f);
-        if (!loop || loop.length !== 3) return "a face that couldn't be read";
+        if (!loop || loop.length !== 3) return loopProblem();
         faces.push({ loops: [loop] });
         continue;
       }
       const face = this.entity(f);
       if (face?.type !== "IFCINDEXEDPOLYGONALFACE" && face?.type !== "IFCINDEXEDPOLYGONALFACEWITHVOIDS") return "a face that couldn't be read";
       const outer = loopOf(face.args[0]);
-      if (!outer) return "a face that couldn't be read";
+      if (!outer) return loopProblem();
       const loops = [outer];
       if (face.type === "IFCINDEXEDPOLYGONALFACEWITHVOIDS") {
         const inner = face.args[1];
         if (inner?.kind !== "list" || inner.items.length === 0) return "a face that couldn't be read";
         for (const hole of inner.items) {
           const loop = loopOf(hole);
-          if (!loop) return "a face that couldn't be read";
+          if (!loop) return loopProblem();
           loops.push(loop);
         }
       }
@@ -1312,7 +1318,8 @@ export class GeometryReader {
   private fitFaces(faces: readonly MeshFace[] | string, opts: ReadShapeOptions, shellCuts?: () => ImportExtrusion | null): ImportExtrusion | string | null {
     if (!opts.meshPrisms && !opts.meshPrismsAlong) return null;
     if (typeof faces === "string") return faces;
-    if (faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0) > MESH_MAX_CORNERS) return "too many faces";
+    const corners = faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0);
+    if (corners > MESH_MAX_CORNERS) return overLimit(corners, "face corners", MESH_MAX_CORNERS, "read as one prism");
     // A room's side may be split across or along, its edges meeting in a T: it still closes (`closedRoomFaces`).
     if (!(opts.explainFaces ? closedRoomFaces(faces) : closedMesh(faces))) return "faces that don't close round a solid";
     const fit = (set: readonly MeshFace[]) => (opts.meshPrisms ? GeometryReader.meshPrismOf(set) : meshPrismAlongOf(set));

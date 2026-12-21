@@ -108,6 +108,7 @@ import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChai
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
 import { BUILDING_ROLE, elementSolid, hull2, kindHasBody, planPointsOf, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
 import { slabSlopeGradient, slabTop, slabTopRange } from "../placement/slab-top";
+import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
@@ -1626,6 +1627,17 @@ function drawPlan(
           }
           const gradient = slabSlopeGradient(el);
           if (gradient) drawSlabSlopeArrow(p, el.outline, gradient, tone, el.placement?.kind === "area" ? el.placement.holes : undefined);
+          // A turned-down or thickened edge is below the slab, so it draws hidden: its inner side and ends dashed (a taper's bottom too), the outer face being the slab's own edge.
+          for (const r of readSlabEdgeThickenings(el).resolved) {
+            const k = r.segments.length;
+            const side = (pick: (s: (typeof r.segments)[number]) => readonly [Vec2, Vec2]) => r.segments.forEach((s) => lineIn(p, pick(s)[0], pick(s)[1], "thin", tone, HIDDEN_DASH));
+            side((s) => [s.innerTopA, s.innerTopB]);
+            if (r.thickening.profile === "tapered") side((s) => [s.innerBotA, s.innerBotB]);
+            const first = r.segments[0]!;
+            const last = r.segments[k - 1]!;
+            lineIn(p, first.outerA, first.innerTopA, "thin", tone, HIDDEN_DASH);
+            lineIn(p, last.outerB, last.innerTopB, "thin", tone, HIDDEN_DASH);
+          }
         }
         break;
       }
@@ -2805,6 +2817,16 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
         const t1 = topAt(s1);
         into.push({ poly: [{ x: s0, y: t0 - el.thickness }, { x: s1, y: t1 - el.thickness }, { x: s1, y: t1 }, { x: s0, y: t0 }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       }
+      // Its turned-down edges cut below its underside: where the line crosses a band, a plumb-deep block (a taper narrows toward its bottom).
+      for (const r of readSlabEdgeThickenings(el).resolved) {
+        const tops = segmentSpansInOutline(r.topPlan, cut.start, cut.end);
+        const bottoms = segmentSpansInOutline(r.bottomPlan, cut.start, cut.end);
+        tops.forEach(([s0, s1], k) => {
+          const [c0, c1] = bottoms.length === tops.length ? bottoms[k]! : [s0, s1];
+          const under = (s: number) => topAt(s) - el.thickness;
+          into.push({ poly: [{ x: s0, y: under(s0) }, { x: s1, y: under(s1) }, { x: c1, y: under(c1) - r.thickening.depthMm }, { x: c0, y: under(c0) - r.thickening.depthMm }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
+        });
+      }
       continue;
     }
     const pts = planPointsOf(el);
@@ -3324,7 +3346,8 @@ function camera3dElements(model: ModelState, view: ViewElement, bottomMm: number
       if (floor === undefined || floor <= topMm) continue;
       const z = elementFloorMm(model, slab);
       const range = slabTopRange(slab);
-      if (z + range.lowMm - slab.thickness <= topMm && z + range.highMm >= bottomMm) members.push(slab);
+      const hang = Math.max(0, ...readSlabEdgeThickenings(slab).resolved.map((r) => r.thickening.depthMm));
+      if (z + range.lowMm - slab.thickness - hang <= topMm && z + range.highMm >= bottomMm) members.push(slab);
     }
   }
   return members;

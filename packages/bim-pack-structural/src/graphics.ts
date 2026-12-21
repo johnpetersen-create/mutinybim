@@ -1,4 +1,4 @@
-import { columnSectionPlan, lengthText, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
+import { componentPlanOutline, columnSectionPlan, lengthText, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { sectionNameOf, STRUCT_KEYS } from "./frame";
@@ -378,4 +378,12 @@ export const STRUCTURAL_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [
   ROOF_DECK_PLAN_GRAPHICS,
   PILE_CAP_PLAN_GRAPHICS,
   PILE_PLAN_GRAPHICS,
+  {
+    classId: "struct.rebar",
+    label: "Straight reinforcing bar",
+    planGraphics(el) {
+      if (el.kind !== "component") return null;
+      return [{ form: "polyline", closed: true, points: componentPlanOutline(el), pen: "thin" }];
+    },
+  },
 ];

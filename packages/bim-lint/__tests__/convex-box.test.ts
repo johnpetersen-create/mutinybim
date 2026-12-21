@@ -1,4 +1,7 @@
-/** @jest-environment node */
+/**
+ * @jest-environment node
+ * @mutinybim-bare-kernel
+ */
 import { boxConvex, p3, prismConvex } from "../src/geometry/convex";
 
 test("an ordinary box normalizes only distinct face and edge directions", () => {

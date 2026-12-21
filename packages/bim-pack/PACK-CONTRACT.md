@@ -345,7 +345,8 @@ recognises.
 - `order`: lower runs first (hosts before what they host; default 10);
 - `convert(product, ctx)`: the records the product becomes, or why it stays
   on the linked model. `ctx` (`ImportRuleContext`) gives the class, its
-  recognition fields and options, stable ids, levels and partitions,
+  recognition fields and options, stable ids, levels, partitions,
+  the destination model’s display units for reports (`units`),
   already-converted hosts, what the file joins a connection point to
   (`joinedTo`), the products that share a product's type (`sameType`),
   shared records, mapped property-set values, the provenance every record

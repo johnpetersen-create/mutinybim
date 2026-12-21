@@ -156,6 +156,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "slab-net-area", title: "Floor area net of holes",
     builds: "Draws a 60 x 40 ft floor with a stairwell drawn with it and a shaft cut later with building.floorOpening, and a mezzanine with no holes, then totals floor area with building.planArea: 3,000 SF gross, 224 SF of holes, 2,776 SF net. A slab keeps its holes in placement.holes, not beside outline, so a total from outline alone counts them as floor.",
     topics: ["net area", "slab area", "gross area", "holes", "slab holes", "placement.holes", "less holes", "stairwell", "shaft", "floor opening", "square feet", "sf", "area takeoff", "total area", "planArea", "qto.area"] },
+  { name: "slab-edge-thickening", title: "Turned-down slab edges",
+    builds: "Draws a synthetic L-shaped floor (864 SF, 6 in. thick) and turns down three runs of its edges with building.slabEdge: a run round a convex corner (12 x 24 in.), a run round the notch's reflex corner (10 x 20 in.) and a west edge tapering from 12 to 6 in. Runs that meet end on the corner's mitre. Reads the slab's own concrete, the edges' alone and the total with building.slabEdges, in cubic feet, with nothing counted twice.",
+    topics: ["slab edge", "turned down slab edge", "thickened slab edge", "thickened edge", "edge beam", "monolithic footing", "grade beam", "tapered edge", "mitre", "reflex corner", "L-shaped slab", "concrete volume", "qto.volume_edge_thickening", "building.slabEdge", "building.slabEdges", "foundation", "structure"] },
   { name: "closed-railing-deck", title: "Closed railing round a deck",
     builds: "Draws a raised 28 x 18 ft deck with a light well, a picket railing all the way round it with building.railing({ points, closed: true }) and a glass guard round the well (first corner repeated last): one continuous railing each, a post at every corner. Reports 92 ft and 32 ft of railing and 444 SF of deck net of the well.",
     topics: ["railing", "closed railing", "closed loop", "fence", "deck", "deck railing", "railing around deck", "perimeter railing", "guardrail", "light well", "opening guard", "corner posts", "closed: true", "loop"] },
@@ -1260,6 +1263,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through"],
+  },
+  {
+    name: "room-body",
+    title: "Read the height and floor offset of rooms brought in from an IFC file",
+    builds: "Reads the three imported rooms on Showcase G-916: each room's floor offset from its level (450 mm above, 400 mm below, on it) and its height as its IFC space's body drew it, the body an IFC export writes back. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "room", "space", "IfcSpace", "room height", "ceiling height", "floor offset", "sunken room", "mezzanine", "round trip"],
   },
   {
     name: "floor-finish-coverage",

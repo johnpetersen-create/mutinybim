@@ -18,6 +18,7 @@ export * from "./zone-space-areas";
 export * from "./derived-zones";
 export * from "./outdoor-air-reader";
 export * from "./detect";
+export * from "./room-body";
 export { spaceCommandSchema, spaceIdForRoom, type SpaceDesignCommand } from "./space-commands";
 export { ceilingIdForSpace, makeCeilingFromHeightRefusal } from "./space-commands";
 export { boundingElementWords, noRoomWords, previewRoomFromWalls, type RoomFromWallsPreview } from "./boundaries/preview";
