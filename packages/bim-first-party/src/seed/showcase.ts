@@ -8997,7 +8997,7 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet G-918: the same linked file printed twice in 3D, the second view hiding one of its two exterior walls by
   // GlobalId while the other, of the same category and type, still prints.
   m = runCmds(m, showcaseHiddenLinkedElementsSheet());
-  // Sheet G-922: a linked element with no properties; the panel's advice names the program the file says wrote it.
+  // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());
   // Sheet G-914: a wall and a slab from an IFC file whose openings nothing fills, landed as the importer lands them:
   // the wall's openings are its own, the slab's are holes in it.

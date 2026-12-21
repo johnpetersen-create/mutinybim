@@ -2,14 +2,14 @@
 import { ifcAuthoringTool, linkedPropertiesAdvice, type Command, type IfcAuthoringEvidence } from "@permitzip/bim-kernel";
 
 /**
- * G-922: what the properties panel tells a person who selects an element of a linked IFC that carries no
+ * G-923: what the properties panel tells a person who selects an element of a linked IFC that carries no
  * properties. The advice names the program the file says wrote it, never Revit unless the file is Revit's, and is
  * neutral when the file doesn't say. Each row is worked by the kernel's own `ifcAuthoringTool` and
  * `linkedPropertiesAdvice`, the functions behind the panel, from what a file states: its IfcApplication's full name
  * and its FILE_NAME header.
  */
-const SHEET = "sheet-g922-linked-properties-advice";
-const TABLE = "view-g922-linked-properties-advice";
+const SHEET = "sheet-g923-linked-properties-advice";
+const TABLE = "view-g923-linked-properties-advice";
 export const LINKED_ADVICE_SHOWCASE_SHEET = SHEET;
 export const LINKED_ADVICE_SHOWCASE_TABLE = TABLE;
 
@@ -47,7 +47,7 @@ export function showcaseLinkedAdviceRows(): Record<string, string>[] {
   });
 }
 
-/** Sheet G-922: the advice for a linked element with no properties names the program that wrote the file. */
+/** Sheet G-923: the advice for a linked element with no properties names the program that wrote the file. */
 export function showcaseLinkedPropertiesAdviceSheet(): Command[] {
   const name = "Linked element with no properties: what the panel advises";
   return [
@@ -69,14 +69,14 @@ export function showcaseLinkedPropertiesAdviceSheet(): Command[] {
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-922", name: "LINKED PROPERTIES ADVICE", discipline: "general", group: "General", sortOrder: 922, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-923", name: "LINKED PROPERTIES ADVICE", discipline: "general", group: "General", sortOrder: 923, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g922-linked-properties-advice", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
+      type: "create_text_note", itemId: "note-g923-linked-properties-advice", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "A LINKED ELEMENT WITH NO PROPERTIES: THE ADVICE NAMES THE PROGRAM THAT WROTE THE FILE.", bold: true }] },
         { runs: [{ text: "Select an element of a linked IFC that carries no property sets. The panel asks for the file again from the program the file names (its IfcApplication, or a known program in its header), and from \"the program that made it\" when the file doesn't say. Revit's wording stays for Revit's files." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g922-linked-properties-advice", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 95 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g923-linked-properties-advice", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 95 }, title: "none" },
   ];
 }
