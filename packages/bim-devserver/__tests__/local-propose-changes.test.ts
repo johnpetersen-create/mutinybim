@@ -342,6 +342,20 @@ describe('Propose changes in the local demo', () => {
     return { referenceId, materials, id, choose }
   }
 
+  it('retries all 100 long material names within the existing request limit', async () => {
+    const s = await serve(dir, inProcessReader)
+    try {
+      const names = Array.from({ length: 100 }, (_, i) => '管'.repeat(253) + String(i).padStart(2, '0'))
+      const { referenceId, materials, choose } = await firstReport(s, drains(names.map(name => [48.26, name])))
+      expect(materials.map(m => m.key)).toEqual(names)
+      const selections = materials.map(m => m.products.find(p => p.product === 'PVC DWV, schedule 40')!.id)
+      const { runId } = proposeStartedSchema.parse((await choose(selections)).body)
+      expect(await finished(s, referenceId, runId)).toMatchObject({ status: 'done', report: { converted: 100 } })
+    } finally {
+      await s.close()
+    }
+  })
+
   it('takes one product for a material the file spells two ways, and refuses two', async () => {
     const s = await serve(dir, inProcessReader)
     try {

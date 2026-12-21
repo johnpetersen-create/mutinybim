@@ -27,7 +27,7 @@ import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { ImportLayerPlanner } from "./material-layers";
-import { pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
+import { pipeMaterialGroupId, pipeMaterialSelection, pipeMaterialToken, pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialProduct, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -92,17 +92,6 @@ const PIPE_MATERIAL_WORD_MAX = 255;
 const PIPE_MATERIAL_WORDINGS_SHOWN = 10;
 /** Materials left out that a report names before counting the rest, each cut to `GROUP_NAME_MAX`. */
 const PIPE_MATERIALS_LEFT_OUT_NAMED = 20;
-/** A material group's id: its word's key and the product, so a choice can't outlive either. */
-const pipeMaterialGroupId = (wordKey: string, productId: string): string => JSON.stringify(["pipe_material", wordKey, productId]);
-/** The material word key a group id names; null for anything that isn't one. */
-function pipeMaterialGroupWord(id: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(id);
-    return Array.isArray(parsed) && parsed.length === 3 && parsed[0] === "pipe_material" && typeof parsed[1] === "string" && typeof parsed[2] === "string" ? parsed[1] : null;
-  } catch {
-    return null;
-  }
-}
 
 /** "2 walls", "1 air terminal", "1 floor or slab": the label's nouns counted (registry labels are mostly plural, some singular). */
 function plural(n: number, label: string): string {
@@ -400,15 +389,16 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
   type MaterialProduct = { -readonly [K in keyof ImportPipeMaterialProduct]: ImportPipeMaterialProduct[K] };
   /** Pipes of each unknown material, by its key: every wording, and the products that fit any of them, by group id. */
-  const materialGroups = new Map<string, { readonly key: string; readonly wordings: Set<string>; count: number; readonly examples: string[]; readonly products: Map<string, MaterialProduct> }>();
+  const materialGroups = new Map<string, { readonly key: string; readonly token: string; readonly wordings: Set<string>; count: number; readonly examples: string[]; readonly products: Map<string, MaterialProduct> }>();
   /** Material names too long to choose by. */
   const longMaterials = new Set<string>();
   /** The group chosen for each material key (null: two were, so neither). */
   const chosenMaterial = new Map<string, string | null>();
-  for (const id of opts.chosenPipeMaterialGroups ?? []) {
-    const key = pipeMaterialGroupWord(id);
-    if (key === null) continue;
-    chosenMaterial.set(key, chosenMaterial.has(key) && chosenMaterial.get(key) !== id ? null : id);
+  for (const raw of opts.chosenPipeMaterialGroups ?? []) {
+    const selection = pipeMaterialSelection(raw);
+    if (!selection) continue;
+    const { token, id } = selection;
+    chosenMaterial.set(token, chosenMaterial.has(token) && chosenMaterial.get(token) !== id ? null : id);
   }
   const twiceChosen = [...chosenMaterial.values()].filter((id) => id === null).length;
   if (twiceChosen > 0) notes.add(`Two products were chosen for the same pipe material ${twiceChosen === 1 ? "once" : `${twiceChosen} times`}; those pipes stay linked. Choose one product for each material`);
@@ -627,20 +617,21 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
           return null;
         }
         let group = materialGroups.get(key);
-        if (!group) materialGroups.set(key, (group = { key, wordings: new Set(), count: 0, examples: [], products: new Map() }));
+        if (!group) materialGroups.set(key, (group = { key, token: pipeMaterialToken(key), wordings: new Set(), count: 0, examples: [], products: new Map() }));
+        const { token } = group;
         group.count++;
         if (wording !== null) group.wordings.add(wording);
         if (group.examples.length < 3) group.examples.push(product.sourceId);
         for (const offer of offers) {
-          const id = pipeMaterialGroupId(key, offer.productId);
+          const id = pipeMaterialGroupId(token, offer.productId);
           let row = group.products.get(id);
-          if (!row) group.products.set(id, (row = { id, productId: offer.productId, product: offer.product, count: 0, planned: 0, chosen: chosenMaterial.get(key) === id }));
+          if (!row) group.products.set(id, (row = { id, productId: offer.productId, product: offer.product, count: 0, planned: 0, chosen: chosenMaterial.get(token) === id }));
           row.count++;
         }
-        const chosen = chosenMaterial.get(key);
+        const chosen = chosenMaterial.get(token);
         if (chosen === undefined) return null;
         if (chosen === null) return "two products were chosen for its material";
-        const pick = offers.find((offer) => pipeMaterialGroupId(key, offer.productId) === chosen);
+        const pick = offers.find((offer) => pipeMaterialGroupId(token, offer.productId) === chosen);
         if (!pick) {
           const name = group.products.get(chosen)?.product;
           return `it isn't drawn at a listed size of ${name ?? "the product"} chosen for its material`;

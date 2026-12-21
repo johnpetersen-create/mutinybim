@@ -1,3 +1,5 @@
+import { utf8Bytes } from "../authorship/canonical";
+import { contentDigestOfSync } from "../authorship/content-digest";
 import { activePackSet } from "../packs/scope";
 import { PIPE_BODY_MATCH_MM, pipeProductTable, reviewPipeBody } from "../routing/pipe/specs";
 import { pipeMaterialRow } from "../routing/pipe/material-rows";
@@ -39,6 +41,37 @@ export function pipeMaterialWording(word: string | null): string | null {
  */
 export function pipeMaterialWordKey(word: string | null): string {
   return pipeMaterialWording(word)?.toLowerCase() ?? "";
+}
+
+/** A JSON string for a short key, or a one-item array for a long one. Distinct
+ * shapes keep a literal digest-looking name separate. Encode once per material,
+ * before pairing it with each product. The retry sends up to 100 choices in a
+ * 64 KiB JSON request, with the id itself encoded as a JSON string. */
+export function pipeMaterialToken(key: string): string {
+  const raw = JSON.stringify(key);
+  return utf8Bytes(JSON.stringify(raw)).length <= 128 ? raw : JSON.stringify([contentDigestOfSync(utf8Bytes(raw))]);
+}
+
+export function pipeMaterialGroupId(token: string, productId: string): string {
+  return `["pipe_material",${token},${JSON.stringify(productId)}]`;
+}
+
+/** Normalize older reports with full-length keys, without changing the saved report.
+ * Hosts still require an exact id from the original actor's matching report. */
+export function pipeMaterialSelection(id: string): { token: string; id: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(id);
+    if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== "pipe_material" || typeof parsed[2] !== "string" || JSON.stringify(parsed) !== id) return null;
+    const key: unknown = parsed[1];
+    if (typeof key === "string") {
+      const token = pipeMaterialToken(key);
+      return { token, id: pipeMaterialGroupId(token, parsed[2]) };
+    }
+    if (Array.isArray(key) && key.length === 1 && typeof key[0] === "string") return { token: JSON.stringify(key), id };
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** Every product this pipe could be, by its drawn outside diameter and any size it states; none on a guess. */

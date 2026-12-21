@@ -8,7 +8,7 @@
  * The run says what was chosen in place of the file's word, and an IFC export → import → export keeps the product.
  */
 import { landImport, pipeMaterialWordKey, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
-import { reviewedImportGroups } from "@permitzip/bim-sync/import-land";
+import { pipeMaterialChoiceSchema, reviewedImportGroups } from "@permitzip/bim-sync/import-land";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { linkedReasons, material, READ, segment, start } from "./revit-mep-fixtures";
@@ -199,6 +199,20 @@ describe("pipes of a material this model doesn't know", () => {
     expect(at.report.pipeMaterialReview?.leftOut).toBeUndefined();
     const chosen = run(file([[0, OD_1_5, longest]]), [groupFor(at, longest, "PVC DWV, schedule 40").id]);
     expect(runs(chosen).map((r) => r.provenance?.importChoices?.[0])).toEqual([expect.objectContaining({ fileMaterial: longest })]);
+    // Reports created before compact ids used the entire key. A legitimate
+    // choice from one still works, and mixed versions cannot choose twice.
+    const pvc = groupFor(at, longest, "PVC DWV, schedule 40");
+    const oldId = JSON.stringify(["pipe_material", pipeMaterialWordKey(longest), pvc.productId]);
+    expect(oldId).not.toEqual(pvc.id);
+    for (const id of [oldId, pvc.id]) {
+      expect(pipeMaterialChoiceSchema.safeParse({ runId: "12345678-1234-4234-9234-123456789abc", groupIds: [id] }).success).toBe(true);
+    }
+    // A compatible wire format does not make a different id valid against this receipt.
+    expect(() => reviewedImportGroups("pipe material", { status: "done", report: at.report }, [oldId])).toThrow("no longer matches");
+    const fromOld = run(file([[0, OD_1_5, longest]]), [oldId]);
+    expect(runs(fromOld)).toEqual(runs(chosen));
+    const abs = groupFor(at, longest, "ABS DWV, schedule 40");
+    expect(runs(run(file([[0, OD_1_5, longest]]), [oldId, abs.id]))).toEqual([]);
     for (const word of ["P".repeat(256), `P${"-".repeat(20_000)}`]) {
       const over = run(file([[0, OD_1_5, word]]));
       expect(over.report.pipeMaterialReview).toEqual({ materials: [], leftOut: { total: 1, names: [`${word.slice(0, 80)}…`] } });

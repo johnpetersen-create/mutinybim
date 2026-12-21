@@ -35,6 +35,7 @@ it("reads only the requested pipe and returns detached decisions, even to local 
       if (!decision) throw new Error("Expected a decision");
       Object.assign(decision, { product: "Changed locally" });
       expect(ifc.importChoices(ctx, first.id)[0]?.choices[0]?.product).toBe(group.product);
+      ctx.report("Reviewed pipe", first.id);
       checked = true;
     },
   });
