@@ -2346,6 +2346,20 @@ export default defineScript({
     topics: ["view", "view range", "under-slab", "viewBottom", "viewDepth", "viewDepthMm", "level above", "browser group", "sort order", "detail level", "symbolScale", "annotative", "category overrides", "single line", "double line", "schematic", "line code", "stacked runs", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "wall chase", "chase tag", "schematic offset", "section references", "tags", "callouts", "hide drafting", "enlarged plan", "diagramHints", "diagram hints", "compact", "maxWidthMm", "run_labels", "pipe_labels", "run_insulation", "part_marks", "space_labels", "room_labels", "explicit_tags", "hide pipe labels", "hide room labels", "hide insulation", "site imagery", "aerial", "ortho underlay"],
   },
   {
+    name: "documents.hideLinkedElements",
+    summary: "Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw. For a row from `ctx.model.linkedElements()`, use `row.linkedPlacementId ?? row.linkedModelId` for `link` and `[row.globalId]` for `globalIds`. Merges with what the view already hides and keeps the link's other display settings. Works in plans, sections, elevations and 3D views: the editor's 3D and plan canvas, printed plans and sections, printed 3D views, `renderView` and `renderSheet` all leave them out. At most 1,000 per linked model in one view; hide a whole IFC category with the view's linked model display instead. Returns the GlobalIds the view now hides for that link. Worked example: `hide-linked-elements`.",
+    signature: "hideLinkedElements(ctx: ScriptContext, viewRef: string, spec: { link: string; globalIds: readonly string[] }): readonly string[]",
+    example: layout(`${WALLS}\n    const v = documents.view3d(ctx, { name: "Roof coordination 3D", lookFrom: "south_west" });\n    // The old rooftop unit proxy in the architect's file; other proxies stay.\n    const hidden = documents.hideLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000001"] });\n    ctx.report("Hidden in the view", hidden);`),
+    topics: ["linked", "linked elements", "hide linked element", "hide element", "hide in view", "ifc", "GlobalId", "IfcBuildingElementProxy", "proxy", "stale object", "superseded", "rooftop unit", "linked model display", "visibility", "hideLinkedElements"],
+  },
+  {
+    name: "documents.showLinkedElements",
+    summary: "Shows linked IFC elements a view hides one by one (`documents.hideLinkedElements`) again: name them in `globalIds`, or leave it out to show every one of that link. Returns the GlobalIds the view still hides for that link.",
+    signature: "showLinkedElements(ctx: ScriptContext, viewRef: string, spec: { link: string; globalIds?: readonly string[] }): readonly string[]",
+    example: layout(`${WALLS}\n    const v = documents.view3d(ctx, { name: "Roof coordination 3D", lookFrom: "south_west" });\n    documents.hideLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000001", "1Rtu0old0Proxy00000002"] });\n    const still = documents.showLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000002"] });\n    ctx.report("Still hidden", still);`),
+    topics: ["linked", "show linked element", "unhide", "show in view", "ifc", "GlobalId", "hidden linked elements", "showLinkedElements"],
+  },
+  {
     name: "documents.viewTemplate",
     summary: "Creates or updates a reusable first-class view template (`kind: \"view_template\"`) locking any combination of `view_range`, `category_overrides`, `detail_level`, `visual_style`, `discipline`, `annotations`, and pack-owned `pack_props` (such as `circuitGraphics`). `hideDrafting` is copied onto bound views when `category_overrides` is locked; `\"tags\"` hides every tag (placed ones included; `\"explicit_tags\"` hides only the placed ones), and enlarged-plan callouts stay until `\"callouts\"` is listed.",
     signature: "viewTemplate(ctx: ScriptContext, spec: ViewTemplateSpec): string",
@@ -2849,10 +2863,10 @@ export default defineScript({
   },
   {
     name: "documents.staticTable",
-    summary: "Creates a static custom-rows schedule view (`source.kind: \"static\"`) that places on sheets like any schedule. Limits: name up to 120 characters (a view name), up to 60 columns, each `widthMm` 8 to 200 mm (split a wider column or use a sheet note), labels up to 120 characters, up to 2,000 rows. Change its rows later with `documents.editStaticTable`.",
+    summary: "Creates a static custom-rows schedule view (`source.kind: \"static\"`) that places on sheets like any schedule. Set graphics.zebraStripe for alternating rows inside a continuous box border. Limits: name up to 120 characters (a view name), up to 60 columns, each `widthMm` 8 to 200 mm (split a wider column or use a sheet note), labels up to 120 characters, up to 2,000 rows. Change its rows later with `documents.editStaticTable`.",
     signature: "staticTable(ctx: ScriptContext, spec: StaticTableSpec): string",
-    example: layout(`    const tbl = documents.staticTable(ctx, { name: "DESIGN CRITERIA", columns: [{ key: "item", label: "PARAMETER", widthMm: 50 }, { key: "value", label: "BASIS", widthMm: 70 }], rows: [{ item: "Climate Zone", value: "ASHRAE 4A" }, { item: "Energy Code", value: "IECC 2021" }] });\n    const sh = documents.sheet(ctx, { number: "G-010", name: "Design Basis" });\n    documents.place(ctx, sh, tbl, { x: units.mm(180), y: units.mm(160) });`, "{ ids: [] }"),
-    topics: ["static table", "custom table", "schedule", "design criteria", "code summary", "sheet table", "column width", "200 mm"],
+    example: layout(`    const tbl = documents.staticTable(ctx, { name: "DESIGN CRITERIA", graphics: { border: "box", headerFill: "light", zebraStripe: true }, columns: [{ key: "item", label: "PARAMETER", widthMm: 50 }, { key: "value", label: "BASIS", widthMm: 70 }], rows: [{ item: "Climate Zone", value: "ASHRAE 4A" }, { item: "Energy Code", value: "IECC 2021" }] });\n    const sh = documents.sheet(ctx, { number: "G-010", name: "Design Basis" });\n    documents.place(ctx, sh, tbl, { x: units.mm(180), y: units.mm(160) });`, "{ ids: [] }"),
+    topics: ["static table", "custom table", "striped table", "table border", "zebra stripe", "schedule", "design criteria", "code summary", "sheet table", "column width", "200 mm"],
   },
   {
     name: "documents.editStaticTable",

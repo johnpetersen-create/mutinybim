@@ -1324,6 +1324,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["3d view", "printed 3d view", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
   },
   {
+    name: "hide-linked-elements",
+    title: "Hide one linked element in a view",
+    builds: "Finds an IFC class with two or more elements on a linked model (proxies first), makes a 3D view around them, hides the first by GlobalId with `documents.hideLinkedElements` and renders it: the hidden one is gone and its neighbours of the same category still print. On the Showcase with its linked IFC files it hides the Classroom's exterior wall of rooms.ifc, as G-918 does; with no linked IFC it changes nothing.",
+    topics: ["linked", "linked model", "ifc", "hide linked element", "hide in view", "GlobalId", "proxy", "IfcBuildingElementProxy", "stale object", "superseded", "3d view", "render view", "visibility"],
+  },
+  {
     name: "parking-ramp",
     title: "Parking ramp",
     builds: "Draws four 59.5 ft double tees and two spandrels sloping 5% from Level 1 with a 3 in topping that slopes with them, reads the topping's top mid-ramp (533 mm) and the members' sloped lengths, and shows a too-steep floor refused in words.",

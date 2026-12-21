@@ -2847,6 +2847,8 @@ export interface LinkedSpace {
 }
 export interface LinkedModelElement {
   readonly linkedModelId: string;
+  /** Stable placement identifier when it differs from the source model id. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelLabel: string;
   readonly globalId: string;
   readonly name: string;
