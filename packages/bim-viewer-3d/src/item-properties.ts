@@ -4,6 +4,7 @@
  * property sets (type values), quantity sets, the systems it belongs to and
  * its connection ports. Reads Fragments item data; no three.js here.
  */
+import { linkedGlobalIdSchema } from "@permitzip/bim-kernel";
 import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
 import { ifcAuthoringTool, ifcHeaderProgram } from "@permitzip/bim-kernel";
 
@@ -158,7 +159,9 @@ function assemble(item: ItemData, related: Related): ReferenceItemProperties {
 
   const attributes: PropertyRow[] = [];
   for (const key of OWN_ATTRIBUTES) {
-    const value = text(item, key);
+    // Fragments keeps an element's IFC GlobalId as `_guid`, not as a `GlobalId` attribute: without this a linked
+    // element had no GlobalId, so right-click › Hide in this view and its Revit parameters were never offered.
+    const value = key === "GlobalId" ? globalIdOf(item) : text(item, key);
     if (value !== null) attributes.push({ name: key, value });
   }
 
@@ -244,6 +247,14 @@ function attribute(item: ItemData, key: string): ItemAttribute | null {
   const value = item[key];
   if (value === undefined || Array.isArray(value)) return null;
   return value;
+}
+
+function globalIdOf(item: ItemData): string | null {
+  for (const key of ["GlobalId", "_guid"]) {
+    const id = linkedGlobalIdSchema.safeParse(attribute(item, key)?.value);
+    if (id.success) return id.data;
+  }
+  return null;
 }
 
 function localIdOf(item: ItemData): number | null {

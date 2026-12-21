@@ -119,7 +119,7 @@ const RUNS = '{ levels: true, kinds: ["run_segment"] }';
 const TABLE_GRAPHICS_TYPE = '{ readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }';
 const KEYNOTE_BADGE_TYPE = '"box" | "hex" | "circle" | "plain"';
 
-/** A script that branches on a refusal's code: an id the model already has gets a new one; any other refusal stops the run as before. */
+/** A script that branches on a refusal's repair hint: an id the model already has gets a new one; any other refusal stops the run as before. */
 const REFUSAL_SCRIPT = `import { defineScript, scriptRefusalOf } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
@@ -130,7 +130,9 @@ export default defineScript({
     try {
       ctx.edit({ type: "create_level", levelId: id, name: "Roof", elevationMm: 9000 });
     } catch (err) {
-      if (scriptRefusalOf(err)?.kernel_code !== "already_exists") throw err;
+      const hint = scriptRefusalOf(err, { repairHint: true })?.repair_hint;
+      if (hint?.action !== "use_fresh_id") throw err;
+      ctx.report("Repair hint", hint);
       id = ctx.id("level");
       ctx.edit({ type: "create_level", levelId: id, name: "Roof", elevationMm: 9000 });
     }
@@ -617,10 +619,10 @@ export default defineScript({
   {
     name: "scriptRefusalOf",
     summary:
-      "Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message.",
-    signature: "function scriptRefusalOf(err: unknown): ScriptRefusal | undefined",
+      "Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.",
+    signature: "function scriptRefusalOf(err: unknown, options?: { readonly repairHint?: boolean }): ScriptRefusal | undefined",
     example: REFUSAL_SCRIPT,
-    topics: ["refused", "refusal", "error", "catch", "code", "already exists", "element ids", "branch"],
+    topics: ["refused", "refusal", "error", "catch", "code", "already exists", "element ids", "branch", "repair hint"],
   },
   {
     name: "units.mm",
@@ -782,6 +784,13 @@ export default defineScript({
     signature: "random(): number",
     example: layout(`    const jitter = Math.round(ctx.random() * 100);\n    ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Test", elevationMm: 3000 + jitter });`),
     topics: ["random", "deterministic"],
+  },
+  {
+    name: "ctx.history",
+    summary: "Try a placement in a layout or route script. Call begin() before the trial, then commit() to keep the edits for approval or undo() to discard them. This checkpoint only affects the working copy.",
+    signature: "readonly history: { begin(): void; commit(): void; undo(): void }",
+    example: kitExampleSource("wall-device-trial"),
+    topics: ["working copy", "local history", "trial placement", "checkpoint"],
   },
   {
     name: "ctx.history.begin",
@@ -1223,7 +1232,7 @@ export default defineScript({
   },
   {
     name: "parts.part",
-    summary: "Build a part with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`\"wall_face\"` snaps flush onto walls and auto-rotates, `\"ceiling\"`, `\"floor\"`, `\"free\"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.",
+    summary: "Build a part such as a rooftop unit with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`\"wall_face\"` snaps flush onto walls and auto-rotates, `\"ceiling\"`, `\"floor\"`, `\"free\"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.",
     signature: "part(name: string, start: { type: string; category: PartCategory; typeMark?: string; description?: string; hosting?: \"free\" | \"wall_face\" | \"ceiling\" | \"floor\"; tagFields?: string[]; sizes?: {name: string; values: Record<string, number | string | boolean>}[]; planDisplay?: \"model\" | \"symbol\" | \"both\"; visualAsset?: PartTypeDefinition[\"visualAsset\"]; assembly?: Pick<PartTypeDefinition, \"sections\" | \"sectionLinks\" | \"schematic\" | \"curves\" | \"scheduleKey\"> }): PartBuilder",
     example: part(`${BOX}\n    ctx.parts.define("acme.box.24", b.build());`),
     topics: ["component", "assembly", "internal port", "section links", "equipment-assembly", "performance curve", "schedule", "sizes", "custom part", "equipment", "rooftop unit", "rtu", "water heater", "panel", "family", "wall_face", "hosting", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "degrees", "atan2 quadrants", "inverse-trig-part-formulas"],
@@ -1538,6 +1547,20 @@ export default defineScript({
     ],
   },
   {
+    name: "building.moveBeamEnd",
+    summary:
+      "Stretch or shorten one end of an existing straight beam in plan: the same change as dragging its end grip. The other end, section, material, roll and both end heights stay. Snapping to a column or beam is only a choice of `to`; no connection or support is recorded. Refused in words: an id that is not a beam, a curved beam, an end moved onto the other end. One `set_element_placement`, one undo step. Read the beams (`reads.kinds: [\"beam\"]`) and levels.",
+    signature: 'moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void',
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    building.column(ctx, { level, at: at(30, 0), width: units.in(16), depth: units.in(16), height: units.ft(12) });
+    const beam = building.beam(ctx, { level, from: at(0, 0), to: at(20, 0), width: units.in(8), depth: units.in(18) });
+    // Stretch the far end 10 ft, to the column's centre; the start stays put.
+    building.moveBeamEnd(ctx, beam, "end", at(30, 0));`, '{ levels: true, kinds: ["beam", "column"] }'),
+    topics: ["beam", "beam end", "stretch beam", "shorten beam", "extend beam", "move beam end", "beam grip", "set_element_placement", "column"],
+    searchPhrases: ["extend a beam to a column", "stretch a beam end", "shorten a beam", "move one end of a beam"],
+  },
+  {
     name: "building.setWallBase",
     summary:
       'Move the bases of walls that already exist (one id or many): the same `base` building.walls takes. `{ offset }` stands each on its level raised by the offset (both ends; negative: below it); "slab below" stands it on the top of the floor under it, and `{ to: "slab below", offset }` that much above it. Each wall keeps its ends, top, thickness, type, values, doors and joins. A wall whose top follows a level or a surface keeps that top and changes height; a wall with a set height keeps its height, so its top moves with its base. Refused in words as building.setWallTop is. To change both, order the two calls so the wall keeps some height after each.',
@@ -1682,7 +1705,7 @@ export default defineScript({
   },
   {
     name: "building.beam",
-    summary: "A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Its ends stay plumb and depth vertical up to 45°. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one closed outline with no holes across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).",
+    summary: "A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Before roll, ends stay plumb and depth vertical up to 45°. For a plain rectangle, set `rollDeg` with `set_element_placement` to rotate about the placement line (positive by the right-hand rule from start to end). See the beam-roll example for 3D, sections and clashes. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one closed outline with no holes across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).",
     signature: "beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly blockouts?: readonly BeamBlockout[]; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly outline?: readonly PlanPoint[]; readonly label?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(14) }, to: { x: units.ft(18), y: units.ft(14) }, section: "W16X26", grade: "A992", elasticModulus: units.of("stress", 29000, "ksi"), mark: "B1" });\n    building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(5), y: units.ft(0) }, section: "W8X10", grade: "A992", mark: "T1" });\n    // A sloped precast double tee on a 5% ramp: 59.5 ft long, its top rising 2.975 ft from start to end.\n    building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(30) }, to: { x: units.ft(59.5), y: units.ft(30) }, section: "12DT30", startOffset: units.ft(0), endOffset: units.ft(2.975), mark: "DT-R1" });`),
     topics: ["beam", "W8X10", "framing", "steel", "concrete", "wide flange", "structure", "width", "depth", "deflection", "elastic modulus", "precast", "prestressed", "double tee", "12DT30", "field-topped", "12DT34+3", "flange width", "narrow tee", "inverted tee", "IT girder", "ledger beam", "L-beam", "spandrel", "parking garage", "section profile", "sloped beam", "ramp", "parking ramp", "start offset", "end offset", "blockout", "section outline", "own section", "angle", "lintel", "off-centre section", "IFC section"],
@@ -1989,10 +2012,10 @@ export default defineScript({
   },
   {
     name: "building.door",
-    summary: "A door in a wall with its centre `along` the wall from its start. Returns its id. For a glazed balcony door use `glazedLeaf: true` on a left- or right-hinged single swing door. Omit `glazedLeaf` to inherit from the door type or use false for an opaque leaf. The leaf has one pane by default. Add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`\"left\" | \"right\"`), `swing` (`\"inward\" | \"outward\"`) / `side` (`1 | -1`), `handing` (`\"LH\" | \"RH\" | \"LHR\" | \"RHR\"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: [\"arch.door\"] and the fire_rating column, not category: door.",
+    summary: "A door in a wall with its centre `along` the wall from its start. Returns its id. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. For a glazed balcony door use `glazedLeaf: true` on a left- or right-hinged single swing door. Omit `glazedLeaf` to inherit from the door type or use false for an opaque leaf. The leaf has one pane by default. Add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`\"left\" | \"right\"`), `swing` (`\"inward\" | \"outward\"`) / `side` (`1 | -1`), `handing` (`\"LH\" | \"RH\" | \"LHR\" | \"RHR\"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: [\"arch.door\"] and the fire_rating column, not category: door.",
     signature: "door(ctx: ScriptContext, spec: DoorSpec): string",
     example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101", operation: "SINGLE_SWING_RIGHT", swing: "inward", glazedLeaf: true, glazingDividers: { horizontal: [0.4], vertical: [0.5] } });\n    building.door(ctx, { wall: walls.element(3), along: units.ft(10), width: units.ft(6), height: units.ft(7), mark: "102", operation: "DOUBLE_DOOR_SINGLE_SWING", swing: "outward" });`),
-    topics: ["door", "opening", "architecture", "swing", "handing", "operation", "double door", "sliding door", "overhead door", "glass door", "glazed swing door", "door glazing", "balcony door", "glazedLeaf", "divided glazing", "divided light door", "glass panes"],
+    topics: ["door", "opening", "architecture", "swing", "handing", "operation", "double door", "sliding door", "pocket door", "overhead door", "glass door", "glazed swing door", "door glazing", "balcony door", "glazedLeaf", "divided glazing", "divided light door", "glass panes"],
   },
   {
     name: "building.setOpeningHole",
@@ -2058,6 +2081,13 @@ export default defineScript({
     const floor = building.floor(ctx, { level: "L1", points: [p(0,0), p(10,0), p(10,10), p(0,10)], thickness: units.in(8) });
     building.floorOpening(ctx, { floor, center: p(3,4), diameter: units.in(4) });`),
     topics: ["opening", "sleeve", "penetration", "floor opening", "slab hole", "core drill", "riser", "pipe through floor", "floor penetration", "cut slab"],
+  },
+  {
+    name: "building.opening",
+    summary: "Place a cased passage with jambs and head trim and no door leaf. It reaches the floor unless you give a `sill` or its type has one. Width and height include trim and must exceed 100 mm. IFC writes it as an opening nothing fills. Use arch.cased_opening in a class schedule. For a service sleeve use building.wallOpening.",
+    signature: "opening(ctx: ScriptContext, spec: CasedOpeningSpec): string",
+    example: kitExampleSource("pocket-and-casing"),
+    topics: ["cased opening", "passage", "no leaf", "trim", "doorway", "pocket door", "architecture"],
   },
   {
     name: "building.planArea",
@@ -2177,10 +2207,10 @@ export default defineScript({
   },
   {
     name: "building.editSpace",
-    summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
+    summary: "With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
     example: layout(`    const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16 });`),
-    topics: ["edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
+    topics: ["retrace room", "repair space boundary", "refresh room from walls", "edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
   },
   {
     name: "ctx.calcs",
@@ -2247,10 +2277,10 @@ export default defineScript({
   },
   {
     name: "building.spaceInWalls",
-    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
+    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string",
     example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office", use: "office_space" });`),
-    topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
+    topics: ["rooms from walls", "stem wall", "wall below floor", "room boundary", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
   },
   {
     name: "building.wallGapRepairPreview",
@@ -2604,14 +2634,14 @@ export default defineScript({
   },
   {
     name: "documents.setView",
-    summary: "Changes a view's `viewTopRef` (\"level_above\" | \"associated_level\" | \"unlimited\"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: [\"tags\"]` hides equipment labels & marks; granular toggles (`\"run_labels\"`/`\"pipe_labels\"`, `\"run_insulation\"`, `\"part_marks\"`, `\"space_labels\"`/`\"room_labels\"`, `\"explicit_tags\"`) hide classes independently; enlarged-plan callouts stay until `\"callouts\"` is listed. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example).",
+    summary: "Changes a view's `viewTopRef` (\"level_above\" | \"associated_level\" | \"unlimited\"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: [\"tags\"]` hides equipment labels & marks; granular toggles (`\"run_labels\"`/`\"pipe_labels\"`, `\"run_insulation\"`, `\"part_marks\"`, `\"space_labels\"`/`\"room_labels\"`, `\"explicit_tags\"`) hide classes independently; enlarged-plan callouts stay until `\"callouts\"` is listed. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example). `references` sets how linked models draw in the view, per link (`linkedPlacementId ?? linkedModelId`): `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }` hides that IFC category; each link named replaces its display, `null` resets it, links left out keep theirs. An option setView doesn't read is refused with the closest real one, never saved as an empty edit.",
     signature: "setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void",
-    example: layout(`    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plumbing", discipline: "plumbing" });\n    documents.setView(ctx, plan, { viewTopRef: "level_above", viewBottom: units.ft(-4), viewDepth: units.ft(0), browserGroup: "Plumbing", sortOrder: 300, detailLevel: "medium", showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: 1.8, stackedRunCallout: true, scale: 48 });\n    documents.setView(ctx, plan, { hideDrafting: ["tags"] });`),
-    topics: ["view", "view range", "under-slab", "viewBottom", "viewDepth", "viewDepthMm", "level above", "browser group", "sort order", "detail level", "symbolScale", "annotative", "category overrides", "single line", "double line", "schematic", "line code", "stacked runs", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "wall chase", "chase tag", "schematic offset", "section references", "tags", "callouts", "hide drafting", "enlarged plan", "diagramHints", "diagram hints", "compact", "maxWidthMm", "run_labels", "pipe_labels", "run_insulation", "part_marks", "space_labels", "room_labels", "explicit_tags", "hide pipe labels", "hide room labels", "hide insulation", "site imagery", "aerial", "ortho underlay", "lock view", "locked 3d view", "annotate 3d view", "freeze camera"],
+    example: layout(`    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plumbing", discipline: "plumbing" });\n    documents.setView(ctx, plan, { viewTopRef: "level_above", viewBottom: units.ft(-4), viewDepth: units.ft(0), browserGroup: "Plumbing", sortOrder: 300, detailLevel: "medium", showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: 1.8, stackedRunCallout: true, scale: 48 });\n    documents.setView(ctx, plan, { hideDrafting: ["tags"] });\n    // Linked architect's model: hide its ceilings and finishes in this plan.\n    documents.setView(ctx, plan, { references: { arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } } });`),
+    topics: ["view", "view range", "under-slab", "viewBottom", "viewDepth", "viewDepthMm", "level above", "browser group", "sort order", "detail level", "symbolScale", "annotative", "category overrides", "single line", "double line", "schematic", "line code", "stacked runs", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "wall chase", "chase tag", "schematic offset", "section references", "tags", "callouts", "hide drafting", "enlarged plan", "diagramHints", "diagram hints", "compact", "maxWidthMm", "run_labels", "pipe_labels", "run_insulation", "part_marks", "space_labels", "room_labels", "explicit_tags", "hide pipe labels", "hide room labels", "hide insulation", "site imagery", "aerial", "ortho underlay", "lock view", "locked 3d view", "annotate 3d view", "freeze camera", "references", "linked model display", "hide linked category", "IFCCOVERING"],
   },
   {
     name: "documents.hideLinkedElements",
-    summary: "Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw. For a row from `ctx.model.linkedElements()`, use `row.linkedPlacementId ?? row.linkedModelId` for `link` and `[row.globalId]` for `globalIds`. Merges with what the view already hides and keeps the link's other display settings. Works in plans, sections, elevations and 3D views: the editor's 3D and plan canvas, printed plans and sections, printed 3D views, `renderView` and `renderSheet` all leave them out. At most 1,000 per linked model in one view; hide a whole IFC category with the view's linked model display instead. Returns the GlobalIds the view now hides for that link. Worked example: `hide-linked-elements`.",
+    summary: "Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw. For a row from `ctx.model.linkedElements()`, use `row.linkedPlacementId ?? row.linkedModelId` for `link` and `[row.globalId]` for `globalIds`. Merges with what the view already hides and keeps the link's other display settings. Works in plans, sections, elevations and 3D views: the editor's 3D and plan canvas, printed plans and sections, printed 3D views, `renderView` and `renderSheet` all leave them out. At most 1,000 per linked model in one view; hide a whole IFC category with the view's linked model display instead. Returns the GlobalIds the view now hides for that link. The editor's right-click › Hide in this view (3D and saved plans) saves the same record; Show all on the linked model's card brings them back. Worked example: `hide-linked-elements`.",
     signature: "hideLinkedElements(ctx: ScriptContext, viewRef: string, spec: { link: string; globalIds: readonly string[] }): readonly string[]",
     example: layout(`${WALLS}\n    const v = documents.view3d(ctx, { name: "Roof coordination 3D", lookFrom: "south_west" });\n    // The old rooftop unit proxy in the architect's file; other proxies stay.\n    const hidden = documents.hideLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000001"] });\n    ctx.report("Hidden in the view", hidden);`),
     topics: ["linked", "linked elements", "hide linked element", "hide element", "hide in view", "ifc", "GlobalId", "IfcBuildingElementProxy", "proxy", "stale object", "superseded", "rooftop unit", "linked model display", "visibility", "hideLinkedElements"],
@@ -3510,10 +3540,10 @@ export default defineScript({
   },
   {
     name: "documents.projectIntakeBoard",
-    summary: "Classify explicitly supplied project document metadata. Named matches are suggestions only. A requirement needs current reviewed evidence and a complete read to be confirmed.",
-    signature: "projectIntakeBoard(input: unknown): { readonly sha256: string; readonly project: string; readonly documents: readonly object[]; readonly requirements: readonly { readonly id: string; readonly status: string }[] }",
+    summary: "Review supplied document metadata by exact project, requirement and revision pin. The default v1 can reproduce older receipts. Pick v2 to include declared owners, separate counts for received metadata and unresolved slots, and supplement revision totals. An exact review claim does not make an incomplete read or missing signature evidence a confirmed input. The digest covers this board only; it does not verify signatures, read files or grant authorization.",
+    signature: "projectIntakeBoard(input: unknown, version?: 'v1'): ProjectIntakeBoardV1;\n  projectIntakeBoard(input: unknown, version: 'v2'): ProjectIntakeBoardV2",
     example: kitExampleSource("discipline-brief"),
-    topics: ["intake board", "evidence", "document classification", "missing inputs"],
+    topics: ["intake board", "evidence", "document classification", "missing inputs", "missing items", "owner", "unsigned", "unsigned originals", "supplement revisions"],
   },
   {
     name: "documents.portableDisciplineBrief",
@@ -4475,10 +4505,40 @@ export default defineScript({
     topics: ["filled region", "hatch", "masking region", "halftone", "screened", "concrete", "insulation", "metal deck", "solid fill", "black fill", "solid black", "grey fill", "shade", "poche"],
   },
   {
+    name: "drafting.structuralSymbol",
+    summary: "Place a bare_deck, composite_deck or negative_moment annotation. Supply text in note or use fields such as gauge, profile, topping and spacing. Measured lengths follow the project units. For a composite note use slab to read a flat slab's top elevation, or enter fields.tosc manually. Drawing only. The helper performs no reinforcement or deck design.",
+    signature: "structuralSymbol(ctx: ScriptContext, spec: StructuralSymbolSpec): string",
+    example: kitExampleSource("structural-plan-symbols"),
+    searchPhrases: ["metal deck symbol", "composite deck note", "negative moment reinforcement", "bare roof deck"],
+    topics: ["structural", "deck", "metal deck", "plan symbol", "negative moment", "reinforcement note", "TOSC", "boxed leader"],
+  },
+  {
+    name: "drafting.structuralSymbolLinks",
+    summary: "Check each linked composite deck note against its slab's current top elevation. Read all slabs, drawing items and levels. Manual notes are omitted. A missing slab or an ambiguous elevation line needs review.",
+    signature: "structuralSymbolLinks(ctx: ScriptContext): readonly StructuralSymbolLink[]",
+    example: layout(`    ctx.report("Slab elevations on deck notes", drafting.structuralSymbolLinks(ctx));`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["stale slab elevation", "check deck notes", "find linked deck symbols", "slab note no longer matches"],
+    topics: ["structural", "slab elevation", "linked notes", "TOSC", "stale"],
+  },
+  {
+    name: "drafting.refreshStructuralSymbol",
+    summary: "Update only the TOSC line on a linked composite deck symbol. Keep the other words, leader and note layout. A missing or sloped slab, manual note or ambiguous elevation line cannot be refreshed.",
+    signature: "refreshStructuralSymbol(ctx: ScriptContext, itemId: string): void",
+    example: layout(`    const stale = drafting.structuralSymbolLinks(ctx).find((link) => link.state === "stale");
+    if (stale) {
+      ctx.note({ publicNote: "Match the linked deck note to its slab elevation." });
+      drafting.refreshStructuralSymbol(ctx, stale.itemId);
+    }
+    ctx.report("Refreshed deck note", stale?.itemId ?? "None needed");`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["refresh TOSC", "update slab elevation note", "refresh linked deck symbol"],
+    topics: ["structural", "deck", "slab elevation", "refresh", "TOSC"],
+  },
+  {
     name: "drafting.component",
-    summary: "Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.",
+    searchPhrases: ["footing step", "footing step symbol", "structural step"],
+    summary: "Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.",
     signature: "component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean | Measure>>; id?: string }): string",
-    example: layout(`    const detail = drafting.view(ctx, { name: "Ledge Bearing", scale: 8 });\n    drafting.component(ctx, { view: detail, symbol: "structural.bearing_pad", at: { x: units.in(0), y: units.in(0) }, width: units.in(4.5), height: units.in(0.5), options: { pad: "random_fiber" } });\n    drafting.component(ctx, { view: detail, symbol: "structural.rebar_hook", at: { x: units.in(0), y: units.in(4) }, width: units.in(18), options: { bar: "#5", hook: "180" } });\n    drafting.component(ctx, { view: detail, symbol: "structural.weld_symbol", at: { x: units.in(6), y: units.in(8) }, width: units.in(8), height: units.in(4), options: { size: "1/4", length: "3", fieldWeld: true } });\n    drafting.component(ctx, { view: detail, symbol: "structural.hss_section", at: { x: units.in(24), y: units.in(0) }, width: units.in(6), height: units.in(6), options: { wall: units.in(0.375) } });`),
+    example: layout(`    ctx.note({ publicNote: "Show structural drafting symbols without changing the model geometry." });\n    const detail = drafting.view(ctx, { name: "Ledge Bearing", scale: 8 });\n    drafting.component(ctx, { view: detail, symbol: "structural.bearing_pad", at: { x: units.in(0), y: units.in(0) }, width: units.in(4.5), height: units.in(0.5), options: { pad: "random_fiber" } });\n    drafting.component(ctx, { view: detail, symbol: "structural.rebar_hook", at: { x: units.in(0), y: units.in(4) }, width: units.in(18), options: { bar: "#5", hook: "180" } });\n    drafting.component(ctx, { view: detail, symbol: "structural.weld_symbol", at: { x: units.in(6), y: units.in(8) }, width: units.in(8), height: units.in(4), options: { size: "1/4", length: "3", fieldWeld: true } });\n    drafting.component(ctx, { view: detail, symbol: "structural.hss_section", at: { x: units.in(24), y: units.in(0) }, width: units.in(6), height: units.in(6), options: { wall: units.in(0.375) } });\n    drafting.component(ctx, { view: detail, symbol: "structural.step_symbol", at: { x: units.in(48), y: units.in(0) }, rotationDeg: 90, options: { label: "STEP", crossLine: false } });`),
     topics: [
       "detail component",
       "symbol",
@@ -5114,7 +5174,7 @@ export default defineScript({
   },
   {
     name: "pullRequests.get",
-    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
+    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. The checks cover the source branch at checks.revision. When supplied, checks.scope gives the base and target revisions of the comparison. Rebase and refresh to include target changes. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
     signature: "get(ctx: ScriptContext): ScriptPullRequest | null",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
     ctx.report("Review", pr ? { title: pr.title, version: pr.version, mergePolicy: pr.mergePolicy ?? null, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
@@ -5176,7 +5236,7 @@ export default defineScript({
   },
   {
     name: "branches.proposeMerge",
-    summary: "Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
+    summary: "Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
     signature: "proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void",
     example: layout(`    branches.proposeMerge(ctx, { summary: "Ready for review" });\n    ctx.label("Propose merge for review");`, "{}"),
     searchPhrases: ["merge branch", "merge a branch into main", "propose branch merge", "send branch for review", "request review before merging to main", "submit branch for approval", "merge to main", "refresh pull request", "refresh stale pull request", "resubmit updated branch", "submit latest revisions for review", "update merge proposal"],
@@ -5854,6 +5914,7 @@ const authoredRecipes = defineRecipes([
       "element_ids names the elements the kernel reported. Use bim_query_elements({ ids }) to inspect those that exist on the model. A stopped script may name an ID it generated during the run, since the edits have yet to be applied.",
       "A refusal during full-model preflight appears as has_issues with the same fields. When bim_check_output returns a refused batch, that batch also includes kernel_code and element_ids. For a creation ID left out of the reads, already_exists suggests reads.ids or the read for the kind the script requested. It does not print the existing element's kind.",
       "Inside a script, call scriptRefusalOf(err) in a catch. A refused edit leaves the script's model unchanged, so the script can recover and continue.",
+      "For a known refusal, scriptRefusalOf(err, { repairHint: true }).repair_hint gives one fixed next step and the saved revision the run started from. It does not confirm whether an omitted record exists or grant access to it. Nothing retries for you.",
     ],
     uses: ["scriptRefusalOf", "ctx.edit", "ctx.id"],
     topics: ["refused", "refusal", "refusals", "stopped", "step_refused", "kernel_code", "script_error", "error code", "already exists", "element ids", "why did it stop", "branch"],

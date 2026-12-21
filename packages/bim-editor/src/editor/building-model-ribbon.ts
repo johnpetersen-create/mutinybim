@@ -1,82 +1,80 @@
-import {
-  BookOpenCheck,
-  Calculator,
-  Plug,
-  LogOut,
-  ShieldAlert,
-  ChartLine,
-  ImagePlus,
-  Activity,
-  ArrowUpDown,
-  FlipVertical2,
-  Axis3d,
-  Compass,
-  CopyPlus,
-  MapPinned,
-  Move3d,
-  Navigation2,
-  ArrowDown,
-  ArrowUp,
-  Check,
-  CornerDownRight,
-  Filter,
-  Spline,
-  SquareDashedMousePointer,
-  SquareSplitHorizontal,
-  Table2,
-  Box,
-  Copy,
-  Focus,
-  Expand,
-  Crop,
-  Eye,
-  FileText,
-  Frame,
-  Gauge,
-  Grid2x2,
-  Group,
-  History,
-  Building2,
-  Layers,
-  Rows3,
-  LayoutTemplate,
-  Link2,
-  Maximize,
-  MousePointer2,
-  Move,
-  MoveHorizontal,
-  PackagePlus,
-  PenLine,
-  PencilRuler,
-  Pencil,
-  Plus,
-  Printer,
-  KeyRound,
-  LayoutGrid,
-  ListOrdered,
-  ClipboardList,
-  Stamp,
-  Redo2,
-  RotateCcw,
-  RotateCw,
-  Route,
-  Ruler,
-  Scissors,
-  Shapes,
-  Sigma,
-  Square,
-  SquareDashed,
-  Trash2,
-  Undo2,
-  X,
-  FileBox,
-  GitBranch,
-  UserCheck,
-  Users,
-  FilePen,
-  Sparkles,
-  CalendarClock,
-} from 'lucide-react'
+import BookOpenCheck from 'lucide-react/icons/book-open-check'
+import Calculator from 'lucide-react/icons/calculator'
+import Plug from 'lucide-react/icons/plug'
+import LogOut from 'lucide-react/icons/log-out'
+import ShieldAlert from 'lucide-react/icons/shield-exclamation-point'
+import ChartLine from 'lucide-react/icons/chart-line'
+import ImagePlus from 'lucide-react/icons/image-plus'
+import Activity from 'lucide-react/icons/activity'
+import ArrowUpDown from 'lucide-react/icons/arrow-up-down'
+import FlipVertical2 from 'lucide-react/icons/carets-to-axis-dashed-vertical'
+import Axis3d from 'lucide-react/icons/axis-3d'
+import Compass from 'lucide-react/icons/compass'
+import CopyPlus from 'lucide-react/icons/copy-plus'
+import MapPinned from 'lucide-react/icons/map-pinned'
+import Move3d from 'lucide-react/icons/move-3d'
+import Navigation2 from 'lucide-react/icons/navigation-2'
+import ArrowDown from 'lucide-react/icons/arrow-down'
+import ArrowUp from 'lucide-react/icons/arrow-up'
+import Check from 'lucide-react/icons/check'
+import CornerDownRight from 'lucide-react/icons/corner-down-right'
+import Filter from 'lucide-react/icons/funnel'
+import Spline from 'lucide-react/icons/spline'
+import SquareDashedMousePointer from 'lucide-react/icons/square-dashed-mouse-pointer'
+import SquareSplitHorizontal from 'lucide-react/icons/square-split-horizontal'
+import Table2 from 'lucide-react/icons/table-2'
+import Box from 'lucide-react/icons/box'
+import Copy from 'lucide-react/icons/copy'
+import Focus from 'lucide-react/icons/focus'
+import Expand from 'lucide-react/icons/expand'
+import Crop from 'lucide-react/icons/crop'
+import Eye from 'lucide-react/icons/eye'
+import FileText from 'lucide-react/icons/file-text'
+import Frame from 'lucide-react/icons/frame'
+import Gauge from 'lucide-react/icons/gauge'
+import Grid2x2 from 'lucide-react/icons/grid-2x2'
+import Group from 'lucide-react/icons/group'
+import History from 'lucide-react/icons/rotate-ccw-clock'
+import Building2 from 'lucide-react/icons/building-complex'
+import Layers from 'lucide-react/icons/layers'
+import Rows3 from 'lucide-react/icons/rows-3'
+import LayoutTemplate from 'lucide-react/icons/layout-template'
+import Link2 from 'lucide-react/icons/link-2'
+import Maximize from 'lucide-react/icons/maximize'
+import MousePointer2 from 'lucide-react/icons/mouse-pointer-2'
+import Move from 'lucide-react/icons/move'
+import MoveHorizontal from 'lucide-react/icons/move-horizontal'
+import PackagePlus from 'lucide-react/icons/package-plus'
+import PenLine from 'lucide-react/icons/pen-line'
+import PencilRuler from 'lucide-react/icons/pencil-ruler'
+import Pencil from 'lucide-react/icons/pencil'
+import Plus from 'lucide-react/icons/plus'
+import Printer from 'lucide-react/icons/printer'
+import KeyRound from 'lucide-react/icons/key-round'
+import LayoutGrid from 'lucide-react/icons/layout-grid'
+import ListOrdered from 'lucide-react/icons/list-ordered'
+import ClipboardList from 'lucide-react/icons/clipboard-list'
+import Stamp from 'lucide-react/icons/stamp'
+import Redo2 from 'lucide-react/icons/redo-2'
+import RotateCcw from 'lucide-react/icons/rotate-ccw'
+import RotateCw from 'lucide-react/icons/rotate-cw'
+import Route from 'lucide-react/icons/route'
+import Ruler from 'lucide-react/icons/ruler'
+import Scissors from 'lucide-react/icons/scissors'
+import Shapes from 'lucide-react/icons/shapes'
+import Sigma from 'lucide-react/icons/sigma'
+import Square from 'lucide-react/icons/square'
+import SquareDashed from 'lucide-react/icons/square-dashed'
+import Trash2 from 'lucide-react/icons/trash'
+import Undo2 from 'lucide-react/icons/undo-2'
+import X from 'lucide-react/icons/x'
+import FileBox from 'lucide-react/icons/file-box'
+import GitBranch from 'lucide-react/icons/git-branch'
+import UserCheck from 'lucide-react/icons/user-check'
+import Users from 'lucide-react/icons/users'
+import FilePen from 'lucide-react/icons/file-pen'
+import Sparkles from 'lucide-react/icons/sparkles'
+import CalendarClock from 'lucide-react/icons/calendar-clock'
 import { DRAFTING_VIEW_REASON } from '@permitzip/bim-kernel'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from './ribbon/types'
 import type { AxisLock } from './route-axis'

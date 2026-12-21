@@ -93,6 +93,7 @@ store, run `docker compose up --build` instead (see the README).
 npm test               # unit tests (Jest)
 npm run typecheck      # TypeScript for packages
 npm run typecheck:web  # Web server, client and tests
+npm run typecheck:fast # Packages, web and model server with TypeScript 7
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
 ```
 
@@ -100,6 +101,13 @@ Run `npm run check:quality` for the lint and TypeScript checks together.
 Fetch `origin/main` first. Local checks compare with the common ancestor of
 your branch and `origin/main`. CI uses the base of the PR or merge group.
 Run `npm run typecheck:authority` separately for the model server.
+
+While you work, run `npm run typecheck:fast`. It checks all three projects with
+TypeScript 7, much faster than the TypeScript 5.9 checks, and stops at the
+first project with errors. Run `npm ci` in `services/bim-authority` once first,
+or that project reports missing modules. CI runs the fast check too.
+TypeScript 5.9 remains the authoritative check, so run the commands above
+before you open a pull request.
 
 Mark class members that override a base member with `override`. In product
 TypeScript, use `unknown` for untyped inputs and narrow them before use.

@@ -8,7 +8,16 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
 import type { SampledCameraPose } from '@permitzip/bim-kernel'
-import { Check, ChevronDown, Compass, Focus, RefreshCw, Sparkles, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
+import Check from 'lucide-react/icons/check'
+import ChevronDown from 'lucide-react/icons/chevron-down'
+import Compass from 'lucide-react/icons/compass'
+import Focus from 'lucide-react/icons/focus'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
+import Sparkles from 'lucide-react/icons/sparkles'
+import TableProperties from 'lucide-react/icons/table-properties'
+import Wind from 'lucide-react/icons/wind'
+import X from 'lucide-react/icons/x'
+import ArrowLeft from 'lucide-react/icons/arrow-left'
 import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
@@ -25,7 +34,9 @@ import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
-import { GitCompare, Inbox, ShieldCheck } from 'lucide-react'
+import GitCompare from 'lucide-react/icons/git-compare'
+import Inbox from 'lucide-react/icons/inbox'
+import ShieldCheck from 'lucide-react/icons/shield-check'
 import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
 import { usePendingMergeApprovals } from './checklist/usePendingMergeApprovals'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
@@ -202,6 +213,7 @@ import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host
 import { useLinkedDisplay } from './linked-display/use-linked-display'
 import { clearLinkedReference, setLinkedReferenceError, setLinkedReferenceLoading } from './linked-reference/linked-reference-store'
 import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
+import { contextMenuSurface } from './views-sheets/context-menu-surface'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
@@ -1918,6 +1930,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     sessionRef.current?.setVisibleReferences(visibleIds)
   }, [])
   const linkedDisplay = useLinkedDisplay({
+    scopeKey: openScopeKey,
     viewer,
     references: currentReferences,
     openView: openView ?? null,
@@ -1932,6 +1945,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     cachedExtent: () => sceneExtent ?? undefined,
     onVisibilityChange: handleReferenceVisibilityChange,
   })
+  /** What a right-click on the canvas opens: the 3D menu, the plan's (no crop), or nothing. */
+  const menuSurface = contextMenuSurface({ crop3dActive: crop3d.active, planViewOpen: planOpen, tool })
   const crop3dRef = useRef(crop3d)
   useEffect(() => {
     crop3dRef.current = crop3d
@@ -1965,8 +1980,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
   }, [viewer, crop3d.shown, references])
   /** Right-click on the canvas without dragging: the selection's menu. */
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const rightDownAt = useRef<{ x: number; y: number } | null>(null)
+  // A delayed pick from another view must never offer actions against this one.
+  const menuScope = useMemo(() => ({ openScopeKey, viewId: openView?.id, menuSurface }), [openScopeKey, openView?.id, menuSurface])
+  type MenuPoint = { x: number; y: number; scope: typeof menuScope }
+  const [contextMenu, setContextMenu] = useState<MenuPoint | null>(null)
+  const rightDownAt = useRef<MenuPoint | null>(null)
   /** This press became a left + right chord pan: its release opens no menu. */
   const chordPressRef = useRef(false)
 
@@ -4794,7 +4812,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             }}
             onPointerDownCapture={(e) => {
               if (panButtonOf(e.nativeEvent) === null) chordPressRef.current = false
-              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY }
+              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY, scope: menuScope }
             }}
             onPointerMoveCapture={(e) => {
               // Left + right held together pans (the camera does it); whatever the left press started gives way, nothing is selected or moved.
@@ -4808,9 +4826,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const from = rightDownAt.current
               rightDownAt.current = null
               // A right-drag or a chord pans; only a right-click opens the menu.
-              if (chordPressRef.current || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !crop3d.active || tool !== 'select') return
+              if (chordPressRef.current || from?.scope !== menuScope || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !menuSurface) return
               const rect = e.currentTarget.getBoundingClientRect()
-              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top, scope: menuScope }
               if (selection) setContextMenu(at)
               else void sessionRef.current?.selectAt(e.clientX, e.clientY).then(() => setContextMenu(at))
             }}
@@ -4852,12 +4870,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           <SelectionContextMenu
-            at={contextMenu}
+            at={contextMenu?.scope === menuScope ? contextMenu : null}
             onClose={() => setContextMenu(null)}
             selectionLabel={selection?.kind === 'authored' && selectionModel ? describeElement(selectionModel, selection.element) : selection?.kind === 'group' ? `${selection.ids.length} selected` : selection?.kind === 'reference' ? selection.referenceLabel : null}
             blocked={crop3d.selectionBlocked ?? (canEdit ? null : blockedReason)}
-            onCrop={() => void crop3d.toSelection()}
-            onNewView={() => void crop3d.newViewOfSelection()}
+            onCrop={menuSurface === '3d' ? () => void crop3d.toSelection() : undefined}
+            onNewView={menuSurface === '3d' ? () => void crop3d.newViewOfSelection() : undefined}
             visibility={(() => {
               if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =

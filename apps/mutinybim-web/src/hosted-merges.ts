@@ -427,7 +427,7 @@ export class HostedMerges {
       responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
     });
     const head = await this.sourceHead(preview);
-    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds));
+    const checks = await mergeProposalChecksAsync(projectModelForAudience(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview });
     // The checker can yield. Never attach checks to a superseded branch head.
     await this.sourceHead(preview);
     return { preview, checks };
