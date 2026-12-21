@@ -1281,9 +1281,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-fittings",
     title: "List the fittings an imported duct run came in with",
-    builds: "Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Makes no edits.",
+    builds: "Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Then reads which way an upright duct beside it is turned. Makes no edits.",
     fixture: "showcase",
-    topics: ["ifc", "import", "imported", "fitting", "end cap", "takeoff", "tap", "tap offset", "IfcDuctFitting", "duct"],
+    topics: ["ifc", "import", "imported", "fitting", "end cap", "takeoff", "tap", "tap offset", "IfcDuctFitting", "duct", "upright duct", "which way is the riser turned"],
   },
   {
     name: "room-body",

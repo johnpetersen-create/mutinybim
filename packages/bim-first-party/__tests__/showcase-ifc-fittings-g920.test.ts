@@ -6,9 +6,9 @@
  * the trunk's side above its centre line and one out of its top off it come in as taps set that far across the face.
  * Shown only on G-920, far east and clear of every other sheet.
  */
-import { validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { segmentRings, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID } from "../src/seed/showcase-ifc-fittings";
+import { IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID, IFC_FITTINGS_UPRIGHT_ID, IFC_FITTINGS_UPRIGHT_TURNED_ID } from "../src/seed/showcase-ifc-fittings";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g920");
 const demoIds = new Set(IFC_FITTINGS_IDS);
@@ -31,6 +31,15 @@ it("lands the round duct drawn on to its end cap's far face", () => {
   const round = model.elements[IFC_FITTINGS_ROUND_ID] as RunSegment | undefined;
   expect([round?.start, round?.end]).toEqual([{ x: X0 + 1000, y: Y0 - 3000, z: 3150 }, { x: X0 + 6020, y: Y0 - 3000, z: 3150 }]);
   expect(fitting(round?.links.end?.elementId)).toMatchObject({ fittingType: "cap", position: { x: X0 + 6020, y: Y0 - 3000, z: 3150 } });
+});
+
+it.each([[IFC_FITTINGS_UPRIGHT_ID, 0], [IFC_FITTINGS_UPRIGHT_TURNED_ID, 30]])("draws the upright duct %s with its 600 side turned %d° from east-west, as the file has it", (riserId, deg) => {
+  const riser = model.elements[riserId] as RunSegment;
+  const { a, b } = segmentRings(model.elements, riser).start;
+  const long = Math.hypot(a.x, a.y) > Math.hypot(b.x, b.y) ? a : b;
+  expect(Math.hypot(long.x, long.y) * 2).toBeCloseTo(600, 1);
+  const turn = ((Math.atan2(long.y, long.x) * 180) / Math.PI + 180) % 180;
+  expect(Math.min(Math.abs(turn - deg), 180 - Math.abs(turn - deg))).toBeLessThan(0.01);
 });
 
 it("puts G-920 in the sheet list once, with its plan and elevation showing only the demo", () => {

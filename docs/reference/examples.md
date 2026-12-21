@@ -17476,7 +17476,7 @@ export default defineScript({
 
 ## List the fittings an imported duct run came in with
 
-Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Makes no edits.
+Reads the imported supply duct on Showcase G-920: the end cap on its start, read from a one-opening fitting the file left the kind of unsaid, and its two takeoffs, each set off the centre of the face it leaves through, with how far along the duct and across the face. Then reads which way an upright duct beside it is turned. Makes no edits.
 
 Run it: `npm run example -- ifc-fittings --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-fittings.ts`](../../packages/bim-script/examples/ifc-fittings.ts).
 
@@ -17494,12 +17494,14 @@ Run it: `npm run example -- ifc-fittings --showcase`, or paste it to an assistan
  *
  * `ifc.fittings` reads them: the cap on the run's start, then each branch with
  * how far along the run it is, the face it leaves through and how far across
- * that face. On an empty model the duct isn't there, so the script reports
+ * that face. `routes.section` then reads which way an upright duct beside it is
+ * turned: 600 mm east-west, as the file draws it. On an empty model the duct isn't there, so the script reports
  * that and stops. Makes no edits.
  */
-import { defineScript, ifc } from "@permitzip/bim-script";
+import { defineScript, ifc, routes } from "@permitzip/bim-script";
 
 const TRUNK = "imp.showcase-ifc-fittings.3fItTiNgTrUnK0dQX3x8vU";
+const RISER = "imp.showcase-ifc-fittings.3fItTiNgUpRiGhT0dQX3x8";
 
 export default defineScript({
   kind: "layout",
@@ -17515,6 +17517,10 @@ export default defineScript({
       kind: f.fittingType, on: f.on, globalId: f.ifcGlobalId,
       ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t } : { at: f.at }),
     })));
+    if (ctx.model.find(RISER)) {
+      const { size, plumb, widthAxis } = routes.section(ctx, RISER);
+      ctx.report("Upright duct", { size, plumb, widthAxis });
+    }
   },
 });
 ```

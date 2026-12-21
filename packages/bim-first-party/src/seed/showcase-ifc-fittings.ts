@@ -10,6 +10,7 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  * - A round takeoff out of its north side 60 mm above the centre line, and one up out of its top 150 mm south of
  *   it: each comes in as a tap set that far across the face it leaves through.
  * - A round duct with a round end cap on its east end.
+ * - Two upright 600 x 300 ducts, one 600 along x and one turned 30°: each keeps the turn the file draws.
  *
  * Read through the kernel's own import path (`planIfcImport` → `landImport`), as the IFC reader hands the products
  * over. Synthetic, in its own group, shown only on G-920.
@@ -34,13 +35,17 @@ const G = {
   topBranch: "3fItTiNgToPbRaNcH0dQX3",
   round: "3fItTiNgRoUnD0dQX3x8vU",
   roundCap: "3fItTiNgRoUnDcAp0dQX3x",
+  upright: "3fItTiNgUpRiGhT0dQX3x8",
+  uprightTurned: "3fItTiNgUpRiGhT30dQX3x",
 } as const;
 const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
 export const IFC_FITTINGS_TRUNK_ID = id(G.trunk);
 export const IFC_FITTINGS_ROUND_ID = id(G.round);
+export const IFC_FITTINGS_UPRIGHT_ID = id(G.upright);
+export const IFC_FITTINGS_UPRIGHT_TURNED_ID = id(G.uprightTurned);
 /** The supply system the import lands the ducts in: kept off the Showcase's air schematics, as other demo systems are. */
 export const IFC_FITTINGS_SYSTEM_ID = id(SYSTEM);
-/** Every element the sheet's import lands: the four ducts and their four fittings. */
+/** Every element the sheet's import lands: the four ducts and their four fittings, and the two upright ducts. */
 export const IFC_FITTINGS_IDS = Object.values(G).map(id);
 
 /** Far east, north of G-917's walls and slab. */
@@ -64,6 +69,13 @@ function box(a: readonly [number, number, number], b: readonly [number, number, 
   const [x0, y0, z0] = a;
   const [x1, y1, z1] = b;
   return { base: [pt(x0, y0, z0), pt(x0, y1, z0), pt(x0, y1, z1), pt(x0, y0, z1)], along: { x: x1 - x0, y: 0, z: 0 }, rectangle: { x: z1 - z0, y: y1 - y0 } };
+}
+
+/** An upright duct at `x`, `y` (local mm): a 600 by 300 rectangle, its 600 side turned `deg` from x, pushed up. */
+function upright(x: number, y: number, deg: number): ImportExtrusion {
+  const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const corner = (a: number, b: number) => pt(x + a * c - b * s, y + a * s + b * c, Z - 150);
+  return { base: [corner(-300, -150), corner(300, -150), corner(300, 150), corner(-300, 150)], along: { x: 0, y: 0, z: 1200 }, rectangle: { x: 600, y: 300 } };
 }
 
 /** A round duct of `radius` from `a` along `along` (local mm), its section traced in 20 corners. */
@@ -114,6 +126,9 @@ export function ifcFittingsSource(): ImportSource {
     // A 250 round duct 3 m south, its east end capped with a 20 mm disc.
     product(G.round, "IfcDuctSegment", "Supply 250", tube([1000, -3000, Z], { x: 5000, y: 0, z: 0 }, 125), [port(p(G.round, 1), null), port(p(G.round, 2), p(G.roundCap, 1))]),
     product(G.roundCap, "IfcDuctFitting", "Endcap", tube([6000, -3000, Z], { x: 20, y: 0, z: 0 }, 125), [port(p(G.roundCap, 1), p(G.round, 2))]),
+    // Two upright ducts north of the trunk: one with its 600 side along x, one turned 30°.
+    product(G.upright, "IfcDuctSegment", "Riser 600x300", upright(5400, 1900, 0), []),
+    product(G.uprightTurned, "IfcDuctSegment", "Riser 600x300 turned 30", upright(6700, 1900, 30), []),
   ];
   const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: products.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
   return { id: SOURCE_KEY, label: "G-920 duct fittings (synthetic IFC)", disciplines: ["mechanical"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system], products, unreadable: [] };
@@ -135,7 +150,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
   return [
-    { type: "create_group", groupId: GROUP, name: "G-920 Imported Duct Fittings", description: "Ducts, end caps and off-centre takeoffs from a synthetic IFC file; shown only on G-920.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-920 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs and risers from a synthetic IFC file; shown only on G-920.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: PLAN, name: "Imported duct fittings: plan", viewType: "floor_plan",
@@ -154,7 +169,8 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
         { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, each duct drawn on to its cap's far face." }] },
         { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap that isn't a thin plate the duct's own size, stays linked and says why." }] },
-        { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id)." }] },
+        { runs: [{ text: "Upright ducts: the two 600x300 risers north of the trunk, one with its 600 side east-west and one turned 30\u00b0, keep the turn the file draws." }] },
+        { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id), and a riser's turn with routes.section(ctx, id)." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 172 }, scale: 50, title: "none" },
