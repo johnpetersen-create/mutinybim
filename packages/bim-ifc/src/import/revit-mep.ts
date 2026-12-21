@@ -101,16 +101,25 @@ export function revitPipeMaterialOf(values: readonly Property[]): { readonly mat
 const RUN_LENGTH_SETS = [/^Qto_(?:Pipe|Duct)SegmentBaseQuantities$/, /^(?:PSet_Revit_)?Dimensions$/i];
 
 /**
- * The length the file states for a straight run piece, mm, from its lengths whose unit the reader settled (metres,
- * by set and property): a standard base quantity's "Length", else Revit's "Length" in its "Dimensions" set. Absent:
- * neither says.
+ * Compare peers before flattening sets. A standard base quantity outranks a Dimensions label,
+ * and an occurrence overrides its type within the same source. Null means conflicting evidence,
+ * not an absent length: the drawn extrusion axis is unsafe as a fallback in that case.
  */
-export function statedRunLengthMm(lengths: Readonly<Record<string, Readonly<Record<string, number>>>> | undefined): number | undefined {
-  if (!lengths) return undefined;
+export function statedRunLengthMm<T extends Pick<Property, "set" | "name">>(
+  own: readonly T[], inherited: readonly T[], lengthMetres: (value: T) => number | undefined,
+): number | null | undefined {
   for (const set of RUN_LENGTH_SETS) {
-    for (const [name, values] of Object.entries(lengths)) {
-      const m = set.test(name) ? values.Length : undefined;
-      if (typeof m === "number" && Number.isFinite(m) && m > 0) return Number((m * 1000).toPrecision(12));
+    for (const values of [own, inherited]) {
+      let length: number | undefined;
+      for (const value of values) {
+        if (value.name !== "Length" || !set.test(value.set)) continue;
+        const metres = lengthMetres(value);
+        if (metres === undefined || metres <= 0) continue;
+        const mm = Number((metres * 1000).toPrecision(12));
+        if (length !== undefined && mm !== length) return null;
+        length = mm;
+      }
+      if (length !== undefined) return length;
     }
   }
   return undefined;
