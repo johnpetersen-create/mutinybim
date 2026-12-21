@@ -87,13 +87,15 @@ export function showcaseIfcRooms(model: ModelState): { readonly model: ModelStat
 
 /**
  * What the import report says of a file that places its floors 29 m below the heights it states for them: planned
- * from two storeys and nothing else, and not landed, so the Showcase gains no levels 29 m down.
+ * from two storeys and a room, and not landed, so the Showcase gains no levels 29 m down.
  */
 function lowSiteNotes(model: ModelState): readonly string[] {
   const storey = (sourceId: string, name: string, statedMm: number) => ({ sourceId, name, elevationMm: statedMm - 29_000, stated: { elevationMm: statedMm, offsetMm: -29_000 } });
+  const entry = storey("0lOwSiTeEnTrY000000001", "Low site entry", 0);
+  const room: ImportProduct = { ...space("0lOwSiTeRoOm0000000003", "R-LOW-1", "Entry hall", rect(IFC_ROOMS_ORIGIN.x, IFC_ROOMS_ORIGIN.y, 4000, 6000), entry.elevationMm, 2700), storeyId: entry.sourceId };
   const source = {
     id: "showcase-ifc-low-site", label: "A site placed low", disciplines: ["architecture"],
-    storeys: [storey("0lOwSiTeEnTrY000000001", "Low site entry", 0), storey("0lOwSiTeUpPeR000000002", "Low site upper", 3600)], groups: [], products: [], unreadable: [],
+    storeys: [entry, storey("0lOwSiTeUpPeR000000002", "Low site upper", 3600)], groups: [], products: [room], unreadable: [],
   };
   return planIfcImport(source, { model, referenceId: "showcase-ifc-low-site", sourceKey: "ifclow" }).report.notes;
 }

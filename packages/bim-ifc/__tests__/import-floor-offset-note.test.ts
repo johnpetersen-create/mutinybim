@@ -13,14 +13,15 @@ import { hostModel, IfcText } from "./i9-fixtures";
 beforeAll(() => installFirstPartyAddOns());
 
 interface Floor { readonly name: string; readonly at: number; /** The `Elevation` token as written; default: `at`. */ readonly stated?: string }
-interface FileOptions { readonly site?: number; readonly units?: "mm" | "ft"; readonly wallLength?: number; readonly schema?: string }
+interface FileOptions { readonly site?: number; readonly units?: "mm" | "ft"; readonly wallLength?: number; readonly schema?: string; /** Ids no other file here has, as another tool's file would. */ readonly ownIds?: boolean }
 
 const num = (n: number): string => (Number.isInteger(n) ? `${n}.` : String(n));
 const FLOORS: readonly Floor[] = [{ name: "Lower", at: -3500 }, { name: "Entry", at: 0 }, { name: "Upper", at: 3600 }];
 
 /** A file whose storeys sit on a site placed at `site`, one wall on each. */
-function file(floors: readonly Floor[], { site = 0, units = "mm", wallLength = 5000, schema }: FileOptions = {}): string {
+function file(floors: readonly Floor[], { site = 0, units = "mm", wallLength = 5000, schema, ownIds = false }: FileOptions = {}): string {
   const f = IfcText.start(units);
+  if (ownIds) for (let i = 0; i < 100; i++) f.guid();
   const sitePlace = f.place(null, f.axis3([0, 0, site]));
   floors.forEach((floor, i) => {
     const p = f.place(sitePlace, f.axis3([0, 0, floor.at]));
@@ -44,8 +45,8 @@ const isFloorNote = (n: string) => /^This file places (its|the) floors?/.test(n)
 const floorNotes = (p: ReturnType<typeof plan>) => p.report.notes.filter(isFloorNote);
 const levelsOf = (records: ReturnType<typeof plan>["records"]) => records.flatMap((r) => (r.kind === "level" ? [[r.name, r.elevationMm]] : []));
 
-const BELOW = "This file places its floors 29 m below the heights it states for them. What came in is where the file places it, lined up with the linked model. "
-  + "To read the file's own heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. "
+const BELOW = "This file places its floors 29 m below the heights it states for them. They came in lined up with the linked model. "
+  + "To read the stated heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. "
   + "Move any other linked model of the same site by the same amount.";
 
 describe("a file whose floors are all one distance from the heights it states", () => {
@@ -106,6 +107,22 @@ describe("when only some of it can be compared", () => {
     }
   });
 
+  it("says nothing when only one of several storeys states a height", () => {
+    expect(floorNotes(plan(file([{ name: "Lower", at: 0, stated: "$" }, { name: "Upper", at: 3600, stated: "0." }])))).toEqual([]);
+    expect(floorNotes(plan(file([{ name: "Lower", at: 0, stated: "$" }, { name: "Upper", at: 3600 }], { site: -29_000 })))).toEqual([]);
+  });
+
+  it("says nothing when nothing converts", () => {
+    const text = file(FLOORS, { site: -29_000 });
+    const storeysOnly = plan(text.replace(/^#\d+\s*=\s*IFCRELCONTAINEDINSPATIALSTRUCTURE.*$\n?|^#\d+\s*=\s*IFCWALL.*$\n?/gm, ""));
+    expect(storeysOnly.report.converted).toBe(0);
+    expect(floorNotes(storeysOnly)).toEqual([]);
+    const model = metric();
+    const again = plan(text, landImport(model, plan(text, model).records).model);
+    expect(again.report.converted).toBe(0);
+    expect(floorNotes(again)).toEqual([]);
+  });
+
   it("says nothing when no storey states a height", () => {
     expect(floorNotes(plan(file(FLOORS.map((f) => ({ ...f, stated: "$" })), { site: -29_000 })))).toEqual([]);
   });
@@ -131,8 +148,8 @@ describe("when only some of it can be compared", () => {
 
   it("speaks of one floor when the file has one", () => {
     const [note] = floorNotes(plan(file([{ name: "Entry", at: 0 }], { site: -29_000 })));
-    expect(note).toContain("This file places its floor 29 m below the height it states for it. What came in is where the file places it,");
-    expect(note).toContain("To read the file's own height instead,");
+    expect(note).toContain("This file places its floor 29 m below the height it states for it. It came in lined up with the linked model.");
+    expect(note).toContain("To read the stated height instead,");
   });
 
   it("doesn't compare a storey whose placement can't be read", () => {
@@ -178,7 +195,7 @@ describe("when the linked model has been moved", () => {
 
 describe("when the project already has levels for these floors", () => {
   const text = file(FLOORS, { site: -29_000 });
-  const STAY = "This model already has levels for these floors at other heights. They stay where they are, so moving the linked model won't make them read the file's heights.";
+  const STAY = "This model already has levels for these floors at other heights. They stay where they are, so moving the linked model won't make them read the stated heights.";
 
   it("doesn't suggest a move that wouldn't help: the levels an earlier import made stay put", () => {
     const merged = landImport(metric(), plan(text).records).model;
@@ -194,6 +211,51 @@ describe("when the project already has levels for these floors", () => {
     const names = Object.values(right.elements).flatMap((e) => (e.kind === "level" ? [e.name] : []));
     expect(names).toEqual(expect.arrayContaining(["Lower", "Upper"]));
     expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW]);
+  });
+
+  describe("because another file of the site is merged, matched by height only", () => {
+    const frame = (floors: readonly Floor[]) => file(floors, { site: -29_000, ownIds: true });
+    const merged = () => landImport(metric(), plan(text, metric(), undefined, "v0").records).model;
+
+    it("doesn't suggest a move that would take this file away from that one", () => {
+      const p = plan(frame([{ name: "Frame bottom", at: -3500 }, { name: "Frame top", at: 3600 }]), merged());
+      expect(levelsOf(p.records)).toEqual([]);
+      expect(floorNotes(p)[0]).toContain(STAY);
+      expect(floorNotes(p)[0]).not.toContain("import it again");
+    });
+
+    it("nor when only some storeys match, with or without a stated height", () => {
+      for (const stated of ["-3500.", "$"]) {
+        const p = plan(frame([{ name: "Frame bottom", at: -3500, stated }, { name: "Frame mid", at: 1500 }, { name: "Frame top", at: 5500 }]), merged());
+        expect(levelsOf(p.records).map(([n]) => n)).toEqual(["Frame mid", "Frame top"]);
+        expect(floorNotes(p)[0]).toContain("already has levels for some of these floors at other heights.");
+        expect(floorNotes(p)[0]).not.toContain("import it again");
+      }
+    });
+
+    it("says that file's levels stay when no storey matches them, since it may be another building", () => {
+      const [note] = floorNotes(plan(frame([{ name: "Frame bottom", at: -3700 }, { name: "Frame top", at: 3400 }]), merged()));
+      expect(note).toContain("move the linked model up 29 m,");
+      expect(note).toMatch(/Levels an earlier import added stay where they are, with everything on them\.$/);
+    });
+  });
+
+  describe("and one is at the stated height, not where the file places the floor", () => {
+    const named = file([{ name: "Level 1", at: 0 }, { name: "Upper", at: 3600 }], { site: -29_000 });
+    const levelNotes = (p: ReturnType<typeof plan>) => p.report.notes.filter((n) => n.includes("check the level's height"));
+
+    it("doesn't also ask to check that level's height", () => {
+      const p = plan(named);
+      expect(floorNotes(p)).toEqual([BELOW]);
+      expect(levelNotes(p)).toEqual([]);
+      expect(plan(named, metric(), { dz: 29_000 }).report.notes).toEqual([]);
+    });
+
+    it("still asks when the floor note doesn't suggest the move, in the project's units", () => {
+      const silent = named.replace(/\.ELEMENT\.,[^)]*\)/g, ".ELEMENT.,$)");
+      expect(levelNotes(plan(silent))).toEqual([expect.stringMatching(/^Level "Level 1" is at 0 mm here but [-−]29.?000 mm in the file, so everything on it came in 29.?000 mm below the level/)]);
+      expect(levelNotes(plan(silent, hostModel()))[0]).toContain("95'-1 3/4\" below the level");
+    });
   });
 
   it("says when it is only some of them", () => {
