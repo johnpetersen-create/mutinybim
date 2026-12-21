@@ -268,6 +268,24 @@ describe("a riser names its sides the way the run it joins lies, as the kernel d
     }
   });
 
+  it("out of a leg rolled about its own length, which stays linked, it is named as with nothing to follow", () => {
+    const t = start();
+    const at: P3 = [0, 3000, 5000];
+    const roll = rad(20);
+    const leg = box(t, [0, 0, 5000], [0, 1, 0], [-Math.cos(roll), 0, Math.sin(roll)], 600, 300, 3000, undefined, "Leg");
+    const riser = box(t, at, [0, 0, 1], X(0), 600, 300, 2000);
+    const bend = fitting(t, "IFCDUCTFITTING", "Elbow", at, [[0, 2999.5, 5000], [0, 3000, 5000.5]]);
+    t.pset("Mechanical", [bend.id], SUPPLY);
+    join(t, port(t, leg, "End", at, [0, 1, 0]), bend.ports[0]!);
+    join(t, port(t, riser, "Start", at, [0, 0, -1]), bend.ports[1]!);
+    expect(linkedReasons(plan(t))).toContain("its rectangular section is turned about its own length");
+    const model = landImport(hostModel(), plan(t).records).model;
+    const up = runsOf(model).find(isPlumb)!;
+    // Not followed: a leg that is the 600 side along x would have named the riser 600 x 300.
+    expect(up.size).toEqual({ shape: "rect", width: 300, height: 600 });
+    sameCorners(drawn(model, up), filed(600, 300, 0));
+  });
+
   it("with nothing level to follow, it is named as before: its width is the side nearer north-south", () => {
     for (const [xDir, x, y] of [[X(0), 600, 300], [X(90), 300, 600]] as Array<[P3, number, number]>) {
       const t = start();
