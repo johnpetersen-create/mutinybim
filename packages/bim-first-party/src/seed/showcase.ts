@@ -277,6 +277,7 @@ import { showcaseSchematicFitSheet, showcaseSchematicFitViews } from "./showcase
 import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_GROUP, VENT_HEADER_SYSTEM, showcaseVentHeaderDrains, showcaseVentHeaderFixtures, showcaseVentHeaderHeader, showcaseVentHeaderNames, showcaseVentHeaderSheet, showcaseVentHeaderSize, showcaseVentHeaderSizing, showcaseVentHeaderStackVents } from "./showcase-vent-header";
 import { VENT_HEADER_SLOPE_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, showcaseVentHeaderRegrade, showcaseVentHeaderRuns, showcaseVentHeaderSheet as showcaseVentHeaderSlopeSheet } from "./showcase-vent-header-slope";
 import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } from "./showcase-riser-datum";
+import { EXCLUDE_GENERIC_IMPORT_STUDY, showcaseGenericImportCategoryCommands } from "./showcase-generic-import-category";
 import { showcaseStructural3dDisciplineCommands } from "./showcase-structural-3d-discipline";
 
 /**
@@ -4092,7 +4093,7 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...MECHANICAL_EQUIPMENT_SCHEDULE,
           name: "ROOFTOP UNIT SCHEDULE",
-          filters: [{ path: "mark", op: "contains", value: "RTU" }, EXCLUDE_PART_LEVEL_STUDY],
+          filters: [{ path: "mark", op: "contains", value: "RTU" }, EXCLUDE_PART_LEVEL_STUDY, EXCLUDE_GENERIC_IMPORT_STUDY],
           // Compare the actual joined diffusers with each unit's declared supply outlet.
           columns: MECHANICAL_EQUIPMENT_SCHEDULE.columns.filter((c) => c.id !== "own.exhaust_cfm").flatMap((c) =>
             c.id === "own.cfm" ? [c, { kind: "field" as const, id: "supply.terminal_flow", path: "supply.terminal_flow", heading: "JOINED SUPPLY" }] : [c]),
@@ -4120,7 +4121,7 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...MECHANICAL_EQUIPMENT_SCHEDULE,
           name: "EXHAUST FAN SCHEDULE",
-          filters: [{ path: "mark", op: "contains", value: "EF" }, EXCLUDE_PART_LEVEL_STUDY],
+          filters: [{ path: "mark", op: "contains", value: "EF" }, EXCLUDE_PART_LEVEL_STUDY, EXCLUDE_GENERIC_IMPORT_STUDY],
           columns: MECHANICAL_EQUIPMENT_SCHEDULE.columns.filter(
             (c) => c.id !== "own.cooling_capacity" && c.id !== "own.heating_capacity" && c.id !== "own.cfm" && c.id !== "own.outdoor_cfm" && c.id !== "vendor.curb_size",
           ),
@@ -4161,7 +4162,7 @@ function buildShowcase(modelId: string): ModelState {
             { id: "vendor.manufacturer", kind: "field", path: "vendor.manufacturer", heading: "MANUFACTURER", hideWhenEmpty: true },
             { id: "vendor.model", kind: "field", path: "vendor.model", heading: "MODEL", hideWhenEmpty: true },
           ],
-          filters: [{ path: "type_mark", op: "present" }, EXCLUDE_PART_LEVEL_STUDY],
+          filters: [{ path: "type_mark", op: "present" }, EXCLUDE_PART_LEVEL_STUDY, EXCLUDE_GENERIC_IMPORT_STUDY],
           sort: [{ path: "type_mark", direction: "asc" }],
           footerNotes: [
             "1. Coordinate electrical disconnect, starter, and roof curb dimensions with submitted equipment shop drawings.",
@@ -5480,6 +5481,7 @@ function buildShowcase(modelId: string): ModelState {
   // Append CAD-standard Mechanical & Plumbing Drafting Details sheets (M-501 & P-501 + live P-001 Plumbing Legend)
   // P-501 details include the projected indirect discharge gap at RPZ-1.
   m = appendShowcaseDetails(m);
+  m = runCmds(m, showcaseGenericImportCategoryCommands());
 
   // Structural S-504: precast connection details drawn with the Structural add-on's parametric detail components
   m = appendShowcasePrecastDetails(m);

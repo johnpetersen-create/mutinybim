@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "generic-import-category", title: "Generic imported geometry visibility",
+    builds: "Places synthetic generic IFC-proxy geometry beside explicitly categorized equipment. A Structural 3D view hides Equipment while keeping the generic proxy; a second view hides it through the gen.generic_model category override. No structural member is inferred.",
+    topics: ["generic models", "imported geometry", "IFC", "category visibility", "equipment", "structural 3D", "categoryOverrides"] },
   { name: "resize-door", title: "Resize door",
     builds: "Widen a sample door in place. Set showcase to true to resize D102 on A-103.",
     topics: ["resizeOpening", "door width", "A-103"] },

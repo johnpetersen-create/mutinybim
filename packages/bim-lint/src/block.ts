@@ -1,4 +1,5 @@
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "./geometry/convex";
 import { INCOMPLETE_TRAVEL_COVERAGE } from "./rules/packs/spatial";
 import { partBodyRole } from "./shapes";
@@ -100,6 +101,12 @@ export interface LintEditInput {
  */
 export function lintEdit(engine: LintEngine, input: LintEditInput): LintBlock {
   const t0 = performance.now();
+  // Scope edit planning and pair-rule discovery together. The engine resolves
+  // each model snapshot when it crosses from before to after.
+  return withDefaultModelStatePacks(input.before, () => lintModelEdit(engine, input, t0));
+}
+
+function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): LintBlock {
   const { before, after, changedIds, options } = input;
   const config = options.config;
   const budget = input.budgetMs ?? LINT_BUDGET_MS;

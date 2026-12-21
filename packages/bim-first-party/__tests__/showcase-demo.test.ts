@@ -1057,6 +1057,7 @@ describe("createShowcaseDemoModel", () => {
       "G-027",
       "G-028",
       "G-029",
+      "G-030",
       "G-031",
       "G-057",
       "G-058",
@@ -1189,6 +1190,19 @@ describe("createShowcaseDemoModel", () => {
         expect(plan).toContain("Inspect decision");
       } else if (sh.number === "G-058") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
+      } else if (sh.number === "G-030") {
+        const view = model.elements["view-g030-generic-import"];
+        if (view?.kind !== "view") throw new Error("Missing generic import view");
+        const visible = new Set(visibleViewLevelElements(model, view).map((el) => el.id as string));
+        expect(visible.has("g030-generic-proxy")).toBe(true);
+        expect(visible.has("g030-explicit-rtu")).toBe(false);
+        const other = model.elements["view-g030-equipment"];
+        if (other?.kind !== "view") throw new Error("Missing equipment comparison view");
+        const equipment = visibleViewLevelElements(model, other).map((el) => el.id);
+        expect(equipment).toContain("g030-explicit-rtu");
+        expect(equipment).not.toContain("g030-generic-proxy");
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("GENERIC IMPORTS STAY OUT OF THE EQUIPMENT CATEGORY");
       } else if (sh.number === "G-057") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
       } else if (sh.number === "E-001") {
@@ -1792,6 +1806,19 @@ describe("createShowcaseDemoModel", () => {
       expect(center.y - size.y / 2).toBeGreaterThan(12);
       expect(bottom).toBeLessThan(paper.y - 12);
       if (left < origin.x + note.note.box.width) expect(bottom).toBeLessThan(origin.y);
+    }
+  });
+
+  it("keeps both G-030 visibility samples out of the building quantities", () => {
+    for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff", "view-sched-rtu"]) {
+      const view = model.elements[id];
+      if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error(`Missing schedule ${id}`);
+      const paper = scheduleV2Paper(model, view.props.scheduleV2);
+      if (paper.kind !== "list") throw new Error(`Expected list schedule ${id}`);
+      const measured = paper.table.evaluated.elementIds.flat();
+      expect(measured).toContain("rtu-1");
+      expect(measured).not.toContain("g030-generic-proxy");
+      expect(measured).not.toContain("g030-explicit-rtu");
     }
   });
 

@@ -183,11 +183,10 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
   };
 }
 
-/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here. */
-function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: number, mount?: PartInstance["mount"]): Convex[] {
+/** A placed part's primitives, already mounted in its local frame, as world convex pieces. */
+function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Convex[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
   const pieces: Convex[] = [];
-  const prims = mountedGeometry(drawn, mount);
   for (const prim of prims) {
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
@@ -227,7 +226,7 @@ function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: nu
   return pieces;
 }
 
-/** A modeled part's solid as placed convex pieces, plus its hoods, louvers and screens. Throws when the part doesn't resolve (callers report it). */
+/** A modeled part's solid as placed convex pieces, before connector accessories. Throws when the part doesn't resolve (callers report it). */
 function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] {
   const out: Convex[] = [];
   // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
@@ -240,14 +239,17 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
     }
     out.push(hullConvex(pts, piece.indices));
   }
-  out.push(...partPieces(el, placedIntakePrimitives(type, el), z));
   return out;
 }
 
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
-const approximations = new WeakMap<readonly Convex[], string>();
+const approximations = new WeakMap<readonly Convex[], "mesh" | "features">();
+export function usesMeshHulls(pieces: readonly Convex[]): boolean {
+  return approximations.get(pieces) === "mesh";
+}
 export function partApproximation(pieces: readonly Convex[]): string | undefined {
-  return approximations.get(pieces);
+  const source = approximations.get(pieces);
+  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : undefined;
 }
 
 /** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
@@ -299,9 +301,13 @@ export function convexHull2(points: ReadonlyArray<{ readonly x: number; readonly
 }
 
 /** A part's resolved feature primitives, or the reason they don't resolve. */
-export function partPrimitives(type: PartTypeElement, part: PartInstance): { prims: ResolvedPrimitive[] } | { error: string } {
+export function partPrimitives(type: PartTypeElement, part: PartInstance): { prims: ResolvedPrimitive[]; extras: ResolvedPrimitive[] } | { error: string } {
   try {
-    return { prims: resolveGeometry(type.definition, part.values) };
+    const prims = mountedGeometry(resolveGeometry(type.definition, part.values), part.mount);
+    // Connector accessories follow their mounted connector. Resolve them once,
+    // including instance overrides, for the spatial index and every narrow phase.
+    const extras = part.intakes || type.definition.connectors.some(c => c.intake) ? placedIntakePrimitives(type, part) : [];
+    return { prims, extras };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -695,7 +701,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const z = levelElevation(elements, el.levelId) + el.offsetMm;
       const resolved = partPrimitives(type, el);
       if ("error" in resolved) return null;
-      const prims = mountedGeometry(resolved.prims, el.mount);
+      const { prims, extras } = resolved;
+      prims.push(...extras);
       const box = primsBox(el, prims, z);
       if (!box) return null;
       const role = partBodyRole(elements, el, type);
@@ -704,18 +711,18 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
           const prisms = partClashPrisms(type.definition, el.values);
           if (prisms?.length) {
             const pieces = placePrisms(prisms, el, z);
-            const extras = placedIntakePrimitives(type, el);
             const bores = partThroughRings(prisms);
             if (bores.length && extras.length === 0) hollowBodies.set(pieces, bores.map(([entry]) => entry.map(prismPlacement(el, z))));
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
           const mesh = partGeometryReady();
-          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, resolved.prims, z, el.mount);
-          approximations.set(approximate, mesh ? "mesh hulls" : "feature boxes");
+          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, prims, z);
+          if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
+          approximations.set(approximate, mesh ? "mesh" : "features");
           return approximate;
         }
-        return partPieces(el, resolved.prims, z, el.mount);
+        return partPieces(el, prims, z);
       } };
     }
     case "duct_segment": {
