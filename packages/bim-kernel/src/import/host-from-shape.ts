@@ -26,7 +26,7 @@ import type { ImportProduct } from "./types";
  * on the wall it stands in front of: one on its level, parallel to it, its back face within `CAVITY_MM` of the wall's face,
  * its width inside the wall's length (leaving some beside it) and its middle between the wall's bottom and top, with
  * another leaf (whole or in pieces) on its other side. Its depth and place are read in the wall's own direction (from its
- * extrusions, or its box only when the wall runs along x or y). Hosting it waits on a place across the wall (#927).
+ * extrusions or traced mesh, or its box only when the wall runs along x or y). Hosting waits on a place across the wall (#927).
  */
 
 /** How far the middle of a door or window may be outside a wall's faces and still be in it (frames stand proud). */
@@ -294,21 +294,29 @@ function spanIn(f: Frame, p: ImportProduct): Span | null {
     if (!b || !square(f)) return null;
     points = [b.min, b.max, { x: b.min.x, y: b.max.y }, { x: b.max.x, y: b.min.y }];
   }
-  return spanOf(f, points);
+  return spanOf(f, [points]);
 }
 
-/** A door's or window's span in a frame, all of its body: when only some of its solids were read (a sill, a handle), its box's. */
+/**
+ * Project the whole traced mesh in the wall frame for both hosting and cutting the opening. Even a
+ * small turn can make the world box reach the wall centre or fill a gap the actual frame misses.
+ */
+export function openingMeshSpan(geometry: ImportProduct["geometry"], o: Turn, u: Turn): Span | null {
+  const evidence = geometry.boxEvidence;
+  return typeof evidence === "object" ? spanOf({ o, u }, evidence.faces) : null;
+}
+
+/** A door's or window's full span. A partial read (e.g. a sill or handle) cannot stand for the whole frame. */
 function bodySpan(f: Frame, p: ImportProduct): Span | null {
-  return spanIn(f, p.geometry.unread ? { ...p, geometry: { ...p.geometry, extrusions: [] } } : p);
+  return openingMeshSpan(p.geometry, f.o, f.u) ?? spanIn(f, p.geometry.unread ? { ...p, geometry: { ...p.geometry, extrusions: [] } } : p);
 }
 
-function spanOf(f: Frame, points: readonly Turn[]): Span | null {
-  if (points.length === 0) return null;
+function spanOf(f: Pick<Frame, "o" | "u">, faces: readonly (readonly Turn[])[]): Span | null {
   let aLo = Infinity;
   let aHi = -Infinity;
   let cLo = Infinity;
   let cHi = -Infinity;
-  for (const q of points) {
+  for (const face of faces) for (const q of face) {
     const a = (q.x - f.o.x) * f.u.x + (q.y - f.o.y) * f.u.y;
     const c = -(q.x - f.o.x) * f.u.y + (q.y - f.o.y) * f.u.x;
     aLo = Math.min(aLo, a);
@@ -316,7 +324,7 @@ function spanOf(f: Frame, points: readonly Turn[]): Span | null {
     cLo = Math.min(cLo, c);
     cHi = Math.max(cHi, c);
   }
-  return { aLo, aHi, cLo, cHi };
+  return aLo === Infinity ? null : { aLo, aHi, cLo, cHi };
 }
 
 /**
@@ -360,7 +368,7 @@ export function placeInWall(wall: Wall, opening: ImportProduct): "in" | "in_fron
 
 /**
  * Whether a door or window would be drawn beside where the file has it: its middle is outside the wall's faces and its
- * body doesn't reach the wall's middle. False when its depth can't be read (a mesh in a wall at an angle).
+ * body doesn't reach the wall's middle. False when its depth can't be read (only a world box in a wall at an angle).
  */
 function besideWall(wall: Wall, opening: ImportProduct): boolean {
   const f = frameOfWall(wall);
@@ -395,10 +403,10 @@ function behind(
     if (!g || Math.abs(g.u.x * f.u.y - g.u.y * f.u.x) > ALIGN_SIN) return false;
     const n = { x: (-g.u.y * g.thickness) / 2, y: (g.u.x * g.thickness) / 2 };
     const end = { x: g.o.x + g.u.x * g.length, y: g.o.y + g.u.y * g.length };
-    q = spanOf(f, [
+    q = spanOf(f, [[
       { x: g.o.x + n.x, y: g.o.y + n.y }, { x: g.o.x - n.x, y: g.o.y - n.y },
       { x: end.x + n.x, y: end.y + n.y }, { x: end.x - n.x, y: end.y - n.y },
-    ]);
+    ]]);
   } else {
     q = spanIn(f, other.product);
     if (q && q.aHi - q.aLo <= q.cHi - q.cLo) return false;

@@ -411,15 +411,15 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
   }
 
   /** A 100 thick wall in two pieces drawn from `from` at `deg`, with a gap for a 900 door that reaches its top; the door's middle `off` from the wall's. */
-  function piecesAt(deg: number, from: readonly [number, number], off: number, mesh: boolean) {
+  function piecesAt(deg: number, from: readonly [number, number], off: number, mesh: boolean, width = 900) {
     const a = (deg * Math.PI) / 180;
     const f = IfcText.start();
     f.storey("Level 1", 0);
     const items = [[0, 1500], [2400, 6000]].map(([x0, x1]) => f.extrude(f.rect(x1! - x0!, 100, [(x0! + x1!) / 2, 0]), 2700));
     f.product("Level 1", "IFCWALL", "Pieces", [from[0], from[1], 0], f.body(items), ".STANDARD.", { axis: [Math.cos(a), Math.sin(a), 0] });
     const at: [number, number] = [from[0] + 1950 * Math.cos(a) - off * Math.sin(a), from[1] + 1950 * Math.sin(a) + off * Math.cos(a)];
-    if (mesh) meshed(f, "door", "D", at, 0, 900, 2700, deg, 40);
-    else loose(f, "Level 1", "door", "D", at, 0, 900, 2700, deg, 40);
+    if (mesh) meshed(f, "door", "D", at, 0, width, 2700, deg, 40);
+    else loose(f, "Level 1", "door", "D", at, 0, width, 2700, deg, 40);
     const { byName, landed } = plan(f.text());
     const wallMade = byName.get("Pieces");
     return { wall: wallMade !== undefined, door: byName.has("D"), holes: wallMade ? hostVoidsOf(landed.elements, wallMade.id).length : 0 };
@@ -439,27 +439,29 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
     }
   });
 
-  it.each([0, 30, 90])("a wall in pieces at %i degrees never closes over the gap of a door that is only a mesh", (deg) => {
-    for (const off of [75.3, 90, 110, 170]) for (const side of [1, -1]) expect(piecesAt(deg, [0, 0], side * off, true)).toEqual(BOTH_LINKED);
+  it.each([0, 4, 30, 86, 90])("a wall in pieces at %i degrees never closes over the gap of a door that is only a mesh", (deg) => {
+    for (const off of [65, 75.3, 90, 110, 170]) for (const side of [1, -1]) expect(piecesAt(deg, [0, 0], side * off, true)).toEqual(BOTH_LINKED);
+    // At 30 degrees the 880 mm frame's world box projects to 915 mm, wider than the 900 mm gap.
+    expect(piecesAt(deg, [0, 0], 0, true, 880)).toEqual(BOTH_LINKED);
     expect(piecesAt(deg, [0, 0], 20, true)).toEqual(BOTH_IN);
   });
 
-  it("a window that is only a mesh, in or by a wall at an angle: in a wall that holds its middle within 25 mm of its face, else linked", () => {
-    // Its depth across a turned wall can't be read, so what `IN_FRONT` needs isn't known.
-    for (const [off, hosted] of [[0, true], [107, true], [130, true], [134, false], [230, false]] as const) {
-      const a = Math.PI / 6;
+  it.each([0, 4, 30, 86, 90])("uses a mesh window's faces to check its depth at %i degrees", (deg) => {
+    // The leaf ends at 107 mm. At 130 mm the frame overlaps the leaf by 7 mm but does not reach its centre.
+    for (const [off, hosted] of [[0, true], [107, true], [130, false], [134, false], [230, false]] as const) {
+      const a = (deg * Math.PI) / 180;
       const at = (along: number, across: number): [number, number] => [along * Math.cos(a) - across * Math.sin(a), along * Math.sin(a) + across * Math.cos(a)];
       const f = IfcText.start();
       f.storey("Level 1", 0);
-      wall(f, "Level 1", "Inner", [0, 0], 6000, 214, 3000, 30);
+      wall(f, "Level 1", "Inner", [0, 0], 6000, 214, 3000, deg);
       // An outer leaf in pieces either side of it, across the cavity.
-      wall(f, "Level 1", "Outer left", at(0, 230), 2400, 100, 3000, 30);
-      wall(f, "Level 1", "Outer right", at(3600, 230), 2400, 100, 3000, 30);
-      meshed(f, "window", "W", at(3000, off), 900, 1200, 1200, 30, 60);
+      wall(f, "Level 1", "Outer left", at(0, 230), 2400, 100, 3000, deg);
+      wall(f, "Level 1", "Outer right", at(3600, 230), 2400, 100, 3000, deg);
+      meshed(f, "window", "W", at(3000, off), 900, 1200, 1200, deg, 60);
       const { byName, landed, linked } = plan(f.text());
       expect(byName.has("W")).toBe(hosted);
       expect(hostVoidsOf(landed.elements, get(byName, "Inner").id)).toHaveLength(hosted ? 1 : 0);
-      expect(linked).toEqual(hosted ? [] : [{ label: "Windows", reason: NONE, count: 1 }]);
+      expect(linked).toEqual(hosted ? [] : [{ label: "Windows", reason: IN_FRONT, count: 1 }]);
     }
   });
 
