@@ -545,3 +545,47 @@ describe("True North vs Plan North separation (#853)", () => {
     expect(planAzimuthToTrueAzimuthDeg(350, 30)).toBe(320);
   });
 });
+
+describe("Slab edge thickenings leave the thermal inputs of a slab as they were", () => {
+  const walls = { south: { thickness: 200 }, east: { thickness: 200 }, north: { thickness: 200 }, west: { thickness: 200 } };
+  const slabType = makeElementType("type-concrete-slab", "6\" Cast-in-Place Concrete Slab", ["slab"], { "material.id": "architecture.concrete_slab" });
+  const plain = () => makeRectRoom({ extraElements: [slabType], walls, slab: { thickness: 150, typeId: "type-concrete-slab" } });
+
+  /** The same model with turned-down edges on its slab: stored on the slab, never on its thickness, outline or type. */
+  function turnedDown(): ModelState {
+    const model = plain();
+    const slab = model.elements["slab-l1"] as Slab;
+    const south = { from: { x: 0, y: 0 }, to: { x: 10_000, y: 0 }, ordinal: 0, edgeCount: 1, vertexCount: 4 };
+    const east = { from: { x: 10_000, y: 0 }, to: { x: 10_000, y: 6_000 }, ordinal: 1, edgeCount: 1, vertexCount: 4 };
+    const next: Slab = {
+      ...slab,
+      edgeThickenings: [
+        { id: "south", run: south, widthMm: 400, depthMm: 500, profile: "rectangular" },
+        { id: "east", run: east, widthMm: 300, depthMm: 450, profile: "tapered", bottomWidthMm: 150 },
+      ],
+    };
+    return { ...model, elements: { ...model.elements, [slab.id]: next } };
+  }
+
+  it("compiles the same EnergyPlus document, with the same mass layer, thickness and areas", () => {
+    const before = compileModelToEpJson(plain());
+    const after = compileModelToEpJson(turnedDown());
+    expect(validateEpJsonDocument(after.epJson).ok).toBe(true);
+    expect(after.epJson).toEqual(before.epJson);
+    const doc = after.epJson as Record<string, Record<string, Record<string, unknown>>>;
+    // Still a 150 mm slab (the edge concrete is not averaged into it).
+    expect(doc.Material?.["architecture.concrete_slab_t150"]?.thickness).toBe(0.15);
+    expect(Object.keys(doc.Material ?? {}).filter((name) => name.startsWith("architecture.concrete_slab"))).toEqual(["architecture.concrete_slab_t150"]);
+  });
+
+  it("reports the same envelope assemblies and surfaces", () => {
+    const before = extractThermalEnvelopeAndAssumptions(plain());
+    const after = extractThermalEnvelopeAndAssumptions(turnedDown());
+    expect(after).toEqual(before);
+  });
+
+  it("solves the same design-day loads", () => {
+    const loads = (model: ModelState) => evaluateAnalyticalDesignDaySpaces({ model });
+    expect(loads(turnedDown())).toEqual(loads(plain()));
+  });
+});

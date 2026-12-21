@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -77,6 +77,18 @@ const globalIdOf = (el: object): string | null => {
   return typeof id === "string" ? id : null;
 };
 
+/** A room's body as `ifc.roomBody` reads it: what an IFC export sweeps its IfcSpace to. */
+export interface IfcRoomBodyRead {
+  readonly roomId: string;
+  /** Its floor above (negative: below) its level, mm. 0 when it sits on its level. */
+  readonly floorOffsetMm: number;
+  /**
+   * Floor to ceiling, mm, as the room states it (a room brought in from an IFC file keeps its body's). Null: not
+   * stated; an IFC export then sweeps it to the next storey, or to a display height it names in its report.
+   */
+  readonly heightMm: number | null;
+}
+
 function elementOf(ctx: ScriptContext, helper: string, elementId: string) {
   if (typeof elementId !== "string" || !elementId) throw new ScriptRunError(`${helper} needs an element id.`);
   return onWorking(ctx, helper, (model) => {
@@ -152,5 +164,13 @@ export const ifc = {
       });
       return { hostId, kind: "wall", ifcGlobalId: globalIdOf(el), holes: holes.sort((a, b) => (a.from ?? 0) - (b.from ?? 0)) };
     });
+  },
+
+  /** A room's floor offset from its level and its stated height: the body an IFC export writes for it. Reads the model only. */
+  roomBody(ctx: ScriptContext, roomId: string): IfcRoomBodyRead {
+    const el = elementOf(ctx, "ifc.roomBody", roomId);
+    if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
+    const body = roomBody(el);
+    return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
   },
 };

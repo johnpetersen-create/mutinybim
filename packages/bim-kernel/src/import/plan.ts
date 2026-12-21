@@ -447,7 +447,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (notes.size < 200) notes.add(text);
   };
   // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
-  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units: unitSystemOf(opts.model) });
+  const units = unitSystemOf(opts.model);
+  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units });
   const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
@@ -590,6 +591,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         if (row.reviewed) selectedGroup = id;
         return row.reviewed;
       },
+      units,
       cls,
       fields: choice.fields,
       options: choice.options,
@@ -720,7 +722,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const [sourceId, wall] of angled) {
       const id = converted.get(sourceId);
       const joins = id ? lineJoinsOf(elements, id) : null;
-      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, unitSystemOf(opts.model), wall.stepped === true) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, units, wall.stepped === true) : null;
       if (text) note(text);
     }
   }

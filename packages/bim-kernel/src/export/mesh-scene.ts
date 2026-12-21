@@ -21,7 +21,7 @@ import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } fro
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
 import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
-import { ceilingBody, slabBody } from "../drawing/layer-bodies";
+import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -390,6 +390,21 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   addWallLoop(outer);
   // Holes are CW, so a -> b naturally puts outward normal pointing into the hole cavity!
   for (const h of holes) addWallLoop(h);
+}
+
+/** A turned-down edge: per slab edge, the band's two sides, ends and bottom (the top face is the slab's underside, already there). */
+function appendEdgeThickening(builder: MeshBuilder, edge: EdgeThickeningBody): void {
+  const at = (q: Vec2, z: number): RunPoint => p3(q.x, q.y, tiltedZ(z, edge.tilt, q));
+  for (const seg of edge.segments) {
+    const top = [seg.outerA, seg.outerB, seg.innerTopB, seg.innerTopA].map((q) => at(q, edge.underZ));
+    const bot = [seg.outerA, seg.outerB, seg.innerBotB, seg.innerBotA].map((q) => at(q, edge.bottomZ));
+    // The ring runs counter-clockwise with the slab on its left, so each side a -> b has its outward normal to the right.
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      builder.addFlatQuad(bot[i] as RunPoint, bot[j] as RunPoint, top[j] as RunPoint, top[i] as RunPoint);
+    }
+    builder.addFlatQuad(bot[0] as RunPoint, bot[3] as RunPoint, bot[2] as RunPoint, bot[1] as RunPoint);
+  }
 }
 
 function ringOutline(r: Ring, radialSegments: number): RunPoint[] {
@@ -923,6 +938,8 @@ function appendElementGeometry(
       // The same body printed 3D views draw (`layer-bodies.ts`).
       const body = slabBody(el, elementFloorMm(model, el));
       if (body) appendPrism(builder, body.outline, body.holes, body.z0, body.z1, body.tilt, body.tilt);
+      // Its turned-down edges hang below the underside, so they share no volume with the body above.
+      for (const edge of slabEdgeBodies(el, elementFloorMm(model, el))) appendEdgeThickening(builder, edge);
       return "handled";
     }
     case "ceiling": {

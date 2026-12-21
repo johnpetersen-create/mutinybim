@@ -518,11 +518,26 @@ test("deleting a model deletes its files' rows and contents and leaves another m
   expect((await get(`/files/${modelFileId(keptIssue)}`, owner)).status).toBe(200);
 
   // A file the disk refuses to read is a 503 that says to try again, not a crash or a missing file.
-  await chmod(path.join(files, keptIssue), 0o000);
-  const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
-  expect(refused.status).toBe(503);
-  expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
-  await chmod(path.join(files, keptIssue), 0o644);
+  const unreadable = path.join(files, keptIssue);
+  // Windows chmod changes the read-only attribute, and root can read mode 000.
+  // Inject the same open failure only where a mode change cannot deny the read.
+  const fs = jest.requireActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const openFile = fs.open;
+  const denied = process.platform === "win32" || process.getuid?.() === 0
+    ? jest.spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {
+        if (file === unreadable) throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+        return openFile(file, flags, mode);
+      })
+    : null;
+  if (!denied) await chmod(unreadable, 0o000);
+  try {
+    const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
+  } finally {
+    if (denied) denied.mockRestore();
+    else await chmod(unreadable, 0o644);
+  }
 
   // A listed file whose contents went missing says so instead of failing.
   await rm(path.join(files, keptPrint));

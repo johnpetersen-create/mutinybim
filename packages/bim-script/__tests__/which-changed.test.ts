@@ -78,6 +78,24 @@ describe("checks.whichChanged", () => {
     expect(reported(out, "walls after")).toBe(1);
   });
 
+  it("protects the outer local trial on both baseline and hypothetical reads", async () => {
+    const out = await run(ctx => {
+      const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+      ctx.history.begin();
+      const groups = { walls: wall(ctx, level, 0) };
+      const result = checks.whichChanged(ctx, { groups, result(c) {
+        for (const action of ["begin", "commit", "undo"] as const) {
+          expect(() => c.history[action]()).toThrow(`ctx.history.${action} can't run inside checks.whichChanged`);
+        }
+        return c.model.ofKind("wall").length;
+      } });
+      ctx.history.commit();
+      ctx.history.undo();
+      ctx.report("counts", [result.now, result.groups[0]?.value, ctx.model.ofKind("wall").length]);
+    });
+    expect(reported(out, "counts")).toEqual([1, 0, 0]);
+  });
+
   it("refuses an edit or report inside the result, and ids not in the model", async () => {
     await expect(run((ctx) => {
       const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });

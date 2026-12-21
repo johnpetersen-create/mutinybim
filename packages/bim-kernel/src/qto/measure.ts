@@ -7,6 +7,7 @@ import type { PackSet } from "../packs/set";
 import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
+import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
@@ -132,7 +133,9 @@ const SLAB_RULE: MeasureRuleDef = {
   measures: [
     primary({ key: "qto.area", kind: "area", unit: "m2", from: "plan area less its holes", label: "Area" }),
     { key: "qto.area_surface", kind: "area", unit: "m2", from: "top surface area along its slope, less its holes", label: "Surface area" },
-    { key: "qto.volume", kind: "volume", unit: "m3", from: "plan area × plumb thickness", label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: "plan area × plumb thickness, plus its turned-down edges (below its underside, so never counted twice)", label: "Volume" },
+    { key: "qto.volume_edge_thickening", kind: "volume", unit: "m3", from: "the concrete of its turned-down or thickened edges alone, already in Volume", label: "Edge thickening volume" },
+    { key: "qto.edge_thickening_unbound", kind: "count", unit: "ea", from: "turned-down edges kept on it that no longer fit (their edge is gone from the outline, or they overlap): measured as nothing", label: "Unbound edge thickenings" },
     COUNT,
     MASS_UNIT,
   ],
@@ -146,6 +149,13 @@ const SLAB_RULE: MeasureRuleDef = {
     const out: Record<string, number> = { "qto.area": area, "qto.area_surface": g ? area * Math.sqrt(1 + g.x * g.x + g.y * g.y) : area, "qto.count": 1 };
     const t = num(el.thickness);
     if (t !== null && t > 0) out["qto.volume"] = (area * t) / MM_PER_M;
+    // Turned-down edges hang below the underside: their concrete adds to the slab's, with its own figure beside it. A slab without any measures as it always did.
+    const edges = readSlabEdgeThickenings(el);
+    if (edges.resolved.length > 0 && t !== null && t > 0) {
+      out["qto.volume_edge_thickening"] = edges.volumeM3;
+      out["qto.volume"] = (out["qto.volume"] ?? 0) + edges.volumeM3;
+    }
+    if (edges.dormant.length > 0) out["qto.edge_thickening_unbound"] = edges.dormant.length;
     withUnitMass(out, elements, el, 1);
     return out;
   },
