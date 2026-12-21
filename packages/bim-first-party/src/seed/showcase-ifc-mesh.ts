@@ -28,9 +28,9 @@ const PLAN = "view-g921-ifc-mesh-plan";
 const SECTION = "view-g921-ifc-mesh-section";
 export const IFC_MESH_SHOWCASE_SHEET = SHEET;
 const SOURCE_KEY = "showcase-mesh";
-/** North of the G-912 partition, clear of the buildings and the site lighting grid. */
+/** North of the G-912 partition and G-914's wall and slab, clear of the buildings and the site lighting grid. */
 export const IFC_MESH_X0 = -200_000;
-export const IFC_MESH_Y0 = 262_000;
+export const IFC_MESH_Y0 = 290_000;
 export const IFC_MESH_PART_IDS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003"] as const;
 
 type V = readonly [number, number, number];
