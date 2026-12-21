@@ -2648,6 +2648,14 @@ export const building = {
   compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult {
     return compareWallAlternatives(ctx, spec);
   },
+  /** Resize about the existing centre station and sill. Give both dimensions for a round opening. */
+  resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void {
+    ctx.edit({
+      type: "set_opening_size", elementIds: [openingId],
+      ...(size.width !== undefined ? { widthMm: mm(size.width, "Opening width") } : {}),
+      ...(size.height !== undefined ? { heightMm: mm(size.height, "Opening height") } : {}),
+    });
+  },
   /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });

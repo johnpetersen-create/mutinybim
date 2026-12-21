@@ -35,6 +35,9 @@ const pin = z.object({
   mainHead: z.number().int().nonnegative(), targetId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(), digests,
 }).strict();
 const proposalId = z.string().uuid();
+// Only the proposal provider handles this extra pin. It cannot be sent to
+// the editor's propose endpoint or obtained by inventing a pull transition.
+const agentPin = pin.extend({ pull: z.object({ id: proposalId, version: z.number().int().nonnegative() }).strict().optional() });
 export const mergeRequest = z.object({
   projectId: z.string().regex(/^[a-z0-9-]{8,64}$/),
   request: z.discriminatedUnion("action", [
@@ -100,7 +103,7 @@ export interface MergeRecords {
 type Pin = z.infer<typeof pin>;
 /** What an assistant's `branches.proposeMerge` would save, read before the person approves it. Nothing is saved. */
 export interface AgentProposalPlan {
-  readonly pin: Pin;
+  readonly pin: z.infer<typeof agentPin>;
   readonly targetName: string;
   readonly parts: Preview["parts"];
   readonly conflicts: Preview["conflicts"];
@@ -132,6 +135,18 @@ function legacyPull(r: Review, author: PullPerson, number: number): PullData {
     reviewerIds: [], checks: r.checks ?? null, threads: [],
     events: [{ id: r.id, author, ...(r.agent ? { agent: r.agent } : {}), ...heads, kind: "opened", body: r.summary ?? r.preview.branchName, createdAt: r.created }],
   };
+}
+
+/** Both submission paths preserve the discussion and only carry decisions
+ * on unchanged parts. Neither may grant an approval or land a change. */
+function refreshedReview(r: Review, pull: PullData, by: PullAuthor, preview: Preview, checks: PullChecks, targetId: string | null, moved: boolean, summary?: string): Review {
+  const id = randomUUID();
+  const digests = new Set(preview.parts.map(part => part.deltaDigest));
+  const body = `Updated from revision ${r.preview.branchHead}.${summary ? " " + summary : ""}`;
+  // Identical changes reviewed for another destination still need approval here.
+  const decisions = r.decisions.filter(d => digests.has(d.delta_digest) && (!moved || d.decision === "declined"));
+  return { ...r, id, preview, targetId, decisions: decisions.map(d => ({ ...d, proposal_id: id })),
+    pull: changedPull({ ...pull, checks }, by, preview, "refreshed", body) };
 }
 
 /** Conflicts a pull request lists in full before it counts the rest. */
@@ -307,24 +322,49 @@ export class HostedMerges {
       const { person, owner } = await this.access(login);
       const scope = await this.scope(branchId, person.id);
       if (!scope?.editable) throw unavailable();
-      const previous = await this.replaceable(branchId, person.id);
+      const current = this.read().reviews.find(r => r.preview.branchId === branchId);
+      const previous = current?.pull ? current : await this.replaceable(branchId, person.id);
+      if (previous?.pull) await this.checkRefresh(previous, person.id, owner, scope);
       const { preview, checks } = await this.checkedPreview(branchId, owner);
       if (!preview.parts.length) throw new MergeRefusal(409, `“${preview.branchName}” has no changes to merge into ${scope.targetName}. Make a change on the branch first.`);
       return {
-        pin: previewPin(preview, scope.targetId), targetName: scope.targetName, parts: preview.parts, conflicts: preview.conflicts, checks,
-        ...(previous ? { refreshes: previous.id } : {}),
+        pin: { ...previewPin(preview, scope.targetId), ...(previous?.pull ? { pull: { id: previous.pull.id, version: previous.pull.version } } : {}) },
+        targetName: scope.targetName, parts: preview.parts, conflicts: preview.conflicts, checks,
+        ...(previous ? { refreshes: previous.pull?.id ?? previous.id } : {}),
       };
     });
+  }
+
+  private async checkRefresh(r: Review, viewerId: string, owner: string, scope: Parameters<typeof targetMoved>[1]) {
+    if (r.proposedBy !== viewerId && owner !== viewerId) throw new MergeRefusal(403, "Only the author or owner can refresh this pull request.");
+    if (r.pull?.state !== "open" || statusOf(r) !== "open") throw new MergeRefusal(409, "Choose an open pull request.");
+    if (!targetMoved(r, scope) && await this.currentHeads(r.preview, scope.targetId)) throw new MergeRefusal(409, "This pull request already has the latest revisions.", r.pull.id);
   }
 
   /** Saves the proposal a person approved through their assistant, pinned to the
    * planned heads and parts. The person is the proposer; the assistant is recorded. */
   async proposeForAgent(login: AgentMergeLogin, planned: unknown, summary?: string): Promise<{ id: string; refreshed: boolean }> {
-    const body = pin.safeParse(planned);
+    const body = agentPin.safeParse(planned);
     if (!body.success) throw new MergeRefusal(400, "Invalid merge proposal.");
     return this.serialize(async () => {
       const { person, owner } = await this.access(login);
-      return this.propose(person.id, owner, body.data, { agent: { id: login.actorId, name: login.actorName.slice(0, 120) }, ...(summary ? { summary: summary.slice(0, 400) } : {}) });
+      const { pull, ...expected } = body.data;
+      const agent = { id: login.actorId, name: login.actorName.slice(0, 120) };
+      if (!pull) return this.propose(person.id, owner, expected, { agent, ...(summary ? { summary: summary.slice(0, 400) } : {}) });
+
+      const scope = await this.scope(expected.branchId, person.id);
+      if (!scope?.editable) throw unavailable();
+      const r = this.read().reviews.find(row => row.preview.branchId === expected.branchId);
+      if (!r?.pull || r.pull.id !== pull.id || r.pull.version !== pull.version) throw stale();
+      await this.checkRefresh(r, person.id, owner, scope);
+      const { preview, checks } = await this.checkedPreview(expected.branchId, owner);
+      if (!preview.parts.length || !same(expected, previewPin(preview, scope.targetId))) throw stale();
+      const next = refreshedReview(r, r.pull, { author: { id: person.id, name: person.display_name }, agent }, preview, checks, scope.targetId, targetMoved(r, scope), summary?.slice(0, 400));
+      const latest = await this.scope(expected.branchId, person.id);
+      if (!latest?.editable || latest.targetId !== scope.targetId || (await this.access(login)).owner !== owner) throw unavailable();
+      if (!await this.currentHeads(preview, scope.targetId)) throw stale();
+      await this.save(this.updated(next));
+      return { id: next.id, refreshed: true };
     });
   }
 
@@ -354,7 +394,7 @@ export class HostedMerges {
   /** The earlier proposal on a branch that a new one from this person replaces, or a refusal. */
   private async replaceable(branchId: string, viewerId: string): Promise<Review | undefined> {
     const previous = this.read().reviews.find(r => r.preview.branchId === branchId);
-    // Updating a pull request is its author's or the owner's step in the editor, never a second proposal.
+    // A refresh must keep the existing discussion. Do not replace it with a new proposal.
     if (previous?.pull) throw new MergeRefusal(409, `This branch already has pull request #${previous.pull.number}. ` +
       "Its author or the model owner updates it in the editor: open it under Pull requests and choose “Submit current revisions for review”.", previous.pull.id);
     if (previous && previous.proposedBy !== viewerId) {
@@ -652,13 +692,7 @@ export class HostedMerges {
             if (current.status === "closed") throw changed();
             const { preview, checks } = await this.checkedPreview(p.branchId, owner);
             if (request.expected && (preview.branchHead !== request.expected.branchHead || preview.mainHead !== request.expected.mainHead)) throw stale();
-            const id = randomUUID();
-            const digests = new Set(preview.parts.map(part => part.deltaDigest));
-            // Identical changes reviewed for another destination still need approval here.
-            const moved = !reviewed || targetMoved(r, reviewed);
-            const decisions = r.decisions.filter(d => digests.has(d.delta_digest) && (!moved || d.decision === "declined"));
-            next = { ...r, id, preview, targetId: current.targetId, decisions: decisions.map(d => ({ ...d, proposal_id: id })),
-              pull: changedPull({ ...pull, checks }, by, preview, "refreshed", `Updated from revision ${p.branchHead}.`) };
+            next = refreshedReview(r, pull, by, preview, checks, current.targetId, !reviewed || targetMoved(r, reviewed));
           } else {
             if (event === "close" ? current.status === "closed" : event === "reopen" ? current.status !== "closed" :
               event === "ready" ? current.status !== "draft" : current.status !== "open") throw changed();

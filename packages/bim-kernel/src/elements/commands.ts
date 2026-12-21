@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
@@ -34,7 +34,8 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit } from "../hosting/rows";
+import { voidAboveWallTop } from "../hosting/voids";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -169,6 +170,15 @@ export const elementCommandSchemas = strictCommands([
     thicknessMm: z.number().positive().max(10_000),
   }),
   z.object({
+    type: z.literal("set_opening_size"),
+    /** Doors, windows and plain openings, resized in place: id, host, centre, sill, type and values stay. */
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** New width, mm, about the same centre. Absent: unchanged. */
+    widthMm: z.number().positive().max(100_000).optional(),
+    /** New height, mm, up from the same sill. Absent: unchanged. */
+    heightMm: z.number().positive().max(100_000).optional(),
+  }),
+  z.object({
     type: z.literal("lock_elements"),
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     state: z.enum(KNOWN_LOCK_STATES),
@@ -222,7 +232,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_opening_size", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -343,8 +353,8 @@ function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, 
   const keys = Object.keys(incoming);
   if (el.kind === "opening") {
     for (const k of keys) {
-      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new width`;
-      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new height`;
+      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with widthMm`;
+      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with heightMm`;
       if (OPENING_OFFSET_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not move it; recreate the opening at the new position`;
     }
     return null;
@@ -573,8 +583,10 @@ function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: nu
  * hole is the opening's own size unless its values give it a reach past the opening (`OPENING_CUT_KEYS`). With
  * `onlyReach`, for an edit that didn't check its neighbours before, a pair where neither hole reaches past its
  * opening is left alone, so such edits are as before for every opening without a reach.
+ * An in-place resize checks the final batch against the original wall and its original openings.
  */
-function checkOpeningHole(opening: Opening, working: Readonly<Record<string, BimElement>>, model: ModelState, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number } = {}, onlyReach = false): void {
+function checkOpeningHole(opening: Opening, working: Readonly<Record<string, BimElement>>, model: ModelState, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number } = {}, options: { readonly onlyReach?: boolean; readonly resize?: TrackedReader } = {}): void {
+  const { onlyReach, resize } = options;
   const host = working[opening.hostId];
   const line = host ? hostLineOf(host, working) : null;
   if (!host || !line) return;
@@ -587,16 +599,37 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
   }
-  for (const siblingId of hostedIds(working, host.id)) {
+  if (resize && host.kind === "wall") {
+    const cut = OPENING_VOID_ROW.voidOf(opening, host, working);
+    if (cut && voidAboveWallTop(host, cut))
+      refuse("invalid_value", `The hole around the ${what} would reach above the top of ${elementName(host)}; shorten the opening or reduce the gap above it`, [opening.id, host.id]);
+  }
+  // Resizing cannot rehost an opening. Use the existing wall index, but read sizes from the completed draft.
+  for (const siblingId of hostedIds(resize ? model.elements : working, host.id)) {
     if (siblingId === opening.id) continue;
     const other = working[siblingId];
     if (other?.kind !== "opening") continue;
     // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
     if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
+    if (resize) {
+      resize.find(other.id);
+      if (other.typeId) resize.find(other.typeId);
+    }
     const o = openingHoleSpan(other, working);
     const horizOverlap = hole.a < o.b && o.a < hole.b;
     const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
     if (horizOverlap && vertOverlap) {
+      if (resize && !own && !hasOpeningCut(other, working)) {
+        // A pre-existing overlap between ordinary openings remains a model check.
+        const was = model.elements[opening.id];
+        const otherWas = model.elements[other.id];
+        if (was?.kind === "opening" && otherWas?.kind === "opening") {
+          const a = openingHoleSpan(was, model.elements);
+          const b = openingHoleSpan(otherWas, model.elements);
+          if (a.a < b.b && b.a < a.b && a.lo < b.hi && b.lo < a.hi) continue;
+        }
+        refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
+      }
       refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} next to it`} in this wall; move one of them or pick a narrower type`, [opening.id, other.id]);
     }
   }
@@ -1182,7 +1215,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           if (problem) refuse("invalid_value", problem, [opening.id]);
           // Its hole moves with it: still inside its wall (not below its base), and clear of any hole reaching past its opening.
           const now = working[opening.id];
-          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, true);
+          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, { onlyReach: true });
         }
         // A hole that now reaches further must still fit its wall and stay clear of the other openings in it.
         for (const opening of openingCutEdits.values()) {
@@ -1230,6 +1263,42 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         summary = `Set ${plural(targets.length, "element")} to ${fineLengthText(t, unitSystemOf(model))} thick`;
         break;
+      }
+      case "set_opening_size": {
+        if (command.widthMm === undefined && command.heightMm === undefined) refuse("invalid_value", "Give the new width, the new height, or both");
+        const units = unitSystemOf(model);
+        const len = (mm: number): string => lengthText(mm, units);
+        const targets = core();
+        const authored: AuthoredWrite[] = [];
+        for (const el of targets) {
+          const base = current(el);
+          if (base.kind !== "opening") refuse("wrong_kind", `${coreElementName(el)} isn't a door, window or opening; set_opening_size only resizes those`, [el.id]);
+          const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
+          const width = command.widthMm ?? base.width;
+          const height = command.heightMm ?? base.height;
+          if (base.typeId) reader.find(base.typeId);
+          if (roundOpening(base, working) && (command.widthMm === undefined || command.heightMm === undefined || width !== height))
+            refuse("invalid_value", "For a round opening, set both width and height to the new diameter", [el.id]);
+          const host = reader.find(asElementId(base.hostId));
+          const line = host ? hostLineOf(host, working) : null;
+          if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `The ${what} needs a wall before it can be resized`, [el.id]);
+          const hostName = isCoreElement(host) || isClassifiedElement(host) ? elementName(host) : "its wall";
+          const wallLength = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+          if (base.offset - width / 2 < -0.5 || base.offset + width / 2 > wallLength + 0.5) refuse("invalid_value", `The ${what} would be ${len(width)} wide, which runs past the end of ${hostName} (${len(wallLength)} long). Move it along the wall first or make it narrower`, [el.id]);
+          const { problem } = openingWallFit(base, working, { what, heightMm: height, hostName, hostHeightMm: host.kind === "wall" ? host.height : null, units });
+          if (problem) refuse("invalid_value", problem, [el.id]);
+          if (command.widthMm !== undefined) authored.push({ elementId: el.id, field: "width", value: width });
+          if (command.heightMm !== undefined) authored.push({ elementId: el.id, field: "height", value: height });
+          write(el, { ...base, width, height });
+        }
+        for (const id of ids) {
+          const now = working[id];
+          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, { resize: reader });
+        }
+        const first = targets[0];
+        const size = [command.widthMm !== undefined ? `${len(command.widthMm)} wide` : "", command.heightMm !== undefined ? `${len(command.heightMm)} tall` : ""].filter(Boolean).join(" and ");
+        summary = targets.length === 1 && first ? `${coreElementName(first)} is now ${size}` : `Made ${plural(targets.length, "opening")} ${size}`;
+        return finish(reader, working, touched, authored, () => authored.map((edit) => ({ kind: "field_equals" as const, ...edit })), { summary: [summary] });
       }
       case "lock_elements":
       case "unlock_elements": {

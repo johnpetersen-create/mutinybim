@@ -830,6 +830,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                 branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,
                 parts: parts.map(p => ({ discipline: p.discipline, elementIds: p.elementIds, deltaDigest: p.deltaDigest })),
                 ...(refreshes ? { refreshes } : {}),
+                ...(pin.pull ? { pull: pin.pull } : {}),
               },
             };
           } catch (err) {
@@ -850,6 +851,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             const saved = await store.merges.proposeForAgent(store.login, {
               branchId: plan.branchId, branchName: plan.branchName, ...(plan.targetId ? { targetId: plan.targetId } : {}), baseRevision: plan.baseRevision,
               branchHead: plan.branchHead, mainHead: plan.targetHead, digests: plan.parts.map(p => p.deltaDigest),
+              ...(plan.pull ? { pull: plan.pull } : {}),
             }, summary);
             const done = saved.refreshed ? `Updated the proposal to merge “${plan.branchName}” into ${plan.targetName}` : `Proposed merging “${plan.branchName}” into ${plan.targetName}`;
             return {

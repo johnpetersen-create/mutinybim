@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint, type ImportMesh } from "@permitzip/bim-kernel";
 import { UNITS, parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity, PIECED_ENTITIES } from "../mapping";
@@ -11,7 +11,7 @@ import { CONNECTOR_KIND, CONNECTOR_SET, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, 
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
 import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { specificEntityOf } from "./legacy-entities";
-import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
+import { GeometryReader, IDENTITY, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
@@ -1605,7 +1605,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A body of several separate solids, each traced on its own, for the classes that come in as their pieces.
     const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && local && geo.readsLocalPlacement(placementRef)
       ? pieceEvidence(geo, frame, scale, e.args[6]) : undefined;
-    const partExportClass = (evidence || pieces) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
+    // A body that is one free-form mesh: its triangles in the product's own frame (`ImportGeometry.mesh`), for a rule
+    // that keeps it as a mesh file when no exact simple solid fits (its faces, as box evidence, are tried first). A
+    // product with no body reads its type's map.
+    const typeMesh = (t: ReadEntity): ImportMesh | null => {
+      const maps = refs(t.args[6]);
+      const map = maps.length === 1 ? file.entities.get(maps[0] as number) : undefined;
+      return map ? geo.readMappedMesh(map.args[1], geo.axis2(map.args[0])) : null;
+    };
+    const mesh = physical && !openings && local && shape.unread === "a mesh" && !pieces
+      ? geo.readMesh(e.args[6], IDENTITY) ?? (e.args[6]?.kind !== "ref" && type ? typeMesh(type) : null) ?? undefined
+      : undefined;
+    const partExportClass = (evidence || pieces || mesh) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
     products.push({
       sourceId,
@@ -1633,7 +1644,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(openings > 0 ? { openings } : {}),
       ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
-      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}), ...(pieces ? { pieces } : {}) },
+      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}), ...(pieces ? { pieces } : {}), ...(mesh ? { mesh } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(axisOnly ? { memberAxis: axis ? {

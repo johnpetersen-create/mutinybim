@@ -735,6 +735,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Quantities still describe the wall"]).toBe(true);
   }, 120_000);
 
+  it("ifc-mesh reads the mesh files of the objects imported as triangles on Showcase G-921, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-mesh"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Planter mesh"]).toMatchObject({ triangles: 12, vertices: 8, volumeM3: expect.closeTo(0.399, 9), bounds: { min: [-450, -450, 0], max: [450, 450, 700] } });
+    expect(report["Planters share one file"]).toBe(true);
+    expect(report["Boulder mesh"]).toMatchObject({ triangles: 8, volumeM3: expect.closeTo((1200 * 800 * 600) / 6 / 1e9, 9) });
+    expect(report["Shape editable"]).toBe(false);
+  }, 120_000);
+
   it("ifc-holes lists the holes the imported wall and slab on Showcase G-914 came in with, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-holes"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

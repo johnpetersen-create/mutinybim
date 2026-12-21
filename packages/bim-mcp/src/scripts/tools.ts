@@ -1796,7 +1796,8 @@ function proposalPlanWords(p: BranchProposalPlan): string {
   const parts = p.parts.map((x) => `${x.discipline}: ${plural(x.elementIds.length, "element")}`).join(", ");
   return `“${p.branchName}” at Rev ${p.branchHead} into ${p.targetName} at Rev ${p.targetHead}: ${plural(p.parts.length, "part")} (${parts})` +
     (p.conflicts.length ? `, ${plural(p.conflicts.length, "conflict")} to resolve on the branch before it can merge` : "") +
-    (p.refreshes ? `; it replaces your open proposal ${p.refreshes}` : "");
+    (p.pull ? `; refresh pull request ${p.pull.id} at discussion version ${p.pull.version}, keeping its title, body and threads` :
+      p.refreshes ? `; it replaces your open proposal ${p.refreshes}` : "");
 }
 
 function proposalPlanFields(p: BranchProposalPlan) {
@@ -1812,6 +1813,7 @@ function proposalPlanFields(p: BranchProposalPlan) {
       conflicts: p.conflicts.slice(0, PROPOSAL_ITEMS_SHOWN),
       ...(p.conflicts.length > PROPOSAL_ITEMS_SHOWN ? { conflicts_count: p.conflicts.length } : {}),
       ...(p.refreshes ? { refreshes: p.refreshes } : {}),
+      ...(p.pull ? { pull_version: p.pull.version } : {}),
       ...(p.checksWords ? { checks: p.checksWords } : {}),
     },
   };

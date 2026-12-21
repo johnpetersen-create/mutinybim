@@ -10,7 +10,8 @@ import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
-import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
+import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -700,8 +701,13 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
+  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
+  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+    return;
+  }
   const hasModeled = type.definition.model !== undefined;
-  if (hasModeled && partGeometryReady()) {
+  if (hasModeled && partModelReady(type.definition)) {
     const pieces = builder.splitMaterials
       ? partMaterialMeshes(type.definition, el.values, detail)
       : [{ mesh: partMesh(type.definition, el.values, detail), material: undefined }];
@@ -720,7 +726,7 @@ function appendPartInstance(
     return;
   }
 
-  if (hasModeled && !partGeometryReady()) {
+  if (hasModeled && !partModelReady(type.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${type.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, placedGeometry(type, el), radialSegments, toWorld);
@@ -735,7 +741,11 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (el.definition.model !== undefined && partGeometryReady()) {
+  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+    return;
+  }
+  if (el.definition.model !== undefined && partModelReady(el.definition)) {
     const pieces = builder.splitMaterials
       ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
       : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
@@ -744,7 +754,7 @@ function appendPartTypeDefinition(
     }
     return;
   }
-  if (el.definition.model !== undefined && !partGeometryReady()) {
+  if (el.definition.model !== undefined && !partModelReady(el.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${el.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, resolveGeometry(el.definition, el.definition.typeValues), radialSegments, toLocal);

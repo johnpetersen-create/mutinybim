@@ -122,7 +122,26 @@ export interface ImportGeometry {
    * piece to a solid it stores; one that doesn't match leaves the whole product linked.
    */
   readonly pieces?: readonly ImportPiece[];
+  /**
+   * The product's body as triangles, when it is one free-form mesh (a triangulated or polygonal face set, a faceted
+   * brep or a closed surface model, alone or through one mapped item): set only when `unread` says it is a mesh.
+   * In the frame of the product's own placement (`ImportProduct.placement`), millimetres, as the file's numbers give
+   * them, so the same mesh placed twice is the same triangles. The kernel keeps it as a mesh file when no exact simple
+   * solid fits (`mesh-file.ts`), after checking it is one closed solid.
+   */
+  readonly mesh?: ImportMesh;
 }
+
+/** A product's body as triangles (`ImportGeometry.mesh`). */
+export type ImportMesh =
+  | {
+    /** Nine numbers per triangle (three corners, x y z), mm, wound as the file winds its faces. */
+    readonly triangles: readonly number[];
+  }
+  | {
+    /** Why its faces couldn't be read as triangles ("a face that couldn't be read"): the product stays linked with it. */
+    readonly unread: string;
+  };
 
 /** One solid of several in a product's shape (`ImportGeometry.pieces`). */
 export interface ImportPiece {
@@ -622,6 +641,11 @@ export interface IfcImportPlan {
   readonly objectEvidence?: ImportObjectEvidence;
   /** Source measurements to compare against the landed candidate, only for receipt rows that support them. */
   readonly fieldProbes?: ReadonlyMap<ElementId, readonly ImportFieldProbe[]>;
+  /**
+   * The mesh files the records name, by digest (`sha384:<hex>`): the caller stores every one before the records
+   * land, so no part names a file that isn't kept. Only with `PlanImportOptions.meshFiles`.
+   */
+  readonly meshFiles?: ReadonlyMap<string, Uint8Array>;
 }
 
 /** What a rule writes for one product. */

@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "resize-door", title: "Resize door",
+    builds: "Widen a sample door in place. Set showcase to true to resize D102 on A-103.",
+    topics: ["resizeOpening", "door width", "A-103"] },
   { name: "document-conflicts", title: "Record a drawing discrepancy",
     builds: "Pin the conflicting plan and schedule widths to a door and print both statements in the RFI table.",
     topics: ["conflict", "discrepancy", "request for information", "question", "rfi", "door schedule"] },
@@ -1224,6 +1227,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reads the imported partition on Showcase G-912: every property and quantity set its IFC file gave it (a list, a range, a choice, a table, a group and its base quantities, its type's sets merged under its own), one value by set and name, and whether its kept quantities still describe it. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
+  },
+  {
+    name: "ifc-mesh",
+    title: "Read the mesh file of an object imported as a free-form mesh",
+    builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
   },
   {
     name: "ifc-holes",

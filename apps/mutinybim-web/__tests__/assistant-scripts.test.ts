@@ -2133,6 +2133,23 @@ test("an approved script saves the editor's merge proposal for the person, and o
     const page = await (await fetch(base + String(asked.message).match(/\/approvals\/[0-9a-f-]{36}/)![0], { headers: { cookie: author } })).text();
     expect(page).toContain(`at Rev ${branchBefore!.revision} into Main at Rev ${mainBefore.revision + 1}`);
     expect(await listed()).toEqual(proposals);
+
+    // Commenting promotes the proposal into a full pull request. The same
+    // script must refresh its comparison without replacing the discussion.
+    const discussed = (await merges({ action: "pullComment", id: proposalId, version: pull.version, body: "Keep this thread" })).pull as Body;
+    const refresh = await run(client, 'branches.proposeMerge(ctx, { summary: "Updated comparison" });');
+    expect(refresh).toMatchObject({ status: "previewed", approval: "ask_every_time", nothing_changed: true,
+      proposal: { refreshes: proposalId, pull_version: discussed.version, target_head: mainBefore.revision + 1 } });
+    expect((await merges({ action: "pullGet", id: proposalId })).pull).toMatchObject({ mainHead: mainBefore.revision });
+    const refreshed = await approve((refresh.apply_with as { args: Body }).args);
+    expect(refreshed).toMatchObject({ status: "saved", refreshed: true });
+    const updated = (await merges({ action: "pullGet", id: proposalId })).pull as Body;
+    expect(updated).toMatchObject({ id: proposalId, status: "open", body: "Ready for review", mainHead: mainBefore.revision + 1,
+      canMerge: false, threads: [{ comments: [{ body: "Keep this thread" }] }] });
+    expect((updated.events as Body[]).at(-1)).toMatchObject({ kind: "refreshed", agent: { name: "Test Assistant" },
+      author: { id: principal.id }, body: expect.stringContaining("Updated comparison") });
+    expect((await app!.models.head(baseId)).revision).toBe(mainBefore.revision + 1);
+    expect(await app!.models.headFor(baseId, modelId)).toEqual(branchBefore);
   } finally { branch.close(); await Promise.all([client.close(), viewerClient.close()]); }
 }, 180_000);
 
@@ -2764,31 +2781,31 @@ test("a script lists which elements and fields conflict on a model pull request,
     expect((await app!.models.head(projectId)).revision).toBe(mainHead);
     expect((await app!.models.headFor(projectId, made.branch.modelId))!.revision).toBe(branchHead);
 
-    // Proposing the branch again is refused at the preview, before any approval is asked: the request
-    // exists, and submitting its latest revisions is its author's or the owner's click in the editor.
+    // Proposing the submitted pair again is refused before an approval is requested.
     const onBranch = { project_id: HOSTED_PROJECT_ID, model_id: made.branch.modelId };
     const propose = { source: `import { defineScript, branches } from "@permitzip/bim-script";
       export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.proposeMerge(ctx, { summary: "Again" }); } });` };
     const refusedWhileConflicting = await call(client, "bim_run_script", { ...onBranch, script: propose });
     expect(refusedWhileConflicting).toMatchObject({ status: "has_issues", nothing_changed: true });
     expect(refusedWhileConflicting.apply_with).toBeUndefined();
-    expect(refusedWhileConflicting.message).toBe("No proposal was made. This branch already has pull request #1. " +
-      "Its author or the model owner updates it in the editor: open it under Pull requests and choose “Submit current revisions for review”. " +
-      `A script reads its blockers and conflicts with reads: { pullRequests: "${pull.id}" } and pullRequests.conflicts(ctx).`);
+    expect(refusedWhileConflicting.message).toContain("already has the latest revisions");
 
-    // The conflict is fixed with an ordinary edit on the branch. The live read then lists nothing in conflict and
-    // says what remains; proposing still names the person's step instead of submitting it.
+    // Accepting the parent name leaves no differences to submit.
     expect(await branch.edit({ type: "update_level", levelId: "upper", name: "Level 2" },
       { idempotencyKey: "conflict-fix" })).toMatchObject({ status: "saved" });
-    const fixedHead = (await app!.models.headFor(projectId, made.branch.modelId))!.revision;
     const afterFix = await call(client, "bim_run_script", { ...target, script: { source } });
     expect(afterFix).toMatchObject({ status: "reported", report: [
       { value: ["The author or owner must submit the latest revisions for approval."] }, { value: [] },
     ] });
-    const refusedAfterFix = await call(client, "bim_run_script", { ...onBranch, script: propose });
-    expect(refusedAfterFix).toMatchObject({ status: "has_issues", nothing_changed: true });
-    expect(refusedAfterFix.message).toContain("“Submit current revisions for review”");
-    expect(refusedAfterFix.apply_with).toBeUndefined();
+    const empty = await call(client, "bim_run_script", { ...onBranch, script: propose });
+    expect(empty).toMatchObject({ status: "has_issues", nothing_changed: true, message: expect.stringContaining("no changes to merge") });
+    // An additional change allows a fresh comparison without submitting it.
+    expect(await branch.edit({ type: "create_level", levelId: "roof", name: "Roof", elevationMm: 8000 },
+      { idempotencyKey: "add-roof" })).toMatchObject({ status: "saved" });
+    const fixedHead = (await app!.models.headFor(projectId, made.branch.modelId))!.revision;
+    const ready = await call(client, "bim_run_script", { ...onBranch, script: propose });
+    expect(ready).toMatchObject({ status: "previewed", approval: "ask_every_time", nothing_changed: true,
+      proposal: { branch_head: fixedHead, refreshes: pull.id, pull_version: pull.version, conflicts: [] } });
     // Nothing a script did submitted, approved or merged: the stored request still describes the first revisions.
     const stored = await fetch(base + "/api/hosted/merges", {
       method: "POST", headers: { cookie: owner, origin: base, "x-merge-user": principal.id, "content-type": "application/json" },

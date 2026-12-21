@@ -128,6 +128,16 @@ test.each(["socket","review"])("the proposal, discussion, required reviewers and
     expect(pair.before?.elements.roof).toBeUndefined();
     expect(pair.after?.elements.roof?.kind).toBe("level");
     expect((await send({ action: "pullGet", id: pull.id })).pull?.branchHead).toBe(1);
+    // A live discussion must stay on the submitted pair until a person
+    // confirms the exact refresh. Reviewer access alone cannot submit it.
+    const authorAgent: AgentMergeLogin = { ...agent, actorId: "agent:" + owner.userId + ":run", userId: owner.userId };
+    const refresh = await book.planForAgent(authorAgent, branch.branchId);
+    expect(refresh).toMatchObject({ refreshes: pull.id, pin: { branchHead: 2, mainHead: 0, pull: ref() } });
+    await expect(book.planForAgent(agent, branch.branchId)).rejects.toMatchObject({ status: 403 });
+    await expect(book.forAgent(authorAgent, { action: "pullTransition", ...ref(), event: "refresh" })).rejects.toMatchObject({ status: 403 });
+    await expect(book.proposeForAgent({ ...authorAgent, current: async () => false }, refresh.pin)).rejects.toMatchObject({ status: 404 });
+    await expect(book.proposeForAgent(authorAgent, { ...refresh.pin, mainHead: 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(book.proposeForAgent(authorAgent, { ...refresh.pin, digests: ["0".repeat(64)] })).rejects.toMatchObject({ status: 409 });
     const commentId = pull.threads[0]!.comments[0]!.id;
     const react = { action: "pullReact" as const, commentId, kind: "heart" as const, active: true };
     await expect(send({ ...react, ...ref() }, stranger)).rejects.toMatchObject({ status: 404 });
@@ -137,6 +147,9 @@ test.each(["socket","review"])("the proposal, discussion, required reviewers and
     await expect(send({ ...react, ...priorVersion, active: false }, reviewer)).rejects.toMatchObject({ status: 409 });
     pull = await mutate({ ...react, ...ref(), active: false }, reviewer);
     expect(pull.threads[0]?.comments[0]?.reactions).toEqual([]);
+    // Even with unchanged model heads a discussion edit invalidates the approved plan.
+    await expect(book.proposeForAgent(authorAgent, refresh.pin)).rejects.toMatchObject({ status: 409 });
+    expect((await send({ action: "pullGet", id: pull.id })).pull?.branchHead).toBe(1);
     expect((await send({ action: "pullList" })).pulls[0]).toMatchObject({ canReview: false, canMerge: false });
     await expect(send({ action: "pullReview", ...ref(), decision: "approved" }, reviewer)).rejects.toMatchObject({ status: 409 });
     pull = await mutate({ action: "pullTransition", ...ref(), event: "refresh" });
