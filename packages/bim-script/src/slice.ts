@@ -822,6 +822,8 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
 /** One raw element from a linked architectural/IFC model, enriched with its linked model id and label. */
 export interface LinkedModelElement extends LinkedSurfaceElement {
   readonly linkedModelId: string;
+  /** Stable placement identifier when it differs from the source model id. */
+  readonly linkedPlacementId?: string;
   readonly linkedModelLabel: string;
 }
 
@@ -1062,6 +1064,7 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
           }
           out.push({
             linkedModelId: source.modelId,
+            ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
             linkedModelLabel: source.label,
             ...el,
           });

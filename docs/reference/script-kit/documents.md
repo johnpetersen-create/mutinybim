@@ -28,6 +28,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.planView`](#documentsplanview): A floor plan of one level (discipline, scale, `viewTopRef`: "level_above" | "associated_level" | "unlimited", `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detailLevel, symbolScale, showLineCodes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (wall-clear stacked-run offsets & chase tags), `showReferenceDisciplines`, per-category/service overrides incl. singleLineBelow, `hideDrafting`); returns the view id.
 - [`documents.planPicks`](#documentsplanpicks): Lists the authored elements a saved floor or reflected ceiling plan's drawing can pick at a model point, best first, using its crop and visibility.
 - [`documents.setView`](#documentssetview): Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed.
+- [`documents.hideLinkedElements`](#documentshidelinkedelements): Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw.
+- [`documents.showLinkedElements`](#documentsshowlinkedelements): Shows linked IFC elements a view hides one by one (`documents.hideLinkedElements`) again: name them in `globalIds`, or leave it out to show every one of that link.
 - [`documents.viewTemplate`](#documentsviewtemplate): Creates or updates a reusable first-class view template (`kind: "view_template"`) locking any combination of `view_range`, `category_overrides`, `detail_level`, `visual_style`, `discipline`, `annotations`, and pack-owned `pack_props` (such as `circuitGraphics`). `hideDrafting` is copied onto bound views when `category_overrides` is locked; `"tags"` hides every tag (placed ones included; `"explicit_tags"` hides only the placed ones), and enlarged-plan callouts stay until `"callouts"` is listed.
 - [`documents.applyViewTemplate`](#documentsapplyviewtemplate): Bind a template by ID or name to one or more views.
 - [`documents.detachViewTemplate`](#documentsdetachviewtemplate): Detach from one or more views, keeping resolved settings.
@@ -1108,6 +1110,66 @@ export default defineScript({
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plumbing", discipline: "plumbing" });
     documents.setView(ctx, plan, { viewTopRef: "level_above", viewBottom: units.ft(-4), viewDepth: units.ft(0), browserGroup: "Plumbing", sortOrder: 300, detailLevel: "medium", showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: 1.8, stackedRunCallout: true, scale: 48 });
     documents.setView(ctx, plan, { hideDrafting: ["tags"] });
+  },
+});
+```
+
+</details>
+
+## documents.hideLinkedElements
+
+Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw. For a row from `ctx.model.linkedElements()`, use `row.linkedPlacementId ?? row.linkedModelId` for `link` and `[row.globalId]` for `globalIds`. Merges with what the view already hides and keeps the link's other display settings. Works in plans, sections, elevations and 3D views: the editor's 3D and plan canvas, printed plans and sections, printed 3D views, `renderView` and `renderSheet` all leave them out. At most 1,000 per linked model in one view; hide a whole IFC category with the view's linked model display instead. Returns the GlobalIds the view now hides for that link. Worked example: `hide-linked-elements`.
+
+```ts
+hideLinkedElements(ctx: ScriptContext, viewRef: string, spec: { link: string; globalIds: readonly string[] }): readonly string[]
+```
+
+Topics: linked, linked elements, hide linked element, hide element, hide in view, ifc, GlobalId, IfcBuildingElementProxy, proxy, stale object, superseded, rooftop unit, linked model display, visibility, hideLinkedElements
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const v = documents.view3d(ctx, { name: "Roof coordination 3D", lookFrom: "south_west" });
+    // The old rooftop unit proxy in the architect's file; other proxies stay.
+    const hidden = documents.hideLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000001"] });
+    ctx.report("Hidden in the view", hidden);
+  },
+});
+```
+
+</details>
+
+## documents.showLinkedElements
+
+Shows linked IFC elements a view hides one by one (`documents.hideLinkedElements`) again: name them in `globalIds`, or leave it out to show every one of that link. Returns the GlobalIds the view still hides for that link.
+
+```ts
+showLinkedElements(ctx: ScriptContext, viewRef: string, spec: { link: string; globalIds?: readonly string[] }): readonly string[]
+```
+
+Topics: linked, show linked element, unhide, show in view, ifc, GlobalId, hidden linked elements, showLinkedElements
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const v = documents.view3d(ctx, { name: "Roof coordination 3D", lookFrom: "south_west" });
+    documents.hideLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000001", "1Rtu0old0Proxy00000002"] });
+    const still = documents.showLinkedElements(ctx, v, { link: "arch", globalIds: ["1Rtu0old0Proxy00000002"] });
+    ctx.report("Still hidden", still);
   },
 });
 ```
@@ -2652,13 +2714,13 @@ export default defineScript({
 
 ## documents.staticTable
 
-Creates a static custom-rows schedule view (`source.kind: "static"`) that places on sheets like any schedule. Limits: name up to 120 characters (a view name), up to 60 columns, each `widthMm` 8 to 200 mm (split a wider column or use a sheet note), labels up to 120 characters, up to 2,000 rows. Change its rows later with `documents.editStaticTable`.
+Creates a static custom-rows schedule view (`source.kind: "static"`) that places on sheets like any schedule. Set graphics.zebraStripe for alternating rows inside a continuous box border. Limits: name up to 120 characters (a view name), up to 60 columns, each `widthMm` 8 to 200 mm (split a wider column or use a sheet note), labels up to 120 characters, up to 2,000 rows. Change its rows later with `documents.editStaticTable`.
 
 ```ts
 staticTable(ctx: ScriptContext, spec: StaticTableSpec): string
 ```
 
-Topics: static table, custom table, schedule, design criteria, code summary, sheet table, column width, 200 mm
+Topics: static table, custom table, striped table, table border, zebra stripe, schedule, design criteria, code summary, sheet table, column width, 200 mm
 
 <details><summary>Example script</summary>
 
@@ -2669,7 +2731,7 @@ export default defineScript({
   reads: { ids: [] },
   parameters: {},
   run(ctx) {
-    const tbl = documents.staticTable(ctx, { name: "DESIGN CRITERIA", columns: [{ key: "item", label: "PARAMETER", widthMm: 50 }, { key: "value", label: "BASIS", widthMm: 70 }], rows: [{ item: "Climate Zone", value: "ASHRAE 4A" }, { item: "Energy Code", value: "IECC 2021" }] });
+    const tbl = documents.staticTable(ctx, { name: "DESIGN CRITERIA", graphics: { border: "box", headerFill: "light", zebraStripe: true }, columns: [{ key: "item", label: "PARAMETER", widthMm: 50 }, { key: "value", label: "BASIS", widthMm: 70 }], rows: [{ item: "Climate Zone", value: "ASHRAE 4A" }, { item: "Energy Code", value: "IECC 2021" }] });
     const sh = documents.sheet(ctx, { number: "G-010", name: "Design Basis" });
     documents.place(ctx, sh, tbl, { x: units.mm(180), y: units.mm(160) });
   },

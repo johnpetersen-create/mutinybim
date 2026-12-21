@@ -93,6 +93,7 @@ import {
   mergeIntoBranchSession,
   resolveMergeIntoTargets,
   REBASE_ONTO_MAIN_NESTED_WORDS,
+  parentLineMergedIntoMain,
   type AgentBranchResult,
   type BranchProposalPlan,
   type BranchProposalPlanResult,
@@ -1636,7 +1637,7 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     if (!current) return "Main has no parent to rebase onto. Create or switch to an open hosted branch first.";
     if (!branchAcceptsEdits(current.state)) return `Branch "${current.name}" (${current.branchId}) is ${current.state} and cannot be rebased.`;
     const listed = known.find((b) => b.branchId === current.branchId) ?? current;
-    if (action.onto === "main" && listed.parentBranchId !== undefined) return REBASE_ONTO_MAIN_NESTED_WORDS;
+    if (action.onto === "main" && !parentLineMergedIntoMain(listed, known)) return REBASE_ONTO_MAIN_NESTED_WORDS;
     return null;
   }
   if (action.action === "rebase_from_main") {

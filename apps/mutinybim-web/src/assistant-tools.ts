@@ -810,7 +810,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             return {
               status: "planned",
               plan: {
-                branchId: pin.branchId, branchName: pin.branchName, targetName, baseRevision: pin.baseRevision,
+                branchId: pin.branchId, branchName: pin.branchName, targetName, targetId: pin.targetId, baseRevision: pin.baseRevision,
                 branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,
                 parts: parts.map(p => ({ discipline: p.discipline, elementIds: p.elementIds, deltaDigest: p.deltaDigest })),
                 ...(refreshes ? { refreshes } : {}),
@@ -832,7 +832,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
           try {
             const saved = await store.merges.proposeForAgent(store.login, {
-              branchId: plan.branchId, branchName: plan.branchName, baseRevision: plan.baseRevision,
+              branchId: plan.branchId, branchName: plan.branchName, ...(plan.targetId ? { targetId: plan.targetId } : {}), baseRevision: plan.baseRevision,
               branchHead: plan.branchHead, mainHead: plan.targetHead, digests: plan.parts.map(p => p.deltaDigest),
             }, summary);
             const done = saved.refreshed ? `Updated the proposal to merge “${plan.branchName}” into ${plan.targetName}` : `Proposed merging “${plan.branchName}” into ${plan.targetName}`;
