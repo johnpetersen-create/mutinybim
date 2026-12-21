@@ -63,6 +63,7 @@ export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, 
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
+export type { WhichChangedGroup, WhichChangedReport, WhichChangedSpec } from "./which-changed";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";

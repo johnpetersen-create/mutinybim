@@ -3695,12 +3695,40 @@ export interface SprinkleredReport {
   readonly tag: string;
   readonly notes: readonly { readonly text: string; readonly state: string | null; readonly printed: string }[];
 }
+/** Compare snapshots of synchronous plain-data results with each named group removed separately. */
+export interface WhichChangedSpec<T> {
+  readonly groups: Readonly<Record<string, readonly string[]>>;
+  readonly result: (ctx: ScriptContext) => T;
+  readonly before?: T;
+  readonly tolerance?: number;
+}
+export interface WhichChangedGroup<T> {
+  readonly group: string;
+  readonly ids: readonly string[];
+  readonly removed: boolean;
+  readonly why?: string;
+  readonly value?: T;
+  readonly changes: boolean | null;
+  readonly restores: boolean | null;
+}
+export interface WhichChangedReport<T> {
+  readonly now: T;
+  readonly groups: readonly WhichChangedGroup<T>[];
+  readonly changedBy: readonly string[];
+  readonly restoredBy: readonly string[];
+  readonly notAssessed: readonly string[];
+  readonly summary: string;
+}
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 /** checks.blockingInputs: one missing input and the results it holds back (firstIds: at most 10, in run order). */
 export interface BlockingInput { readonly input: string; readonly blocks: number; readonly blocksAll: boolean; readonly firstIds: readonly string[]; }
 /** Per missing input, how many results it blocks (most first); top is the one to ask for, null when nothing is missing. */
 export interface BlockingInputsReport { readonly results: number; readonly blocked: number; readonly ready: number; readonly inputs: readonly BlockingInput[]; readonly top: BlockingInput | null; readonly tiedWithTop: readonly string[]; readonly ask: string; }
+/** A part limit PartBuilder.headroom reports on. */
+export type PartLimit = "sketches" | "profiles" | "features" | "planes" | "polygonCorners" | "loopEdges";
+/** Each part limit's use, cap and room left; tightest has the smallest share left; summary is one line for a report. */
+export interface PartHeadroom { readonly limits: readonly { readonly limit: PartLimit; readonly used: number; readonly cap: number; readonly left: number }[]; readonly tightest: PartLimit; readonly summary: string; }
 /** A measured verdict and its display focus have separate provenance. Coordinates are in model millimetres. */
 export interface DecisionReview {
   readonly decision: {

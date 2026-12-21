@@ -451,7 +451,8 @@ function organizationDisplay(model: ModelState, view: ViewElement): DisplayResol
   return displayResolver(model, displayContextOf(view));
 }
 
-function disciplineTone(view: ViewElement, el: BimElement): Tone {
+/** The view discipline's default tone for an element; shared by printed and live 3D views. */
+export function disciplineTone(view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
   const discipline = view.props?.discipline;
   if (!discipline) return "ink";
   // A view of a parent discipline (Fire protection) keeps its children (fire alarm and the rest) in ink.
@@ -3204,6 +3205,13 @@ function crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number | null {
 
 // ── 3D (isometric) ───────────────────────────────────────────────────────────
 
+/** With no discipline chosen, keep the traditional light building backdrop.
+ * Once a discipline is chosen its own work uses the same tone as the live view. */
+function projectedTone(model: ModelState, view: ViewElement, el: BimElement, role: SolidRole, halftone: boolean): Tone {
+  if (halftone || (role === BUILDING_ROLE && !view.props?.discipline)) return "halftone";
+  return toneFor(model, view, el);
+}
+
 /** The 3D view as an isometric drawing: elements inside the plan crop, with the view's visual style and hidden lines. */
 function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Display): void {
   const inCrop = (q: Vec2) => q.x >= p.crop.min.x && q.x <= p.crop.max.x && q.y >= p.crop.min.y && q.y <= p.crop.max.y;
@@ -3225,7 +3233,7 @@ function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Disp
     if (!solid) continue;
     projected.push(projectSolid(solid, lowered));
     display.note(el);
-    tones.set(el.id, solid.role === "architecture" || shown.halftone ? "halftone" : toneFor(model, view, el));
+    tones.set(el.id, projectedTone(model, view, el, solid.role, shown.halftone));
     if (shown.dashed) dashed.add(el.id);
   }
   drawProjected(p, projected, tones, display, lowered, [], dashed);
@@ -3313,7 +3321,7 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (proj.faces.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0) continue;
     projected.push(proj);
     display.note(el);
-    tones.set(el.id, solid.role === "architecture" || shown.halftone ? "halftone" : toneFor(model, view, el));
+    tones.set(el.id, projectedTone(model, view, el, solid.role, shown.halftone));
     if (shown.dashed) dashed.add(el.id);
   }
   const context: ProjectedSolid[] = [];

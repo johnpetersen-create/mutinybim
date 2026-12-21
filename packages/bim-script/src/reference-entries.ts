@@ -1233,10 +1233,17 @@ export default defineScript({
   },
   {
     name: "PartBuilder.check",
-    summary: "`build` plus the kernel's connector placement warnings (a part with warnings still saves).",
-    signature: "check(): { definition: PartTypeDefinition; warnings: readonly string[] }",
+    summary: "`build` plus the kernel's connector placement warnings (a part with warnings still saves) and the part's headroom (see PartBuilder.headroom).",
+    signature: "check(): { definition: PartTypeDefinition; warnings: readonly string[]; headroom: PartHeadroom }",
     example: part(`${BOX}\n    const checked = b.check();\n    ctx.parts.define("acme.box.24", checked.definition);`),
     topics: ["check", "warnings"],
+  },
+  {
+    name: "PartBuilder.headroom",
+    summary: "How much of each part limit the part uses so far and what is left: sketches and profiles (200 each), features (400), drawing planes (100), the most corners in one parts.polygon (120) and the most edges in one outline (400). tightest names the limit with the smallest fraction remaining. Run part-headroom to check the wheel on Showcase E-001. A limit that is hit refuses with the number used and the cap.",
+    signature: "headroom(): { limits: readonly { limit: PartLimit; used: number; cap: number; left: number }[]; tightest: PartLimit; summary: string }",
+    example: part(`${BOX}\n    const checked = b.check();\n    ctx.parts.define("acme.box.24", checked.definition);\n    ctx.report("Part headroom", checked.headroom.summary);`),
+    topics: ["headroom", "part limits", "part size limit", "close to a limit", "sketch limit", "corner limit", "polygon corners", "feature limit", "how many sketches"],
   },
   {
     name: "parts.rect",
@@ -3583,6 +3590,13 @@ export default defineScript({
     signature: "configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult",
     example: KIT_EXAMPLE_SOURCES["check-rule-settings"]!,
     topics: ["configure rules", "lint settings", "rule settings", "rule severity", "disable rule", "disable clash checks", "turn off rule", "enable rule", "rule parameters", "rule overrides", "rule_overrides", "lint_settings", "project standard", "firm standard", "project lint", "stored lint settings", "change severity"],
+  },
+  {
+    name: "checks.whichChanged",
+    summary: "Which group of elements changed a result. Runs result(ctx) on the model as it is, then once per group with that group taken out in memory (deleted as the kernel deletes, with its tags and hosted parts; nothing saved), and names the groups whose removal changes it (changedBy) and, given before (an earlier snapshot's answer), the groups whose removal gives it back (restoredBy). Numbers compare within tolerance. A group the kernel won't delete is listed in notAssessed, never as no change. Return plain data synchronously. Each reading is copied before the next call. Use finite numbers, strings, booleans, null, dense arrays or plain objects. It can only read the model, including on the first run. Edits and reports are refused. At most 20 groups of 500 ids.",
+    signature: "whichChanged<T>(ctx: ScriptContext, spec: { groups: Record<string, readonly string[]>; result: (ctx: ScriptContext) => T; before?: T; tolerance?: number }): WhichChangedReport<T>",
+    example: KIT_EXAMPLE_SOURCES["which-elements-changed"]!,
+    topics: ["ablation", "which elements changed", "what changed the result", "obstruction", "snapshot difference", "remove and rerun"],
   },
   {
     name: "checks.clashReport",

@@ -1038,6 +1038,7 @@ describe("createShowcaseDemoModel", () => {
       "G-027",
       "G-028",
       "G-029",
+      "G-031",
       "G-057",
       "G-058",
       "G-059",
@@ -1417,6 +1418,13 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("P-SYN-025");
         expect(svg).toContain("CONTRACT NO.");
         expect(svg).toContain("AG-SYN-462");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("WHICH ADDED ELEMENTS CHANGED A RESULT");
+        const lighting = svg.replace(/\u00a0/g, " ");
+        expect(lighting).toContain("11.81 fc before and 2.94 fc with both additions.");
+        expect(lighting).toContain("Without VAV-1 the average is 11.81 fc. Without R-1 the average is 2.94 fc.");
+        expect(lighting).toContain("Removing VAV-1 restores the earlier reading");
+        expect(lighting).toContain("no modeled walls");
+        expect(lighting).toContain("which-elements-changed for a walled room");
         const sprinklerNotes = svg.replace(/\u00a0/g, " ");
         expect(sprinklerNotes).toContain("Area review assumption");
         expect(sprinklerNotes).toContain("Egress review assumption");
