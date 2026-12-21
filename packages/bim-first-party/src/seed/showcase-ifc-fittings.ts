@@ -5,8 +5,8 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  * G-920: duct fittings brought in from an IFC file that leaves their kind unsaid, as Revit's IFC2X3 export writes
  * them: connection points with no place of their own, the system only in each piece's "Mechanical" property set.
  *
- * - A 600 x 300 supply duct with a 25 mm end cap plate on its west end: the cap comes in as a cap, the duct drawn on
- *   to the plate's far face.
+ * - A 600 x 300 supply duct with a 25 mm end cap plate on its west end: the duct ends at the joint and the cap
+ *   spans the remaining 25 mm to the plate's far face.
  * - A round takeoff out of its north side 60 mm above the centre line, and one up out of its top 150 mm south of
  *   it: each comes in as a tap set that far across the face it leaves through.
  * - A round duct with a round end cap on its east end.
@@ -167,7 +167,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g920-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
-        { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, each duct drawn on to its cap's far face." }] },
+        { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, with the original duct lengths preserved." }] },
         { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap that isn't a thin plate the duct's own size, stays linked and says why." }] },
         { runs: [{ text: "Upright ducts: the two 600x300 risers north of the trunk, one with its 600 side east-west and one turned 30\u00b0, keep the turn the file draws." }] },
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id), and a riser's turn with routes.section(ctx, id)." }] },

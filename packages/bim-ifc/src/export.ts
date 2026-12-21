@@ -31,6 +31,7 @@ import {
   readSlabEdgeThickenings,
   wallBodyProfile,
   fittingBody,
+  hasCapDepth,
   fittingMesh,
   flexPoints,
   flexRings,
@@ -1563,8 +1564,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       let unresolved = false;
       try {
         const resolved = fittingBody(els, el);
-        const mesh = fittingMesh(resolved);
-        body = geo.mesh(mesh.positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z)), mesh.indices, false);
+        // A measured cap is one straight sweep to its port. Write that exact leg below
+        // so a reader can recover the closing face separately from the straight run.
+        if (!hasCapDepth(el)) {
+          const mesh = fittingMesh(resolved);
+          body = geo.mesh(mesh.positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z)), mesh.indices, false);
+        }
         if (el.domain === "profile" || el.domain === "conduit") fittingFaces.set(el.id, resolved.faces);
       } catch (err) {
         console.error("[bim-ifc] fitting geometry did not resolve; exported as a leg to each port", { fittingId: el.id, err });

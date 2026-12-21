@@ -36,13 +36,26 @@ function cappedDuct(cap: { readonly min: P3; readonly max: P3 } | { readonly x0:
 }
 
 describe("end caps", () => {
-  it("reads a one-opening plate on a duct's end as a cap, the duct drawn on to its far face", () => {
+  it("reads a one-opening plate on a duct's end as a cap, without charging its depth to the duct", () => {
     const p = plan(cappedDuct({ x0: 900, x1: 925, r: 100 }));
     expect(linkedReasons(p)).toEqual([]);
-    expect(ends(p)).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 925, y: 0, z: 3000 }]]);
+    expect(ends(p)).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 900, y: 0, z: 3000 }]]);
     const [cap] = fittings(p);
     expect([cap?.fittingType, cap?.position]).toEqual(["cap", { x: 925, y: 0, z: 3000 }]);
     expect(segments(p)[0]!.links.end?.elementId).toBe(cap!.id);
+  });
+
+  it("keeps two strips framing an open duct linked even though their bounds cover every corner", () => {
+    const t = start();
+    const trunk = rectDuct(t, "Open duct", 0, 3000, 0, 3000, 400, 300);
+    const strips = [-195, 195].map((y) => t.extrude(t.rect(25, 10, [3012.5, y]), 300, t.axis3([0, 0, 2850])));
+    const id = t.product("Level 1", "IFCDUCTFITTING", "Frame", [0, 0, 0], t.body(strips), "$");
+    t.pset("Mechanical", [id], SUPPLY);
+    join(t, trunk.ports[1]!, port(t, id, "p", null));
+    const imported = plan(t);
+    expect(linkedReasons(imported)).toEqual([NOT_READ]);
+    expect(fittings(imported)).toEqual([]);
+    expect(segments(imported)[0]?.end.x).toBe(3000);
   });
 
   it("reads a cap on a rectangular duct's start, its plate the duct's size", () => {
@@ -52,7 +65,7 @@ describe("end caps", () => {
     join(t, a.ports[0]!, end.ports[0]!);
     const p = plan(t);
     expect(linkedReasons(p)).toEqual([]);
-    expect(ends(p)).toEqual([[{ x: 975, y: 0, z: 3000 }, { x: 3000, y: 0, z: 3000 }]]);
+    expect(ends(p)).toEqual([[{ x: 1000, y: 0, z: 3000 }, { x: 3000, y: 0, z: 3000 }]]);
     expect(fittings(p).map((f) => [f.fittingType, f.position])).toEqual([["cap", { x: 975, y: 0, z: 3000 }]]);
   });
 
@@ -62,6 +75,7 @@ describe("end caps", () => {
     ["a body deeper than the duct is wide", { min: [900, -100, 2900], max: [1150, 100, 3100] }],
     ["a square plate on a round duct", { min: [900, -100, 2900], max: [925, 100, 3100] }],
     ["a disc standing well out past a round duct's section", { x0: 900, x1: 925, r: 140 }],
+    ["a disc with a 20 mm open gap to the duct", { x0: 920, x1: 945, r: 100 }],
     ["a disc behind the duct's end", { x0: 880, x1: 925, r: 100 }],
   ] as const)("leaves %s linked", (_, cap) => {
     const p = plan(cappedDuct(cap));
@@ -153,6 +167,9 @@ describe("end caps", () => {
     const landed = landImport(hostModel(), p.records);
     expect(landed.dropped).toEqual([]);
     const cap = Object.values(landed.model.elements).find((e): e is RunFitting => e.kind === "run_fitting");
+    expect(segments(p)[0]?.end.x).toBe(1000);
+    expect(cap?.ports[0]?.position.x).toBe(1000);
+    expect(cap?.position.x).toBe(1040);
     expect([cap?.fittingType, cap?.family]).toEqual(["cap", undefined]);
   });
 
@@ -192,7 +209,7 @@ function offsetTap(branch: { readonly side?: number; readonly top?: number; read
   const trunk = rectDuct(t, "Trunk", 0, 4000, 0, 3150, 600, 300, 3);
   const r = branch.r ?? 75;
   const b = branch.top !== undefined
-    ? duct(t, "Branch", [2000, branch.top, 3350], [2000, branch.top, 4500], r)
+    ? duct(t, "Branch", [2000, branch.top, 3350], [2000, branch.top + (branch.tilt ?? 0), 4500], r)
     : duct(t, "Branch", [2000, 350, branch.side!], [2000 + (branch.tilt ?? 0), 1500, branch.side!], r);
   const tap = branch.top !== undefined
     ? fitting(t, "Takeoff", [1900, branch.top - 100, 3300], [2100, branch.top + 100, 3350], 2)
@@ -222,6 +239,7 @@ describe("taps off the centre of a rectangular duct's face", () => {
   it.each([
     ["a branch that would stand out past the side's edge", { side: 3240 }],
     ["a branch wider than the side is high", { side: 3150 + 10, r: 160 }],
+    ["a tilted branch through the top", { top: -150, tilt: 15 }],
     ["a branch a little off square to the trunk", { side: 3210, tilt: 15 }],
   ] as const)("leaves %s linked", (_, branch) => {
     const p = plan(offsetTap(branch));
@@ -277,7 +295,7 @@ describe("taps off the centre of a rectangular duct's face", () => {
 });
 
 describe("caps and off-centre taps on one run", () => {
-  it("settles the cap before it seats the tap, so the tap is measured from where the run starts", () => {
+  it("measures the tap from the run joint even when the cap and tap are in reverse order", () => {
     const t = start();
     const trunk = rectDuct(t, "Trunk", 1000, 4000, 0, 3150, 600, 300, 3);
     // The tap first in the file: the order it is read in doesn't decide it.
@@ -290,8 +308,8 @@ describe("caps and off-centre taps on one run", () => {
     const p = plan(t);
     expect(linkedReasons(p)).toEqual([]);
     const run = segments(p)[0]!;
-    expect(run.start).toEqual({ x: 975, y: 0, z: 3150 });
-    expect(fittings(p).find((f) => f.fittingType === "tap")?.host).toMatchObject({ segmentId: run.id, s: 1025, t: -60 });
+    expect(run.start).toEqual({ x: 1000, y: 0, z: 3150 });
+    expect(fittings(p).find((f) => f.fittingType === "tap")?.host).toMatchObject({ segmentId: run.id, s: 1000, t: -60 });
     expect(landImport(hostModel(), p.records).dropped).toEqual([]);
   });
 });
@@ -339,6 +357,7 @@ describe("export → import → export", () => {
     const second = landImport(empty(), again.records);
     expect(second.dropped).toEqual([]);
     expect(fittingsOf(second.model)).toEqual(fittingsOf(first.model));
+    expect(segments(again).find((s) => s.size.shape === "rect")?.start.x).toBe(1000);
     expect(fittingsOf(first.model).map((f) => f.type)).toEqual(["cap", "tap"]);
     const twice = exportIfc({ model: second.model, project: PROJECT, timeStamp: "2026-12-20T00:00:00" });
     const third = landImport(empty(), importIfc(twice.text, { model: empty(), ...READ }).records);
