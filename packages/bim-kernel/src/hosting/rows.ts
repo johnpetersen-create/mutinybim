@@ -15,6 +15,9 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** Sill height above the host's base, mm (instance, else its type). Absent: 0 for a door, 900 for a window or anything else. */
 export const OPENING_SILL_KEY = "opening.sill_mm";
+
+/** The opening types that are a plain hole, nothing in it and no glass: light and air pass through as through air. */
+export const PLAIN_OPENING_TYPES: readonly string[] = ["opening", "cased_opening"];
 export const OPENING_SHAPE_KEY = "opening.shape";
 const DEFAULT_SILL_MM = 900;
 

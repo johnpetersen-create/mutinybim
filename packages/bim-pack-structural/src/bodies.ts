@@ -28,6 +28,9 @@ import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfileP
  *   (default 18" = 457.2 mm).
  * - Every other footing (`struct.footing`): the same prism, only from a stated
  *   `struct.footing_thickness_mm` (an imported footing states its file's depth).
+ * - Pile caps (`struct.pile_cap`): the same, from a stated thickness.
+ * - Piles (`struct.pile`): a 16-sided round shaft from its top down by
+ *   `struct.pile_length_mm` when specified on the pile or its type.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -218,6 +221,42 @@ export const FOOTING_BODY: ClassSolidsRow = {
   solids: (el, ctx) => footingBlock(el, ctx.floorMm, statedFootingThicknessMm(ctx.elements, el)),
 };
 
+/** A pile cap is drawn as every footing but a pad is: a concrete block below its top by its stated `struct.footing_thickness_mm`. */
+export const PILE_CAP_BODY: ClassSolidsRow = { ...FOOTING_BODY, classId: "struct.pile_cap", label: "Concrete pile cap" };
+
+const PILE_SIDES = 16;
+
+/** The shaft body and its reported length must use the same type fallback. */
+export function pileLengthMm(elements: Elements, el: BimElement): number | null {
+  const raw = elementTypeValue(elements, el, "struct.pile_length_mm");
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/**
+ * Piles (`struct.pile`): a round shaft of the element's width as its diameter, from its top (the level plus its
+ * offset) down by `struct.pile_length_mm`.
+ */
+export const PILE_BODY: ClassSolidsRow = {
+  classId: "struct.pile",
+  label: "Pile",
+  solids(el, ctx) {
+    if (el.kind !== "component") return null;
+    const r = el.size.x / 2;
+    if (!Number.isFinite(r) || r <= 0) return [];
+    const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
+    const topZ = ctx.floorMm + offMm;
+    const lengthMm = pileLengthMm(ctx.elements, el);
+    if (lengthMm === null) return [];
+    const c = el.position;
+    const outline: Vec2[] = [];
+    for (let i = 0; i < PILE_SIDES; i++) {
+      const a = (2 * Math.PI * i) / PILE_SIDES;
+      outline.push({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
+    }
+    return [{ shape: { form: "prism", category: "structure", role: "architecture", outline, z0: topZ - lengthMm, z1: topZ } }];
+  },
+};
+
 /**
  * The precast section a member is (its own or its type's `struct.section`,
  * else a beam's section name), or null. A double tee with a `struct.flange_width`
@@ -285,6 +324,6 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY];
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY, PILE_CAP_BODY, PILE_BODY];
 
 export { beamTopZ };

@@ -19,6 +19,7 @@ import {
   unitSystemOf,
   reviewRouteSelection,
   routeFittingSlotsFor,
+  segmentWidthAxis,
   collectHeightChange,
   type BranchCollection,
   type Command,
@@ -138,6 +139,18 @@ export interface HostedFittingInfo {
   /** Two branches from opposite sides at one point (`branch` and `branch_2`). */
   readonly double: boolean;
   readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[];
+}
+
+/** A straight piece's cross-section as the model draws it (`routes.section`). */
+export interface RunSectionRead {
+  readonly segmentId: string;
+  readonly size: RunSize;
+  /** The piece stands plumb (a riser or a drop), so its width has no level of its own. */
+  readonly plumb: boolean;
+  /** Unit direction its width lies along, on the model's axes. A round section has one too; it means nothing there. */
+  readonly widthAxis: { readonly x: number; readonly y: number; readonly z: number };
+  /** Unit direction its height (depth) lies along, square to the width and to the piece. */
+  readonly heightAxis: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 export interface RouteHandle {
@@ -576,6 +589,38 @@ export const routes = {
         });
       }
       return out.sort((a, b) => a.stationMm - b.stationMm || (a.id < b.id ? -1 : 1));
+    });
+  },
+  /**
+   * Which way a straight piece's cross-section lies, as every view draws it
+   * (3D, plan, sections, clash checks, exports): its size and the unit
+   * directions of its width and height. A level or sloped piece carries its
+   * width level and square to travel. A plumb piece (a riser, a drop) takes
+   * its width from the run it continues or the elbow that turns into it;
+   * where neither decides, from the rectangular opening of the part it
+   * reaches (a drop straight out of a unit into the piece below lies on the
+   * openings: `parts.connectorAt(...).widthAxis`); else north-south. Reads
+   * `run_segment`, `run_fitting`, `part` and `part_type`, and sees the
+   * script's own edits.
+   */
+  section(ctx: ScriptContext, segmentId: string): RunSectionRead {
+    return onWorking(ctx, "routes.section", (model) => {
+      const seg = model.elements[segmentId];
+      if (seg?.kind !== "run_segment") throw new ScriptRunError(`routes.section: ${segmentId} is not a straight piece of a run`);
+      const along = sub3(seg.end, seg.start);
+      const length = Math.hypot(along.x, along.y, along.z);
+      if (!(length > 0)) throw new ScriptRunError(`routes.section: ${segmentId} has no length, so its section faces no way`);
+      const t = { x: along.x / length, y: along.y / length, z: along.z / length };
+      const w = segmentWidthAxis(model.elements, seg);
+      const tidy = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
+      const axis = (v: { x: number; y: number; z: number }) => ({ x: tidy(v.x), y: tidy(v.y), z: tidy(v.z) });
+      return {
+        segmentId: seg.id,
+        size: seg.size,
+        plumb: isPlumbLeg(along),
+        widthAxis: axis(w),
+        heightAxis: axis({ x: t.y * w.z - t.z * w.y, y: t.z * w.x - t.x * w.z, z: t.x * w.y - t.y * w.x }),
+      };
     });
   },
   /** Sizes as the kernel stores them. */

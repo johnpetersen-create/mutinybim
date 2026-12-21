@@ -102,6 +102,7 @@ Built in.
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
 | `clash-soft` | warning | 3 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
@@ -190,6 +191,7 @@ From an add-on.
 | `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
 | `struct.column_on_beam` | warning | 1 | `default`, `issue` | limits: Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to struct.bearing_length's seat_gap_in, or below its top by up to the check's clash tolerance. | Column standing on a beam: the gravity load path does not yet carry its load into that beam |
 | `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
+| `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
 
 ## systems
 

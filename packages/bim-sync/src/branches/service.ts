@@ -19,7 +19,7 @@ import {
   type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId } from "@permitzip/bim-kernel/lineages";
+import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget } from "@permitzip/bim-kernel/lineages";
 import { answerCoverage, COVERAGE_WORDS, CoverageRefusal } from "./coverage";
 import { BRANCH_EDIT_REQUIRED, type BranchClientMessage, type BranchServerMessage } from "./protocol";
 import { answerUndoHistory } from "./undo-history";
@@ -61,6 +61,12 @@ export interface BranchServiceOptions {
   ) => Promise<Omit<Extract<BranchServerMessage, { type: "branch_rebase_result" }>, "type" | "requestId">>;
   /** #1339: branch-to-branch merges (`branch_merge_into`) and forks from a named branch. Absent: not served (an older host). */
   readonly mergeInto?: BranchMergeIntoHost;
+  /**
+   * `rebase` moves a branch whose parent already merged onto the line the parent merged into
+   * (re-parent on merge), so `onto: "main"` is served for a branch whose parent line merged into Main.
+   * Absent: a branch started from another branch rebases onto that branch only.
+   */
+  readonly rebaseReparents?: boolean;
 }
 
 /** Round 8b words, no longer said by this service (a branch session makes a copy of itself, round 11); kept for callers that still read it. */
@@ -216,9 +222,8 @@ export class BranchService {
         if (!branch) throw new BranchRefusal(NOT_ON_A_BRANCH);
         if (!branchAcceptsEdits(branch.state)) throw new BranchRefusal(branchClosedMessage(branch.state));
         if (!who.canWrite && !who.lineage) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
-        if (who.lineage && isLineageStore(registry)) this.requireEditOn(await registry.rows(this.baseModelId), who.lineage, branch.branchId);
         if (!this.opts.rebase) throw new BranchRefusal("Rebasing from Main isn't available on this model server yet.");
-        if (msg.onto === "main" && (await this.withParent(branch)).parentBranchId !== undefined) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
+        await this.requireRebaseAccess(branch, who.lineage, msg.onto === "main");
         const resolutions: readonly MergeResolution[] | undefined = msg.resolutions?.map((r) => ({
           elementId: asElementId(r.elementId),
           ...(r.field !== undefined ? { field: r.field } : {}),
@@ -432,6 +437,30 @@ export class BranchService {
       }
       return { ...ref, parentBranchId: parent.id };
     });
+  }
+
+  /** A directly shared child can be editable without reading the copy a rebase would bring in. */
+  private async requireRebaseAccess(branch: BranchRef, principal: PrincipalLineage | undefined, mainOnly: boolean): Promise<void> {
+    const registry = this.opts.registry;
+    if (!isLineageStore(registry)) {
+      if (mainOnly && branch.parentBranchId !== undefined) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
+      return;
+    }
+    const rows = await registry.rows(this.baseModelId);
+    const byId = new Map(rows.map(row => [row.lineage.id, row]));
+    const links = lineageChain(id => byId.get(id)?.lineage, branch.branchId);
+    const rights = principal?.rightsOf(links.map(({ lineage }) => byId.get(lineage.id)!));
+    if (rights && !rightsOn(rights, branch.branchId).has("edit")) throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noEdit);
+    const merged = new Set<string>();
+    if (this.opts.rebaseReparents) {
+      for (const { lineage } of links.slice(1)) {
+        if (lineage.parent === null || (await registry.get(lineageModelId(this.baseModelId, lineage)))?.state !== "merged") break;
+        merged.add(lineage.id);
+      }
+    }
+    const target = mergeTarget(links, lineage => merged.has(lineage.id));
+    if (!target || (rights && !rightsOn(rights, target.lineage.id).has("read"))) throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+    if (mainOnly && target.lineage.parent !== null) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
   }
 
   private async withParent(ref: BranchRef): Promise<BranchRef> {

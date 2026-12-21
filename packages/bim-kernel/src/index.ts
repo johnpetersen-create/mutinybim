@@ -41,6 +41,7 @@ export * from "./responsibility";
 export * from "./authorship";
 export { compareAssetBases, generateAssetBasis, type AssetDesignBasis, type GeneratedAssetBasis } from "./coordination/asset-basis";
 export * from "./coordination/project-intake";
+export * from "./coordination/blocking-inputs";
 export * from "./coordination/source-intake";
 export * from "./coordination/project-template";
 export * from "./assistant-selection";
@@ -65,6 +66,7 @@ export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidt
 export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
+export * from "./drawing/linked-3d";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
@@ -334,6 +336,7 @@ export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";
 export * from "./coordination/technical-room-fit";
+export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {

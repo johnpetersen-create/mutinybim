@@ -1,4 +1,4 @@
-import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import { linkedClearanceMiss, linkedTopAt } from "../../geometry/linked-faces";
@@ -54,6 +54,8 @@ function intruders(ctx: RuleContext, part: PartInstance, box: Aabb): BodyRecord[
     if (b.linked) return ctx.config.include_linked && !(b.linkedKind && NOT_SOLID.has(b.linkedKind));
     if (b.elementId === null) return false;
     const el = ctx.model.elements[b.elementId];
+    // The linked wall is the physical obstacle. Its analytical copy only bounds rooms for loads.
+    if (isAnalyticalStandIn(el)) return false;
     // A run connected to this part meets it by design; a slab or room is what the zone stands on, not in it.
     return el !== undefined && el.kind !== "slab" && el.kind !== "room" && !ctx.joined(part.id, b.elementId);
   });

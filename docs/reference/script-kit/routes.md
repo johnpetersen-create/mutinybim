@@ -26,6 +26,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
 - [`routes.branch`](#routesbranch): For round duct saddles, a perpendicular round straight or conical tap with a rim that fits follows the cylinder in 3D (example `round-duct-saddle`).
 - [`routes.hostedOn`](#routeshostedon): Which fittings are on a pipe or duct: the fittings hosted on a straight piece of a run (branch tees and wyes, valves, cleanouts), in order from its start: id, family, label, `stationMm` along the piece, and each opening (`port`) with what it is joined to.
+- [`routes.section`](#routessection): Which way a duct's cross-section lies: a straight piece's `size`, whether it is `plumb` (a riser or a drop), and the unit directions of its width (`widthAxis`) and height (`heightAxis`) on the model's axes, as 3D, plan, sections, clash checks and exports all draw it.
 - [`routes.resize`](#routesresize): Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size.
 - [`routes.trimExtend`](#routestrimextend): Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one).
 - [`routes.capEnd`](#routescapend): Cap an open end of a straight duct, pipe or conduit piece already in the model, where it is: a riser's foot left open after its branch was rerouted, say.
@@ -950,6 +951,100 @@ export default defineScript({
 
     ctx.note({ publicNote: "Demonstrate a 45 degree wye, a short pipe stub, a trunk resize that slides its branch fitting, and back-to-back lavatories on a double sanitary tee, on a synthetic sanitary system." });
     ctx.label("Sanitary fitting rules: wye, short stub, resize with slide, double sanitary tee");
+  },
+});
+```
+
+</details>
+
+## routes.section
+
+Which way a duct's cross-section lies: a straight piece's `size`, whether it is `plumb` (a riser or a drop), and the unit directions of its width (`widthAxis`) and height (`heightAxis`) on the model's axes, as 3D, plan, sections, clash checks and exports all draw it. A level or sloped piece carries its width level and square to travel. A plumb piece takes its width from the run it continues or the elbow that turns into it; where neither decides, from the rectangular opening of the part it reaches, straight on it or through a transition (compare `parts.connectorAt(...).widthAxis`), so a rectangular drop routed straight from a unit's bottom opening into the opening of the piece below (`from` and `to` on connectors, `points: []`) covers both openings instead of sitting a quarter turn off them; a drop sized the other way round (its width is the opening's height) lies a quarter turn from the opening's width so the section still covers it. With nothing to go by the width lies north-south. Where the two openings disagree, the one the drop starts from decides. Reads `run_segment`, `run_fitting`, `part` and `part_type`, and sees the script's own edits (example `unit-drop-to-fitting`).
+
+```ts
+section(ctx: ScriptContext, segmentId: string): RunSectionRead
+```
+
+Topics: duct orientation, section orientation, riser orientation, width axis, which way is the duct turned, duct rotated 90 degrees, riser turned, rectangular riser, vertical duct, plumb duct, drop, rooftop unit drop, unit to fitting, connector to connector, opening width, cross-section, widthAxis, quarter turn, routes.section
+
+Search phrases: which way does a riser's width lie, duct section turned against the connector, vertical duct rotated 90 degrees, drop straight from a unit into a fitting
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Drop a rectangular duct straight out of a rooftop unit into the box below it.
+ *
+ * Each synthetic unit has a 24" x 12" supply opening on its underside, 24"
+ * along the unit's length. A plenum box stands right under it with the same
+ * opening on top. routes.along joins the two connectors with `points: []`:
+ * one plumb piece, no elbow to say which way its width lies. The drop takes
+ * its width from the openings it joins, so its section covers both, on a
+ * unit square to the building and on one turned off its axes.
+ *
+ * routes.section reads which way the piece lies as every view draws it, and
+ * parts.connectorAt reads the opening's width direction as the unit is
+ * placed. The script compares the two and stops if they differ.
+ *
+ * Run it: `npm run example -- unit-drop-to-fitting`.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const OPENING = { shape: "rect", width: units.in(24), height: units.in(12) } as const;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Second unit turned by, degrees counter-clockwise", default: 30 },
+  },
+  run(ctx, { turn_deg }) {
+    const unitType = "example.unit-drop.rooftop-unit";
+    const boxType = "example.unit-drop.plenum-box";
+    if (ctx.model.find(unitType) || ctx.model.find(boxType)) throw new Error("Choose fresh type IDs before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+
+    // The unit: its supply opening on the underside, 24" along the unit's length (its own +X).
+    const rtu = parts.part("Rooftop unit", { category: "mechanical_equipment", type: "Synthetic, bottom supply" });
+    rtu.box({ length: units.in(72), width: units.in(48), height: units.in(40) });
+    rtu.connector("bottom", { id: "supply", label: "Supply air", domain: "duct", systemKind: "supply_air", ...OPENING, widthAxis: [1, 0, 0], flowDirection: "out", role: "source" });
+
+    // The box below: the same opening on top, the same way round.
+    const box = parts.part("Supply plenum box", { category: "mechanical_equipment", type: "Synthetic, top feed" });
+    box.box({ length: units.in(36), width: units.in(24), height: units.in(18) });
+    box.connector("top", { id: "feed", label: "Feed", domain: "duct", systemKind: "supply_air", ...OPENING, widthAxis: [1, 0, 0], flowDirection: "in", role: "load" });
+
+    ctx.note({ publicNote: "Two synthetic rooftop units, each dropped straight into the plenum box below it; the second pair is turned off the model's axes." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic rooftop unit and plenum box", types: [{ typeId: unitType, definition: rtu.build() }, { typeId: boxType, definition: box.build() }] });
+
+    const drops = [
+      { n: 1, x: 10, turn: 0 },
+      { n: 2, x: 30, turn: turn_deg },
+    ].map(({ n, x, turn }) => {
+      const at = { x: units.ft(x), y: units.ft(10) };
+      const unit = equipment.place(ctx, { level, type: unitType, mark: `RTU-${n}`, at, height: units.ft(14), rotationDeg: turn });
+      const below = equipment.place(ctx, { level, type: boxType, mark: `PB-${n}`, at, height: units.ft(9), rotationDeg: turn });
+
+      // Connector to connector, no points and no height: one plumb piece between the two openings.
+      const drop = routes.along(ctx, {
+        id: `sa-drop-${n}`, level, domain: "duct", size: routes.rect(OPENING.width, OPENING.height),
+        system: { id: "sa-unit-drop", kind: "supply_air", name: "Supply air (example)" },
+        from: unit.connector("supply"), to: below.connector("feed"), points: [],
+      });
+
+      // The piece as drawn, against the opening as placed.
+      const section = routes.section(ctx, drop.segment(1));
+      const opening = parts.connectorAt(ctx, unit.id, "supply");
+      if (!opening.widthAxis) throw new Error(`RTU-${n}'s supply opening declares no width direction.`);
+      const along = Math.abs(section.widthAxis.x * opening.widthAxis.x + section.widthAxis.y * opening.widthAxis.y + section.widthAxis.z * opening.widthAxis.z);
+      if (!section.plumb || along < 0.999) {
+        throw new Error(`The drop out of RTU-${n} is turned against its opening: the duct's width lies along ${JSON.stringify(section.widthAxis)}, the opening's along ${JSON.stringify(opening.widthAxis)}.`);
+      }
+      return { unit: `RTU-${n}`, segment: section.segmentId, turnedDeg: turn, ductWidthAxis: section.widthAxis, openingWidthAxis: opening.widthAxis, matches: true };
+    });
+
+    ctx.report("Drop sections against the unit openings", drops);
   },
 });
 ```

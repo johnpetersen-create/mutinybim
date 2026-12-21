@@ -98,7 +98,7 @@ import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_CAT
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
 import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
-import { referenceDisplaySchema } from "../reference-display";
+import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements, referenceDisplaySchema } from "../reference-display";
 import { boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
@@ -277,7 +277,7 @@ export const scheduleV2ObjectSchema = z
       z
         .object({
           kind: z.literal("classes"),
-          classes: z.array(z.string().trim().min(1).max(80)).min(1).max(50).readonly(),
+          classes: z.array(z.string().trim().min(1).max(80)).min(1).max(100).readonly(),
           includeSubclasses: z.boolean(),
           scope: z
             .object({
@@ -1308,6 +1308,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.symbolScale !== undefined && !peerReads(VIEW_SYMBOL_SCALE_FEATURE)) fail("View symbol scale can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   refuseUngatedCallouts(viewId, props.hiddenDraftingCategories);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   }

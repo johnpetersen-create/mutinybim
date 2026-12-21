@@ -228,6 +228,8 @@ export interface ReferenceDisplay {
   readonly cutPen?: LineWeight;
   /** Drawings: the pen for what is seen below or beyond the cut (furniture, slab edges). Absent: thin. */
   readonly beyondPen?: LineWeight;
+  /** Linked elements hidden in this view one by one, by IFC GlobalId (the rest of their category still draws). Stored only when peers advertise `views:linked_hidden_elements`. Absent: none. */
+  readonly hiddenElements?: readonly string[];
 }
 
 /** A vertical cut: the line it cuts along, which side it looks at, and how far. */

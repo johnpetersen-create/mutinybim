@@ -639,6 +639,47 @@ describe("pr-governance config and rules", () => {
       expect(gov.isEligibleReviewer({ login: "new-founder", author_association: "NONE" }, policy)).toBe(false);
     });
 
+    it("fits complete priority rows, omission counts and queue links into the Discord preview", () => {
+      const row = (number, login, patch = {}) => ({
+        number, user: { login }, html_url: "https://example.org/" + number, title: "Proposal", ...patch,
+      });
+      const prs = [
+        row(1, "regular"),
+        row(2, "regular", { ciState: "failure" }),
+        row(3, "regular", { draft: true }),
+        row(4, "regular", { ciState: "success", reviewState: "APPROVED" }),
+        row(5, "5hyycjb77y"),
+        row(6, "5hyycjb77y", { title: "Long proposal " + "📐".repeat(1000) }),
+        ...Array.from({ length: 10 }, (_, i) => row(i + 7, "regular")),
+      ];
+      const digest = gov.classifyOpenPrsForDigest({ prs, config });
+      const text = gov.formatDigestDiscord(digest, { needsReviewMentions: ["123456789012345678"] });
+      expect(text.length).toBeLessThanOrEqual(1950);
+      expect(text).toContain("**2. Needs review (13)** <@123456789012345678>");
+      expect(text).toContain("[#5](<https://example.org/5>) Proposal (`5hyycjb77y`) **Priority review**");
+      expect(text).toContain("12 more in the GitHub summary");
+      expect(text).not.toContain("Long proposal");
+      expect(text.match(/\[#\d+\]/g)).toEqual(["[#4]", "[#5]", "[#2]"]);
+      expect(text).toContain("**4. Drafts (1):** `regular`: 1");
+      expect(text).toContain("[Open ready PRs](<https://github.com/permitzip/mutinybim/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse>)");
+      expect(text).toMatch(/label%3Aready-to-merge>\)$/);
+      expect(gov.formatDigestMarkdown(digest)).toContain("Long proposal");
+    });
+
+    it("keeps the queue links and counts when no review row or mention list fits", () => {
+      const prs = [
+        { number: 1, user: { login: "regular" }, title: "A".repeat(2000), html_url: "https://example.org/1" },
+        ...Array.from({ length: 6 }, (_, i) => ({ number: i + 2, user: { login: "author" + i }, draft: true })),
+      ];
+      const digest = gov.classifyOpenPrsForDigest({ prs, config });
+      const text = gov.formatDigestDiscord(digest, { needsReviewMentions: Array(100).fill("123456789012345678") });
+      expect(text.length).toBeLessThanOrEqual(1950);
+      expect(text).toContain("1 PR in the GitHub summary");
+      expect(text).not.toContain("[#1]");
+      expect(text).toContain("`author4`: 1, 1 more author");
+      expect(text).toMatch(/label%3Aready-to-merge>\)$/);
+    });
+
     it("sorts PRs into 4 buckets and collapses drafts by author", () => {
       const now = Date.parse("2026-12-06T17:00:00Z");
       const prs = [

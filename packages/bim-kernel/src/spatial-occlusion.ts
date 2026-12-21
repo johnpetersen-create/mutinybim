@@ -6,7 +6,7 @@ import { findLevelByName } from "./levels";
 import { parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
-import { openingSillMm } from "./hosting/rows";
+import { openingSillMm, PLAIN_OPENING_TYPES } from "./hosting/rows";
 import type { BimElement, Column, Level, ModelState, Opening, Slab, Vec2, Wall } from "./types";
 
 /**
@@ -466,7 +466,7 @@ function wallVisibleTransmittance(model: Pick<ModelState, "elements">, wall: Wal
 
 function openingVisibleTransmittance(model: Pick<ModelState, "elements">, opening: Opening): number {
   const t = String(opening.openingType).toLowerCase();
-  if (t === "cased_opening" || t === "opening") return 1.0;
+  if (PLAIN_OPENING_TYPES.includes(t)) return 1.0;
   if (t === "window" || t === "skylight") {
     const mat = resolveElementMaterial(model, opening);
     const mt = materialVisibleTransmittance(mat);

@@ -14,7 +14,7 @@
  * an edit.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { ANALYTICAL_STAND_IN_KEY, DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, runScript, sliceModel, units, type ClashReport, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 
 installFirstPartyAddOns();
@@ -64,12 +64,12 @@ interface Bay {
 }
 
 /** An 8 in. CMU wall 40 m long along y at x = 20 ft, standing `wallBase` above level 1. */
-function bay(ctx: ScriptContext, wallBase = 0, wallHeight = WALL_HEIGHT_MM): Bay {
+function bay(ctx: ScriptContext, wallBase = 0, wallHeight = WALL_HEIGHT_MM, standIn = false): Bay {
   const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
   const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
   const wall = building.wall(ctx, {
     level: l1, from: { x: ft(20), y: mm(-ALONG_MM) }, to: { x: ft(20), y: mm(ALONG_MM) }, thickness: inch(8), height: mm(wallHeight),
-    ...(wallBase ? { base: { offset: mm(wallBase) } } : {}), values: { mark: "CMU-1" },
+    ...(wallBase ? { base: { offset: mm(wallBase) } } : {}), values: { mark: "CMU-1", ...(standIn ? { [ANALYTICAL_STAND_IN_KEY]: true } : {}) },
   });
   return { l1, l2, wall };
 }
@@ -102,6 +102,12 @@ describe("struct.member_clash reads a wall's openings", () => {
     expect(await structure((ctx) => girder(ctx, bay(ctx)))).toEqual([
       "struct.member_clash: IT-1 and CMU-1 overlap 8\", away from either one's end: not a joint",
     ]);
+  });
+
+  it("a girder through an analytical copy of the wall meets no physical member", async () => {
+    expect(await structure((ctx) => {
+      girder(ctx, bay(ctx, 0, WALL_HEIGHT_MM, true));
+    })).toEqual([]);
   });
 
   it("a girder through a full-height pocket meets no wall, and the column in the pocket under it bears it", async () => {
@@ -158,14 +164,15 @@ describe("struct.member_clash reads a wall's openings", () => {
   it("the wall below a pocket's sill is still the seat of a beam end set in it", async () => {
     // A 16 x 24 in. beam whose end sits in a pocket cut from its soffit up, `seatIn` into the 8 in. wall; its other end on C-1.
     const sill = 12 * 304.8 - 24 * 25.4;
-    const seated = (seatIn: number) => structure((ctx) => {
-      const b = bay(ctx);
+    const seated = (seatIn: number, standIn = false) => structure((ctx) => {
+      const b = bay(ctx, 0, WALL_HEIGHT_MM, standIn);
       building.column(ctx, { level: b.l1, topLevel: b.l2, topOffset: inch(-24), at: { x: ft(0), y: ft(10) }, width: inch(16), depth: inch(16), mark: "C-1" });
       const face = 20 * 12 - 4;
       building.beam(ctx, { level: b.l2, from: { x: ft(0), y: ft(10) }, to: { x: inch(face + seatIn), y: ft(10) }, width: inch(16), depth: inch(24), mark: "B-1" });
       building.wallOpening(ctx, { wall: b.wall, along: mm(ALONG_MM + 10 * 304.8), sill: mm(sill), width: inch(17), height: mm(WALL_HEIGHT_MM - sill), mark: "BP-2" });
     });
     expect(await seated(4)).toEqual([]);
+    expect(await seated(4, true)).toEqual([expect.stringMatching(/^struct\.beam_end_unsupported: B-1 bears on nothing at its end/)]);
     expect(await seated(1)).toEqual(["struct.bearing_length: B-1 bears 1\" on CMU-1 at its end; it needs 3\" (clear span/180, at least 3\")"]);
   });
 });

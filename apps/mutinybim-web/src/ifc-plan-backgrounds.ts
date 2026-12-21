@@ -10,7 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { isReferencePlan, modelLevels, type ModelState, type ReferenceDiscipline, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { isReferencePlan, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS, modelLevels, type ModelState, type ReferenceDiscipline, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
@@ -27,6 +27,8 @@ const request = z.object({
   detailLevel: z.enum(["coarse", "medium", "fine"]).optional(),
   linkedStoreys: z.record(z.string().max(128), level).optional(),
   excludeReferenceIds: z.array(z.string().max(128)).max(64).optional(),
+  hiddenElements: z.record(z.string().max(128), z.array(linkedGlobalIdSchema).max(MAX_REFERENCE_HIDDEN_ELEMENTS))
+    .refine(r => Object.keys(r).length <= 64, "At most 64 linked models.").optional(),
 }).strict();
 export type CutInput = {
   id: string; label: string; discipline: ReferenceDiscipline;

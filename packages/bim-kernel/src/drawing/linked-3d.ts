@@ -19,8 +19,9 @@ import { BUILDING_ROLE, hull2, type ElementSolid, type Piece } from "./solids";
  * overhead slabs, roofs and ceilings (anything of those whose bottom is above
  * the middle of the view's box), unless explicitly requested by category.
  * Each linked model follows the view's
- * linked-model display (`view.props.references`): hidden models and hidden
- * IFC categories are skipped.
+ * linked-model display (`view.props.references`): hidden models, hidden
+ * IFC categories and elements the view hides one by one (by GlobalId) are
+ * skipped.
  */
 
 /** IFC classes that are never context: volumes, voids and drafting. */
@@ -70,16 +71,24 @@ export function linkedContextOwner(source: LinkedSurfaceSource, el: LinkedSurfac
 export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], view: Pick<ViewElement, "props">, bounds: Aabb3): ElementSolid[] {
   const out: ElementSolid[] = [];
   const midZ = (bounds.min.z + bounds.max.z) / 2;
+  // Legacy model-id settings only identify a placement when the model occurs
+  // once and its id is not another placement's key.
+  const keys = new Set(sources.map(s => s.linkId ?? s.modelId));
+  const counts = new Map<string, number>();
+  for (const { modelId } of sources) counts.set(modelId, (counts.get(modelId) ?? 0) + 1);
   for (const source of sources) {
     const key = source.linkId ?? source.modelId;
-    const stored = view.props?.references?.[key] ?? view.props?.references?.[source.modelId];
+    const uniqueAlias = counts.get(source.modelId) === 1 && !keys.has(source.modelId);
+    const stored = view.props?.references?.[key] ?? (uniqueAlias ? view.props?.references?.[source.modelId] : undefined);
     const shown = resolveReferenceDisplay(stored, "drawing", source.discipline ?? "other");
     if (!shown.visible) continue;
+    const hiddenOnes = shown.hiddenElements.length > 0 ? new Set(shown.hiddenElements) : null;
     for (const el of source.elements) {
       if (out.length >= MAX_LINKED_CONTEXT_ELEMENTS) return out;
       const rawClass = el.ifcClass.toUpperCase();
       const ifcClass = classOf(rawClass);
       if (NEVER.has(ifcClass)) continue;
+      if (hiddenOnes?.has(el.globalId)) continue;
       if (shown.categories[ifcClass]?.visible === false || shown.categories[rawClass]?.visible === false) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;
       if (![x0, y0, z0, x1, y1, z1].every(Number.isFinite)) continue;

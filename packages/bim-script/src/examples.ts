@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "drawing-offsets", title: "Drawing offsets",
+    builds: "Check a wall against DWG and PDF backgrounds or review existing Showcase links.",
+    topics: ["drawings", "off-linked-drawing", "PDF", "DWG", "DXF", "wall alignment", "compare model walls and columns", "linked architectural background"] },
   { name: "unit-terminal-flow", title: "Unit terminal flow", builds: "Read the supply and return shortfalls on Showcase RTU-1 (M-101), or build a heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.",
     topics: ["mechanical", "airflow", "cfm", "terminal flow", "schedule", "heat pump"] },
   { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
@@ -34,6 +37,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "structural-code-of-record", title: "Read Structural Codes of Record", fixture: "showcase",
     builds: "Reads the independently recorded IBC, ASCE 7, AISC 360 and ACI 318 slots, including their saved source references. A missing recorded slot remains unresolved; the script supplies no defaults and makes no design check.",
     topics: ["structural", "code of record", "Code Study", "IBC", "ASCE 7", "AISC 360", "ACI 318", "code edition", "source reference", "determination"] },
+  { name: "structural-load-criteria", title: "Read Structural project load criteria", fixture: "showcase",
+    builds: "Reads the saved Structural Project gravity criteria by stable model level ID, including classification evidence, source, and explicit unset versus zero values. The records are not applied to model loads or analysis.",
+    topics: ["structural", "structural load criteria", "gravity", "superimposed dead load", "floor live load", "roof live load", "snow load", "equipment allowance", "level id", "psf", "unset", "zero", "source", "ctx.read", "MCP"] },
+  { name: "structural-load-criteria-simple-beam", title: "Use one saved criterion in a simple-beam calculation", fixture: "showcase",
+    builds: "After a person or agent explicitly requests a check, reads one saved floor-live criterion and a straight Showcase beam, supplies an explicit synthetic tributary width and simple-support assertion, and calls the existing struct.simple_beam calc. It does not assign model loads, apply a combination, include self-weight, or mutate the model.",
+    topics: ["structural", "load criteria", "simple beam", "floor live load", "ASCE 7", "tributary width", "agent initiated", "ctx.calc", "read only"] },
   { name: "cad-file-link", title: "Link and reload a model drawing",
     builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
     topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
@@ -48,6 +57,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "zone-air-balance", title: "Zone air balance", fixture: "showcase",
     builds: "Checks exhaust and makeup air for one zone on M-301 with mechanical.airBalance. Reports the zone’s contributors and makeup air load without building totals.",
     topics: ["zone air balance", "zone pressurization", "kitchen exhaust", "makeup air load", "mechanical.airBalance", "M-301"] },
+  { name: "school-ventilation", title: "School rooms by space use", fixture: "showcase",
+    builds: "Lists the Education space uses with their people, outdoor air, exhaust and code citation from building.spaceUses, draws the three school rooms of sheet M-306 (classroom for ages 5 to 8, art room, gym) on one rooftop unit, reads the recirculation check for the art room with mechanical.ventilationMultiZone, then raises exhaust fan EF-S1 from 700 to 900 cfm so the air that can return falls from 10.8% to 8.1% of the unit's supply.",
+    topics: ["space use", "space uses", "school", "K-8", "classroom", "art room", "art classroom", "science lab", "gym", "locker room", "IMC Table 403.3.1.1", "outdoor air", "exhaust rate", "recirculation", "note g", "ventilation", "building.spaceUses", "mechanical.ventilationMultiZone", "M-306"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
@@ -203,6 +215,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "connector-square-route", title: "Pipe square to a turned unit",
     builds: "Places a synthetic fan coil unit on a 7 ft stand, turned 6° off the model's axes, reads its condensate connector with parts.connectorAt (plan x and y, z above the level, elevation, facing and heading, size and the unit's base height) and routes the drain out along the facing and 90° square to the unit with points from ahead(), every leg on the unit's own frame.",
     topics: ["connector position", "connector world position", "connectorAt", "connector direction", "connector facing", "connector heading", "base height", "part placement", "offset above level", "rotated part", "rotated equipment", "turned unit", "skewed building", "square to the unit", "condensate", "pipe angle", "22.5", "leg runs at", "off 0°", "working angle", "ahead"] },
+  { name: "unit-drop-to-fitting", title: "Rectangular drop straight out of a unit",
+    builds: "Places two synthetic rooftop units, each with a 24\" x 12\" supply opening on its underside, over a plenum box with the same opening on top (the second pair turned 30°), and joins each pair connector to connector with routes.along and points: []. The plumb piece takes its width from the openings it joins, so its section covers both. routes.section reads which way the piece lies as drawn and parts.connectorAt reads the opening's width direction as placed; the script stops if they differ.",
+    topics: ["rooftop unit", "rtu", "drop", "riser", "vertical duct", "plumb duct", "rectangular duct", "connector to connector", "unit to fitting", "plenum box", "duct orientation", "section orientation", "width axis", "widthAxis", "quarter turn", "rotated 90 degrees", "turned unit", "routes.section", "parts.connectorAt", "points: []"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
     builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
@@ -222,6 +237,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
+  {
+    name: "sprinklered-evidence",
+    title: "Station 0 sprinkler evidence on code notes",
+    builds: "Station 0 records a specified sprinklered flag if absent. Two code notes inherit the recorded evidence tag on G-165.",
+    topics: ["sprinklered", "sprinkler evidence", "code notes", "Station 0", "specified", "fire protection"],
+  },
   {
     name: "native-space-region-options",
     title: "Generate options while keeping selected rooms",
@@ -247,6 +268,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Source-pinned discipline brief",
     builds: "A synthetic incoming-evidence board and portable brief, with an optional notes sheet showing confirmed and missing inputs.",
     topics: ["discipline", "intake board", "portable brief", "evidence", "missing items"],
+  },
+  {
+    name: "blocking-input",
+    title: "Ask for the input every option waits on",
+    builds: "Six synthetic options all missing the pad height: names it instead of ranking. With pad_height_known it names the breaker rating (2 of 6) and ranks four.",
+    topics: ["missing inputs", "blocking input", "options", "unknown", "ask first", "ranking"],
   },
   {
     name: "issue-variants",
@@ -640,10 +667,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "divided glazing", "glazing dividers", "add-on field", "sheets"],
   },
   {
+    name: "register-crosswalk",
+    title: "Register crosswalk",
+    builds: "Joins the Door Schedule's rows to a second reading of the same sheet by door mark: one door agrees, one differs on its hand, one only the model has, one only the second reading has. Reads only; on an empty model it first draws three synthetic doors, or set `showcase` for A-103's Door Schedule.",
+    topics: ["compare registers", "crosswalk", "door schedule", "two readers", "reconcile"],
+  },
+  {
     name: "rooftop-unit",
     title: "Rooftop unit",
     builds: "A 10 ton rooftop unit built as a part type, placed on the roof, its supply and return ducts sized from airflow and routed down into two rooms, every duct tagged, and an equipment schedule on a sheet.",
     topics: ["rooftop unit", "rtu", "ducts", "duct sizing", "hvac", "mechanical", "equipment schedule", "tags"],
+  },
+  {
+    name: "signed-drain-fall",
+    title: "Signed drain fall",
+    builds: "One drain with explicit upstream and downstream ends. Compare its fall with a design target and the target with a separate synthetic minimum.",
+    topics: ["plumbing", "drain slope", "signed fall", "design fall", "downstream"],
   },
   {
     name: "plumbing-riser",
@@ -651,6 +690,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
+  { name: "fire-rating-durations", title: "Fire ratings as durations",
+    builds: "Four doors with fire ratings written four ways, read back as minutes with the text kept: 60 min and 1 h match, and a bare 90 is reported as having no unit.",
+    topics: ["fire rating", "duration", "minutes", "door rating", "units"] },
   { name: "egress-designated-exits", title: "Egress lighting at designated exits",
     builds: "A corridor with two exterior doors and one emergency light: egress lighting sampled at every exterior door, then only at the door designated as an exit.",
     topics: ["egress lighting", "designated exit", "exit discharge", "exit door", "emergency lighting"] },
@@ -675,6 +717,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Electrical room",
     builds: "A one-bedroom unit: walls and rooms, a panel, receptacles placed by NEC 210.52 wall spacing, one circuit per room from a room template, and the panel schedule on a sheet with the code's demand factors.",
     topics: ["electrical", "receptacles", "panel", "panel schedule", "circuits", "nec 210.52", "power plan"],
+  },
+  {
+    name: "electrical-outage",
+    title: "Electrical outage",
+    builds: "A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read(\"electrical.outage\") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.",
+    topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
+  },
+  {
+    name: "standby-sources",
+    title: "Standby sources",
+    builds: "A one-line tree with a generator and an automatic transfer switch feeding an emergency panel, then reads ctx.read(\"electrical.standby\") for what GEN-1 backs up and the emergency loads (an unfed exit sign, an office light on a normal panel) that no standby source reaches.",
+    topics: ["electrical", "generator", "transfer switch", "ats", "ups", "inverter", "standby", "emergency", "life safety", "one-line", "electrical.standby", "add-on read"],
   },
   {
     name: "school-lighting",
@@ -926,6 +980,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall face", "storey", "part", "remap", "approval"],
   },
   {
+    name: "thermal-shell-from-linked-ifc",
+    title: "Thermal shell from a linked IFC",
+    builds: "Draws a synthetic school wing's linked walls, outside windows and door, three rooms, floor and roof as native analytical stand-ins with building.thermalShellFromLink, from linked rows handed over as data. Reports what was left out, merged and moved, compiles a valid three-zone EnergyPlus model, and shows that a pipe in a stand-in wall is no hard clash while one in a real wall is.",
+    topics: ["thermal shell", "linked ifc", "linked architecture", "analytical stand-in", "thermalShellFromLink", "energy model", "loads", "thermal zones", "rooms from linked walls", "clash", "EnergyPlus", "building.thermalShellFromLink"],
+  },
+  {
     name: "thermal-design-day-receipt",
     title: "Thermal design day receipt",
     builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
@@ -979,6 +1039,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Rendered still and flythrough files",
     builds: "A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.",
     topics: ["render", "rendering", "still", "final render", "presentation render", "path tracing", "path traced", "png", "image", "flythrough", "frames", "image sequence", "zip", "download", "time of day", "exposure", "dusk", "night", "emissive", "glow", "uplight", "string lights", "fire pit", "pending", "G-029"],
+  },
+  {
+    name: "export-sheet-set-pdf",
+    title: "Print multiple sheets in one PDF",
+    builds: "Save one ordered vector PDF of M-201 and M-101 on Showcase, or two saved sheets on another model.",
+    topics: ["sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set"],
   },
   {
     name: "export-sheet-pdf",
@@ -1072,6 +1138,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit", "rough opening", "door hole", "opening.sill_mm", "building.openingSill", "building.setOpeningSill"],
   },
   {
+    name: "piles-and-pile-caps",
+    title: "Pile cap on piles",
+    builds: "A steel column on a 7 ft square, 3 ft deep concrete pile cap over four 16 in. piles, 40 ft long. The cap exports as an IfcFooting PILE_CAP and each pile as an IfcPile with its length.",
+    topics: ["pile", "piles", "pile cap", "four piles", "pile group", "deep foundation", "foundation", "footing", "structure", "ifc"],
+  },
+  {
     name: "sleeve-openings",
     title: "Wall sleeve and floor openings",
     builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",
@@ -1137,9 +1209,16 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-mesh",
     title: "Read the mesh file of an object imported as a free-form mesh",
-    builds: "Reads the two planters and the faceted boulder on Showcase G-918, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
+    builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
+  },
+  {
+    name: "ifc-holes",
+    title: "List the holes an imported wall and slab came in with",
+    builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through"],
   },
   {
     name: "floor-finish-coverage",
@@ -1243,6 +1322,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Printed 3D views of floors, roofs and ceilings",
     builds: "Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.",
     topics: ["3d view", "printed 3d view", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
+  },
+  {
+    name: "hide-linked-elements",
+    title: "Hide one linked element in a view",
+    builds: "Finds an IFC class with two or more elements on a linked model (proxies first), makes a 3D view around them, hides the first by GlobalId with `documents.hideLinkedElements` and renders it: the hidden one is gone and its neighbours of the same category still print. On the Showcase with its linked IFC files it hides the Classroom's exterior wall of rooms.ifc, as G-918 does; with no linked IFC it changes nothing.",
+    topics: ["linked", "linked model", "ifc", "hide linked element", "hide in view", "GlobalId", "proxy", "IfcBuildingElementProxy", "stale object", "superseded", "3d view", "render view", "visibility"],
   },
   {
     name: "parking-ramp",

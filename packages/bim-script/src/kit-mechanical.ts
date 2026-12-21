@@ -508,9 +508,22 @@ export interface VentilationMultiZoneResult {
   readonly criticalZoneName: string | null;
   readonly unitComparison: string;
   readonly conflicts: readonly string[];
+  /**
+   * Model mode (`unitId`): whether air from rooms that must be exhausted (art rooms, science labs, locker rooms, shops)
+   * can come back in this unit's supply beyond their use's limit. Null when the unit serves no such room or zones were
+   * given by hand. `over` also puts a warning in `issues`.
+   */
+  readonly recirculation: VentilationRecirculationCheck | null;
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: unknown;
+}
+
+export interface VentilationRecirculationCheck {
+  /** `not_applicable`: the air stays among such rooms, or the unit supplies outdoor air only. */
+  readonly status: "not_applicable" | "within" | "over";
+  /** One entry per limit: the rooms it covers, the supply to their zones, the exhaust their use requires, the exhaust counted (only exhaust modeled in a zone that holds nothing but such rooms, each zone capped at its own supply; required exhaust is a target, not a credit), and the share of the unit's supply that can be their air. */
+  readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
 }
 
 // ------------------------------------------------------------------ damper part builder
@@ -1674,6 +1687,7 @@ export const mechanical = {
         criticalZoneName: null,
         unitComparison: "unknown",
         conflicts: [],
+        recirculation: null,
         issues: [{ severity: "error", message: res.reason }],
         detail: null,
         raw: res,
@@ -1682,6 +1696,11 @@ export const mechanical = {
     const val = (k: string) => res.run.values.find((v) => v.key === k)?.value ?? null;
     const detailRec = asRecord(res.run.detail);
     const conflicts = Array.isArray(detailRec?.conflicts) ? detailRec.conflicts.filter((c): c is string => typeof c === "string") : [];
+    const recirc = asRecord(detailRec?.recirculation);
+    const recirculation: VentilationRecirculationCheck | null =
+      recirc && (recirc.status === "not_applicable" || recirc.status === "within" || recirc.status === "over") && Array.isArray(recirc.groups)
+        ? { status: recirc.status, groups: recirc.groups as VentilationRecirculationCheck["groups"] }
+        : null;
     return {
       ok: true,
       ev: typeof val("ev") === "number" ? (val("ev") as number) : null,
@@ -1692,6 +1711,7 @@ export const mechanical = {
       criticalZoneName: typeof val("critical_zone") === "string" ? (val("critical_zone") as string) : null,
       unitComparison: typeof val("unit_comparison") === "string" ? (val("unit_comparison") as string) : "unknown",
       conflicts,
+      recirculation,
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       detail: res.run.detail,
       raw: res,

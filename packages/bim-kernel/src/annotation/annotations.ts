@@ -3,7 +3,8 @@ import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { emForCapHeight, textWidth } from "./text-layout";
+import { paperTextWidth } from "./text-layout";
+export { paperTextWidth } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
@@ -676,10 +677,6 @@ const unit = (a: Vec2): Vec2 => {
   const l = len(a) || 1;
   return { x: a.x / l, y: a.y / l };
 };
-/** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
-export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
-  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;
-}
 
 function textBox(itemId: string, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end"): AnnotationBox {
   const w = paperTextWidth(text, size);

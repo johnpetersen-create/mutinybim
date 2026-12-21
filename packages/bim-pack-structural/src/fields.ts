@@ -1,7 +1,7 @@
 import { columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
-import { drawnFootingThicknessMm, precastSectionOf } from "./bodies";
+import { drawnFootingThicknessMm, pileLengthMm, precastSectionOf } from "./bodies";
 import { sectionNameOf } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
@@ -223,6 +223,30 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
+    mmLength("diameter", "Diameter", ["struct.pile"], (el) => (el.kind === "component" ? el.size.x : null)),
+    mmLength(
+      "pile_length",
+      "Pile length",
+      ["struct.pile"],
+      (el, els) => (el.kind === "component" ? pileLengthMm(els, el) : null),
+      locked("Set struct.pile_length_mm on the pile or its type."),
+      READS_TYPE,
+    ),
+
+    {
+      path: "footing_kind",
+      label: "Footing kind",
+      classes: ["struct.footing"],
+      valueType: "text",
+      writer: locked("The footing class determines its kind."),
+      group: "Identity",
+      read: (el) => {
+        if (el.kind !== "component") return null;
+        if (el.classId === "struct.pile_cap") return "Pile cap";
+        if (el.classId === "struct.footing_pad") return "Pad";
+        return "Unspecified";
+      },
+    },
     // Footing thickness: a pad's stated or 18 in.; any other footing's stated one, as its body and volume
     mmLength(
       "thickness",

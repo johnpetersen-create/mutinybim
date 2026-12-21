@@ -3,7 +3,8 @@ import { canonicalJson } from "../canonical";
 import type { AuthoredWrite } from "../command-core";
 import { DEFAULT_PLAN_SCALE, VIEW_PROJECTIONS, type ViewProps } from "../documents";
 import { round } from "../geometry";
-import { referenceDisplaySchema } from "../reference-display";
+import { peerReads } from "../elements/feature";
+import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements, referenceDisplaySchema } from "../reference-display";
 import { KernelError } from "../model";
 import { asElementId, type BimElement, type ModelState, type Partition, type ViewElement } from "../types";
 import {
@@ -177,6 +178,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
       }
       if (command.cropBox && command.fit) fail("Send a crop box or ask to fit it, not both.", [command.viewId]);
       if (command.camera && (command.lookFrom || command.fovDeg !== undefined)) fail("Send a camera or say where to look from, not both.", [command.viewId]);
+      if (hidesLinkedElements(command.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [command.viewId]);
       const box = command.cropBox
         ? normalizeBox(command.cropBox)
         : command.fit

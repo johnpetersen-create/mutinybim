@@ -12,7 +12,7 @@ import {
 } from "@permitzip/bim-kernel";
 
 /**
- * G-918: objects whose shape is a free-form mesh in their IFC file come in as native parts, each shape kept exactly
+ * G-921: objects whose shape is a free-form mesh in their IFC file come in as native parts, each shape kept exactly
  * as a mesh file beside the model. Two planters (a tapered box, given as triangles) share one file; a faceted
  * boulder has its own. They can be moved, copied, deleted and scheduled; their shape can't be edited. The sheet shows
  * them in plan and in section, drawn from their files, and a table read from the mesh file records (the same data
@@ -22,10 +22,10 @@ import {
  * (`/api/local/mesh-files/<digest>`). A host that builds the Showcase without them draws nothing for these parts and
  * says their files aren't loaded.
  */
-const SHEET = "sheet-g918-ifc-mesh";
-const TABLE = "view-g918-ifc-mesh";
-const PLAN = "view-g918-ifc-mesh-plan";
-const SECTION = "view-g918-ifc-mesh-section";
+const SHEET = "sheet-g921-ifc-mesh";
+const TABLE = "view-g921-ifc-mesh";
+const PLAN = "view-g921-ifc-mesh-plan";
+const SECTION = "view-g921-ifc-mesh-section";
 export const IFC_MESH_SHOWCASE_SHEET = SHEET;
 const SOURCE_KEY = "showcase-mesh";
 /** North of the G-912 partition, clear of the buildings and the site lighting grid. */
@@ -104,7 +104,7 @@ export function showcaseIfcMeshParts(model: ModelState): ModelState {
   return landed.model;
 }
 
-/** Sheet G-918: one row per imported mesh object, read from its type's mesh file record. */
+/** Sheet G-921: one row per imported mesh object, read from its type's mesh file record. */
 export function showcaseIfcMeshSheet(model: ModelState): Command[] {
   const rows = IFC_MESH_PART_IDS.flatMap((id) => {
     const part = model.elements[id];
@@ -164,16 +164,16 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 7500, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-918", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 918, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-921", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 921, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g918-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
+      type: "create_text_note", itemId: "note-g921-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "OBJECTS SHAPED BY A MESH IN THEIR IFC FILE: NATIVE PARTS, EACH SHAPE KEPT EXACTLY AS A MESH FILE.", bold: true }] },
         { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g918-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g918-plan", sheetId: SHEET, viewId: PLAN, center: { x: 240, y: 185 } },
-    { type: "place_viewport", viewportId: "vp-g918-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 85 } },
+    { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 240, y: 185 } },
+    { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 85 } },
   ];
 }

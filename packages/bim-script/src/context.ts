@@ -53,6 +53,7 @@ import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
   MAX_SCRIPT_ANALYSES,
   MAX_SCRIPT_EXPORTS,
+  pdfExportIssue,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
   MAX_SCRIPT_REPORTS,
@@ -755,8 +756,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       const target = request.target.trim();
       const scope = request.scope;
-      if (!scope || (scope.kind !== "model" && scope.kind !== "level" && scope.kind !== "elements" && scope.kind !== "view" && scope.kind !== "sheet")) {
-        throw new ScriptRunError('ctx.export requires scope: { kind: "model" } | { kind: "level", levelId } | { kind: "elements", ids } | { kind: "view", viewId } | { kind: "sheet", sheetId }.');
+      if (!scope || (scope.kind !== "model" && scope.kind !== "level" && scope.kind !== "elements" && scope.kind !== "view" && scope.kind !== "sheet" && scope.kind !== "sheets")) {
+        throw new ScriptRunError('ctx.export requires scope: { kind: "model" } | { kind: "level", levelId } | { kind: "elements", ids } | { kind: "view", viewId } | { kind: "sheet", sheetId } | { kind: "sheets", sheetIds }.');
       }
       if (scope.kind === "level" && !scope.levelId?.trim()) {
         throw new ScriptRunError('ctx.export level scope requires a non-empty levelId.');
@@ -770,6 +771,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (scope.kind === "elements" && (!Array.isArray(scope.ids) || scope.ids.length === 0)) {
         throw new ScriptRunError('ctx.export elements scope requires at least one element or part type id.');
       }
+      const pdfIssue = pdfExportIssue([...exportsList, { target, scope }]);
+      if (pdfIssue) throw new ScriptRunError(pdfIssue);
       const cleanScope =
         scope.kind === "level"
           ? { kind: "level" as const, levelId: scope.levelId.trim() }
@@ -777,9 +780,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
             ? { kind: "view" as const, viewId: scope.viewId.trim() }
             : scope.kind === "sheet"
               ? { kind: "sheet" as const, sheetId: scope.sheetId.trim() }
-              : scope.kind === "elements"
-                ? { kind: "elements" as const, ids: scope.ids.map((id) => id.trim()).filter(Boolean) }
-                : { kind: "model" as const };
+              : scope.kind === "sheets"
+                ? { kind: "sheets" as const, sheetIds: [...scope.sheetIds] }
+                : scope.kind === "elements"
+                  ? { kind: "elements" as const, ids: scope.ids.map((id) => id.trim()).filter(Boolean) }
+                  : { kind: "model" as const };
       if (cleanScope.kind === "elements" && cleanScope.ids.length === 0) {
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
