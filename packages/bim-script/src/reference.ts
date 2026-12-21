@@ -2711,7 +2711,7 @@ export type SpaceRegionLayoutReport =
     readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
     readonly editBasis?: SpaceRegionEditBasis;
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
-export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export interface SpaceEditSpec { readonly retrace?: true; readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
 export interface TagStylePresetSummary {
@@ -4186,6 +4186,21 @@ export type RegionTone = "ink" | "halftone" | "screened";
 export type NoteLeaderArrow = "arrow" | "filled_arrow" | "dot" | "filled_dot" | "tick" | "none";
 export type NoteAlign = "left" | "center" | "right";
 export interface DraftStyleSpec { lineStyle?: DetailLineStyleId; weight?: LineWeight2D; pattern?: LinePattern2D; category?: DraftingCategory; group?: string }
+export interface StructuralSymbolSpec {
+  view: string; at: PlanPoint; kind: "bare_deck" | "composite_deck" | "negative_moment";
+  note?: string; slab?: string; rotationDeg?: number; id?: string;
+  fields?: {
+    profile?: string; gauge?: string; deckType?: string; reference?: string; instructions?: string;
+    topping?: string | Measure; total?: string | Measure; wwr?: string; tosc?: string | Measure;
+    barSize?: string; barLength?: string | Measure; spacing?: string | Measure; cover?: string | Measure; location?: string;
+  };
+  options?: Readonly<Record<string, string | number | boolean | Measure>>;
+}
+export interface StructuralSymbolLink {
+  readonly itemId: string; readonly slabId: string;
+  readonly state: "current" | "stale" | "slab_missing" | "no_elevation" | "no_tosc_line";
+  readonly stated: string | null; readonly current: string | null;
+}
 export type DraftRectGeometry = { corner: PlanPoint; opposite: PlanPoint } | { at: PlanPoint; width: Measure; height: Measure };
 export interface DetailViewSpec { name: string; scale?: number; discipline?: string; crop?: { from: PlanPoint; to: PlanPoint }; id?: string }
 export interface DraftLeaderSpec { to: PlanPoint | Model3dTarget; elbow?: "auto" | PlanPoint | null; arrow?: NoteLeaderArrow }

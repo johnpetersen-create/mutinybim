@@ -1706,6 +1706,9 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
     const { model } = await run("room-rejoin-review");
+    const room = model.elements["demo-room-rejoin"];
+    if (room?.kind !== "space" || room.bounds.kind !== "bounded") throw Error("Expected an enclosed office");
+    expect(Math.min(...room.bounds.outline.map(p => p.x))).toBe(100);
     const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
       repoRoot: REPO_ROOT, apply: false, values: { review: true },
     });

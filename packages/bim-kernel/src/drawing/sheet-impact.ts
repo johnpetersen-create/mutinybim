@@ -817,7 +817,7 @@ function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: Unit
       };
     }
   }
-  return detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+  return detailItemBounds(item, toPaper, units) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
 }
 
 function primitiveBounds(p: Primitive): SheetPaperRect | null {

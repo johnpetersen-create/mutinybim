@@ -579,6 +579,11 @@ describe("createShowcaseDemoModel", () => {
   });
 
   it("shows the saved sub-rooms and read-only example on A-103", () => {
+    expect(model.elements["w-dh-office-stem"]).toMatchObject({ kind: "wall", height: 450, placement: { startOffsetMm: -600 } });
+    const office = model.elements["sp-219"];
+    if (office?.kind !== "space" || office.bounds.kind !== "bounded") throw Error("Expected a wall-bounded office");
+    expect(office.bounds.boundary.map(b => b.elementId)).not.toContain("w-dh-office-stem");
+    expect(Math.max(...office.bounds.outline.map(p => p.x))).toBeGreaterThan(225 * 304.8);
     for (const id of ["sp-219", "sp-219a", "sp-219b", "sp-219-line", "dc-zone-219-lights"]) {
       expect(model.elements[id]).toMatchObject({ groupId: "grp-demolition", phaseCreated: "phase-2-data-center" });
     }
@@ -1207,6 +1212,7 @@ describe("createShowcaseDemoModel", () => {
       "S-522",
       "S-523",
       "S-524",
+      "S-525",
       "S-601",
       "S-603",
       "S-604",

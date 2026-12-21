@@ -50,6 +50,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "slab-types", title: "Slab types, legend and top of structural concrete notes",
     builds: "Defines slab type S1 (thickness, bar size, spacing, direction, layer) as an element type, draws two S1 slabs at different elevations, and creates the one tag style that prints either the model-linked slab note or the type key. The legend reads the same type data; a slab concrete schedule can add the type column beside its quantities.",
     topics: ["slab type", "slab legend", "slab note", "TOSC", "top of structural concrete", "struct.slab_mark", "slab reinforcement", "slab quantities", "create_element_type", "tag style", "struct.slab_tag_note"] },
+  { name: "structural-plan-symbols", title: "Structural deck and reinforcement plan symbols",
+    builds: "Places a bare metal roof deck note, a composite deck note whose TOSC line states a slab's own elevation (linked), a hand-written composite note (manual) and a negative-moment note with two tapered leaders. Drafting notes only: nothing is modeled or designed, and a missing figure is left out.",
+    topics: ["plan symbol", "deck symbol", "metal deck", "composite deck", "TOSC", "negative moment", "reinforcement note", "tapered leader", "boxed note", "drafting.structuralSymbol", "drafting.structuralSymbolLinks", "drafting.refreshStructuralSymbol", "structural.deck_bare", "structural.deck_composite", "structural.negative_moment_note"] },
   { name: "structural-code-of-record", title: "Read Structural Codes of Record", fixture: "showcase",
     builds: "Reads the independently recorded IBC, ASCE 7, AISC 360 and ACI 318 slots, including their saved source references. A missing recorded slot remains unresolved; the script supplies no defaults and makes no design check.",
     topics: ["structural", "code of record", "Code Study", "IBC", "ASCE 7", "AISC 360", "ACI 318", "code edition", "source reference", "determination"] },
@@ -701,7 +704,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "room-rejoin-review",
     title: "Review a saved room rejoin",
-    builds: "Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.",
+    builds: "Sets up a split office above a stem wall with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.",
     topics: ["room", "space", "split", "rejoin", "zone", "ceiling", "review"],
   },
   {

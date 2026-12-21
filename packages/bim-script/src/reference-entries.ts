@@ -2214,10 +2214,10 @@ export default defineScript({
   },
   {
     name: "building.editSpace",
-    summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
+    summary: "With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
     example: layout(`    const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16 });`),
-    topics: ["edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
+    topics: ["retrace room", "repair space boundary", "refresh room from walls", "edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
   },
   {
     name: "ctx.calcs",
@@ -2284,10 +2284,10 @@ export default defineScript({
   },
   {
     name: "building.spaceInWalls",
-    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
+    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string",
     example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office", use: "office_space" });`),
-    topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
+    topics: ["rooms from walls", "stem wall", "wall below floor", "room boundary", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
   },
   {
     name: "building.wallGapRepairPreview",
@@ -4510,6 +4510,35 @@ export default defineScript({
     signature: "region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Roof Deck", scale: 16 });\n    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "metal_deck", tone: "halftone" });`),
     topics: ["filled region", "hatch", "masking region", "halftone", "screened", "concrete", "insulation", "metal deck", "solid fill", "black fill", "solid black", "grey fill", "shade", "poche"],
+  },
+  {
+    name: "drafting.structuralSymbol",
+    summary: "Place a bare_deck, composite_deck or negative_moment annotation. Supply text in note or use fields such as gauge, profile, topping and spacing. Measured lengths follow the project units. For a composite note use slab to read a flat slab's top elevation, or enter fields.tosc manually. Drawing only. The helper performs no reinforcement or deck design.",
+    signature: "structuralSymbol(ctx: ScriptContext, spec: StructuralSymbolSpec): string",
+    example: kitExampleSource("structural-plan-symbols"),
+    searchPhrases: ["metal deck symbol", "composite deck note", "negative moment reinforcement", "bare roof deck"],
+    topics: ["structural", "deck", "metal deck", "plan symbol", "negative moment", "reinforcement note", "TOSC", "boxed leader"],
+  },
+  {
+    name: "drafting.structuralSymbolLinks",
+    summary: "Check each linked composite deck note against its slab's current top elevation. Read all slabs, drawing items and levels. Manual notes are omitted. A missing slab or an ambiguous elevation line needs review.",
+    signature: "structuralSymbolLinks(ctx: ScriptContext): readonly StructuralSymbolLink[]",
+    example: layout(`    ctx.report("Slab elevations on deck notes", drafting.structuralSymbolLinks(ctx));`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["stale slab elevation", "check deck notes", "find linked deck symbols", "slab note no longer matches"],
+    topics: ["structural", "slab elevation", "linked notes", "TOSC", "stale"],
+  },
+  {
+    name: "drafting.refreshStructuralSymbol",
+    summary: "Update only the TOSC line on a linked composite deck symbol. Keep the other words, leader and note layout. A missing or sloped slab, manual note or ambiguous elevation line cannot be refreshed.",
+    signature: "refreshStructuralSymbol(ctx: ScriptContext, itemId: string): void",
+    example: layout(`    const stale = drafting.structuralSymbolLinks(ctx).find((link) => link.state === "stale");
+    if (stale) {
+      ctx.note({ publicNote: "Match the linked deck note to its slab elevation." });
+      drafting.refreshStructuralSymbol(ctx, stale.itemId);
+    }
+    ctx.report("Refreshed deck note", stale?.itemId ?? "None needed");`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["refresh TOSC", "update slab elevation note", "refresh linked deck symbol"],
+    topics: ["structural", "deck", "slab elevation", "refresh", "TOSC"],
   },
   {
     name: "drafting.component",

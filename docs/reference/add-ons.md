@@ -220,14 +220,14 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Network adapters | 1 |
 | Pack reads | 2 |
 | Parameter sets | 1 |
-| Parametric detail components | 14 |
+| Parametric detail components | 17 |
 | Plan graphics by class | 12 |
 | Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
-| Symbols | 14 |
+| Symbols | 17 |
 | Tag style presets | 3 |
 | View graphics | 1 |
 | Zone purposes | 1 |
