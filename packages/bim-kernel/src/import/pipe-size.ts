@@ -1,5 +1,5 @@
 import { activePackSet } from "../packs/scope";
-import { PIPE_BODY_MATCH_MM, pipeProductTable, pipeRow, pipeSpec, reviewPipeBody } from "../routing/pipe/specs";
+import { PIPE_BODY_MATCH_MM, pipeDims, pipeProductTable, pipeRow, pipeSpec, reviewPipeBody } from "../routing/pipe/specs";
 import { PIPE_MATERIAL_POINT, pipeMaterialRow, type PipeMaterialRow } from "../routing/pipe/material-rows";
 import { runSizeSchema, type RunSize } from "../routing/types";
 import { pipeMaterialOffers, type ChoosePipeMaterial } from "./pipe-material-choice";
@@ -64,13 +64,19 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
   const selection = { material: material.fallback, ...(materialId !== undefined ? { materialId } : {}), ...(spec !== undefined ? { spec } : {}) };
   let nominalMm = stated?.nominalMm;
   const product = pipeSpec(material.id, spec);
-  if (nominalMm !== undefined && (stated?.nominalFromLabel || product?.nominalBodyReviewToleranceMm !== undefined)) {
+  if (nominalMm !== undefined) {
     // A typed IFC nominal outranks the label, but neither authorizes widening the body.
     const claim = stated?.nominalFromLabel ? "the size its label gives" : "its stated nominal diameter";
     const size = { shape: "pipe" as const, nominalMm, ...selection };
     const result = reviewPipeBody(size, outsideMm);
-    if (!product || !result) return `${claim} isn't one this model lists for ${product?.name ?? material.label}`;
-    if (result.status !== "matches") {
+    if (!product || !result) {
+      // Native sizes can exist without a catalog row. Restore one only if the same
+      // stored identity draws the same envelope. Labels alone cannot establish this.
+      const nativeSize = (stated?.materialId || (stated?.material && !stated.materialWords)) && !stated?.nominalFromLabel;
+      if (!nativeSize || Math.abs(pipeDims(size).odMm - outsideMm) >= PIPE_BODY_MATCH_MM) {
+        return `${claim} isn't one this model lists for ${product?.name ?? material.label}`;
+      }
+    } else if (result.status !== "matches") {
       const row = pipeRow(size);
       // Invalidate a prior selection if the product or its physical dimensions change.
       const key = JSON.stringify([product.id, product.spec, nominalMm, result.outsideMm, row?.wallMm, row?.idMm, product.nominalBodyReviewToleranceMm]);

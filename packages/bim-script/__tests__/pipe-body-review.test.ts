@@ -17,6 +17,12 @@ describe("the same catalog check in scripts and import", () => {
     expect(half).toEqual(routes.pipe(units.in(0.5), "copper"));
   });
 
+  it("checks the same PVC body as IFC import without allowing a schematic override", () => {
+    const sweep = units.mm(48.26);
+    expect(routes.reviewPipeBody(routes.pipe(units.in(1.5), "pvc"), sweep)?.status).toBe("matches");
+    expect(routes.reviewPipeBody(routes.pipe(units.in(2), "pvc"), sweep)?.status).toBe("incompatible");
+  });
+
   it("requires a known product and lets its catalog govern review", () => {
     if (half.shape !== "pipe") throw new Error("Expected pipe");
     expect(routes.reviewPipeBody({ ...half, spec: "type_m" }, drawn)?.product).toBe("Copper tube, type M");
