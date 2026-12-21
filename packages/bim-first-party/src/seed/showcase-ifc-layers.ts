@@ -141,7 +141,8 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       type: "create_3d_view", viewId: IFC_LAYERS_3D_VIEW, name: "IFC material colours 3D", projection: "orthographic", lookFrom: "south_west",
       fit: { region: { min: { x: X0 - 500, y: Y0 - 500, z: -300 }, max: { x: X0 + 11_500, y: Y0 + 6500, z: HEIGHT + 200 } } },
     },
-    { type: "set_view_properties", viewId: IFC_LAYERS_3D_VIEW, props: { discipline: "architecture", visualStyle: "shaded", detailLevel: "fine", groupDisplay: show } },
+    { type: "set_view_properties", viewId: IFC_LAYERS_3D_VIEW, // No discipline: one would fade the structural slab to its group's colour, hiding the screed's.
+      props: { visualStyle: "shaded_edges", detailLevel: "fine", groupDisplay: show } },
     { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-917", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 917 },
     { type: "place_viewport", viewportId: "vp-g917-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
     { type: "place_viewport", viewportId: "vp-g917-3d", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_3D_VIEW, center: { x: 600, y: 330 }, scale: 60 },

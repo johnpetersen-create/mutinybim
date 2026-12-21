@@ -150,6 +150,25 @@ describe("the colour an IFC file states for a layer's material", () => {
     expect(looks(run(f.text()).records)).toEqual([["Black", "#000000"], ["White", "#ffffff"], ["Unset", "#cc331a"]]);
   });
 
+  it("a value outside 0 to 1 only by float rounding counts, at the end of the range", () => {
+    const f = start();
+    layeredWall(f, coloured(f, "Just over", { rgb: "1.0000001,-0.0000001,0.5" }), coloured(f, "Not quite clear", { transparency: "-0.0000001" }));
+    expect(looks(run(f.text()).records)).toEqual([["Just over", "#ff0080"], ["Not quite clear", "#cc331a"]]);
+  });
+
+  it("an assignment that lists itself many times is read once, beside the style it names", () => {
+    const f = start();
+    const m = material(f, "Self-named");
+    const assignment = f.add("IFCPRESENTATIONSTYLEASSIGNMENT", "(#1)");
+    looksLike(f, m, [assignment]);
+    layeredWall(f, m);
+    const red = surfaceStyle(f);
+    const text = f.text().replace(`#${assignment}=IFCPRESENTATIONSTYLEASSIGNMENT((#1))`, `#${assignment}=IFCPRESENTATIONSTYLEASSIGNMENT((${[...Array(60).fill(`#${assignment}`), `#${red}`].join(",")}))`);
+    const started = performance.now();
+    expect(looks(run(text).records)).toEqual([["Self-named", "#cc331a"]]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("glass: the transparency comes in as opacity; fully see-through can't, so it is opaque with a note", () => {
     const f = start();
     layeredWall(f, coloured(f, "Pale pane", { rgb: "0.5,0.75,1.", transparency: "0.85" }), coloured(f, "Air", { rgb: "1.,1.,1.", transparency: "1." }));

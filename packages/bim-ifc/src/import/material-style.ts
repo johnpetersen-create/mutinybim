@@ -34,9 +34,12 @@ const MAX_DEPTH = 4;
 const refs = (t: StepToken | undefined): number[] =>
   !t ? [] : t.kind === "ref" ? [t.id] : t.kind === "list" ? t.items.flatMap((i) => (i.kind === "ref" ? [i.id] : [])) : [];
 
+/** How far outside 0 to 1 a share may be and still count: what writing a float as text can add. */
+const ROUNDING = 1e-6;
+
 /** A share from 0 to 1, as `IfcNormalisedRatioMeasure` is. Null: it isn't one. */
 const share = (t: StepToken | undefined): number | null =>
-  t?.kind === "number" && Number.isFinite(t.value) && t.value >= 0 && t.value <= 1 ? t.value : null;
+  t?.kind === "number" && Number.isFinite(t.value) && t.value >= -ROUNDING && t.value <= 1 + ROUNDING ? Math.min(1, Math.max(0, t.value)) : null;
 
 const channel = (v: number): string => Math.round(v * 255).toString(16).padStart(2, "0");
 
@@ -68,11 +71,16 @@ function lookOfShade(file: StepFile, shade: ReadEntity): MaterialLook {
   return { color: `#${channel(red)}${channel(green)}${channel(blue)}`, opacity: Math.round((1 - transparency) * 1e6) / 1e6 };
 }
 
-/** The look of one presentation style, or of an assignment of several. */
-function lookOfStyle(file: StepFile, id: number, depth: number): MaterialLook {
+/**
+ * The look of one presentation style, or of an assignment of several. A style already read on this path (an
+ * assignment that lists itself) adds nothing, so each is read once however often it is named.
+ */
+function lookOfStyle(file: StepFile, id: number, depth: number, seen: Set<number> = new Set()): MaterialLook {
+  if (seen.has(id)) return "none";
+  seen.add(id);
   const style = file.entities.get(id);
   if (!style || depth > MAX_DEPTH) return "unclear";
-  if (style.type === "IFCPRESENTATIONSTYLEASSIGNMENT") return agreed(refs(style.args[0]).map((s) => lookOfStyle(file, s, depth + 1)));
+  if (style.type === "IFCPRESENTATIONSTYLEASSIGNMENT") return agreed(refs(style.args[0]).map((s) => lookOfStyle(file, s, depth + 1, seen)));
   // The colour of the inside of a surface is not what a solid shows.
   if (style.type !== "IFCSURFACESTYLE" || (style.args[1]?.kind === "enum" && style.args[1].value.toUpperCase() === "NEGATIVE")) return "none";
   return agreed(refs(style.args[2]).map((s) => {

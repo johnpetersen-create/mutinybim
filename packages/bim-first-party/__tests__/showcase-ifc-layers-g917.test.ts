@@ -59,6 +59,10 @@ it("holds the plan and the layers read from the model on G-917, its labels clear
   for (const note of notes) expect(note.origin.x + note.layout.width).toBeLessThanOrEqual(sheetDrawingArea(sheet).max.x);
   // The plan, and the 3D view that shows the colours: elsewhere these elements are hidden.
   expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW]);
+  // Every element in ink, with edges: a discipline would fade the slab, and a plain shade merges the four on paper.
+  const view = model.elements[IFC_LAYERS_3D_VIEW];
+  expect(view && Reflect.get(view, "props")).toMatchObject({ visualStyle: "shaded_edges" });
+  expect(view && Reflect.get(Reflect.get(view, "props") ?? {}, "discipline")).toBeUndefined();
   const scene = JSON.stringify(drawn);
   for (const text of ["G-917", "IFC MATERIAL LAYERS", "FACING BRICK 102.5 MM", "SAND-CEMENT SCREED 50 MM", "W-3: NO LAYERS"]) expect(scene).toContain(text);
   expect(sheetProof(model, IFC_LAYERS_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
