@@ -5444,10 +5444,10 @@ export default defineScript({
   },
   {
     name: "rendering.defineMaterial",
-    summary: "Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). Returns its id.",
+    summary: "Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.",
     signature: "defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string",
     example: kitExampleSource("project-materials-assemblies"),
-    topics: ["project material", "custom material", "define material", "new material", "finish", "stucco", "stone", "tile", "wood", "pbr", "r per inch", "conductivity", "cool roof", "solar reflectance", "emittance", "license", "credit"],
+    topics: ["project material", "custom material", "define material", "new material", "finish", "stucco", "stone", "tile", "wood", "pbr", "r per inch", "conductivity", "cool roof", "solar reflectance", "emittance", "license", "credit", "display colour", "display color only", "ifc colour"],
   },
   {
     name: "rendering.defineLayerSet",

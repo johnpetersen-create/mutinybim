@@ -29,13 +29,16 @@ export interface ImportMaterial extends ImportMaterialLook {
   readonly materialKey: string;
 }
 
-type Look = Pick<MaterialDef, "color" | "opacity">;
+type Look = Pick<MaterialDef, "color" | "opacity" | "displayColorOnly">;
 
-/** The look of the native material made for `m`. A material can't be fully see-through (opacity 0), so one is left opaque. */
+/**
+ * The look of the native material made for `m`. A material can't be fully see-through (opacity 0), so one is left
+ * opaque. A file's colour is how it looks, not a measured surface: the material says so (`displayColorOnly`).
+ */
 export function importedLook(m: ImportMaterialLook): Look {
   if (m.color === undefined) return { color: IMPORTED_MATERIAL_COLOR };
   const opacity = m.opacity ?? 1;
-  return { color: m.color, ...(opacity > 0 && opacity < 1 ? { opacity } : {}) };
+  return { color: m.color, ...(opacity > 0 && opacity < 1 ? { opacity } : {}), displayColorOnly: true };
 }
 
 export function sameLook(a: Look, b: Look): boolean {

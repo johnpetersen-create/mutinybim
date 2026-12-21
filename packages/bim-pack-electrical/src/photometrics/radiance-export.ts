@@ -14,6 +14,7 @@ import {
   type Slab,
   type Vec2,
   type Wall,
+  materialStatesSurface,
 } from "@permitzip/bim-kernel";
 import { collectLuminaires, collectModelSpaces, emitsNormalLight } from "./calc";
 import { isGlazingMaterial, materialReflectance, materialTransmittance } from "./materials";
@@ -98,7 +99,8 @@ export function radianceGlassTransmissivity(tVis: number): number {
 
 function rgbReflectanceFromMaterial(mat: MaterialDef | null, fallbackRho: number): readonly [number, number, number] {
   const targetRho = materialReflectance(mat, fallbackRho);
-  const rgb = mat ? parseHexColor(mat.color) : null;
+  // A colour shown only for display tints nothing: the surface stays a neutral grey of its reflectance.
+  const rgb = materialStatesSurface(mat) ? parseHexColor(mat.color) : null;
   if (rgb === null) return [targetRho, targetRho, targetRho];
   const r = srgbToLinear((rgb >> 16) & 0xff);
   const g = srgbToLinear((rgb >> 8) & 0xff);

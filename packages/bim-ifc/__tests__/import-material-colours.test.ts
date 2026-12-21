@@ -77,7 +77,10 @@ describe("the colour an IFC file states for a layer's material", () => {
   it("IFC4: a rendering or a shading, straight from the styled item", () => {
     const f = start();
     layeredWall(f, coloured(f, "Red clay"), coloured(f, "Blue panel", { rgb: "0.,0.501960784313725,0.752941176470588", shade: "SHADING" }));
-    expect(looks(run(f.text()).records)).toEqual([["Red clay", "#cc331a"], ["Blue panel", "#0080c0"]]);
+    const p = run(f.text());
+    expect(looks(p.records)).toEqual([["Red clay", "#cc331a"], ["Blue panel", "#0080c0"]]);
+    // The file's colour is how it looks, not a measured surface: each material made from one says so.
+    expect(entries(p.records).map((e) => (e as { displayColorOnly?: true }).displayColorOnly)).toEqual([true, true]);
   });
 
   it("IFC2X3: through a presentation style assignment, a shading with no transparency attribute", () => {
@@ -103,6 +106,7 @@ describe("the colour an IFC file states for a layer's material", () => {
     const p = run(f.text());
     expect(looks(p.records)).toEqual([["Plain", IMPORTED_MATERIAL_COLOR], ["Hatched", IMPORTED_MATERIAL_COLOR]]);
     expect(p.report.notes.filter((n) => /colour/.test(n))).toEqual([]);
+    expect(entries(p.records).some((e) => "displayColorOnly" in e)).toBe(false);
   });
 
   it("curve styles beside one surface style, the same colour stated twice, and the inside's colour don't get in the way", () => {
@@ -218,7 +222,7 @@ describe("one name, more than one material", () => {
     const mine: ModelState = { ...landed, elements: { ...landed.elements, [record.id]: { ...record, entry: { ...record.entry, color: "#123456" } } as BimElement } };
     const p = importIfc(f.text(), { ...opts, sourceKey: "v2", model: mine });
     expect(entries(p.records)).toEqual([]);
-    expect(materialIn(landImport(mine, p.records).model.elements, "project.red_clay")?.color).toBe("#123456");
+    expect(materialIn(landImport(mine, p.records).model.elements, "project.red_clay")).toMatchObject({ color: "#123456", displayColorOnly: true });
     expect(p.report.notes).toContain("1 material keeps the colour this model already has for it, not the file's: Red clay");
   });
 
