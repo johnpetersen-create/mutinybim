@@ -21,7 +21,7 @@ import { meetAtFittings, stageFitting } from "./fitting-meets";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { closeLinks } from "./links";
-import { CAVITY_LINKED_HOST, hostFinder } from "./host-from-shape";
+import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
@@ -527,7 +527,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("opening") ? [c.product] : [])),
   );
   const hostedByShape = new Set<string>();
-  const hostedInCavity = new Set<string>();
   // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
   // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
   let inWall: Map<string, ImportProduct[]> | null = null;
@@ -537,9 +536,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       for (const { product, choice } of chosen) {
         if (!choice.rule.forKinds?.includes("opening")) continue;
         const at = product.hostId ? null : hostOf(product);
-        // One standing in a cavity in front of a wall isn't in its line: as one of a wall's pieces' gaps it would be
+        // One standing in a cavity in front of a wall names no wall: counted among a wall's pieces' gaps it would be
         // one too many, and the wall (and its door) would stay linked.
-        if (at && "reason" in at && at.reason === CAVITY_LINKED_HOST) continue;
         const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
         if (host) found.set(host, [...(found.get(host) ?? []), product]);
       }
@@ -549,7 +547,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
   const hostFromShape = (p: ImportProduct) => {
     const found = hostOf(p);
-    if ("wall" in found) (found.standsOffMm === undefined ? hostedByShape : hostedInCavity).add(p.sourceId);
+    if ("wall" in found) hostedByShape.add(p.sourceId);
     return found;
   };
 
@@ -704,8 +702,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
-  const inCavity = [...hostedInCavity].filter((id) => converted.has(id)).length;
-  if (inCavity > 0) note(`${inCavity === 1 ? "1 door or window" : `${inCavity} doors or windows`}: the file doesn't say which wall ${inCavity === 1 ? "it is" : "each is"} in, and ${inCavity === 1 ? "it stands" : "each stands"} in a wall's cavity, so it was put in the leaf it stands in front of; check ${inCavity === 1 ? "it" : "them"}`);
   if (extended > 0) note(`${extended === 1 ? "1 fitting the file draws with length was" : `${extended} fittings the file draws with length were`} read at the point where the runs ${extended === 1 ? "it joins" : "they join"} meet, and those runs drawn on to that point`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
   // Runs drawn a hair off plumb or off a 45° heading, set square once joined (`square-runs.ts`).
