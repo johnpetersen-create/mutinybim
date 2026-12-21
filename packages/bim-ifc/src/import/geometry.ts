@@ -1243,6 +1243,11 @@ export class GeometryReader {
       return typeof at === "number" && Number.isInteger(at) ? (points[at - 1] ?? null) : null;
     };
     let corners = 0;
+    // Stop reading at the configured budget. We only know a lower bound
+    // because later faces and holes have not been visited.
+    const loopProblem = () => corners > maxCorners
+      ? overLimit(corners, "face corners", maxCorners, "read as faces", "minimum")
+      : "a face that couldn't be read";
     const loopOf = (t: StepToken | undefined): ImportPoint[] | null => {
       const items = t?.kind === "list" ? t.items : [];
       corners += items.length;
@@ -1254,21 +1259,21 @@ export class GeometryReader {
     for (const f of faceRefs) {
       if (triangles) {
         const loop = loopOf(f);
-        if (!loop || loop.length !== 3) return "a face that couldn't be read";
+        if (!loop || loop.length !== 3) return loopProblem();
         faces.push({ loops: [loop] });
         continue;
       }
       const face = this.entity(f);
       if (face?.type !== "IFCINDEXEDPOLYGONALFACE" && face?.type !== "IFCINDEXEDPOLYGONALFACEWITHVOIDS") return "a face that couldn't be read";
       const outer = loopOf(face.args[0]);
-      if (!outer) return "a face that couldn't be read";
+      if (!outer) return loopProblem();
       const loops = [outer];
       if (face.type === "IFCINDEXEDPOLYGONALFACEWITHVOIDS") {
         const inner = face.args[1];
         if (inner?.kind !== "list" || inner.items.length === 0) return "a face that couldn't be read";
         for (const hole of inner.items) {
           const loop = loopOf(hole);
-          if (!loop) return "a face that couldn't be read";
+          if (!loop) return loopProblem();
           loops.push(loop);
         }
       }
