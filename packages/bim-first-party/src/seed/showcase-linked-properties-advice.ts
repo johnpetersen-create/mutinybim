@@ -32,12 +32,13 @@ const CASES: readonly Case[] = [
   { file: "File that doesn't say", states: "No IfcApplication; originating system 'none'", evidence: { originatingSystem: "none" } },
 ];
 
+/** Paper widths, mm: 295 in all, inside the ANSI B drawing area (about 324 mm), long cells wrap. */
 const COLUMNS = [
-  { key: "file", label: "LINKED FILE" },
-  { key: "states", label: "WHAT THE FILE STATES" },
-  { key: "program", label: "PROGRAM NAMED" },
-  { key: "title", label: "PANEL TITLE" },
-  { key: "advice", label: "WHAT THE PANEL SAYS" },
+  { key: "file", label: "LINKED FILE", widthMm: 50 },
+  { key: "states", label: "WHAT THE FILE STATES", widthMm: 70 },
+  { key: "program", label: "PROGRAM NAMED", widthMm: 28 },
+  { key: "title", label: "PANEL TITLE", widthMm: 42 },
+  { key: "advice", label: "WHAT THE PANEL SAYS", widthMm: 105 },
 ];
 
 /** The table's rows: one made-up file each, with the panel's own words for it. */
@@ -59,8 +60,8 @@ export function showcaseLinkedPropertiesAdviceSheet(): Command[] {
         discipline: "architecture",
         scheduleV2: {
           name,
-          source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: showcaseLinkedAdviceRows() },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          source: { kind: "static", columns: COLUMNS.map(({ key, label }) => ({ key, label })), rows: showcaseLinkedAdviceRows() },
+          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
           display: { textSizeMm: 1.6, emptyText: "—" },
