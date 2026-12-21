@@ -1,3 +1,6 @@
+import { sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
+import { readSprinklered } from "./sprinklered";
+export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { componentBaseMm, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
@@ -143,14 +146,16 @@ import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
-import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
+import { convert, measure, measureIn, to as qtyIn, unitAllowed, type Measure, type UnitCode } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues } from "./output";
+import { chunkElementIds, editElementValues } from "./output";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
 export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
 import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
 import { copyToLevels } from "./kit-level-copy";
+import { thermalShellFromLink } from "./kit-thermal-shell";
+export type { ThermalShellDrop, ThermalShellFromLinkSpec, ThermalShellLinkedInput, ThermalShellOpening, ThermalShellOpeningInput, ThermalShellResult, ThermalShellSpace, ThermalShellSpaceInput, ThermalShellSummary, ThermalShellWall, ThermalShellWallInput } from "./kit-thermal-shell";
 export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemberCheck, CampusZoneCheck } from "./kit-campus-disciplines";
 import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
@@ -927,6 +932,18 @@ export interface SpaceUseSummary {
   readonly lpdWPerFt2?: number;
   /** Thermal plug / equipment load density (W/ft²) from the active space-use catalog, when defined. */
   readonly plugLoadWPerFt2?: number;
+  /** Outdoor air per person (Rp), cfm per person, when the use has one. */
+  readonly outdoorAirCfmPerPerson?: number;
+  /** Outdoor air per floor area (Ra), cfm per ft², when the use has one. */
+  readonly outdoorAirCfmPerFt2?: number;
+  /** Required exhaust, cfm per ft² of floor, when the use has one. */
+  readonly exhaustCfmPerFt2?: number;
+  /** The most of a supply airstream shared with other rooms that may be air from this use (0: none), with its reason and clause. */
+  readonly recirculation?: { readonly maxSupplyFraction: number; readonly why: string; readonly cite: string };
+  /** The clause its ventilation rates come from, as a determination cites it: "IMC 2021 Table 403.3.1.1 (Education: Art classroom) (not verified)". */
+  readonly ventilationCite?: string;
+  /** What the row says about itself (per-fixture exhaust, hood sizing), when it says anything. */
+  readonly note?: string;
 }
 
 export interface SpaceSpec {
@@ -1102,7 +1119,7 @@ export interface CeilingSpec {
   readonly thickness?: Measure;
   /** The space it is in (its id); absent: in none (a canopy, an open area). */
   readonly space?: string;
-  /** Openings cut out of it, each an outline. */
+  /** Openings cut out of it, each an outline. Small holes can be below the room area minimum. */
   readonly holes?: readonly (readonly PlanPoint[])[];
   /** A sloped ceiling: the direction it rises toward (degrees counter-clockwise from east) and its rise over run (0.25 is 3 in 12). */
   readonly slope?: { readonly directionDeg: number; readonly pitch: number };
@@ -1235,6 +1252,17 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
 
+/** `equipment.setClass`: the parts (or the part type whose placed parts) take the class; null clears it. */
+export interface SetPartClassSpec {
+  /** Placed parts, by id or as `equipment.place` returned them. */
+  readonly parts?: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** A part type: every part of it placed so far takes the class. */
+  readonly type?: string;
+  /** A class id the model knows (`"struct.framing_part"`: building structure), or null to clear the part's own class. */
+  readonly classId: string | null;
+}
+const SET_PART_CLASS_OPTIONS = knownOptionKeys<SetPartClassSpec>({ parts: true, type: true, classId: true });
+
 /** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab they stand on there. */
 export interface ChangeLevelSpec {
   /** The placed parts: ids, or what `equipment.place` returned. */
@@ -1350,6 +1378,18 @@ function assemblyThermal(
 }
 
 export const building = {
+  /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
+  setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
+    const current = readSprinklered(ctx);
+    if (current.status === "conflict") throw new ScriptRunError("Resolve the conflicting sprinklered decisions before recording another.");
+    if ((current.determinationId ?? undefined) !== replaceId) {
+      throw new ScriptRunError("Read checks.sprinklered and pass the current determinationId to replace an existing decision.");
+    }
+    const decision = sprinkleredDecision(spec);
+    return replaceId
+      ? ctx.decisions.supersede({ determinationId: replaceId, ...decision })
+      : ctx.decisions.record(decision);
+  },
   /** Review or stage one type-default mounted part on a different native storey wall. */
   storeyWallFacePartCopy,
   /** Read the exact native delete outcome and known direct relationships without deleting anything. */
@@ -1377,6 +1417,8 @@ export const building = {
 
   /** Copies parts, runs, fittings (hosted taps included) and ceilings or soffits to other levels as one edit: typical floors. Links inside the set are rewired; links leaving it are reported as open ends. */
   copyToLevels,
+  /** A linked model's walls, exterior doors and windows, rooms, floor and roof on one level, drawn as native analytical stand-ins (`analytical.stand_in`) so loads and the energy model have a closed shell. Reports what it left out, merged, moved and could not close. */
+  thermalShellFromLink,
   readCampusFootprints,
   scaffoldCampus,
   readCampusDisciplineHandoff,
@@ -2440,6 +2482,58 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** A round pile (`struct.pile`) of `diameter`, its top at `level` (plus optional `baseOffset`), running down by `length`; returns its id. */
+  pile(
+    ctx: ScriptContext,
+    spec: {
+      readonly level: string;
+      readonly at: PlanPoint;
+      readonly diameter: Measure;
+      readonly length?: Measure;
+      readonly baseOffset?: Measure;
+      readonly mark?: string;
+      readonly label?: string;
+      readonly typeId?: string;
+      readonly material?: string;
+      readonly values?: Readonly<Record<string, number | string | boolean>>;
+      readonly id?: string;
+    },
+  ): string {
+    const diameterMm = mm(spec.diameter, "Pile diameter");
+    if (!(diameterMm > 0)) throw new Error("Pile diameter must be more than zero. Give the pile's width across, for example units.in(16).");
+    const lengthMm = spec.length !== undefined ? mm(spec.length, "Pile length") : undefined;
+    const stated = lengthMm ?? spec.values?.["struct.pile_length_mm"];
+    const type = stated === undefined && spec.typeId ? ctx.model.get(spec.typeId) : undefined;
+    const effective = stated ?? (type?.kind === "element_type" ? type.values?.["struct.pile_length_mm"] : undefined);
+    if (typeof effective !== "number" || !Number.isFinite(effective) || effective <= 0) {
+      throw new Error("Pile length must be more than zero. Give the length from its top to its tip, for example units.ft(30), or set it on the pile type.");
+    }
+    const mergedValues =
+      spec.material || spec.values || lengthMm !== undefined || spec.mark
+        ? {
+            ...(spec.values ?? {}),
+            ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
+            ...(lengthMm !== undefined ? { "struct.pile_length_mm": lengthMm } : {}),
+            ...(spec.mark ? { mark: spec.mark } : {}),
+          }
+        : undefined;
+    const command: CreateElement = {
+      type: "create_element",
+      elementId: spec.id ?? ctx.id("pile"),
+      levelId: levelOf(ctx, spec.level),
+      kind: "component",
+      category: "pile",
+      classId: "struct.pile",
+      placement: { kind: "point", position: planMm(spec.at, "Pile point") },
+      ...(spec.typeId ? { typeId: spec.typeId } : {}),
+      ...(spec.label ? { label: spec.label } : {}),
+      ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Pile offset") } : {}),
+      size: { widthMm: diameterMm, depthMm: diameterMm },
+      ...(mergedValues ? { values: mergedValues } : {}),
+    };
+    ctx.edit(command);
+    return command.elementId;
+  },
   /**
    * A piece of furniture or casework: a box `width` by `depth` centred at `at` on `level`, `height` tall from
    * `baseOffset` above the floor (an upper cabinet starts above it); returns its id. Without `height` it is drawn
@@ -2990,7 +3084,7 @@ export const building = {
     if (spec.partitioning) extra["architecture.window_partitioning"] = normalizeWindowPartitioning(spec.partitioning);
     return opening(ctx, "window", spec, extra);
   },
-  /** Available built-in and add-on space uses (with default occupant density per 1,000 ft², ASHRAE 90.1 LPD, and plug-load density where defined). */
+  /** Available built-in and add-on space uses, each with what its row defines: default occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², its recirculation limit, the clause those come from, ASHRAE 90.1 LPD and plug-load density. */
   spaceUses(ctx: ScriptContext): readonly SpaceUseSummary[] {
     return onWorking(ctx, "building.spaceUses", () =>
       spaceUseCatalog().catalog.rows.map((r) => {
@@ -3003,6 +3097,18 @@ export const building = {
         };
         const lpdWPerFt2 = rateWPerFt2("mechanical.lighting_power_density");
         const plugLoadWPerFt2 = rateWPerFt2("mechanical.plug_load_density");
+        // A rate in the code's own unit, read in the unit the summary prints; a unit of another kind is left out, never guessed.
+        const airRate = (key: string, kind: "airflow_per_person" | "airflow_per_area", unit: "cfm/occ" | "cfm/ft2"): number | undefined => {
+          const hit = r.rates.find((x) => x.key === key);
+          if (!hit || !unitAllowed(kind, hit.unit)) return undefined;
+          return Math.round(convert(hit.value, hit.unit as UnitCode, unit) * 10000) / 10000;
+        };
+        const citeText = (c: { readonly code: string; readonly edition: string | null; readonly clause: string; readonly verified: boolean }): string =>
+          `${c.code}${c.edition ? ` ${c.edition}` : ""} ${c.clause}${c.verified ? "" : " (not verified)"}`;
+        const outdoorAirCfmPerPerson = airRate("outdoor_air_people", "airflow_per_person", "cfm/occ");
+        const outdoorAirCfmPerFt2 = airRate("outdoor_air_area", "airflow_per_area", "cfm/ft2");
+        const exhaustCfmPerFt2 = airRate("exhaust_area", "airflow_per_area", "cfm/ft2");
+        const ventilationRate = r.rates.find((x) => x.key === "outdoor_air_people" || x.key === "outdoor_air_area" || x.key === "exhaust_area");
         return {
           id: r.id,
           name: r.name,
@@ -3010,6 +3116,12 @@ export const building = {
           ...(r.occupantsPer1000Ft2 ? { occupantsPer1000Ft2: r.occupantsPer1000Ft2.value } : {}),
           ...(lpdWPerFt2 !== undefined ? { lpdWPerFt2 } : {}),
           ...(plugLoadWPerFt2 !== undefined ? { plugLoadWPerFt2 } : {}),
+          ...(outdoorAirCfmPerPerson !== undefined ? { outdoorAirCfmPerPerson } : {}),
+          ...(outdoorAirCfmPerFt2 !== undefined ? { outdoorAirCfmPerFt2 } : {}),
+          ...(exhaustCfmPerFt2 !== undefined ? { exhaustCfmPerFt2 } : {}),
+          ...(r.recirculation ? { recirculation: { maxSupplyFraction: r.recirculation.maxSupplyFraction, why: r.recirculation.why, cite: citeText(r.recirculation.cite) } } : {}),
+          ...(ventilationRate ? { ventilationCite: citeText(ventilationRate.cite) } : {}),
+          ...(r.note ? { note: r.note } : {}),
         };
       }),
     );
@@ -4087,6 +4199,54 @@ export const equipment = {
     if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
     const command: SetPartType = { type: "set_part_type", partIds: ids, ...partTypeRef(ctx, spec.type, "equipment.changeType") };
     ctx.edit(command);
+  },
+
+  /**
+   * Gives placed parts a class, or clears it with null (`set_element_class`):
+   * the parts named, and every part placed so far of a part type named with
+   * `type`. The class is each part's own, so a part placed later is classed
+   * again. A class of the structure discipline (`"struct.framing_part"`, the
+   * Structural add-on's, for a frame column, base plate, brace rod or purlin
+   * drawn as a part) makes the part building structure everywhere at once: it
+   * draws under Structure, lists under that class, and `checks.clashes` reads
+   * it as an obstacle like a column or beam (a duct through it is still a hard
+   * clash; standing in a wall or bolting to the next frame piece is not).
+   * Include "part" and "part_type" in reads.kinds to class every part of a type.
+   * Returns the ids of the parts it classed.
+   */
+  setClass(ctx: ScriptContext, spec: SetPartClassSpec): readonly string[] {
+    assertKnownOptions(spec, SET_PART_CLASS_OPTIONS, "equipment.setClass");
+    if (spec.classId !== null && typeof spec.classId !== "string") throw new ScriptRunError('equipment.setClass needs `classId`: a class id such as "struct.framing_part", or null to clear the class.');
+    const named = spec.parts === undefined ? [] : typeof spec.parts === "string" || !Array.isArray(spec.parts) ? [spec.parts as string | PlacedPart] : (spec.parts as readonly (string | PlacedPart)[]);
+    if (named.length === 0 && spec.type === undefined) throw new ScriptRunError("equipment.setClass needs `parts` (placed part ids) or `type` (a part type whose placed parts take the class).");
+    const ids = new Set(named.map((p) => (typeof p === "string" ? p : p.id)));
+    onWorking(ctx, "equipment.setClass", (model) => {
+      for (const id of ids) {
+        const el = model.elements[id];
+        if (el?.kind !== "part") {
+          throw new ScriptRunError(`equipment.setClass: "${id}" ${el ? `is a ${el.kind.replace(/_/g, " ")}, not a placed part. Class another kind of element with ctx.edit({ type: "set_element_class", elementIds, classId })` : "isn't in the model"}.`);
+        }
+      }
+      if (spec.type === undefined) return;
+      const slice = sliceOf(ctx);
+      if (slice && !sliceHoldsAll(slice, "part")) {
+        throw new ScriptReadError('To class every part of a type, include "part" in reads.kinds or set reads.all to true. To class only selected parts, pass their IDs in parts.');
+      }
+      if (slice && !model.elements[spec.type] && !sliceHoldsAll(slice, "part_type")) {
+        throw new ScriptReadError('The part type is outside this read or missing. Include "part_type" in reads.kinds or its ID in reads.ids.');
+      }
+      if (model.elements[spec.type]?.kind !== "part_type") throw new ScriptRunError(`equipment.setClass: part type "${spec.type}" isn't in this model. Place a part of it first; the class is each placed part's own.`);
+      let found = false;
+      for (const el of elementsOfKind(model.elements, "part")) {
+        if (el.typeId !== spec.type) continue;
+        ids.add(el.id);
+        found = true;
+      }
+      if (!found) throw new ScriptRunError(`equipment.setClass: no part of type "${spec.type}" is placed yet. Place them first; the class is each placed part's own.`);
+    });
+    const all = [...ids];
+    for (const chunk of chunkElementIds(all)) ctx.edit({ type: "set_element_class", elementIds: chunk, classId: spec.classId });
+    return all;
   },
 
   /**

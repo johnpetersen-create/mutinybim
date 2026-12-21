@@ -39,6 +39,7 @@ import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/b
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
 import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
+import { seedShowcaseMergedParent } from "./showcase-merged-parent";
 import { seedShowcaseHistory } from "./showcase-history";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -140,6 +141,8 @@ const models = await InMemoryBranchHost.start(startingModel, { schedules: kernel
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
+  // G-708 step 11: an open branch whose parent already merged into Main.
+  await seedShowcaseMergedParent(models);
   if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") {
     await seedShowcaseHistory(models);
     // Showcase G-709: one seeded branch waits for merge approval, so the Branch menu shows its badge.

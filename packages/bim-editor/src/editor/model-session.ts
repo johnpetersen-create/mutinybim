@@ -171,6 +171,10 @@ export type Selection =
   | {
       readonly kind: 'reference'
       readonly referenceLabel: string
+      /** The linked model (link id) the element is in. */
+      readonly referenceId?: string
+      /** The element's IFC GlobalId, once its properties are read; null when the file gives none (an unplaced marker has none either). */
+      readonly globalId?: string | null
       /** What the IFC file says (null for a device the IFC left out, or when it couldn't be read). */
       readonly properties: ReferenceItemProperties | null
       /** Plain-language reason when the properties could not be read. */
@@ -1862,7 +1866,7 @@ export class ModelSession {
     const hasRevit = !!(ref?.parametersSource && this.revitParametersUrl)
     if (pick.source === 'marker') {
       const unplaced = this.unplaced.get(pick.referenceId)?.get(pick.markerId) ?? null
-      const base = { kind: 'reference', referenceLabel, properties: null, problem: null, unplaced } as const
+      const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId: null, properties: null, problem: null, unplaced } as const
       this.events.onSelection({ ...base, revit: hasRevit && unplaced ? { status: 'loading' } : null })
       if (ref && unplaced) void this.loadRevit(ref, { elementId: unplaced.elementId }, token, (revit) => this.events.onSelection({ ...base, revit }))
       return pick
@@ -1876,8 +1880,8 @@ export class ModelSession {
       problem = "This element's properties couldn't be read. Select it again; if it keeps happening, reload the page."
     }
     if (token !== this.selectionToken) return pick
-    const base = { kind: 'reference', referenceLabel, properties, problem, unplaced: null } as const
     const globalId = properties?.attributes.find((a) => a.name === 'GlobalId')?.value ?? null
+    const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null } as const
     if (!hasRevit || !ref || !properties) {
       this.events.onSelection({ ...base, revit: null })
     } else if (!globalId) {

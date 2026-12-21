@@ -128,10 +128,14 @@ export const PHOTOMETRIC_LINT_RULES: readonly RuleDef[] = [
           y_ft: pt ? Math.round((pt.yMm / 304.8) * 10) / 10 : 0,
           z_ft: Math.round(((summary.levelElevationMm + summary.workplaneHeightIn * 25.4) / 304.8) * 10) / 10,
         },
-        message: `${summary.name}: ${summary.failReasons.join("; ")} (avg ${summary.avgFc} fc, min ${summary.minFc} fc, LPD ${summary.lpdWPerSqFt} W/ft²).`.slice(0, 160),
+        message: summary.status === "not_checked"
+          ? `${summary.name}: Normal lighting not checked. Inferred photometry for ${summary.inferredFixtureIds.join(", ")}.`.slice(0, 160)
+          : `${summary.name}: ${summary.failReasons.join("; ")} (avg ${summary.avgFc} fc, min ${summary.minFc} fc, LPD ${summary.lpdWPerSqFt} W/ft²).`.slice(0, 160),
         fix: {
           tool: "bim_run_script",
-          hint: summary.passAvg && summary.passMin && summary.passUniformity
+          hint: summary.status === "not_checked"
+            ? "Assign matching distributions with electrical.setLuminaireIes and verify input watts."
+            : summary.passAvg && summary.passMin && summary.passUniformity
             ? "Reduce fixture wattage or count to meet ASHRAE 90.1 Space-by-Space LPD."
             : "Add luminaires, assign a higher-lumen IES profile, or adjust spacing with electrical.setLuminaireIes.",
         },

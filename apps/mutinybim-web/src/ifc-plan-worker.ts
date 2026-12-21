@@ -37,6 +37,7 @@ try {
       lookingUp: cut.lookingUp, underlayBelow: cut.underlayBelow,
       lowestAboveLevelMm: cut.lowestAboveLevelMm, topAboveLevelMm: cut.topAboveLevelMm,
       display: linkedPlanDisplay(),
+      ...(cut.hiddenElements?.[id]?.length ? { skipGlobalIds: cut.hiddenElements[id] } : {}),
     });
     process.stdout.write(JSON.stringify({ label, plan }));
   }

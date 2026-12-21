@@ -19,3 +19,13 @@ test('refusals and a changed viewer prevent displaying stale results', async () 
   const refused = hostedPullRequests('building', 'editor', async () => answer({ error: 'Review withdrawn' }, false))
   await expect(refused.request({ action: 'pullList' })).rejects.toThrow('Review withdrawn')
 })
+
+test('hosted landing pins the review and rejects an incomplete or wrong-account receipt', async () => {
+  const pin = { id: 'review', version: 3, proposalId: 'saved', branchId: 'east', targetId: null, branchHead: 4, mainHead: 11 }
+  const send = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => answer({ viewerId: 'owner', allLanded: true }))
+  await hostedPullRequests('building', 'owner', send).land!(pin)
+  expect(JSON.parse(String(send.mock.calls[0]![1]?.body))).toEqual({ projectId: 'building', request: { action: 'landReview', ...pin } })
+  await expect(hostedPullRequests('building', 'other', send).land!(pin)).rejects.toThrow('Reload')
+  await expect(hostedPullRequests('building', 'owner', async () => answer({ viewerId: 'owner', allLanded: false })).land!(pin))
+    .rejects.toThrow('incomplete')
+})

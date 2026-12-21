@@ -48,6 +48,8 @@ export const SHOWCASE_PRECAST_BAY_IDS = {
   pocketFooting: "pc-bp-ftg-5",
 } as const;
 
+export const SHOWCASE_PRECAST_GROUP = "group-s601-precast-bay";
+
 /** Where IT-3 runs (ft from the bay's origin, south of it), and CMU-1's height: 1 ft over the girder's top on Level 2. */
 const POCKET_Y_FT = -30;
 const POCKET_WALL_FT = 13;
@@ -56,7 +58,7 @@ const POCKET_WALL_FT = 13;
 export const SHOWCASE_PRECAST_SEAT_IN = 4;
 
 export function showcasePrecastBearing(): readonly Command[] {
-  const groupId = "group-s601-precast-bay";
+  const groupId = SHOWCASE_PRECAST_GROUP;
   const sheetId = "sheet-s601-precast-bearing";
   const planId = "view-s601-precast-plan";
   const sectionId = "view-s601-precast-section";

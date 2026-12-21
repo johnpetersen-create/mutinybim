@@ -47,7 +47,7 @@ function CheckCoverage({ checks }: { checks: NonNullable<Pull['checks']> }) {
   </>
 }
 
-function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
+function Decisions({ pull, save, desk, busy, merge, viewerId, port }: Props) {
   const [note, setNote] = useState('')
   const { id, version, reviewers, canManage, status, branchId, branchName, targetName } = pull
   const { currentBranch, model } = desk
@@ -96,12 +96,15 @@ function Decisions({ pull, save, desk, busy, merge, viewerId }: Props) {
         {pull.blockers.map((reason, i) => <li key={i}>{reason}</li>)}
       </ul>}
       {awaitingAuthor && !moved && <p className="text-xs">Ready for <bdi>{pull.author.name}</bdi> to merge into <bdi>{targetName}</bdi>.</p>}
-      {status === 'open' && pull.canMerge && !desk.connected && <p role="status" className="text-xs">Reconnect to {branchName} before merging into {targetName}.</p>}
-      {status === 'open' && pull.canMerge && desk.connected && !onSource && <p className="text-xs">Open {branchName} to merge into {targetName}.</p>}
-      {status === 'open' && (canManage || pull.canMerge) && <ConfirmAction title={'Merge into ' + targetName + '?'}
+      {status === 'open' && pull.canMerge && !desk.connected && <p role="status" className="text-xs">Reconnect to {port.land ? 'the model' : branchName} before merging into {targetName}.</p>}
+      {status === 'open' && pull.canMerge && desk.connected && !port.land && !onSource && <p className="text-xs">Open {branchName} to merge into {targetName}.</p>}
+      {status === 'open' && pull.canMerge && desk.saving && <p role="status" className="text-xs">Wait for your edits to finish saving before merging.</p>}
+      {status === 'open' && (canManage || pull.canMerge) && <ConfirmAction
+        key={JSON.stringify([id, version, pull.proposalId, pull.targetId, pull.branchHead, pull.mainHead, pull.canMerge])}
+        title={'Merge into ' + targetName + '?'}
         description={'Apply approved changes from ' + branchName + ' at Rev ' + pull.branchHead + ' to ' + targetName + ' at Rev ' + pull.mainHead + '.'}
         confirmLabel="Confirm merge" onConfirm={merge}>
-        <Button data-testid="pr-merge" disabled={busy || !desk.connected || !pull.canMerge || !onSource || moved || !desk.onMergePullRequest}>
+        <Button data-testid="pr-merge" disabled={busy || !desk.connected || !pull.canMerge || desk.saving || moved || (!port.land && (!onSource || !desk.onMergePullRequest))}>
           <GitMerge aria-hidden />Merge pull request</Button>
       </ConfirmAction>}
       {canManage && active && <>

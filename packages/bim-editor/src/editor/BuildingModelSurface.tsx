@@ -199,6 +199,7 @@ import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
@@ -4527,7 +4528,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                           return next
                         })
                       }}
-                      aria-label="Review queue" title="Review queue" className="gap-1.5 px-1.5 text-xs"
+                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
                       data-testid="agent-proposal-queue-toggle"
                     >
                       <Inbox className="size-4" aria-hidden />
@@ -4571,6 +4572,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </div>
       )
 
+  // A host page has its own main region, and each hub page has its own heading.
+  const Workspace = hosted ? 'div' : 'main'
+  const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
+
   return (
     <WorkspaceProvider enabled={!!studio}>
     <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
@@ -4588,9 +4593,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {hosted || studio ? null : (
         <RibbonTrailing targetId={ribbonTrailingId}>
           <div className="flex min-w-0 items-center">
-            <span className="sr-only" data-testid="open-title">
+            <OpenTitle className="sr-only" data-testid="open-title">
               {openTitle}
-            </span>
+            </OpenTitle>
             {headerStatus}
           </div>
         </RibbonTrailing>
@@ -4599,13 +4604,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
       <WorkspaceBand>
         {studio ? (
-          <ProjectBar status={hosted ? null : <><span className="sr-only" data-testid="open-title">{openTitle}</span>{headerStatus}</>} actions={workspaceActions}>
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
             {documents}
           </ProjectBar>
         ) : documents}
       </WorkspaceBand>
 
-      <div className="relative flex min-h-0 flex-1">
+      <Workspace className="relative flex min-h-0 flex-1">
         {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
@@ -4837,6 +4842,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onCrop={() => void crop3d.toSelection()}
             onNewView={() => void crop3d.newViewOfSelection()}
             visibility={(() => {
+              if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =
                 selection?.kind === 'authored'
                   ? [selection.element.id]
@@ -5093,7 +5099,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               )}
             </ModelFromStore>
           )}
-          <div ref={setSheetDiffHost} className="pointer-events-none absolute inset-0 z-20" />
           {focusIsolation && live3dOpen && (
             <div
               className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
@@ -5384,6 +5389,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                     branchChannel={syncChannel}
                     connected={socketLive}
+                    saving={save.pending > 0}
                     branches={knownBranches}
                     currentBranch={onBranch}
                     versions={(versionEntries ?? []).flatMap((e) =>
@@ -5643,6 +5649,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {workflows.overlays}
+          {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
+              X-Ray Focus (orientation options use a separate z-70 portal outside this host),
+              while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
+              comparison. */}
+          <div
+            ref={setSheetDiffHost}
+            data-testid="sheet-diff-host"
+            className="pointer-events-none absolute inset-0 z-30"
+          />
           {propertiesOpen && (
             // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail
@@ -5985,7 +6000,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         {studio && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
         </div>
         </div>
-      </div>
+      </Workspace>
       <div className={libraryOpen ? 'hidden' : 'contents'} inert={libraryOpen}>
       <WorkspaceBand settings>
       <div className="flex h-8 shrink-0 items-center border-t bg-(--mutiny-field) px-2 text-xs">

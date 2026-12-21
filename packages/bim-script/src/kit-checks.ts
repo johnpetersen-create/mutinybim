@@ -1,3 +1,5 @@
+import { readSprinklered } from "./sprinklered";
+import type { SprinkleredReport } from "@permitzip/bim-pack-architecture";
 import {
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
@@ -13,6 +15,10 @@ import {
   ROUTING_ZONE_KINDS,
   buildHistoryGraph,
   collapseHistoryRows,
+  compareRegisters,
+  type CompareRegistersSpec,
+  type RegisterComparison,
+  type RegisterSide,
   editDistance,
   elementValues,
   elementsOfKind,
@@ -47,6 +53,9 @@ import {
   type RoutingZoneKind,
   type RoutingZoneLayer,
   type RoutingZoneReport,
+  blockingInputs,
+  type BlockedResultInput,
+  type BlockingInputsReport,
   type RoutingZoneRule,
   type RoutingZoneSeverity,
   type RoutingZoneViolation,
@@ -58,10 +67,12 @@ import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
@@ -78,7 +89,7 @@ export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResul
  * are checked by default (`includeLinked: false` disables them).
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance", "drawings"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -195,6 +206,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
   // (architecture.door_clearance) or an exterior door's landing (architecture.exterior_door_landing).
   door_clearance: [],
+  drawings: ["off-linked-drawing"],
 };
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
@@ -202,7 +214,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -658,6 +670,7 @@ function evaluateScopedClashes(
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
     const readers = affected.get(f.rule);
+    if (touched && f.dependencyIds?.some(id => touched.has(id))) return true;
     if (idSet && (touched || readers) && !f.elementIds.some(id => idSet.has(id) || readers?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }
@@ -1068,7 +1081,14 @@ function contactPointMm(p: Point3Spec) {
   return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
 }
 
+const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
+const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
+
 export const checks = {
+  /** Attach the current sprinkler evidence tag to every dependent code note. */
+  sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
+    return readSprinklered(ctx, notes);
+  },
   /** Test supplied faces against a 3D region without inferring a material thickness. */
   surfaceContacts({ min, max, triangles }: SurfaceContactsSpec): SurfaceContactsResult {
     if (!Array.isArray(triangles) || triangles.length > MAX_REFERENCE_TRIANGLES) {
@@ -1172,20 +1192,22 @@ export const checks = {
       const slice = sliceOf(ctx);
       const reach = touchedScopeOf(model, raw, touchedIds);
       const all = evaluateScopedClashes(model, raw, reach?.ids ?? touchedIds, slice);
-      const cut = touchedScopeWarning(reach);
-      if (cut) ctx.report("Clash check scope cut short", cut);
-      if (slice && !slice.complete && !warnedContexts.has(ctx)) {
-        ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
-        warnedContexts.add(ctx);
-      }
-      const turnedOff = clashRulesTurnedOff(model, raw);
-      if (turnedOff.length > 0) {
-        const seen = offReported.get(ctx) ?? new Set<string>();
-        const added = turnedOff.filter((entry) => !seen.has(JSON.stringify(entry)));
-        if (added.length > 0) {
-          ctx.report("Rules the stored settings turned off", added);
-          for (const entry of added) seen.add(JSON.stringify(entry));
-          offReported.set(ctx, seen);
+      if (!comparingResults(ctx)) {
+        const cut = touchedScopeWarning(reach);
+        if (cut) ctx.report("Clash check scope cut short", cut);
+        if (slice && !slice.complete && !warnedContexts.has(ctx)) {
+          ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
+          warnedContexts.add(ctx);
+        }
+        const turnedOff = clashRulesTurnedOff(model, raw);
+        if (turnedOff.length > 0) {
+          const seen = offReported.get(ctx) ?? new Set<string>();
+          const added = turnedOff.filter((entry) => !seen.has(JSON.stringify(entry)));
+          if (added.length > 0) {
+            ctx.report("Rules the stored settings turned off", added);
+            for (const entry of added) seen.add(JSON.stringify(entry));
+            offReported.set(ctx, seen);
+          }
         }
       }
       return spec.maxFindings !== undefined ? all.slice(0, clashFindingCap(spec.maxFindings)) : all;
@@ -1328,9 +1350,31 @@ export const checks = {
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
   },
+  /**
+   * Per missing input, how many of a run's results it holds back, and the
+   * one to ask for first (`ask`). Each result says what it is missing
+   * (`missing: []` when complete); one that doesn't is refused, never ready.
+   */
+  blockingInputs(_ctx: ScriptContext, results: readonly BlockedResultInput[]): BlockingInputsReport {
+    try {
+      return blockingInputs(results);
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error(`checks.blockingInputs: ${error.message}`);
+      throw error;
+    }
+  },
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
     return buildHistoryGraph(spec);
+  },
+  /**
+   * Which group of elements changed a result: works `result(ctx)` out on the
+   * model as it is, then with each group taken out in memory (nothing is
+   * saved), and names the groups whose removal changes it (`changedBy`) or,
+   * given `before`, gives the earlier answer back (`restoredBy`).
+   */
+  whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): WhichChangedReport<T> {
+    return whichChanged(ctx, spec);
   },
   /** Bounded findings grouped by rule and level, with actual rule coverage on the native model the script read. */
   groupedClashReport(ctx: ScriptContext, spec: GroupedLintOptions = {}): GroupedLintReport {
@@ -1351,5 +1395,18 @@ export const checks = {
       ...(spec.expandedGroupIds ? { expandedGroupIds: new Set(spec.expandedGroupIds) } : {}),
     });
     return { rows: out.rows, rowIndexByNodeId: Object.fromEntries(out.rowIndexByNodeId.entries()) };
+  },
+  /** Join two registers of the same documents by a key column (door mark, equipment tag, panel and poles) and sort every row into agree, differ (cell by cell), and only in one register. Reads only the rows given. */
+  compareRegisters(_ctx: ScriptContext, spec: CompareRegistersSpec): RegisterComparison {
+    if (spec) assertKnownOptions(spec, REGISTER_OPTIONS, "checks.compareRegisters");
+    for (const side of [spec?.a, spec?.b]) {
+      if (side) assertKnownOptions(side, REGISTER_SIDE_OPTIONS, "checks.compareRegisters register");
+    }
+    try {
+      return compareRegisters(spec);
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error(`checks.compareRegisters: ${error.message}`);
+      throw error;
+    }
   },
 };

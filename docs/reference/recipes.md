@@ -505,7 +505,7 @@ Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 w
 2. struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.
 3. struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).
 4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
-5. Footing loads from the model: the Pad Footing Schedule's gravity_dead, gravity_live and gravity_equipment columns (documents.scheduleRows). A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
+5. Footing loads from the model: read gravity_dead, gravity_live and gravity_equipment from the Footing and Pile Cap Schedule (documents.scheduleRows). Use the schedule view id so a rename keeps working. Check that the row belongs to a pad footing before applying a spread footing calculation. A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
 
 Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
 
@@ -772,9 +772,10 @@ Task: under-slab views
 
 Show below-slab sanitary, grease, and storm drains cleanly on a floor plan without triggering `viewDepthMm >= 0` validation errors.
 
-1. `viewBottom` is a SIGNED height relative to the view's level: pass a negative length (e.g. `viewBottom: units.ft(-4)`) to reach 4 ft below finished floor.
-2. `viewDepth` is ALWAYS NON-NEGATIVE (`>= 0`, extra depth measured downward BELOW `viewBottom`): pass `viewDepth: units.ft(0)` when `viewBottom` is already negative, OR `viewBottom: units.ft(0), viewDepth: units.ft(4)` — NEVER pass a negative `viewDepth` (`viewDepthMm` schema requires `>= 0`).
-3. The effective lower reach is `levelElevation + viewBottom - viewDepth`; set `viewTopRef: "level_above"` or `viewTop: units.ft(10)` so overhead water/gas mains and under-slab drains appear together (or split into an Under-Slab DWV plan with `viewTop: units.ft(1)` and an Overhead Water/Gas plan).
+1. When two levels share the lowest elevation, pass the intended level ID to both `routes.along` and `documents.planView`. A buried run stays on the chosen level. The commercial-kitchen-dwv-grease example pairs a sloped main with its under-slab plan.
+2. `viewBottom` is a SIGNED height relative to the view's level: pass a negative length (e.g. `viewBottom: units.ft(-4)`) to reach 4 ft below finished floor.
+3. `viewDepth` is ALWAYS NON-NEGATIVE (`>= 0`, extra depth measured downward BELOW `viewBottom`): pass `viewDepth: units.ft(0)` when `viewBottom` is already negative, OR `viewBottom: units.ft(0), viewDepth: units.ft(4)` — NEVER pass a negative `viewDepth` (`viewDepthMm` schema requires `>= 0`).
+4. The effective lower reach is `levelElevation + viewBottom - viewDepth`; set `viewTopRef: "level_above"` or `viewTop: units.ft(10)` so overhead water/gas mains and under-slab drains appear together (or split into an Under-Slab DWV plan with `viewTop: units.ft(1)` and an Overhead Water/Gas plan).
 
 Uses: `documents.planView`, `documents.setView`
 
@@ -844,8 +845,9 @@ Link CAD/PDF in 3D & check alignment.
 1. Link a floor plan onto a level (`host: { kind: "level", level: "Level 1" }`) or link a section/elevation onto a vertical reference plane (`host: { kind: "reference_plane", referencePlane: "Section A" }`) or section view (`host: { kind: "view_plane", view: "Section A" }`) via `documents.linkCad(ctx, ...)`.
 2. Control presentation with `displayMode: "background" | "foreground"`, `colorMode: "preserve" | "halftone" | "monochrome"`, `hiddenLayers`, `opacityPct`, and optional `viewOnly` via `documents.editUnderlay(ctx, id, ...)`.
 3. Run `documents.checkUnderlayAlignment(ctx, id, { tolerance: units.in(1) })` to inspect which native walls, columns, beams, equipment, or MEP runs match the architectural CAD linework and which are shifted or unmatched.
+4. Walls and columns off a linked drawing are also coordination findings (rule `off-linked-drawing`): `checks.clashes(ctx, { types: ["drawings"] })` returns them, Manage › Coordination lists them for a person to fix or accept with a reason, and an acceptance holds for that drawing revision only. The worked example draws the wall 10 in. off the drawing to show one.
 
-Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`
+Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`, `checks.clashes`
 
 ## Hosted model branching
 

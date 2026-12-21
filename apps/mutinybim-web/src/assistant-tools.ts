@@ -100,6 +100,7 @@ export interface AssistantToolsOptions {
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
   readonly ifcPlans?: HostedPlans;
+  readonly ifcRegistrationEmpty?: (modelId: string) => Promise<boolean>;
   readonly ifcPlacement?: PlacementHost;
   readonly ifcSurfaces?: ReturnType<typeof import("./ifc-surfaces").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
@@ -626,6 +627,21 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const library = new MemoryScriptLibrary(person.id);
     const { cli } = grant;
     const accessTo = (modelId: string) => accessToCopy(person.id, modelId, cli?.kind === "branch");
+    async function canReadProposalLinks(modelId: string, baseModelId: string) {
+      const main = await db.accessTo(person.id, baseModelId);
+      const copy = main && await options.canEditCopy?.(person.id, modelId, main.access);
+      return copy?.openProposalLine === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
+    }
+    function nativeSheetGuard(modelId: string) {
+      const branch = parseBranchModelId(modelId);
+      const empty = options.ifcRegistrationEmpty;
+      if (!branch || cli || !options.ifcPlans || !empty) return undefined;
+      const admitted = () => canReadProposalLinks(modelId, branch.baseModelId);
+      return async () => {
+        try { return await admitted() && await empty(branch.baseModelId) && await admitted(); }
+        catch { return false; }
+      };
+    }
     // The script runner knows which copy was read. Only this host can open its parent's IFC.
     function planSource(modelId: string, pinned?: PinnedSheetAccess) {
       const read = options.ifcPlans;
@@ -810,10 +826,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             return {
               status: "planned",
               plan: {
-                branchId: pin.branchId, branchName: pin.branchName, targetName, baseRevision: pin.baseRevision,
+                branchId: pin.branchId, branchName: pin.branchName, targetName, targetId: pin.targetId, baseRevision: pin.baseRevision,
                 branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,
                 parts: parts.map(p => ({ discipline: p.discipline, elementIds: p.elementIds, deltaDigest: p.deltaDigest })),
                 ...(refreshes ? { refreshes } : {}),
+                ...(pin.pull ? { pull: pin.pull } : {}),
               },
             };
           } catch (err) {
@@ -832,8 +849,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
           try {
             const saved = await store.merges.proposeForAgent(store.login, {
-              branchId: plan.branchId, branchName: plan.branchName, baseRevision: plan.baseRevision,
+              branchId: plan.branchId, branchName: plan.branchName, ...(plan.targetId ? { targetId: plan.targetId } : {}), baseRevision: plan.baseRevision,
               branchHead: plan.branchHead, mainHead: plan.targetHead, digests: plan.parts.map(p => p.deltaDigest),
+              ...(plan.pull ? { pull: plan.pull } : {}),
             }, summary);
             const done = saved.refreshed ? `Updated the proposal to merge “${plan.branchName}” into ${plan.targetName}` : `Proposed merging “${plan.branchName}” into ${plan.targetName}`;
             return {
@@ -916,9 +934,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             // open proposals: pinned to the revisions the script names, or as registered now.
             let admitted = false;
             const read = await options.ifcSurfaces!(branch.baseModelId, async () => {
-              const main = await db.accessTo(person.id, branch.baseModelId);
-              const copy = main && await options.canEditCopy?.(person.id, modelId, main.access);
-              return admitted = copy?.openProposalLine === true && copy.canWrite && await db.assistantGrantExists(grant.grantId);
+              admitted = await canReadProposalLinks(modelId, branch.baseModelId);
+              return admitted;
             }, points, pins ?? "current");
             return admitted ? read : { sources: [], note: COPY_LINKS_UNVERIFIED };
           }
@@ -977,13 +994,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                 throw new Error("The copy's exact saved revision is no longer available. Preview the export again.");
               }
               const read = planSource(modelId, context?.pinnedSheet);
-              const allowed = context?.pinnedSheet?.verify ?? (async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
+              const verifySource = context?.pinnedSheet?.verify ?? nativeSheetGuard(modelId);
+              const allowed = verifySource ?? (async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
               return exportScriptRequests(model, requests, {
                 ...(requests.some(r => r.target === "pdf") ? { project: { id: modelId, name: modelName } } : {}),
                 ...(options.renderer ? { renderer: options.renderer } : {}),
                 async loadBackgrounds(views) {
                   if (!options.ifcPlans) return {};
-                  if (!read) throw new Error("Use a web assistant on Main or pin reads.linkedRevisions on a direct proposal.");
+                  if (!read) {
+                    if (await verifySource?.()) return {};
+                    throw new Error("Use a web assistant on Main or pin reads.linkedRevisions on an open proposal.");
+                  }
                   return scriptPlans(model, views, read, allowed);
                 },
                 async persist(artifact) {
@@ -1000,7 +1021,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     sha256: artifact.sha256,
                     revision: artifact.revision,
                     approvedWrite: context?.approvedWrite === true,
-                    ...(context?.pinnedSheet ? { verifySource: context.pinnedSheet.verify } : {}),
+                    ...(artifact.request.target === "pdf" && verifySource ? { verifySource } : {}),
                   });
                   const acceptsBearer = options.bearerExportDownloads && (!cli || cli.target === modelId)
                     && isBearerExport(modelExportKind(artifact.request.target), artifact.mime);

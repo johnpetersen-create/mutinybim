@@ -15,7 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them).
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
-- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main).
+- [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
 - [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
@@ -140,7 +140,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. Proposing an unchanged branch again refreshes it (`refreshed`). It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -148,7 +148,7 @@ proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
 
 Topics: branch, branches, merge, propose merge, pull request, hosted branch
 
-Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, request review before merging to main, submit branch for approval, merge to main
+Search phrases: merge branch, merge a branch into main, propose branch merge, send branch for review, request review before merging to main, submit branch for approval, merge to main, refresh pull request, refresh stale pull request, resubmit updated branch, submit latest revisions for review, update merge proposal
 
 <details><summary>Example script</summary>
 
@@ -295,7 +295,7 @@ export default defineScript({
 
 ## branches.rebase
 
-Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is only for a branch started from Main). Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. A record this branch already stores that the rebase carries unchanged (the parent never touched it) is kept as stored even when it breaks a rule it was saved before (a part type body naming a material by display name): the saved result's `warnings` (`element_ids`, `words`) name each, so fix it on the branch. A record the rebase changes, a resolved conflict, or one the parent's change breaks is still checked and refused. A rebase that conflicts changes nothing and answers `conflicts` as `branches.mergeInto` does: each element's id, kind and name with its fields, short values whole and a long list, map or text as `compact` counts (up to 25 conflicts, then `conflicts_count`). Run in its own script without model edits.
+Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main). Once the parent branch has merged into Main, the rebase goes onto Main (with either `onto`) and the branch then starts from Main (re-parent on merge): the merge base is where the branch started on that parent, so its own edits made before and after the parent merged are kept and only Main's own changes to the same fields conflict; `branches.list` then shows no `parentId` for it. Optional `resolutions` (`ours` = the line rebased onto, `theirs` = this branch). `branches.rebaseFromMain` is the older name. A record this branch already stores that the rebase carries unchanged (the parent never touched it) is kept as stored even when it breaks a rule it was saved before (a part type body naming a material by display name): the saved result's `warnings` (`element_ids`, `words`) name each, so fix it on the branch. A record the rebase changes, a resolved conflict, or one the parent's change breaks is still checked and refused. A rebase that conflicts changes nothing and answers `conflicts` as `branches.mergeInto` does: each element's id, kind and name with its fields, short values whole and a long list, map or text as `compact` counts (up to 25 conflicts, then `conflicts_count`). Run in its own script without model edits.
 
 ```ts
 rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
@@ -303,7 +303,7 @@ rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 
 Topics: branch, branches, rebase, parent branch, pull, update, hosted branch, resolutions, conflicts
 
-Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch, rebase refused old record, rebase warnings
+Search phrases: rebase onto parent, pull parent changes, update from parent branch, rebase branch, rebase refused old record, rebase warnings, parent branch was merged, rebase onto main after parent merged
 
 <details><summary>Example script</summary>
 

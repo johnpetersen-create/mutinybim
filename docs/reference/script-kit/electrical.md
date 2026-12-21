@@ -272,7 +272,7 @@ export default defineScript({
 
 ## electrical.runPhotometrics
 
-Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model. Supports calculationMode: "simplified" (empty shell plane + cavity bounce), "detailed" (default — Materials Library LRV/T_vis, 4-bounce patch radiosity, glazing transmittance, furniture & stair occlusion), and "surfaces" (also evaluates actual kitchen countertops, islands, worktables, vanities & rising 3D stair treads).
+Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model. Supports calculationMode: "simplified" (empty shell plane + cavity bounce), "detailed" (default — Materials Library LRV/T_vis, 4-bounce patch radiosity, glazing transmittance, furniture & stair occlusion), and "surfaces" (also evaluates actual kitchen countertops, islands, worktables, vanities & rising 3D stair treads). Inferred fixture distributions leave room status NOT CHECKED. Inspect detail.spaces[].inferredFixtureIds and inferredWattFixtureIds. Grid values remain previews. Aggregate watts and LPD are null when inferred from an automatic profile. Confirm the distribution and power with electrical.luminaireSourceEvidence.
 
 ```ts
 runPhotometrics<T = unknown>(ctx: ScriptContext, spec?: PhotometricsRunSpec): T

@@ -617,7 +617,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     const named = namedClass(result.records, cls.id, product, registry, planned);
     // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
-    const clash = takenId(named.records);
+    const clash = takenId([...named.records, ...(result.hosted ?? [])]);
     if (clash) {
       const reason = clashReason(clash);
       stay(cls.id, cls.id, cls.label, reason);
@@ -636,6 +636,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     } else {
       for (const r of made.records) push(r);
     }
+    // Right after their host, so they land with it or after it.
+    for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
     if (selectedGroup && own?.kind === "run_segment") sizeGroups.get(selectedGroup)!.planned++;
     if (own?.kind === "run_fitting") {

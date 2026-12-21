@@ -8,14 +8,18 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, documentIndex, evaluateDiagram, frameForViewport, layoutNote, sceneToSvg, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, documentIndex, evaluateDiagram, frameForViewport, layoutNote, paperTextWidth, sceneToSvg, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
 import {
+  AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM,
+  AIR_SCHEMATIC_FIT_DIFFUSERS,
   AIR_SCHEMATIC_FIT_GROUP,
+  AIR_SCHEMATIC_FIT_PLAN,
   AIR_SCHEMATIC_FIT_SHEET,
   AIR_SCHEMATIC_FIT_SHEET_2_VIEW,
   AIR_SCHEMATIC_FIT_SPLITTER,
   AIR_SCHEMATIC_FIT_STEPS,
   AIR_SCHEMATIC_FIT_SYSTEM,
+  AIR_SCHEMATIC_FIT_TAGGED,
   AIR_SCHEMATIC_FIT_UNIT,
   AIR_SCHEMATIC_FIT_VIEW,
   AIR_SCHEMATIC_FIT_WIDTH_MM,
@@ -117,5 +121,43 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
     const numbers = new Set(Object.values(m.elements).flatMap((e) => (e.kind === "sheet" && !e.deleted ? [e.number] : [])));
     for (const number of ["M-602", "M-603"]) expect(numbers.has(number)).toBe(false);
     for (const id of ["sa-fit-demo", "fit-rtu", "fit-y", "fit-sd-1", "fit-vd1"]) expect(m.elements[id]).toBeUndefined();
+  });
+
+  it("the printed plan: each damper 1'-6\" up its branch, and no tag, mark or duct size printed on another", () => {
+    // Each damper sits 1'-6" from the diffuser it serves, as on a real job.
+    for (let k = 1; k <= AIR_SCHEMATIC_FIT_STEPS; k++) {
+      const damper = m.elements[`m217-vd${k}-part`];
+      const diffuser = m.elements[AIR_SCHEMATIC_FIT_DIFFUSERS[k - 1]!];
+      if (damper?.kind !== "part" || diffuser?.kind !== "part") throw new Error(`missing damper or diffuser ${k}`);
+      expect(Math.hypot(damper.position.x - diffuser.position.x, damper.position.y - diffuser.position.y)).toBeCloseTo(AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM, -1);
+    }
+    // Three diffusers carry placed tags (Tag all); their dampers keep automatic marks.
+    const tags = (documentIndex(m).itemsByOwner.get(AIR_SCHEMATIC_FIT_PLAN) ?? []).filter((i) => i.tag && !i.deleted);
+    expect(tags.map((i) => i.tag!.elementId).sort()).toEqual([...AIR_SCHEMATIC_FIT_TAGGED].sort());
+    // The plan as M-217 prints it: every word inside its viewport, by the sheet font's widths.
+    const vp = documentIndex(m).viewportByView.get(AIR_SCHEMATIC_FIT_PLAN);
+    if (!vp) throw new Error("the plan is not placed");
+    const frame = frameForViewport(m, vp, view(AIR_SCHEMATIC_FIT_PLAN));
+    const inside = (q: { x: number; y: number }) => Math.abs(q.x - frame.center.x) < frame.size.x / 2 && Math.abs(q.y - frame.center.y) < frame.size.y / 2;
+    type Text = Extract<Primitive, { kind: "text" }>;
+    const words = buildSheetSceneFor(m, AIR_SCHEMATIC_FIT_SHEET, { projectName: "Sample Building" }).primitives.filter((p): p is Text => p.kind === "text" && !p.rotate && inside(p.at));
+    const box = (p: Text) => {
+      const w = paperTextWidth(p.text, p.size, p.bold === true);
+      const left = p.anchor === "start" ? p.at.x : p.anchor === "end" ? p.at.x - w : p.at.x - w / 2;
+      const [top, bottom] = p.vAlign === "middle" ? [p.at.y - p.size / 2, p.at.y + p.size / 2] : [p.at.y - p.size, p.at.y];
+      return { x0: left, x1: left + w, y0: top, y1: bottom };
+    };
+    const printedText = words.map((p) => p.text);
+    for (let k = 1; k <= AIR_SCHEMATIC_FIT_STEPS + 2; k++) expect(printedText.filter((t) => t === `P-SD${k}`)).toHaveLength(1);
+    for (let k = 1; k <= AIR_SCHEMATIC_FIT_STEPS; k++) expect(printedText.filter((t) => t === `P-VD${k}`)).toHaveLength(1);
+    expect(printedText.filter((t) => /"x\d+"$/.test(t)).length).toBeGreaterThanOrEqual(8);
+    const clashes = words.flatMap((a, i) => {
+      const A = box(a);
+      return words.slice(i + 1).filter((b) => {
+        const B = box(b);
+        return A.x0 < B.x1 && B.x0 < A.x1 && A.y0 < B.y1 && B.y0 < A.y1;
+      }).map((b) => `${a.text} on ${b.text}`);
+    });
+    expect(clashes).toEqual([]);
   });
 });

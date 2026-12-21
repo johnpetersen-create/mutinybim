@@ -87,8 +87,8 @@ export function evaluatePhotometricSummarySchedule(
       calc_min: sp.minFc.toFixed(1),
       calc_max: sp.maxFc.toFixed(1),
       max_min: `${sp.maxMinRatio.toFixed(1)}:1`,
-      lpd: `${sp.lpdWPerSqFt.toFixed(2)} / ${sp.target.maxLpdWPerSqFt.toFixed(2)}`,
-      status: sp.pass ? "PASS" : "FAIL",
+      lpd: sp.inferredWattFixtureIds.length ? "—" : `${sp.lpdWPerSqFt.toFixed(2)} / ${sp.target.maxLpdWPerSqFt.toFixed(2)}`,
+      status: sp.status === "not_checked" ? "NOT CHECKED" : sp.pass ? "PASS" : "FAIL",
     };
     return {
       ids: [sp.spaceId],

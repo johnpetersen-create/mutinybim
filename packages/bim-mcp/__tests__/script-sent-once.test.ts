@@ -601,6 +601,10 @@ describe("script-sent-once", () => {
     if (!featured) throw new Error("Missing named sample.");
     const fullExample = await c.call("bim_script_reference", { example: featured.name });
     expect(fullExample).toMatchObject({ example: featured.name, title: featured.title, builds: featured.builds, source: featured.source });
+    const foundation = await c.call("bim_script_reference", { example: "piles-and-pile-caps" });
+    expect(foundation).toMatchObject({
+      example: "piles-and-pile-caps", source: expect.stringContaining("building.pile("),
+    });
     // Top-level kit lines summarize every namespace dynamically ("routes (20): duct, ..."), O(namespaces).
     expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^routes \(\d+\): /), expect.stringMatching(/^documents \(\d+\): /)]));
     // A compact namespace still advertises a real topic or function.

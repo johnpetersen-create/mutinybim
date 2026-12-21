@@ -425,7 +425,8 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
         </Alert>
       ))}
 
-      <ItemGroup className="gap-1">
+      {/* With nothing linked this holds a message, not a list. */}
+      <ItemGroup className="gap-1" role={data?.references.length || fixtureReferences.length ? 'list' : 'none'}>
         {linked && data === null && !loadError && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <Spinner className="size-3" />

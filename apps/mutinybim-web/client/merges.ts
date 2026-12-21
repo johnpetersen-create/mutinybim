@@ -8,7 +8,7 @@ import { jsonAnswer } from '@permitzip/bim-editor/host/local'
 const digests = z.array(z.object({ deltaDigest: z.string() })).transform(parts => parts.map(part => part.deltaDigest))
 const proposal = z.object({
   branchId: z.string(), branchName: z.string(), baseRevision: z.number(),
-  branchHead: z.number(), mainHead: z.number(), parts: digests,
+  branchHead: z.number(), mainHead: z.number(), targetId: z.string().optional(), parts: digests,
 })
 const receipt = z.object({ allLanded: z.boolean(), landed: digests })
 
@@ -29,6 +29,14 @@ export function hostedPullRequests(modelId: string, userId: string, send: typeof
   const post = mergeTransport(modelId, userId, send)
   return {
     live: true,
+    async land(pin) {
+      const response = await post(modelId, { action: 'landReview', ...pin })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || body?.viewerId !== userId || body?.allLanded !== true) {
+        throw Object.assign(new Error(typeof body?.error === 'string' ? body.error :
+          'The merge may be incomplete. Reload the review before trying again.'), { status: response.status })
+      }
+    },
     async request(action) {
       const response = await post(modelId, action.action === 'pullGet' ? { ...action, live: true } : action)
       const body = await response.json().catch(() => null)
