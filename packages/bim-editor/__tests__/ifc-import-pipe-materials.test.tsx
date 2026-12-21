@@ -177,11 +177,12 @@ it('revisits the original offers together without copying a previous proposal or
 })
 
 it('forgets the original offers when a new file version appears', async () => {
-  mount('done', report, { ...report, source: { ...report.source, id: 'v2' }, pipeMaterialReview: { materials: [none] } })
+  mount('done', report, { ...report, summary: 'File revision two.', source: { ...report.source, id: 'v2' }, pipeMaterialReview: { materials: [none] } })
   fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
   fireEvent.click(await screen.findByRole('radio', { name: /PVC DWV/ }, { timeout: 8000 }))
   fireEvent.click(screen.getByRole('button', { name: 'Propose chosen materials' }))
-  await screen.findByRole('radio', { name: /Copper tube/ }, { timeout: 8000 })
+  await screen.findByText('File revision two.', {}, { timeout: 8000 })
+  expect(screen.getByRole('radio', { name: /Copper tube/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Review pipe choices again' })).toBeNull()
   expect(screen.queryByRole('radio', { name: /PVC DWV/ })).toBeNull()
   expect(screen.getByRole('radio', { name: 'Keep linked' })).toBeChecked()
