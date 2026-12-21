@@ -276,6 +276,22 @@ describe("an edit after import, and undo", () => {
       const oldSets = ofType(step, "IFCRELDEFINESBYPROPERTIES").filter((e) => refs(e, 4).includes(oldSpace.id));
       expect(oldSets.map((e) => at(ref(e, 5)).type)).not.toContain("IFCELEMENTQUANTITY");
     }
+    const { z, solid } = sweptBody(step, space);
+    expect(z).toBe(6450);
+    expect(num(solid, 3)).toBe(2700);
+
+    if (omitted) return; // No exported storey to match this room to on a reimport.
+    const again = rooms(importIfc(out.text, opts())).find((r) => r.provenance?.ifcGlobalId === guid)!;
+    expect(again.placement).toMatchObject({ kind: "area", levelId: "L2", offsetMm: 450 });
+    expect(roomBody(again)).toEqual({ floorOffsetMm: 450, heightMm: 2700 });
+  });
+
+  function sweptBody(step: ReturnType<typeof readStep>, space: ReturnType<typeof ofType>[number]) {
+    const at = (id: number) => {
+      const entity = step.entities.get(id);
+      if (!entity) throw new Error(`Missing STEP entity #${id}`);
+      return entity;
+    };
     const zOfAxis = (axisId: number) => {
       const coords = at(ref(at(axisId), 0)).args[0];
       return coords?.kind === "list" && coords.items[2]?.kind === "number" ? coords.items[2].value : 0;
@@ -285,16 +301,10 @@ describe("an edit after import, and undo", () => {
       const p = at(id);
       return zOfAxis(ref(p, 1)) + zOfPlacement(ref(p, 0));
     }
-    const rep = at(refs(at(ref(space, 6)), 2)[0]!);
-    const solid = at(refs(rep, 3)[0]!);
-    expect(zOfPlacement(ref(space, 5)) + zOfAxis(ref(solid, 1))).toBe(6450);
-    expect(num(solid, 3)).toBe(2700);
-
-    if (omitted) return; // No exported storey to match this room to on a reimport.
-    const again = rooms(importIfc(out.text, opts())).find((r) => r.provenance?.ifcGlobalId === guid)!;
-    expect(again.placement).toMatchObject({ kind: "area", levelId: "L2", offsetMm: 450 });
-    expect(roomBody(again)).toEqual({ floorOffsetMm: 450, heightMm: 2700 });
-  });
+    const rep = at(refs(at(ref(space, 6)), 2)[0] ?? -1);
+    const solid = at(refs(rep, 3)[0] ?? -1);
+    return { solid, z: zOfPlacement(ref(space, 5)) + zOfAxis(ref(solid, 1)) };
+  }
 
   /** Each exported IfcSpace by its GlobalId: what it is grouped under, whether it has a body, and its stated floor area. */
   function spacesOf(text: string) {
@@ -313,8 +323,8 @@ describe("an edit after import, and undo", () => {
     return sp.args[0]?.kind === "string" ? sp.args[0].value : null;
   };
   /** Two 3 x 4 m rooms on Level 1, "a" 450 mm above it with an area placement and "b" drawn here, and spaces over them. */
-  function twoRooms(spaces: readonly { readonly id: string; readonly roomIds: readonly string[]; readonly levelId?: string }[]): ModelState {
-    const start = landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, importIfc(file({ z: 450 }), opts()).records).model;
+  function twoRooms(spaces: readonly { readonly id: string; readonly roomIds: readonly string[]; readonly levelId?: string }[], withShaft = false): ModelState {
+    const start = landImport({ ...hostModel(LEVELS), revision: asRevision(1), settings: DEFAULT_SETTINGS }, importIfc(file({ z: 450, ...(withShaft ? { holes: [SHAFT] } : {}) }), opts()).records).model;
     const a = Object.values(start.elements).find((e): e is Room => e.kind === "room")!;
     const { placement: _placement, heightMm: _height, provenance: _provenance, ...plain } = a;
     const b = { ...plain, id: "b" as Room["id"], number: "102", name: "Room b", outline: a.outline.map(({ x, y }) => ({ x: x + 5000, y })) };
@@ -353,6 +363,21 @@ describe("an edit after import, and undo", () => {
     const unlevelled = written(twoRooms([{ id: "s", roomIds: ["a"] }]));
     expect(unlevelled("Space s")).toMatchObject({ body: true, areaSqM: 12 });
     expect(unlevelled("Room a")?.under).toBe("s");
+  });
+
+  it("places a space without a level at its only room's actual floor, keeping its shaft", () => {
+    const start = twoRooms([{ id: "s", roomIds: ["a"] }], true);
+    const text = exportIfc({ model: start, project: PROJECT, timeStamp: "2026-12-21T00:00:00" }).text;
+    const step = readStep(text);
+    const guid = guidOf(text, "Space s");
+    const parent = ofType(step, "IFCSPACE").find((e) => e.args[0]?.kind === "string" && e.args[0].value === guid);
+    if (!parent) throw new Error("Missing parent space");
+    const { solid, z } = sweptBody(step, parent);
+    expect(z).toBe(3450);
+    const profile = step.entities.get(ref(solid, 0));
+    expect(profile?.type).toBe("IFCARBITRARYPROFILEDEFWITHVOIDS");
+    expect(profile && refs(profile, 3)).toHaveLength(1);
+    expect(spacesOf(text).get(guid)).toEqual({ under: "Level 1", body: true, areaSqM: 11 });
   });
 
   it("keeps the area of each space that follows the same room, though the room is grouped under one", () => {

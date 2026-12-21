@@ -66,6 +66,7 @@ import {
   serviceRoutingRules,
   siteMapConversion,
   siteOf,
+  roomsOfSpace,
   spaceAreaM2,
   spaceOutlines,
   specOfSize,
@@ -1071,17 +1072,27 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   for (const room of elements) if (room.kind === "room" && !guarded(room, writeRoom)) spaceRefs.delete(room.id);
   const writeSpace = (sp: Space): void => {
     const guid = guids.record(sp);
-    const levelId = sp.levelId && storeys.has(sp.levelId) ? sp.levelId : null;
-    const placement = geo.placement(frameOf(sp.levelId ?? null), geo.axis({ x: 0, y: 0, z: 0 }));
     // Its rooms on its own storey supply its floor geometry and quantities, also one that is grouped under another space.
     const bounds = sp.bounds;
     const forGeometry = bounds.kind === "rooms"
       ? { ...sp, bounds: { ...bounds, roomIds: bounds.roomIds.filter((id) => roomFitsSpaceLevel(id, sp)) } }
       : sp;
     const outlines = spaceOutlines(els, forGeometry);
+    // A space following one room inherits its floor, including shafts. A missing
+    // space level must not move an upstairs room's derived body to building zero.
+    const room = bounds.kind === "rooms" && outlines.length === 1 ? roomsOfSpace(els, forGeometry)[0] : undefined;
+    const frameLevel = knownLevel(sp.levelId) ?? (room ? roomAreaLevel(room) ?? placementLevelOf(room) : null);
+    const levelId = frameLevel && storeys.has(frameLevel) ? frameLevel : null;
+    const placement = geo.placement(frameOf(frameLevel), geo.axis({ x: 0, y: 0, z: 0 }));
+    const floor = room ? roomBody(room) : undefined;
+    const holes = room ? roomFloorPlacement(room)?.holes : undefined;
     const height = sp.ceilingHeightMm ?? null;
-    const swept = outlines.length === 1 && outlines[0] ? bodyHeight(height, sp.levelId ?? null, sp.id) : null;
-    const body = swept && outlines[0] ? geo.prism(outlines[0], 0, swept.mm) : null;
+    const swept = outlines.length === 1 && outlines[0]
+      ? height === null && floor?.heightMm != null
+        ? { mm: floor.heightMm, source: "Room height" }
+        : bodyHeight(height, frameLevel, sp.id)
+      : null;
+    const body = swept && outlines[0] ? geo.prism(outlines[0], floor?.floorOffsetMm ?? 0, swept.mm, Array.isArray(holes) ? holes : []) : null;
     const ref = g.add("IFCSPACE", [str(guid), $, str255(sp.number), $, $, placement, body ?? $, str255(sp.name), en("ELEMENT"), en("SPACE"), $]);
     spaceRefs.set(sp.id, { ref, guid, levelId });
     counts.spaces++;
