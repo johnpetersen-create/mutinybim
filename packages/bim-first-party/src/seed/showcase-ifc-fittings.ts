@@ -130,7 +130,7 @@ export function showcaseIfcFittings(model: ModelState): ModelState {
   return landed.model;
 }
 
-/** Sheet G-920: the ducts in plan and the trunk in elevation, shown only here, and the note. */
+/** Sheet G-920: the trunk in elevation under the note (its level heads to its right), the ducts in plan, shown only here, and the note. */
 export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
@@ -149,7 +149,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-920", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 920, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g920-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 330, textSize: 2.6,
+      type: "create_text_note", itemId: "note-g920-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
         { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, each duct drawn on to its cap's far face." }] },
@@ -157,7 +157,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id)." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 110, y: 160 }, scale: 50, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 252, y: 110 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 172 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g920-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
   ];
 }
