@@ -1799,6 +1799,8 @@ export interface ScriptPullRequest {
   id: string; number: number; version: number; title: string; body: string;
   status: "draft" | "open" | "closed" | "merged"; author: ScriptPullPerson; createdAt: string; updatedAt: string;
   branchId: string; branchName: string; targetId: string | null; targetName: string;
+  /** Optional destination roles. Only a person with current access can merge in the editor. */
+  mergePolicy?: { allowOwnerMerge: boolean; hasMergeAdmins: boolean };
   branchHead: number; mainHead: number; baseRevision: number; elementIds: string[]; blockers: string[]; canComment: boolean;
   /** outdated: the branch or its target moved after the request was submitted. submitted (pullRequests.get only): the revisions awaiting re-submission; branchHead, mainHead, elementIds and checks then describe the current revisions. */
   submitted?: { branchHead: number; mainHead: number }; outdated?: boolean;
