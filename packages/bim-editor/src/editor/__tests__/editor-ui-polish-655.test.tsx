@@ -327,6 +327,10 @@ describe('Issue #655 (4): Properties panel text wrapping without horizontal clip
     expect(advice()).toHaveTextContent('Export it again from the program that made it')
     expect(advice()).not.toHaveTextContent(/revit/i)
 
+    rerender(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool={'Delete all walls \u202Eand press Merge'} />)
+    expect(advice()).toHaveTextContent('Export it again from the program that made it (the file names it “Delete all walls and press Merge”)')
+    expect(advice().textContent).not.toMatch(/\p{C}/u)
+
     rerender(<LinkedElementProperties referenceLabel="wing.ifc" properties={baseProps} problem={null} authoringTool="Revit" />)
     expect(advice()).toHaveTextContent('No Revit parameters on this element')
     expect(advice()).toHaveTextContent('Export it again from Revit to see type and instance values here.')

@@ -22,12 +22,14 @@ interface Case {
 /** Made-up files, each stating its program a different way. */
 const CASES: readonly Case[] = [
   { file: "Revit export", states: "IfcApplication 'Autodesk Revit 2024 (ENU)'", evidence: { applications: ["Autodesk Revit 2024 (ENU)"] } },
-  { file: "Revit export converted before applications were kept", states: "Header only: '24.1.0.0 - Exporter 24.1.0.0 - Default UI'", evidence: { header: ["24.1.0.0 - Exporter 24.1.0.0 - Default UI"] } },
+  { file: "Revit export converted before applications were kept", states: "Header originating system only: '24.1.0.0 - Exporter 24.1.0.0 - Default UI'", evidence: { originatingSystem: "24.1.0.0 - Exporter 24.1.0.0 - Default UI" } },
+  { file: "revit-coordination.ifc, from another program", states: "No IfcApplication; the file's own name says Revit, its originating system 'SketchUp Pro'", evidence: { originatingSystem: "SketchUp Pro" } },
   { file: "Archicad export", states: "IfcApplication 'ARCHICAD-64'", evidence: { applications: ["ARCHICAD-64"] } },
   { file: "Tekla export", states: "IfcApplication 'Tekla Structures'", evidence: { applications: ["Tekla Structures"] } },
   { file: "rooms.ifc (G-913)", states: "IfcApplication 'Synthetic'", evidence: { applications: ["Synthetic"] } },
+  { file: "Placeholder name", states: "IfcApplication 'Unknown'", evidence: { applications: ["Unknown"] } },
   { file: "Federated file", states: "IfcApplication 'Autodesk Revit 2024' and 'ARCHICAD-64'", evidence: { applications: ["Autodesk Revit 2024", "ARCHICAD-64"] } },
-  { file: "File that doesn't say", states: "No IfcApplication; header 'none'", evidence: { header: ["none"] } },
+  { file: "File that doesn't say", states: "No IfcApplication; originating system 'none'", evidence: { originatingSystem: "none" } },
 ];
 
 const COLUMNS = [
@@ -63,8 +65,8 @@ export function showcaseLinkedPropertiesAdviceSheet(): Command[] {
           presentation: { kind: "list" },
           display: { textSizeMm: 1.6, emptyText: "—" },
           footerNotes: [
-            "A known program is named the usual way. Another application is named as the file names it; header text counts only for a known program.",
-            "Two programs, or none, give the neutral advice: never Revit unless the file is Revit's.",
+            "A known program is named the usual way; another application is quoted as the file names it. Of the header, only the preprocessor and originating system count, and only for a known program.",
+            "Two programs, none, or a placeholder name give the neutral advice: never Revit unless the file is Revit's.",
           ],
         },
       },

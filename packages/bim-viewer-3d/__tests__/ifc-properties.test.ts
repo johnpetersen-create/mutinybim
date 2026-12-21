@@ -188,6 +188,12 @@ describe("the program that wrote a linked file survives conversion", () => {
     expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), false)).toBeNull();
   }, 60_000);
 
+  it("never takes the program from the file's own name, author or organization", async () => {
+    const misleading = "FILE_NAME('C:\\\\Jobs\\\\ArchiCAD-20\\\\revit-coordination.ifc','2026-12-21T00:00:00',('Revit team'),('Archicad Partners'),'SketchUp Pro 2026','IFC manager for sketchup','');";
+    // Converted the old way (no application rows): only the header is left, and it names no known program where a program goes.
+    expect(await authoringTool(withSource(misleading, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
+  }, 60_000);
+
   it("says nothing when the file doesn't say", async () => {
     expect(await authoringTool(withSource(NO_HEADER, null), true)).toBeNull();
   }, 60_000);
