@@ -7,16 +7,15 @@
  *
  * The evidence is what the file states: the full name of each IfcApplication
  * it names (the owning application of its objects) and, from its FILE_NAME
- * header, only the preprocessor version and the originating system. The
- * header's other strings (the file's own name, its author, organization and
- * authorization) say nothing about the program, so they are never read.
+ * header, only the originating system. The header's other strings (the
+ * file's own name, its author, organization, preprocessor and authorization)
+ * don't say which program made the file, so they are never read.
  */
 
 export interface IfcAuthoringEvidence {
   /** `ApplicationFullName` of each IfcApplication in the file. */
   readonly applications?: readonly (string | null | undefined)[];
-  /** FILE_NAME's preprocessor version and originating system. Read only for programs known by name. */
-  readonly preprocessor?: string | null;
+  /** FILE_NAME's originating system. Read only for programs known by name. */
   readonly originatingSystem?: string | null;
 }
 
@@ -67,21 +66,27 @@ export function ifcAuthoringTool(evidence: IfcAuthoringEvidence): string | null 
   if (fromApps.length === 1 && apps.every((a) => known([a]).length > 0)) return fromApps[0] ?? null;
   if (apps.length > 1) return null;
   if (apps.length === 1) return fromApps[0] ?? (apps[0] && apps[0].length <= MAX_NAME ? apps[0] : null);
-  const header = [evidence.preprocessor, evidence.originatingSystem].map(cleanName).filter((h): h is string => h !== null);
-  const fromHeader = known(header);
+  const system = cleanName(evidence.originatingSystem);
+  const fromHeader = system === null ? [] : known([system]);
   return fromHeader.length === 1 ? fromHeader[0] ?? null : null;
 }
 
+/** A FILE_NAME time stamp: ISO 8601, date and time. */
+const TIME_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 /**
- * FILE_NAME's preprocessor and originating system from Fragments' `names`
- * metadata. Fragments flattens the header's lists, so the two are only where
- * they belong when the file gives one author and one organization: seven
- * strings, the shape real exports write. Any other shape gives neither, so a
- * file's own name, author or organization can never stand in for its program.
+ * FILE_NAME's originating system from Fragments' `names` metadata. Fragments
+ * flattens the header's lists and drops `$` fields, so the originating system
+ * is only where it belongs (the 6th string) when the header has the shape real
+ * exports write: seven strings (one author, one organization) with the time
+ * stamp second. Any other shape gives none, so a file's own name, author or
+ * organization can never stand in for its program. Only the originating
+ * system is read: it is where exports name themselves, and a dropped
+ * preprocessor would move the organization into the preprocessor's place.
  */
-export function ifcHeaderProgram(names: readonly string[]): { preprocessor: string | null; originatingSystem: string | null } {
-  if (names.length !== 7) return { preprocessor: null, originatingSystem: null };
-  return { preprocessor: names[4] ?? null, originatingSystem: names[5] ?? null };
+export function ifcHeaderProgram(names: readonly string[]): { originatingSystem: string | null } {
+  if (names.length !== 7 || !TIME_STAMP.test(names[1] ?? "")) return { originatingSystem: null };
+  return { originatingSystem: names[5] ?? null };
 }
 
 export interface LinkedPropertiesAdvice {

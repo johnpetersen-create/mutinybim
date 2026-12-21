@@ -192,6 +192,9 @@ describe("the program that wrote a linked file survives conversion", () => {
     const misleading = "FILE_NAME('C:\\\\Jobs\\\\ArchiCAD-20\\\\revit-coordination.ifc','2026-12-21T00:00:00',('Revit team'),('Archicad Partners'),'SketchUp Pro 2026','IFC manager for sketchup','');";
     // Converted the old way (no application rows): only the header is left, and it names no known program where a program goes.
     expect(await authoringTool(withSource(misleading, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
+    // Fragments drops a `$` preprocessor, which moves the organization into its place: still seven strings.
+    const shifted = "FILE_NAME('a.ifc','2026-12-21T00:00:00',('Jo','Al'),('Revit Partners'),$,'SketchUp Pro 2026','');";
+    expect(await authoringTool(withSource(shifted, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
   }, 60_000);
 
   it("says nothing when the file doesn't say", async () => {

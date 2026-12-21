@@ -16,10 +16,10 @@ describe("which program wrote a linked IFC file", () => {
     expect(ifcAuthoringTool({ applications: ["  Synthetic  "] })).toBe("Synthetic");
   });
 
-  it("reads the preprocessor and originating system only for a known program, including Revit's exporter signature", () => {
-    expect(ifcAuthoringTool({ preprocessor: "The EXPRESS Data Manager", originatingSystem: "21.1.0.0 - Exporter 21.1.0.0 - Alternate UI 21.1.0.0" })).toBe("Revit");
-    expect(ifcAuthoringTool({ preprocessor: "IFC Engine DLL", originatingSystem: "ARCHICAD-64" })).toBe("Archicad");
-    expect(ifcAuthoringTool({ preprocessor: "scripts/bim/write-rooms-ifc.mjs", originatingSystem: "none" })).toBeNull();
+  it("reads the originating system only for a known program, including Revit's exporter signature", () => {
+    expect(ifcAuthoringTool({ originatingSystem: "21.1.0.0 - Exporter 21.1.0.0 - Alternate UI 21.1.0.0" })).toBe("Revit");
+    expect(ifcAuthoringTool({ originatingSystem: "ARCHICAD-64" })).toBe("Archicad");
+    expect(ifcAuthoringTool({ originatingSystem: "none" })).toBeNull();
   });
 
   it("never lets the file's own name, author, organization or folder choose the program", () => {
@@ -32,12 +32,21 @@ describe("which program wrote a linked IFC file", () => {
     expect(ifcAuthoringTool(ifcHeaderProgram(header("revit-coordination.ifc", "", "", "IFC Engine", "ARCHICAD-64")))).toBe("Archicad");
   });
 
-  it("reads the header's program only in the seven-string shape real exports write", () => {
-    expect(ifcHeaderProgram(header("a.ifc", "", "", "The EXPRESS Data Manager", "Autodesk Revit 2024"))).toEqual({ preprocessor: "The EXPRESS Data Manager", originatingSystem: "Autodesk Revit 2024" });
-    // Two authors, no authorization, empty lists: the places shift, so neither is read.
-    expect(ifcHeaderProgram(["a.ifc", "2026", "Jo", "Al", "Org", "pre", "Autodesk Revit 2024", ""])).toEqual({ preprocessor: null, originatingSystem: null });
-    expect(ifcHeaderProgram(["Revit.ifc", "2026", "hand-written", "none"])).toEqual({ preprocessor: null, originatingSystem: null });
-    expect(ifcHeaderProgram([])).toEqual({ preprocessor: null, originatingSystem: null });
+  it("reads the header's program only in the seven-string shape real exports write, time stamp second", () => {
+    expect(ifcHeaderProgram(header("a.ifc", "", "", "The EXPRESS Data Manager", "Autodesk Revit 2024"))).toEqual({ originatingSystem: "Autodesk Revit 2024" });
+    // Two authors, no authorization, empty lists: the places shift, so nothing is read.
+    expect(ifcHeaderProgram(["a.ifc", "2026-12-21T00:00:00", "Jo", "Al", "Org", "pre", "Autodesk Revit 2024", ""])).toEqual({ originatingSystem: null });
+    expect(ifcHeaderProgram(["Revit.ifc", "2026-12-21T00:00:00", "hand-written", "none"])).toEqual({ originatingSystem: null });
+    expect(ifcHeaderProgram([])).toEqual({ originatingSystem: null });
+  });
+
+  it("never reads a field a dropped `$` shifted into the program's place", () => {
+    // FILE_NAME($,'2026-…',('Jo','Al'),('Revit Partners'),'pre','SketchUp',''): no name, so the time stamp comes first.
+    expect(ifcAuthoringTool(ifcHeaderProgram(["2026-12-21T00:00:00", "Jo", "Al", "Revit Partners", "pre", "SketchUp", ""]))).toBeNull();
+    // FILE_NAME('a.ifc','2026-…',('Jo','Al'),('Revit Partners'),$,'SketchUp',''): seven strings, time stamp second, the organization where the preprocessor goes.
+    expect(ifcAuthoringTool(ifcHeaderProgram(["a.ifc", "2026-12-21T00:00:00", "Jo", "Al", "Revit Partners", "SketchUp", ""]))).toBeNull();
+    // A time stamp that isn't one: the shape is not trusted.
+    expect(ifcAuthoringTool(ifcHeaderProgram(["a.ifc", "Revit team", "Al", "Org", "pre", "Autodesk Revit 2024", ""]))).toBeNull();
   });
 
   it("treats placeholder names as not stated", () => {

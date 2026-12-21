@@ -122,8 +122,8 @@ const MAX_APPLICATIONS = 20;
 /**
  * The program that wrote a linked file (`ifcAuthoringTool`), from the
  * IfcApplication rows the conversion keeps and, from the FILE_NAME header
- * Fragments keeps as metadata (`names`), only the preprocessor and
- * originating system (`ifcHeaderProgram`). Null when the file doesn't say.
+ * Fragments keeps as metadata (`names`), only the originating system
+ * (`ifcHeaderProgram`). Null when the file doesn't say.
  */
 export async function readAuthoringTool(model: AuthoringToolSource): Promise<string | null> {
   const meta: unknown = await model.getMetadata();

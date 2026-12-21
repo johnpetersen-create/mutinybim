@@ -65,7 +65,7 @@ export function showcaseLinkedPropertiesAdviceSheet(): Command[] {
           presentation: { kind: "list" },
           display: { textSizeMm: 1.6, emptyText: "—" },
           footerNotes: [
-            "A known program is named the usual way; another application is quoted as the file names it. Of the header, only the preprocessor and originating system count, and only for a known program.",
+            "A known program is named the usual way; another application is quoted as the file names it. Of the header, only the originating system counts, and only for a known program.",
             "Two programs, none, or a placeholder name give the neutral advice: never Revit unless the file is Revit's.",
           ],
         },
