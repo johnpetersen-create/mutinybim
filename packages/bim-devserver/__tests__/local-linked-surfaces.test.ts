@@ -226,22 +226,30 @@ describe('a link the dev server has not converted, and a server without the link
   }
 
   it('reads a link still converting as unavailable and unverified, not as no links', async () => {
-    let finish: (() => void) | undefined;
-    const converting: LinkedConverter = () => ({
-      result: new Promise((_resolve, reject) => { finish = () => reject(new ConvertFailed('Stopped for the test.')); }),
-      cancel: () => finish?.(),
-    });
+    // The store marks a version converting and saves its list before it calls the converter, so the test waits for
+    // the converter itself to be entered. The release is a promise made up front: ending the conversion can't be
+    // missed whichever side gets there first, and no real IFC is converted.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const inConversion = new Promise<void>((resolve) => { entered = resolve; });
+    const converting: LinkedConverter = () => {
+      entered();
+      return { result: released.then(() => { throw new ConvertFailed('Stopped for the test.'); }), cancel: release };
+    };
     const link = await linkWith(converting);
     try {
-      await waitFor(link.status, (s) => s === 'converting');
+      await inConversion;
+      expect(await link.status()).toBe('converting');
       for (const read of [await link.read(), await link.readCopy()]) {
         expect(read.sources).toEqual([]);
         expect(read.note).toMatch(/unavailable.*unverified/);
       }
     } finally {
-      finish?.();
+      release();
       await link.store.idle();
     }
+    expect(await link.status()).toBe('abandoned');
   }, 60_000);
 
   // A conversion that could work again is kept as failed (Try again); one that can't, as abandoned (Upload again).
