@@ -26,6 +26,15 @@ export function importIfc(text: string, input: IfcImportInput): IfcImportPlan & 
   const t0 = performance.now();
   const source = readIfcSource(text, input);
   const t1 = performance.now();
-  const plan = planIfcImport(source, { model: input.model, referenceId: input.referenceId, sourceKey: input.sourceKey, ...(input.registry ? { registry: input.registry } : {}), ...(input.rules ? { rules: input.rules } : {}), ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}), ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}), ...(input.meshFiles ? { meshFiles: true } : {}) });
+  const plan = planIfcImport(source, {
+    model: input.model,
+    referenceId: input.referenceId,
+    sourceKey: input.sourceKey,
+    ...(input.registry ? { registry: input.registry } : {}),
+    ...(input.rules ? { rules: input.rules } : {}),
+    ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
+    ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+    ...(input.meshFiles ? { meshFiles: true } : {}),
+  });
   return { ...plan, readMs: t1 - t0, planMs: performance.now() - t1 };
 }

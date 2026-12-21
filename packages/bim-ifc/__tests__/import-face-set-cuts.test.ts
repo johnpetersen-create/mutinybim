@@ -240,6 +240,41 @@ describe("an IFC4 face set reads as fully as the same IFC2X3 brep", () => {
   });
 });
 
+describe("an import that can keep free-form meshes as mesh files", () => {
+  const withMeshFiles = { ...opts, meshFiles: true };
+  const importMeshes = (entity: string, faces: readonly (readonly P3[])[], make: Make, predefined: string) => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    f.product("Level 1", entity, "Piece", [0, 0, 0], f.body([make(f, faces)], "Body", "Tessellation"), predefined);
+    return importIfc(f.text(), withMeshFiles);
+  };
+
+  it.each([
+    ["a wall with a thin notch", "IFCWALL", "wall", notchedWall(), ".STANDARD."],
+    ["a gable wall", "IFCWALL", "wall", gableWall(), ".STANDARD."],
+    ["a rebated slab", "IFCSLAB", "slab", sectionFaces([[0, 0], [3000, 0], [3000, 165], [2992, 165], [2992, 171], [0, 171]], 6000), ".FLOOR."],
+  ] as const)("still brings in %s as itself, keeping no mesh", (_what, entity, kind, faces, predefined) => {
+    for (const make of [asTriangles, asBrep]) {
+      const p = importMeshes(entity, faces, make, predefined);
+      expect(linkedReasons(p)).toEqual([]);
+      expect(p.meshFiles).toBeUndefined();
+      expect(p.records.filter((r) => r.kind === "part")).toEqual([]);
+      expect(shapes(p, kind)).toEqual(shapes(importOne(entity, faces, make, predefined), kind));
+      expect(shapes(p, kind)).toHaveLength(1);
+    }
+  });
+
+  it("still brings in a duct drawn as an open tube of triangles as a run", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const id = f.product("Level 1", "IFCDUCTSEGMENT", "Duct", [0, 0, 0], f.body([faceSet(f, tube(100, 3000, false), ".F.")], "Body", "Tessellation"), ".RIGIDSEGMENT.");
+    f.assign(f.system("Supply Air", "AIRCONDITIONING"), [id]);
+    const p = importIfc(f.text(), withMeshFiles);
+    expect(p.records.filter((r) => r.kind === "run_segment")).toHaveLength(1);
+    expect(p.meshFiles).toBeUndefined();
+  });
+});
+
 describe("what its brep keeps linked stays linked as triangles", () => {
   it("a slot higher than a slot, a gutter's channel, an explicitly open set and a set with a triangle missing", () => {
     // A 25 mm band cut round the wall is no thin slot.

@@ -156,6 +156,14 @@ describe("end caps", () => {
     expect([cap?.fittingType, cap?.family]).toEqual(["cap", undefined]);
   });
 
+  it("reads a cap the same in an import that can keep mesh files, keeping no mesh", () => {
+    const file = cappedDuct({ x0: 900, x1: 925, r: 100 }).text();
+    const p = importIfc(file, { model: hostModel(), ...READ, meshFiles: true });
+    expect(p.records.filter((r): r is RunFitting => r.kind === "run_fitting").map((f) => [f.fittingType, f.position])).toEqual([["cap", { x: 925, y: 0, z: 3000 }]]);
+    expect(p.meshFiles).toBeUndefined();
+    expect(p.records.filter((r) => r.kind === "part")).toEqual([]);
+  });
+
   it("reads a plate 50 mm deep, and leaves one 1 mm deeper linked", () => {
     expect(fittings(plan(cappedDuct({ x0: 900, x1: 950, r: 100 })))[0]?.position).toEqual({ x: 950, y: 0, z: 3000 });
     expect(linkedReasons(plan(cappedDuct({ x0: 900, x1: 951, r: 100 })))).toEqual([NOT_READ]);
