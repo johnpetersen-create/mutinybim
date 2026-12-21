@@ -12,6 +12,9 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IMPORTED_MATERIAL_COLOR, landImport, layerSetIn, materialIn, resolveElementFaceMaterials, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { danglingReferences, exportIfc, importIfc, readStep } from "../src";
+import { importMaterialOf } from "../src/import/material-style";
+import { StyledMaterialWriter } from "../src/material-style";
+import { serializeStep, StepGraph, str } from "../src/step";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -282,7 +285,7 @@ describe("export and import again", () => {
     return { text: out.text, back: run(out.text) };
   };
 
-  it("layer and plain materials keep their colours and transparency, and a second export is the same", () => {
+  it("layer and plain materials keep their colours and transparency, and again after a second export", () => {
     const f = start();
     layeredWall(f, coloured(f, "Red clay"), coloured(f, "Pale pane", { rgb: "0.5,0.75,1.", transparency: "0.85" }), material(f, "Plain"));
     for (const [i, kind] of (["IFCBEAM", "IFCCOLUMN"] as const).entries()) {
@@ -311,5 +314,18 @@ describe("export and import again", () => {
     layeredWall(f, coloured(f, "Paint"), coloured(f, "Paint", { rgb: "0.,1.,0." }));
     const { back } = roundTrip(landImport(hostModel(), run(f.text()).records).model);
     expect(looks(back.records)).toEqual([["Paint", "#cc331a"], ["Paint", "#00ff00"]]);
+  });
+
+  it("every channel value and every whole percent of opacity reads back exactly", () => {
+    const g = new StepGraph();
+    const writer = new StyledMaterialWriter(g, g.add("IFCPERSON", []), str);
+    const defs = Array.from({ length: 256 }, (_, i) => {
+      const hex = i.toString(16).padStart(2, "0");
+      return { id: `project.m${i}`, name: `M${i}`, color: `#${hex}80${hex}`, opacity: Math.max(1, i % 101) / 100 };
+    });
+    for (const def of defs) writer.ref(def);
+    const file = readStep(serializeStep({ description: [""], implementationLevel: "2;1", fileName: "t.ifc", timeStamp: "2026-12-21T00:00:00", author: [""], organization: [""], preprocessor: "", originatingSystem: "", authorization: "", schemas: ["IFC4X3_ADD2"] }, g));
+    const back = [...file.entities.values()].filter((e) => e.type === "IFCMATERIAL").map((e) => importMaterialOf(file, e));
+    expect(back.map((m) => [m.material, m.color, m.opacity ?? 1])).toEqual(defs.map((d) => [d.name, d.color, d.opacity]));
   });
 });

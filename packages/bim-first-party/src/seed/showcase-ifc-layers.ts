@@ -16,8 +16,8 @@ import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type I
  * - W-3: a wall whose file gives layers 40 mm thinner than its body. It converts as before, without them, and the
  *   import says why.
  *
- * Sheet G-917 holds a plan and a table of each element's layers, read from the landed model with the same
- * functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
+ * Sheet G-917 holds a plan, a 3D view in the file's colours and a table of each element's layers, read from the
+ * landed model with the same functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
  */
 
 // Far east of the other sheets: S-1 is a floor, and the equipment-outside-the-footprint check measures parts against
@@ -30,6 +30,7 @@ const Y0 = IFC_LAYERS_Y0;
 export const IFC_LAYERS_GROUP = "group-g917-ifc-layers";
 export const IFC_LAYERS_SHEET = "sheet-g917";
 export const IFC_LAYERS_PLAN_VIEW = "view-g917-plan";
+export const IFC_LAYERS_3D_VIEW = "view-g917-3d";
 /** The import's key: every element it lands is `imp.g917.<GlobalId>`. */
 export const IFC_LAYERS_SOURCE_KEY = "g917";
 
@@ -135,8 +136,15 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       crop: { min: { x: X0 - 1000, y: Y0 - 1000 }, max: { x: X0 + 12_000, y: Y0 + 7000 } },
       props: { level: "Level 1", scale: 48, discipline: "architecture", groupDisplay: show },
     },
+    {
+      // From the south west: W-1's brick on its near face, and W-2's block on its own.
+      type: "create_3d_view", viewId: IFC_LAYERS_3D_VIEW, name: "IFC material colours 3D", projection: "orthographic", lookFrom: "south_west",
+      fit: { region: { min: { x: X0 - 500, y: Y0 - 500, z: -300 }, max: { x: X0 + 11_500, y: Y0 + 6500, z: HEIGHT + 200 } } },
+    },
+    { type: "set_view_properties", viewId: IFC_LAYERS_3D_VIEW, props: { discipline: "architecture", visualStyle: "shaded", detailLevel: "fine", groupDisplay: show } },
     { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-917", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 917 },
     { type: "place_viewport", viewportId: "vp-g917-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
+    { type: "place_viewport", viewportId: "vp-g917-3d", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_3D_VIEW, center: { x: 600, y: 330 }, scale: 60 },
     {
       type: "create_text_note",
       itemId: "note-g917-layers",
@@ -160,7 +168,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
         { runs: [{ text: "IFC MATERIAL LAYERS", bold: true }] },
         { runs: [{ text: "1. AN IFC WALL, SLAB OR ROOF KEEPS ITS FILE'S LAYERS (IFCMATERIALLAYERSETUSAGE): EACH LAYER'S MATERIAL, THICKNESS AND ORDER, AND THE FACE ITS FIRST LAYER IS ON. ONE LAYER SET SHARED BY MANY WALLS COMES IN ONCE." }] },
         { runs: [{ text: "2. A NATIVE IFC EXPORT WRITES THEM BACK, SO EXPORT, IMPORT AND EXPORT AGAIN KEEPS THEM. A SCRIPT READS THEM WITH BUILDING.LAYERS." }] },
-        { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (SEE IT IN 3D): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
+        { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (SEE THE 3D VIEW): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
         { runs: [{ text: `4. LAYERS THAT DON'T FIT THEIR ELEMENT ARE LEFT OFF, AND THE ELEMENT COMES IN AS BEFORE. THIS IMPORT SAID: ${leftOff.map((n) => n.toUpperCase()).join(" ") || "NOTHING LEFT OFF."}` }] },
         { runs: [{ text: "5. SYNTHETIC DEMONSTRATION ELEMENTS, NOT FOR CONSTRUCTION." }] },
       ],

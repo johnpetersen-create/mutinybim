@@ -3,13 +3,13 @@
 /**
  * Showcase G-917: walls and a slab from a synthetic IFC file keep their material layers. W-1 and W-2 share one
  * native layer set, each with its own exterior face; S-1 comes in top layer first; W-3, whose layers don't add up
- * to its body, comes in without them and the import says why. The sheet holds a plan and the layers read from the
- * model, with no lint finding and no overlap with the rest.
+ * to its body, comes in without them and the import says why. The sheet holds a plan, a 3D view and the layers read
+ * from the model, with no lint finding and no overlap with the rest.
  */
 import { IMPORTED_MATERIAL_COLOR, buildSheetSceneFor, layerSetOf, materialIn, resolveElementFaceMaterials, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
+import { IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g917");
 const el = (id: string): BimElement => {
@@ -57,6 +57,8 @@ it("holds the plan and the layers read from the model on G-917, its labels clear
   const notes = drawn.textBlocks?.filter((b) => b.itemId.startsWith("note-g917-")) ?? [];
   expect(notes).toHaveLength(2);
   for (const note of notes) expect(note.origin.x + note.layout.width).toBeLessThanOrEqual(sheetDrawingArea(sheet).max.x);
+  // The plan, and the 3D view that shows the colours: elsewhere these elements are hidden.
+  expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW]);
   const scene = JSON.stringify(drawn);
   for (const text of ["G-917", "IFC MATERIAL LAYERS", "FACING BRICK 102.5 MM", "SAND-CEMENT SCREED 50 MM", "W-3: NO LAYERS"]) expect(scene).toContain(text);
   expect(sheetProof(model, IFC_LAYERS_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
