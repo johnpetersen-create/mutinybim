@@ -41,6 +41,37 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("duplicate-review surfaces both footprint hits and a reversed pipe overlap automatically", async () => {
+    const { report, model } = await run("duplicate-review");
+    expect(report?.[0]?.value).toEqual({ "duplicate-footprint": 2, "duplicate-run": 1 });
+    expect(report?.[1]?.value).toBe(1);
+    expect(evaluateClashReport(model, { onlyRules: ["duplicate-run"] }).by_rule).toEqual({ "duplicate-run": 1 });
+    expect(evaluateClashReport(model, { onlyRules: ["nearby-family"] }).by_rule).toEqual({ "nearby-family": 1 });
+    const ordinary = evaluateClashReport(model);
+    expect(ordinary.by_rule["nearby-family"]).toBeUndefined();
+    expect(ordinary.by_rule["duplicate-run"]).toBeUndefined();
+
+    // A later step places a third diffuser near the first. Only pairs touching that step appear.
+    const source = `import { defineScript, equipment, units } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+        equipment.place(ctx, { level: "Level 1", type: "builtin:supply-diffuser-24@1", at: { x: units.mm(-47000), y: units.mm(-39000) }, height: units.mm(2700), mark: "DIFF-3" });
+        ctx.note({ publicNote: "Test a later placement at the same spot." });
+      } });`;
+    const next = await runScriptThroughCoreTools(model, source, { repoRoot: REPO_ROOT, apply: false });
+    expect(next.preview?.duplicates).toMatchObject({ scope: "touched", total: 2, by_rule: { "duplicate-footprint": 2 } });
+
+    // Changing just the shared type reaches both diffusers but no slab or pipe.
+    const editType = `import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+        const part = ctx.model.get("sample-diffuser-0");
+        const type = ctx.model.get(part.typeId);
+        ctx.edit({ type: "save_part_types", types: [{ typeId: type.id, definition: { ...type.definition, description: "Updated sample diffuser" } }] });
+        ctx.note({ publicNote: "Update the shared diffuser type." });
+      } });`;
+    const edit = await runScriptThroughCoreTools(model, editType, { repoRoot: REPO_ROOT, apply: false });
+    expect(edit.preview?.duplicates).toMatchObject({ scope: "touched", total: 1, by_rule: { "duplicate-footprint": 1 } });
+  });
+
   it("member-bearing keeps each part and joins just their bearing ports", async () => {
     const { model, report } = await run("member-bearing");
     expect(model.elements["load"]).toMatchObject({ links: { seat: { elementId: "pad", port: "seat" } } });
@@ -1792,6 +1823,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     ]));
   }, 120_000);
 
+  it("rfi-drawing-references: an RFI pinned to a footing that names detail 4 on S-RFI-501", async () => {
+    const { model: m } = await run("rfi-drawing-references");
+    const q = ofKind(m, "question")[0];
+    expect(field<string>(q, "number")).toBe("RFI-D12");
+    const anchor = field<{ elementIds: string[]; documentRefs?: { kind: string; id: string; detail?: string }[] }>(q, "anchor");
+    const footing = ofKind(m, "component").find((part) => field<string>(part, "category") === "footing");
+    expect(footing).toBeDefined();
+    expect(anchor?.elementIds).toEqual([footing?.id]);
+    const sheet = ofKind(m, "sheet").find((s) => field<string>(s, "number") === "S-RFI-501");
+    expect(sheet).toBeDefined();
+    expect(anchor?.documentRefs).toEqual([{ kind: "detail", id: sheet?.id, detail: "4" }]);
+  }, 120_000);
+
   it("piles-and-pile-caps: a column on a pile cap over four piles, written as IfcFooting PILE_CAP and IfcPile", async () => {
     const { model: m, label } = await run("piles-and-pile-caps");
     const components = ofKind(m, "component");
@@ -1807,6 +1851,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(entityCounts(file)).toMatchObject({ IFCPILE: 4, IFCFOOTING: 1, IFCCOLUMN: 1 });
     const footing = [...file.entities.values()].find((e) => e.type === "IFCFOOTING");
     expect(footing?.args[8]).toEqual({ kind: "enum", value: "PILE_CAP" });
+  }, 120_000);
+
+  it("foundation-pedestals: two pedestals (square and round) on pad footings under columns, written as IfcFooting PEDESTAL", async () => {
+    const { model: m, label } = await run("foundation-pedestals");
+    const components = ofKind(m, "component");
+    const pedestals = components.filter((c) => field<string>(c, "classId") === "struct.pedestal");
+    expect(pedestals).toHaveLength(2);
+    expect(components.filter((c) => field<string>(c, "classId") === "struct.footing_pad")).toHaveLength(2);
+    // One square pedestal (the default: no shape value stored) and one round. Array sort always puts undefined last.
+    expect(pedestals.map((p) => field<Record<string, unknown>>(p, "values")?.["struct.pedestal_shape"]).sort()).toEqual(["round", undefined]);
+    expect(ofKind(m, "column")).toHaveLength(2);
+    expect(label).toBe("Put pedestals on two pad footings under steel columns");
+    const file = readStep(exportIfc({ model: m, project: { id: "foundation-pedestals", name: "Pedestals" }, timeStamp: "2026-01-01T00:00:00Z" }).text);
+    expect(danglingReferences(file)).toEqual([]);
+    expect(entityCounts(file)).toMatchObject({ IFCFOOTING: 4, IFCCOLUMN: 2 });
+    const types = [...file.entities.values()].filter((e) => e.type === "IFCFOOTING").map((e) => e.args[8]);
+    expect(types.filter((t) => (t as { value?: string })?.value === "USERDEFINED")).toHaveLength(2);
   }, 120_000);
 
   it("polygon-footings-join: two overlapping footings joined into one L, written as IfcFooting with an L-shaped body", async () => {

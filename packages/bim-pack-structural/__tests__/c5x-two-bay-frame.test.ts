@@ -103,7 +103,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(seen()).toEqual({ cls: null, service: null, rule: null });
     expect(addedBy(CLASS_POINT, (c) => c.id)).toEqual([...STRUCTURAL_CLASSES, ...STRUCT_CLASSES].map((c) => c.id));
     expect(addedBy(SERVICE_POINT, (r) => r.id)).toEqual(["struct.gravity_load"]);
-    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated"]);
+    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated", "opening.keep_out"]);
     expect(addedBy(DERIVED_ZONE_RULE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(ZONE_PURPOSE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(SPACE_USE_RATE_POINT, (r) => r.key)).toEqual(["struct.live_load"]);
@@ -386,7 +386,7 @@ describe("c5x struct.footing_unsupported", () => {
     const after: ModelState = { ...model, elements: rest };
     // The edit's scope is the removed footing alone (it has no box any more).
     const flagged = (set: PackSet) => runPackLint(after, set, { ids: ["F2B"] }).filter((f) => f.rule === "struct.footing_unsupported").map((f) => f.elementIds.join(","));
-    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level"]);
+    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level", "element_type"]);
     expect(flagged(SET)).toEqual(["C2B"]);
     // The same rule without `reads` (the old contract) leaves C2B unflagged until someone touches it.
     const noReads = definePack({ id: "nreads", name: "No reads", version: "1.0.0", kernel: "^1.2.0" }, [contribute(LINT_RULE_POINT, [{ ...FOOTING_UNSUPPORTED_RULE, id: "nreads.footing_unsupported", pack: "nreads", reads: undefined }])]);
