@@ -40,7 +40,7 @@ export function PipeMaterialChoices({ review, canChoose, chosen, onChoose }: {
     <section aria-label="Pipe material choices" className="flex min-w-0 flex-col gap-2" data-testid="pipe-material-choices">
       <p className="font-medium">Pipe material choices</p>
       <p className="text-muted-foreground text-xs">
-        The file doesn&apos;t say which product these pipes are. Each product listed makes a size they are drawn at.
+        The file doesn&apos;t say which product these pipes are. Matches are based on diameter only. Verify the product is suitable for the intended service before choosing it.
         Pipes a product doesn&apos;t fit, and every pipe of a material left on Keep linked, stay on the linked model.
       </p>
       {materials.length > 0 && (

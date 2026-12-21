@@ -28,7 +28,7 @@ export type ProposeState = z.infer<typeof proposeStateSchema>
 const sizeGroupId = z.string().min(1).max(512)
 const MAX_PIPE_SIZE_GROUPS = 32
 const MAX_PIPE_MATERIALS = 100
-// A material's name, up to an IFC label's 255 characters, is part of its products' keys.
+// Opaque material and product keys are bound to the original report.
 const materialGroupId = z.string().min(1).max(2048)
 const groupsFromRun = (max: number, id = sizeGroupId) => z.object({
   runId: z.string().uuid(),
