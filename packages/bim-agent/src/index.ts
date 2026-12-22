@@ -21,6 +21,7 @@ export {
 export {
   DEFAULT_KEEP_BYTES, KeptAnswers, mayBeReadRequest, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest,
 } from "./kept";
+export { problemNote, redactSecrets, SAME_ERROR_LIMIT, type AgentProblem } from "./problems";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";

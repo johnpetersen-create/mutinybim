@@ -114,6 +114,15 @@ revised plan in at most eight lines (done, remaining, what changes), listing
 what the run knows is left: failing checks first, then edits not applied, then
 polish. No extra call is made; each plan is kept in the result's `replans`,
 and a run replans at most `maxReplans` times (default 2).
+A problem the LLM cannot fix by writing a better script (a core tool returning the same error
+on three consecutive calls, an AI endpoint it cannot reach, a kit
+reference that is not there) stops the run (`reason: "problem"`, or `"error"`
+for the AI or `"refused"` for a declined request) instead of retrying until the step limit: the result lists it in
+`problems: [{ kind, what }]` (deduplicated, at most five, keys and tokens cut
+out) and the summary ends with one plain line, "The agent hit a problem: …".
+The third failure stops the rest of that batch. Any successful tool call,
+different tool or changed error interrupts the count. Common credentials
+are redacted in diagnostics before they enter the transcript.
 
 ## Approval
 

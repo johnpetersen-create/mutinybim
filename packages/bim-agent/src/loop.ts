@@ -26,6 +26,7 @@ import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
 import { DEFAULT_MAX_REPLANS, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
 import { boundary, excerpt, toolDataBlock, DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
+import { problemNote, ProblemList, redactSecrets, SAME_ERROR_LIMIT, type AgentProblem } from "./problems";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -79,11 +80,13 @@ export interface AgentApply {
 }
 
 export interface AgentResult {
-  /** done: the LLM finished; stopped: a limit or a cancel ended it; failed: an error did. */
+  /** done: the LLM finished; stopped: a limit, a cancel or a problem it cannot fix ended it; failed: an error did. */
   readonly status: "done" | "stopped" | "failed";
-  readonly reason: "finished" | "budget" | "steps" | "aborted" | "refused" | "error";
-  /** The LLM's final answer, or why the run ended; when an edit was saved, it ends with what the read-back verified. */
+  readonly reason: "finished" | "budget" | "steps" | "aborted" | "refused" | "error" | "problem";
+  /** The final answer or stop reason, with failure details and any read-back evidence. */
   readonly message: string;
+  /** Tool or AI problems the run could not fix (deduplicated, at most a few, keys and tokens cut out). */
+  readonly problems: readonly AgentProblem[];
   readonly steps: number;
   readonly applies: readonly AgentApply[];
   readonly toolCalls: readonly { readonly step: number; readonly name: string; readonly ok: boolean; readonly status: string | null }[];
@@ -302,6 +305,13 @@ function valuesOf(args: Record<string, unknown>): AgentScript["values"] | undefi
   return out;
 }
 
+/** A tool error's words, for telling one repeated error from a new one. */
+function errorOf(answer: ToolAnswer): string {
+  const words = typeof answer.body.message === "string" ? answer.body.message : answer.text || JSON.stringify(answer.body);
+  // Compare the entire diagnostic. Distinct findings can share a long source excerpt.
+  return words.replace(/\s+/g, " ").trim();
+}
+
 /** Why a tool answer did not move the task on (null: it did not fail). Findings count as a failing check. */
 function failureOf(name: string, answer: ToolAnswer): string | null {
   const b = answer.body;
@@ -328,7 +338,7 @@ function toolLine(name: string, answer: ToolAnswer): string {
   }
   if (name === AGENT_TOOLS.run) {
     const status = statusOf(answer) ?? (answer.isError ? "error" : "answered");
-    const why = status !== "previewed" && status !== "reported" && typeof b.message === "string" ? `: ${b.message.slice(0, 300)}` : "";
+    const why = status !== "previewed" && status !== "reported" && typeof b.message === "string" ? `: ${redactSecrets(b.message).slice(0, 300)}` : "";
     const hint = nextValue(answer);
     const next = hint && hint.length <= 300 ? ` Next: ${hint}` : "";
     return `${name}: ${status}${typeof b.label === "string" ? ` (${b.label})` : ""}${why}${next}`;
@@ -379,6 +389,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   let pinned = messages.length;
   const sameCalls = new Map<string, number>();
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
+  const problems = new ProblemList();
+  let repeat: { tool: string; error: string; count: number } | undefined;
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
   let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
@@ -386,9 +398,11 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   const stopOutcome = () => library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
     ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
 
-  const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): LoopResult => {
+  const end = (status: AgentResult["status"], reason: AgentResult["reason"], said: string): LoopResult => {
+    const note = problemNote(problems.items);
+    const message = note ? `${said}\n\n${note}` : said;
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
-    return { status, reason, message, steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans };
+    return { status, reason, message, problems: [...problems.items], steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans };
   };
 
   try {
@@ -398,7 +412,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
     specs = await tools.list();
   } catch (err) {
-    return end("failed", "error", `The tools could not be listed: ${err instanceof Error ? err.message : String(err)}`);
+    problems.add("tool", `the core tools could not be listed (${err instanceof Error ? err.message : String(err)})`);
+    return end("failed", "error", "The tools could not be listed.");
   }
   const kept = new KeptAnswers(keepBytes);
   for (const s of specs) offered.add(s.name);
@@ -452,6 +467,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
           line: `${task}: ${reply.receipt.endpointId}/${reply.receipt.llmModel ?? reply.receipt.upstreamId}, ${(u.inputTokens ?? 0) + (u.outputTokens ?? 0)} tokens${reply.toolCalls.length ? `, calls ${reply.toolCalls.map((c) => c.name).join(", ")}` : ""}` });
         if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
         if (reply.finish === "refused" || reply.finish === "content-filter") {
+          problems.add("model", "the AI provider declined this request");
           return end("stopped", "refused", "The provider declined this request.");
         }
         return reply;
@@ -468,9 +484,11 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
             return { id, length: answer.length, contextHint: original.contextHint, source: { tool, text } };
           })) continue;
         }
-        if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
+        if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.status === undefined ? redactSecrets(err.message) : PLAIN_WORDS.budget}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
-        return end("failed", "error", `The AI call failed: ${isLlmError(err) ? PLAIN_WORDS[err.kind] : "Unexpected provider error."}`);
+        const words = isLlmError(err) ? PLAIN_WORDS[err.kind] : "Unexpected provider error.";
+        problems.add("model", `the AI could not answer (${words})`);
+        return end("failed", "error", "The AI call failed.");
       }
     }
   }
@@ -618,6 +636,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
               && isObject(next.args) && next.args.model_id === modelId ? { args: next.args, script } : undefined;
           }
         }
+        // Count consecutive dispatched calls only. A different tool, changed message or success breaks the streak.
+        if (answer.isError) {
+          const error = errorOf(answer);
+          if (repeat?.tool === tc.name && repeat.error === error) repeat.count++;
+          else repeat = { tool: tc.name, error, count: 1 };
+        } else repeat = undefined;
         if (tc.name === AGENT_TOOLS.apply) {
           const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
           applies.push(apply);
@@ -634,9 +658,16 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         (tc.name === AGENT_TOOLS.apply && applies.at(-1)?.landed === true) || (tc.name === AGENT_TOOLS.check && status === "ok") ||
         (tc.name === AGENT_TOOLS.run && status === "previewed")
       ));
-      toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
-      if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
-      const text = answer.text || JSON.stringify(answer.body);
+      toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status: status && redactSecrets(status) });
+      if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
+      if (repeat && repeat.count >= SAME_ERROR_LIMIT) {
+        // Stop at the failed call. Never run a later edit from the same batch.
+        const { tool, error } = repeat;
+        problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${SAME_ERROR_LIMIT} times in a row with the same error (${error})`);
+        return end("stopped", "problem", `Stopped: ${tool} kept failing the same way, so trying again would not help.`);
+      }
+      const raw = answer.text || JSON.stringify(answer.body);
+      const text = answer.isError ? redactSecrets(raw) : raw;
       const key = `${tc.name} ${stableJson(tc.input)}`;
       const times = (sameCalls.get(key) ?? 0) + 1;
       sameCalls.set(key, times);
@@ -664,7 +695,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
 
   function recordApply(step: number, args: Record<string, unknown>, answer: ToolAnswer, agentRun: AgentRun): AgentApply {
     const b = answer.body;
-    const status = statusOf(answer) ?? (answer.isError ? "error" : "unknown");
+    const status = redactSecrets(statusOf(answer) ?? (answer.isError ? "error" : "unknown"));
     // The apply ledger enters rendering only after the edit was saved.
     const landed = !answer.isError && (status === "saved" || (status === "pending" && b.waiting_for === "rendering"));
     const decision = state.decisions.at(-1);
@@ -672,7 +703,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     const revision = typeof b.revision === "number" ? b.revision : typeof b.saved_revision === "number" ? b.saved_revision : null;
     return {
       step, modelId: typeof args.model_id === "string" ? args.model_id : modelId, status, landed, revision,
-      message: typeof b.message === "string" ? b.message : null, approvedBy,
+      message: typeof b.message === "string" ? redactSecrets(b.message) : null, approvedBy,
       verdict: verificationOf(b)?.verdict ?? null, evidence: landed ? applyEvidence(args, b) : null, agentRun,
     };
   }
