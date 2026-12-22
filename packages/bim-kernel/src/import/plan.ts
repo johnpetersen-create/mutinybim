@@ -374,6 +374,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
   type SizeGroup = { -readonly [K in keyof ImportPipeSizeGroup]: K extends "examples" ? string[] : ImportPipeSizeGroup[K] };
   const sizeGroups = new Map<string, SizeGroup>();
+  const changedBodies = new Set<ElementId>();
   const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
   const slopeReviewGroups: ImportPipeSlopeReviewRow[] = [];
   let slopeGroupCount = 0;
@@ -661,7 +662,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
-    if (selectedGroup && own?.kind === "run_segment") selectedGroup.planned++;
+    if (selectedGroup && own?.kind === "run_segment") {
+      selectedGroup.planned++;
+      changedBodies.add(own.id);
+    }
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {
@@ -869,7 +873,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         if (!shared.has(k) && !opts.model.elements[id]) shared.set(k, ifcSetRecord(id, set, { ifcReferenceId: opts.referenceId, source: source.id }, GLOBAL_PARTITION));
         return { shared: id };
       });
-      records[at] = withKeptSets(records[at] as BimElement, entries, records);
+      const record = records[at] as BimElement;
+      records[at] = withKeptSets(record, entries, records, changedBodies.has(record.id));
     }
     // Before the elements that name them, after the levels.
     if (shared.size > 0) {

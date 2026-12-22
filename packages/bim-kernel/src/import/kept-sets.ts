@@ -216,12 +216,14 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
- * the openings it hosts among `records` (the import's own records). Unchanged when it keeps none or has no
- * provenance.
+ * the openings it hosts among `records` (the import's own records). When conversion itself changed the source
+ * shape, retain the source data for inspection without certifying it describes the converted geometry.
  */
-export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = []): T {
+export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
-  return { ...el, provenance: { ...el.provenance, ifcSets: sets, ifcSetsOf: keptSetsFingerprint(el, hostedCuts(records, el.id)) } };
+  const { ifcSetsOf: _previous, ...provenance } = el.provenance;
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(el, hostedCuts(records, el.id)) };
+  return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 
 /** The `ifc_set` record holding one shared set of an import. */
