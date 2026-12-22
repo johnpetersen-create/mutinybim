@@ -587,6 +587,30 @@ function distributionTypes(version: string): LibraryEntry[] {
     },
   };
 
+  // The placement height is the bottom of the trough, against the wall at y = 0.
+  const wireTrough = (voltage: 208 | 480): LibraryEntry => ({
+    id: `builtin:wire-trough-${voltage}@1`,
+    definition: {
+      familyName: "Wire trough",
+      typeName: voltage === 208 ? "208Y/120V" : "480Y/277V",
+      category: "electrical_equipment",
+      description: "Wall-mounted wireway for service or feeder conductors. Width runs along the wall. No bus, breaker or circuit positions.",
+      hosting: "wall_face",
+      typeParams: [
+        text("device_role", "Device role"),
+        { ...length("width", "Width"), min: 1 }, { ...length("height", "Height"), min: 1 }, { ...length("depth", "Depth"), min: 1 },
+        num("voltage", "Voltage", "v"), choice("phases", "Phases", ["3"]), choice("enclosure", "Enclosure", ENCLOSURES),
+      ],
+      typeValues: { device_role: "wireway", width: 48 * IN, height: 8 * IN, depth: 8 * IN, voltage, phases: "3", enclosure: "NEMA 1" },
+      instanceParams: [text("panel_name", "Name")],
+      connectors: [{ ...power("line", p("height"), p("voltage"), 3, 0), label: "Line", position: [0, half("depth"), p("height")] }],
+      geometry: [{ kind: "box", center: [0, half("depth"), half("height")], size: [p("width"), p("depth"), p("height")], material: ELECTRICAL_MATERIAL.switchgearAnsi61 }],
+      symbol: [{ kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")], fill: "mask", pen: "medium" }],
+      tagFields: ["panel_name"],
+      source: source(version),
+    },
+  });
+
   const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => [
     // ANSI/NECA 100 wall-mounted safety disconnect switch: wall face sits on y = 0, box projects into room (+y).
     // Thin wall-side mounting bar clearly indicates wall orientation on all 4 sides without obscuring upright DS/DF text.
@@ -700,6 +724,8 @@ function distributionTypes(version: string): LibraryEntry[] {
     ATS,
     METER,
     TAP_BOX,
+    wireTrough(208),
+    wireTrough(480),
     disconnect(false, 30, null, "NEMA 3R"),
     disconnect(false, 60, null, "NEMA 1"),
     disconnect(true, 60, 40, "NEMA 1"),

@@ -22,6 +22,8 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  GAIN_SCHEDULE_PARAM,
+  GAINS_ALWAYS_ON,
   RETURN_AIR_PATH_PARAM,
   SPACE_THERMAL_PARAM,
   UNIT_AIR_ANALYSIS,
@@ -233,6 +235,13 @@ export interface CompileEpJsonResult {
   readonly warnings: readonly string[];
   readonly surfaceThermalAssemblies: Readonly<Record<string, CompiledSurfaceThermalAssemblySummary>>;
   readonly buildingNorthAxisDeg: number;
+}
+
+/** The hours of rooms' people, lights and equipment (`thermal.roomGainSchedule`). */
+export interface RoomGainScheduleSpec {
+  readonly rooms: readonly string[];
+  /** An operating schedule's key, `"always_on"` for rooms that run all night, or null to follow the unit that serves them. */
+  readonly schedule: string | null;
 }
 
 /** A ceiling return plenum over rooms on one level (`thermal.returnPlenum`). */
@@ -540,6 +549,25 @@ export const thermal = {
     if (spec.ductedRooms?.length) ctx.edit({ type: "set_element_values", elementIds: spec.ductedRooms.map(asElementId), values: { [RETURN_AIR_PATH_PARAM]: "ducted" } });
     if (pct !== undefined) ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [SPACE_THERMAL_PARAM.lightingToReturnPct]: pct } });
     return { spaceId, levelId };
+  },
+  /**
+   * Sets when rooms' people, lights and equipment run on a cooling design day
+   * and in a weather-file run. Rooms without a setting follow the operating schedule of the unit their
+   * zone names. Use `"always_on"` for a server room. Make a schedule with
+   * `thermal.upsertSchedule`.
+   */
+  roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void {
+    const what = "thermal.roomGainSchedule";
+    if (spec.rooms.length === 0) throw new ScriptRunError(`${what}: name at least one room.`);
+    const key = spec.schedule?.trim();
+    if (key === "") throw new ScriptRunError(`${what}: name an operating schedule, "${GAINS_ALWAYS_ON}", or null.`);
+    onWorking(ctx, what, (model) => {
+      for (const id of spec.rooms) if (model.elements[asElementId(id)]?.kind !== "space") throw new ScriptRunError(`${what}: "${id}" isn't a room this script read or made.`);
+      if (!key || key === GAINS_ALWAYS_ON) return;
+      const type = organizationOf(model).operatingScheduleByKey.get(key)?.entry.schedule.valueType;
+      if (type !== "fraction" && type !== "on_off") throw new ScriptRunError(`${what}: "${key}" isn't an operating schedule of shares from 0 to 1 in this model. Make one with thermal.upsertSchedule, and read it.`);
+    });
+    ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [GAIN_SCHEDULE_PARAM]: key ?? null } });
   },
   /**
    * Pure synchronous in-script EnergyPlus 26.1 epJSON compilation on the script's

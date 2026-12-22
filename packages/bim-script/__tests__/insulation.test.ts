@@ -233,6 +233,17 @@ it("rejects full contact when a 550 mm shift leaves only a 50 mm strip in contac
   ]);
 });
 
+it("withholds full insulation coverage over a native roof cut", async () => {
+  const m = layers(0);
+  const hole = rectangle(100, 500).map(({ x, y }) => ({ x, y: 500 + y / 2 }));
+  m.ok({ type: "set_element_placement", elementId: "layer", placement: {
+    kind: "area", levelId: "L2", offsetMm: 0, vertical: "bottom", outline: rectangle(), holes: [hole],
+  } });
+  expect(await inspect(m, ctx => checks.insulationFit(ctx, { ...fit, expectedGap: mm(0) }))).toMatchObject({
+    status: "mismatch", fullCoverage: false, coverage: expect.closeTo(2 / 3), coveredAreaM2: expect.closeTo(0.8),
+  });
+});
+
 it("measures a deck with an opening and rejects a malformed cut", async () => {
   const m = layers(0);
   const hole = rectangle(100, 500).map(({ x, y }) => ({ x, y: 500 + y / 2 }));

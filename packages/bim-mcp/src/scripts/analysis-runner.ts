@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { asElementId, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
+import { asElementId, isReadonlyArray, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
 import {
   HttpThermalSolver,
   planThermalLoadWriteback,
@@ -520,13 +520,13 @@ export function createAnalysisRunner(
   handlers: readonly AnalysisEngineHandler[] | ReadonlyMap<string, AnalysisEngineHandler>,
 ): ScriptAnalysisRunner {
   const byEngine = new Map<string, AnalysisEngineHandler>();
-  if (handlers instanceof Map) {
+  if (!isReadonlyArray(handlers)) {
     for (const [key, handler] of handlers.entries()) {
       const normalized = String(key).trim().toLowerCase();
       if (normalized) byEngine.set(normalized, handler);
     }
   } else {
-    for (const handler of handlers as readonly AnalysisEngineHandler[]) {
+    for (const handler of handlers) {
       const normalized = handler.engine.trim().toLowerCase();
       if (normalized) byEngine.set(normalized, handler);
     }

@@ -3,7 +3,7 @@ import { controlsIndexOf, CREATE_CONTROL_POINTS, CREATE_SEQUENCE_STEPS, isHardwa
 import { DEHUMIDIFICATION_SETPOINT_PARAM, unitAirPath } from "@permitzip/bim-pack-thermal";
 import { syntheticCapacity } from "./showcase-unit-selection";
 import { signal } from "./showcase-coordination";
-import { asElementId, builtinPartType, parseCommand, type Command, type ModelState, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, builtinPartType, parseCommand, planRings, type Command, type ModelState, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 /**
  * Sequences of operation, one record per step, for two units that differ:
@@ -121,8 +121,12 @@ export function showcaseSequenceEquipment(model: ModelState): readonly Command[]
   if (deck?.kind !== "slab" || deck.placement?.kind !== "area") throw new Error("Showcase sequence: Building B's roof deck is missing");
   const opening = (xFt: number, yFt: number, w: number, d: number) => ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([x, y]) => at(xFt + (x * w) / 24, yFt + (y * d) / 24));
   const outline = deck.placement.outline.map((v) => ({ ...v }));
-  // The structural deck is cut. The roofing over it is its own element, and a roof can't take an opening yet.
-  const holes = [...(deck.placement.holes ?? []).map((h) => [...h]), opening(-2, 0, 26, 10), opening(2, 0, 26, 10), opening(EXHAUST.x, EXHAUST.y, 12, 12)];
+  // The structural deck and roofing are separate elements at the same ports.
+  const roof = model.elements["roof-dh-flat"];
+  const roofPlan = roof && planRings(roof);
+  if (!roof || !roofPlan) throw new Error("Showcase sequence: Building B's roofing is missing");
+  const ports = [opening(-2, 0, 26, 10), opening(2, 0, 26, 10), opening(EXHAUST.x, EXHAUST.y, 12, 12)];
+  const holes = [...(deck.placement.holes ?? []).map((h) => [...h]), ...ports];
   const place = (partId: string, typeId: string, x: number, y: number, mark: string): Command => ({ type: "place_part", partId, typeId, levelId: "L2", position: at(x, y), offsetMm: CURB, mark });
   const grille = (id: string, typeId: string, x: number, y: number, airflow: number): Command => ({ type: "place_part", partId: id, typeId, levelId: "L1", position: at(x, y), offsetMm: CEILING, mark: "", values: { airflow, room: "NOC 218" } });
   return [
@@ -143,6 +147,7 @@ export function showcaseSequenceEquipment(model: ModelState): readonly Command[]
       ],
     },
     { type: "set_element_placement", elementId: deck.id, placement: { ...deck.placement, outline, holes } },
+    { type: "set_element_placement", elementId: roof.id, placement: { kind: "area", levelId: "L2", offsetMm: 0, vertical: "bottom", outline: [...roofPlan.outline], holes: [...roofPlan.holes.map(h => [...h]), ...ports] } },
     place(SEQUENCE_UNIT, TYPES.unit, 0, 0, "RTU-81"),
     place(FAN, TYPES.fan, EXHAUST.x, EXHAUST.y, "EF-81"),
     { type: "set_part_host", ids: [SEQUENCE_UNIT, FAN], host: { kind: "slab", elementId: deck.id }, curbMm: CURB },
@@ -157,6 +162,8 @@ export function showcaseSequenceEquipment(model: ModelState): readonly Command[]
       members: [{ elementId: SEQUENCE_UNIT, connector: "bas" }], description: "Room 218 temperature to the unit's own controller",
       design: { mechanical: { kind: "signal", service: "electrical.controls", label: "ZT" } },
     },
+    // The operations center runs all night, whatever the unit's hours become.
+    { type: "set_element_values", elementIds: [ROOM], values: { "mechanical.gain_schedule": "always_on" } },
     { type: "create_zone", zoneId: "zone-thermal-ba201", name: "RTU-81 · NOC 218", purpose: "thermal", spaceIds: [ROOM], servedBy: SEQUENCE_UNIT },
   ];
 }

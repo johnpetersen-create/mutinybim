@@ -104,3 +104,8 @@ test.each(["rect", "oval"] as const)("a connected %s drop retains its own profil
   expect(panel?.worldBasis?.centerYmm).toBeCloseTo(0);
   expect(panel?.after.match(/M/g)).toHaveLength(shape === "rect" ? 4 : 16);
 });
+
+test("stored feedback coordinates must be numbers, even when a string would coerce to one", () => {
+  const panel = { level: "Ground", before: "", after: "", unchanged: "", worldBasis: { centerXmm: "1", centerYmm: 2, mmPerUnit: 3 } };
+  expect(approvalPlanEvidence({ format: "script-plan/v1", baseRevision: 0, plan: { omitted: 0, panels: [panel] } })).toBeUndefined();
+});

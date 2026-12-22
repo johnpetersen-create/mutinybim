@@ -39,6 +39,9 @@
     "connector-shape-size-mismatch",
     "connector-touching-not-joined"
   ],
+  "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
+    "lighting-control-plan-symbol"
+  ],
   "packages/bim-lint/__tests__/loads-requirements.test.ts": [
     "load-status-mismatch",
     "load-unserved",

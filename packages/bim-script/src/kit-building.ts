@@ -3,7 +3,7 @@ import { sectionalDoorCommands, sprinkleredDecision, type SprinkleredSpec } from
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd } from "@permitzip/bim-kernel";
+import { isReadonlyArray, componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
 import { assignFoundationType as assignFoundationTypeImpl, duplicateFoundationType as duplicateFoundationTypeImpl, foundationType as foundationTypeImpl, previewFoundationTypes as previewFoundationTypesImpl, renameFoundationType as renameFoundationTypeImpl, type FoundationTypeSpec } from "./kit-foundation-types";
@@ -243,7 +243,7 @@ export interface PlanAreaRead {
   readonly grossArea: Measure;
   /** The area the holes take out. */
   readonly holesArea: Measure;
-  /** Gross less holes: the same number as the element's `qto.area` in schedules and Properties. */
+  /** Net plan area. On a slope the surface area differs. */
   readonly netArea: Measure;
 }
 
@@ -317,6 +317,13 @@ function ksi(m: Measure, what: string): number {
 
 function planMm(p: PlanPoint, what: string): { x: number; y: number } {
   return { x: mm(p.x, `${what} x`), y: mm(p.y, `${what} y`) };
+}
+
+/** Convert hole corners once at the script boundary. The kernel checks the rings. */
+function planHoles(holes: readonly (readonly PlanPoint[])[] | undefined, label: string) {
+  return holes === undefined ? {} : {
+    holes: holes.map((ring, i) => ring.map((p, j) => planMm(p, `${label} ${i + 1} corner ${j + 1}`))),
+  };
 }
 
 /**
@@ -442,7 +449,7 @@ const BLOCKOUT_KEYS = new Set(["along", "side", "length", "depth"]);
 
 /** Script blockouts as stored ones (mm), refusing a misspelt or missing key in words. */
 function blockoutsMm(fn: string, list: readonly BeamBlockout[]): Blockout[] {
-  if (!Array.isArray(list)) throw new ScriptRunError(`${fn}: give blockouts as a list of { along, side, length, depth }.`);
+  if (!isReadonlyArray(list)) throw new ScriptRunError(`${fn}: give blockouts as a list of { along, side, length, depth }.`);
   return list.map((b, i) => {
     if (!b || typeof b !== "object") throw new ScriptRunError(`${fn}: blockout ${i + 1} must be { along, side, length, depth }.`);
     const unknown = Object.keys(b).filter((k) => !BLOCKOUT_KEYS.has(k));
@@ -2148,7 +2155,7 @@ export const building = {
       placement: {
         kind: "area",
         outline: spec.points.map((p, i) => planMm(p, `Outline point ${i + 1}`)),
-        ...(spec.holes ? { holes: spec.holes.map((h, i) => h.map((p, j) => planMm(p, `Slab hole ${i + 1} corner ${j + 1}`))) } : {}),
+        ...planHoles(spec.holes, "Slab hole"),
         ...(spec.spanDirectionDeg !== undefined ? { spanDirectionDeg: spec.spanDirectionDeg } : {}),
         ...(slope ? { slope } : {}),
       },
@@ -2166,6 +2173,8 @@ export const building = {
   roof(
     ctx: ScriptContext,
     spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & {
+      /** Openings through flat or shed roofs, each a ring of corners in plan. */
+      readonly holes?: readonly (readonly PlanPoint[])[];
       readonly form?: "flat" | "shed" | "gable" | "hip";
       readonly slopeRise?: number;
       readonly slopeDirectionDeg?: number;
@@ -2189,7 +2198,11 @@ export const building = {
       elementId: spec.id ?? ctx.id("roof"),
       levelId: levelOf(ctx, spec.level),
       kind: "architecture.roof",
-      placement: { kind: "area", outline: spec.points.map((p, i) => planMm(p, `Outline point ${i + 1}`)) },
+      placement: {
+        kind: "area",
+        outline: spec.points.map((p, i) => planMm(p, `Outline point ${i + 1}`)),
+        ...planHoles(spec.holes, "Roof hole"),
+      },
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
       ...(size ? { size } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
@@ -2424,8 +2437,8 @@ export const building = {
     },
   ): string {
     assertKnownOptions(spec, SWEEP_OPTIONS, "sweep");
-    if (!Array.isArray(spec.points) || spec.points.length < 2) throw new ScriptRunError("building.sweep: give points, at least two plan points along the path.");
-    if (!Array.isArray(spec.section) || spec.section.length < 3) throw new ScriptRunError("building.sweep: give section, at least three corners (x out from the path, y up), or use building.trimProfile.");
+    if (!isReadonlyArray(spec.points) || spec.points.length < 2) throw new ScriptRunError("building.sweep: give points, at least two plan points along the path.");
+    if (!isReadonlyArray(spec.section) || spec.section.length < 3) throw new ScriptRunError("building.sweep: give section, at least three corners (x out from the path, y up), or use building.trimProfile.");
     let path = spec.points.map((p, i) => planMm(p, `Sweep point ${i + 1}`));
     const last = path[path.length - 1]!;
     const repeated = path.length > 2 && Math.abs(path[0]!.x - last.x) < 0.05 && Math.abs(path[0]!.y - last.y) < 0.05;
@@ -4011,7 +4024,7 @@ export const building = {
       ...(spec.thickness !== undefined ? { thicknessMm: mm(spec.thickness, "Ceiling thickness") } : {}),
       ...(spec.space ? { spaceId: spec.space } : {}),
       ...(spec.form ? { form: spec.form } : {}),
-      ...(spec.holes ? { holes: spec.holes.map((h, i) => h.map((p, j) => planMm(p, `Hole ${i + 1} corner ${j + 1}`))) } : {}),
+      ...planHoles(spec.holes, "Hole"),
       ...(spec.slope ? { slope: spec.slope } : {}),
       ...(spec.reference ? { reference: planMm(spec.reference, "Height reference") } : {}),
       ...(spec.grid ? { grid: ceilingGridMm(spec.grid) } : {}),

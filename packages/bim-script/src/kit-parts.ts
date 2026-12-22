@@ -2147,6 +2147,7 @@ export const parts = {
    * The exact registered `systemKind` IDs the active model/pack set accepts on
    * connectors and routes (`"supply_air"`, `"domestic_cold_water"`,
    * `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …),
+   * including "mechanical.transfer_air" for room-to-room ducts,
    * optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
    */
   systemKinds(domain?: string): readonly RegisteredSystemKind[] {
@@ -2186,10 +2187,26 @@ export const parts = {
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
   },
-  /** The starter library's part types (every discipline), filtered by words in the family, type or id; place one by its id. */
+  /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {
     const key = words?.trim().toLowerCase();
-    return onWorking(ctx, "parts.starterTypes", () => builtinPartTypes().filter((e) => !key || `${e.id} ${e.definition.familyName} ${e.definition.typeName} ${e.definition.category}`.toLowerCase().includes(key)));
+    return onWorking(ctx, "parts.starterTypes", () => {
+      const entries = builtinPartTypes();
+      if (!key) return entries.slice();
+      const label = ({ id, definition: d }: LibraryEntry) => `${id} ${d.familyName} ${d.typeName} ${d.category}`.toLowerCase();
+      const literal = entries.filter((entry) => label(entry).includes(key));
+      // A missing catalog id must not silently select a different version.
+      if (literal.length || /[:@]/.test(key)) return literal;
+      const wordsIn = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const terms = wordsIn(key).map((word) => [word, word.length > 3 ? word.replace(/(ch|sh|ss|x|z)es$|s$/, "$1") : word] as const);
+      if (!terms.length) return [];
+      return entries.filter((entry) => {
+        const { hosting, typeValues } = entry.definition;
+        const text = Object.values(typeValues).filter((v) => typeof v === "string").join(" ");
+        const tokens = new Set(wordsIn(`${label(entry)} ${hosting ?? ""} ${text}`));
+        return terms.every(([word, singular]) => tokens.has(word) || tokens.has(singular));
+      });
+    });
   },
   /**
    * Upgrade stale built-in `part_type` definitions pinned in an existing model to

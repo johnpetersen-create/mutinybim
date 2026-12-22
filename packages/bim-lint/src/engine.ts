@@ -6,7 +6,7 @@ import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surfa
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
-import { elementName, elementShape, openingVoidBox } from "./shapes";
+import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
 
 /** Keep the common no-demolition fast path shared by clash pairs and placement queries.
@@ -710,6 +710,21 @@ export class LintEngine {
       }
       return set;
     };
+    // A swept elbow reaches into the straight leg it shares with the next
+    // fitting. The branch or offset at that fitting belongs to the same
+    // joint. Stop there: a farther leg can loop back and cross the bend.
+    const nextToBend = (bend: BimElement | undefined, run: BimElement | undefined): boolean => {
+      if (bend?.kind !== "run_fitting" || run?.kind !== "run_segment" || run.flex ||
+          run.systemId !== bend.systemId || !isSweptElbow(bend)) return false;
+      for (const leg of near(bend.id)) {
+        const shared = elements[leg];
+        if (shared?.kind !== "run_segment" || shared.flex) continue;
+        for (const fitting of near(run.id)) {
+          if (elements[fitting]?.kind === "run_fitting" && near(leg).has(fitting)) return true;
+        }
+      }
+      return false;
+    };
     // The index doesn't change during a run, so each body's record is built once per run.
     const records = new Map<number, BodyRecord | undefined>();
     const recordAt = (slot: number): BodyRecord | undefined => {
@@ -777,7 +792,7 @@ export class LintEngine {
             }
           }
         }
-        return false;
+        return nextToBend(elements[a], elements[b]) || nextToBend(elements[b], elements[a]);
       },
       coexists: (a, b) => coexist(model, a, b),
       levelNameOf: (el) => this.levelNameOf(model, el),

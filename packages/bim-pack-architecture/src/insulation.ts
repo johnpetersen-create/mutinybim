@@ -149,6 +149,7 @@ function plate(elements: Elements, el: BimElement): CutPlate | null {
     || ("form" in el && el.form !== undefined && !roof.form)
     || ("slope" in el && el.slope !== undefined && !roof.slope)
     || ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return null;
+  if (roof.holes?.some(h => h.length > MAX_CORNERS)) return null;
   const level = elements[roof.levelId];
   const outline = roof.outline.length <= MAX_CORNERS && convexBoundary(roof.outline);
   if (!usableLevel(level) || !outline) return null;
@@ -157,7 +158,7 @@ function plate(elements: Elements, el: BimElement): CutPlate | null {
   const z0 = level.elevationMm + roof.baseOffsetMm;
   const z1 = z0 + roof.thicknessMm;
   if (!outline.every(p => Number.isFinite(tiltedZ(z0, tilt, p)) && Number.isFinite(tiltedZ(z1, tilt, p)))) return null;
-  return { outline, z0, z1, tilt };
+  return { outline, holes: roof.holes, z0, z1, tilt };
 }
 
 function beamPieces(elements: Elements, el: Beam): readonly Convex[] | null {

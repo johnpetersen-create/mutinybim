@@ -3,6 +3,7 @@ import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
 import { secondaryBond } from "./transformer";
 import { equipmentRole } from "../connections/equipment-role";
 import { distributionOf, ratingKva } from "../connections/systems";
+import { explicitOneLineKind } from "./one-line-layout";
 import type { ElectricalOneLineNode, ElectricalOneLineSpec, OneLineEquipmentKind } from "./one-line-layout";
 
 /**
@@ -64,7 +65,7 @@ export function oneLineSpecFromModel(model: ModelState): OneLineFromModel {
     const words = `${type.definition.familyName} ${type.definition.typeName}`;
     const named = equipmentRole(el, type);
     const role = named === "disconnect" || named === "fused_disconnect" ? equipmentRole(el, type, distributionOf(model.elements, el)) : named;
-    const kind = role ?? KIND_WORDS.find(([re]) => re.test(words))?.[1] ?? "equipment";
+    const kind = explicitOneLineKind(model.elements, el, role) ?? role ?? KIND_WORDS.find(([re]) => re.test(words))?.[1] ?? "equipment";
     kindsFromNames.push({ name, kind });
     const fed = value(el, type, "fed_from");
     entries.push({ part: el, type, name, kind, fedFrom: typeof fed === "string" ? fed.trim() : "" });
