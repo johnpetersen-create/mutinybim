@@ -1,4 +1,5 @@
 import type { ImportMaterial } from "@permitzip/bim-kernel";
+import { opacityFromTransparency } from "../material-opacity";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 
 /**
@@ -68,7 +69,7 @@ function lookOfShade(file: StepFile, shade: ReadEntity): MaterialLook {
   const t = shade.args[1];
   const transparency = t === undefined || t.kind === "null" ? 0 : share(t);
   if (transparency === null) return "unclear";
-  return { color: `#${channel(red)}${channel(green)}${channel(blue)}`, opacity: Math.round((1 - transparency) * 1e6) / 1e6 };
+  return { color: `#${channel(red)}${channel(green)}${channel(blue)}`, opacity: opacityFromTransparency(transparency) };
 }
 
 /**
@@ -161,6 +162,8 @@ export class MaterialLooks {
       for (const id of this.named.get(lower) ?? []) {
         const look = this.own(id);
         if (look !== "none" && !distinct.some((d) => sameLook(d, look))) distinct.push(look);
+        // Two different looks settle the ambiguity. Read other looks on demand per material.
+        if (distinct.length === 2) break;
       }
       this.byName.set(lower, (stated = distinct));
     }

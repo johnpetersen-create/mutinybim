@@ -1,4 +1,5 @@
 import { parseHexColor, type MaterialDef } from "@permitzip/bim-kernel";
+import { transparencyFromOpacity } from "./material-opacity";
 import { $, en, list, real, str, type StepGraph, type StepRef } from "./step";
 
 /**
@@ -30,7 +31,7 @@ export class StyledMaterialWriter {
     if (rgb === null) return material;
     const channel = (shift: number) => real(((rgb >> shift) & 0xff) / 255);
     const colour = this.g.add("IFCCOLOURRGB", [$, channel(16), channel(8), channel(0)]);
-    const shading = this.g.add("IFCSURFACESTYLESHADING", [colour, real(Math.round((1 - opacity) * 1e6) / 1e6)]);
+    const shading = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparencyFromOpacity(opacity))]);
     const style = this.g.add("IFCSURFACESTYLE", [this.label(def.name), en("BOTH"), list([shading])]);
     const item = this.g.add("IFCSTYLEDITEM", [$, list([style]), $]);
     const styled = this.g.add("IFCSTYLEDREPRESENTATION", [this.context, str("Style"), str("Material"), list([item])]);

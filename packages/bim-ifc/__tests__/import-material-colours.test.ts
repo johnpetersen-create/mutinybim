@@ -154,6 +154,14 @@ describe("the colour an IFC file states for a layer's material", () => {
     expect(looks(run(f.text()).records)).toEqual([["Black", "#000000"], ["White", "#ffffff"], ["Unset", "#cc331a"]]);
   });
 
+  it("a positive opacity below the rounding step stays see-through", () => {
+    const f = start();
+    layeredWall(f, coloured(f, "Clear", { transparency: "0.9999999" }));
+    const p = run(f.text());
+    expect(looks(p.records)).toEqual([["Clear", "#cc331a", 0.000001]]);
+    expect(p.report.notes.join(" ")).not.toContain("fully see-through");
+  });
+
   it("a value outside 0 to 1 only by float rounding counts, at the end of the range", () => {
     const f = start();
     layeredWall(f, coloured(f, "Just over", { rgb: "1.0000001,-0.0000001,0.5" }), coloured(f, "Not quite clear", { transparency: "-0.0000001" }));
@@ -264,6 +272,25 @@ describe("an element of one plain material", () => {
     expect(looks(p.records)).toEqual([["Red clay", "#cc331a"]]);
     expect(shown(p.records)).toEqual({ wall: "#cc331a", slab: "#cc331a", beam: "#cc331a", column: "#cc331a" });
     expect(landImport(hostModel(), p.records).dropped).toEqual([]);
+  });
+
+  it("a plain colour never borrows properties added to an earlier import with the same name and RGB", () => {
+    const f = start();
+    associate(f, coloured(f, "Red clay"), f.wall("Level 1", "W", [0, 0], 3000, 200, 2700));
+    const original = run(f.text()).records.find((r) => r.kind === "service_catalog");
+    if (original?.kind !== "service_catalog") throw new Error("no material");
+    const edited = { ...original, entry: { ...original.entry, reflectance: 0.75, thermalConductivityWPerMK: 1.2 } } as BimElement;
+    const host = hostModel();
+    const mine = { ...host, elements: { ...host.elements, [edited.id]: edited } };
+    const next = run(f.text(), mine);
+    expect(looks(next.records)).toEqual([["Red clay", "#cc331a"]]);
+    const landed = landImport(mine, next.records).model;
+    const id = valueOf(next.records.find((r) => r.kind === "wall"), "material.id");
+    expect(id).toBe(entries(next.records)[0]?.id);
+    expect(materialIn(landed.elements, String(id))).toEqual({ id, name: "Red clay", color: "#cc331a", displayColorOnly: true });
+    expect(materialIn(landed.elements, "project.red_clay")).toMatchObject({ reflectance: 0.75, thermalConductivityWPerMK: 1.2 });
+    // Once a bare colour also exists, it is reused even if the edited material is indexed first.
+    expect(entries(importIfc(f.text(), { ...opts, sourceKey: "v2", model: landed }).records)).toEqual([]);
   });
 
   it("without a stated colour, or with more than one material, it comes in exactly as it did", () => {
@@ -398,9 +425,13 @@ describe("export and import again", () => {
       return { id: `project.m${i}`, name: `M${i}`, color: `#${hex}80${hex}`, opacity: Math.max(1, i % 101) / 100 };
     });
     for (const def of defs) writer.ref(def);
+    writer.ref({ id: "project.clear", name: "Clear", color: "#aaddff", opacity: 0.0000001 });
     const file = readStep(serializeStep({ description: [""], implementationLevel: "2;1", fileName: "t.ifc", timeStamp: "2026-12-21T00:00:00", author: [""], organization: [""], preprocessor: "", originatingSystem: "", authorization: "", schemas: ["IFC4X3_ADD2"] }, g));
     const back = [...file.entities.values()].filter((e) => e.type === "IFCMATERIAL").map((e) => importMaterialOf(file, e));
-    expect(back.map((m) => [m.material, m.color, m.opacity ?? 1])).toEqual(defs.map((d) => [d.name, d.color, d.opacity]));
+    expect(back.map((m) => [m.material, m.color, m.opacity ?? 1])).toEqual([
+      ...defs.map((d) => [d.name, d.color, d.opacity]),
+      ["Clear", "#aaddff", 0.000001],
+    ]);
   });
 });
 
