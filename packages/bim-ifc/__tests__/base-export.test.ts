@@ -1,0 +1,529 @@
+/**
+ * @jest-environment node
+ *
+ * `exportIfcOntoBase`: import an IFC file, change the model, and write it back onto the same file. Objects nobody
+ * touched keep their bytes, moved ones get a new placement and nothing else, and any other change stops the export and
+ * names the object. Every file here is made up.
+ */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { executeCommand, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { IfcBaseRefusal, danglingReferences, exportIfcOntoBase, importIfc, readStep, type BasePlacement, type IfcBaseExportResult } from "../src";
+import { bytesOfText, textOfBytes } from "../src/step-patch";
+import { LINK, linesOf, names, scene, went } from "./base-fixtures";
+import { IfcText, hostModel } from "./i9-fixtures";
+
+beforeAll(() => installFirstPartyAddOns());
+
+const MODEL = hostModel();
+
+function imported(text: string, link?: BasePlacement, host = MODEL, label = "Sample"): ModelState {
+  return withUpgradePolicy(() => true, () => {
+    const plan = importIfc(text, { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label, disciplines: ["architecture"], ...(link ? { placement: link } : {}) });
+    return landImport(host, plan.records).model;
+  });
+}
+
+/** Saved and opened, as a model file is. */
+const saved = (m: ModelState): ModelState => JSON.parse(JSON.stringify(m)) as ModelState;
+
+function run(m: ModelState, command: Command): ModelState {
+  const r = withUpgradePolicy(() => true, () => executeCommand(m, command));
+  if (!r.ok) throw new Error(r.error.message);
+  return r.model;
+}
+
+function find(m: ModelState, kind: string, mark?: string): BimElement {
+  const el = Object.values(m.elements).find((e) => e.kind === kind && "provenance" in e && e.provenance?.ifcGlobalId && (mark === undefined || JSON.stringify(e).includes(`"${mark}"`)));
+  if (!el) throw new Error(`no ${kind} ${mark ?? ""}`);
+  return el;
+}
+const byName = (m: ModelState, text: string, name: string): BimElement => {
+  const id = names(text).get(name);
+  const el = Object.values(m.elements).find((e) => "provenance" in e && e.provenance?.ifcGlobalId === id);
+  if (!el) throw new Error(`no ${name}`);
+  return el;
+};
+const move = (m: ModelState, el: BimElement, x: number, y: number): ModelState => run(m, { type: "move_elements", ids: [el.id], delta: { x, y } });
+const patchOf = (m: ModelState, id: string, fields: object): ModelState => ({ ...m, elements: { ...m.elements, [id]: { ...m.elements[id], ...fields } as BimElement } });
+const without = (m: ModelState, ...ids: string[]): ModelState => ({ ...m, elements: Object.fromEntries(Object.entries(m.elements).filter(([id]) => !ids.includes(id))) });
+
+const back = (m: ModelState, text: string, placement?: BasePlacement): IfcBaseExportResult => exportIfcOntoBase({ model: saved(m), base: bytesOfText(text), ...(placement ? { placement } : {}) });
+const textFrom = (r: IfcBaseExportResult): string => textOfBytes(r.bytes);
+
+function refusal(m: ModelState, text: string, placement?: BasePlacement): string {
+  try {
+    back(m, text, placement);
+  } catch (err) {
+    if (err instanceof IfcBaseRefusal) return [err.message, ...err.objects.map((o) => `${o.object}: ${o.why}`)].join("\n");
+    throw err;
+  }
+  throw new Error("the export went through");
+}
+
+const changedLines = (a: string, b: string): string[] => linesOf(b).filter((l) => !linesOf(a).includes(l));
+/** Records nothing names, by number. */
+function unused(text: string): number[] {
+  const named = new Set([...text.matchAll(/#(\d+)(?!\d*\s*=)/g)].map((m) => Number(m[1])));
+  return [...readStep(text).entities.keys()].filter((id) => !named.has(id));
+}
+
+/** What the model says about the imported objects, without edit bookkeeping and the import's own mark. */
+function facts(m: ModelState): unknown[] {
+  return Object.values(m.elements).filter((e) => e.id.startsWith("imp.")).map((e) => {
+    const { version: _v, authoredRev: _a, provenance: _p, classSource: _s, schemaVersion: _r, ...rest } = JSON.parse(JSON.stringify(e)) as Record<string, unknown>;
+    // The app moves a component's own position and leaves its point placement behind; the position is the one that counts.
+    if (rest.kind === "component") delete rest.placement;
+    return JSON.parse(JSON.stringify(rest, (_k, v: unknown) => (typeof v === "number" ? Math.round(v * 100) / 100 + 0 : v))) as unknown;
+  });
+}
+
+describe("nothing changed", () => {
+  it("gives the file back byte for byte", () => {
+    const text = scene();
+    const r = back(imported(text), text);
+    expect(textFrom(r)).toBe(text);
+    expect(r.report).toMatchObject({ moved: [], missing: [], changedRecords: 0, addedRecords: 0, linked: 1 });
+  });
+
+  it("counts a move there and back as nothing", () => {
+    const text = scene("ft");
+    const m = imported(text, LINK);
+    const table = find(m, "component");
+    expect(textFrom(back(move(move(m, table, 333.3, -77.7), table, -333.3, 77.7), text, LINK))).toBe(text);
+    // Every edit rounds to a thousandth, so that much is left over at most.
+    const at = Reflect.get(table, "position") as { x: number; y: number };
+    expect(textFrom(back(patchOf(m, table.id, { position: { x: at.x + 0.001, y: at.y - 0.001 } }), text, LINK))).toBe(text);
+  });
+
+  it("isn't stopped by a record's layout or a class MutinyBIM fills in by itself", () => {
+    const text = scene();
+    const m = imported(text);
+    const table = find(m, "component");
+    const { classId: _c, classSource: _s, ...bare } = table as unknown as Record<string, unknown>;
+    const m2 = { ...m, elements: { ...m.elements, [table.id]: { ...bare, classId: "arch.furniture", classSource: "recognised", schemaVersion: 7 } as unknown as BimElement } };
+    expect(textFrom(back(m2, text))).toBe(text);
+  });
+
+  it("isn't stopped by a lock or a note on how settled a value is, and says those aren't in the file", () => {
+    const text = scene();
+    const m = imported(text);
+    const table = find(m, "component");
+    const r = back(patchOf(m, table.id, { locked: { by: "u" }, valueBasis: { height: "assumed" } }), text);
+    expect(textFrom(r)).toBe(text);
+    expect(r.report.warnings.join("\n")).toMatch(/IFC files don't carry them/);
+  });
+});
+
+describe.each([undefined, LINK])("moves, with the link at %p", (link) => {
+  const turn = ((link?.rotationDeg ?? 0) * Math.PI) / 180;
+  /** A shift in the model as the file's own world has it. */
+  const inFile = (x: number, y: number) => [x * Math.cos(turn) + y * Math.sin(turn), -x * Math.sin(turn) + y * Math.cos(turn)].map((v) => Math.round(v * 1000) / 1000 + 0);
+
+  it.each(["mm", "m", "ft", "in"] as const)("in %s: each object goes where the model has it, alone, and comes back in there", (unit) => {
+    const text = scene(unit);
+    const m = imported(text, link);
+    const cases: ReadonlyArray<readonly [ModelState, Record<string, unknown>, number]> = [
+      [move(m, find(m, "component"), 300, 200), { Table: [...inFile(300, 200), 0, 0, 0] }, 1],
+      [move(m, find(m, "part"), -50.5, 0.4), { Diffuser: [...inFile(-50.5, 0.4), 0, 0, 0] }, 1],
+      [move(m, byName(m, text, "Wall B"), 300, 200), { "Wall B": [...inFile(300, 200), 0, 0, 0] }, 1],
+      // A wall takes its doors and their holes along.
+      [move(m, byName(m, text, "Wall A"), 300, 200), Object.fromEntries(["Wall A", "Door", "Door 2", "Opening", "Opening 2"].map((n) => [n, [...inFile(300, 200), 0, 0, 0]])), 5],
+    ];
+    for (const [edited, expected, lines] of cases) {
+      const r = back(edited, text, link);
+      const after = textFrom(r);
+      const moved = went(text, after);
+      expect(Object.keys(moved).sort()).toEqual(Object.keys(expected).sort());
+      for (const [name, d] of Object.entries(moved)) (expected[name] as number[]).forEach((v, i) => expect(Math.abs(d[i]! - v)).toBeLessThan(0.003));
+      expect(changedLines(text, after)).toHaveLength(lines);
+      expect(linesOf(after)).toHaveLength(linesOf(text).length);
+      expect(unused(after)).toEqual(unused(text));
+      const again = imported(after, link);
+      expect(facts(again)).toEqual(facts(edited));
+      expect(textFrom(back(again, after, link))).toBe(after);
+    }
+  });
+
+  it("a door slides along its wall with its own hole, and the other door stays", () => {
+    const text = scene();
+    const m = imported(text, link);
+    const door = find(m, "opening", "D-1");
+    const r = back(move(m, door, ...([400 * Math.cos(turn), 400 * Math.sin(turn)] as const)), text, link);
+    const moved = went(text, textFrom(r));
+    expect(Object.keys(moved).sort()).toEqual(["Door", "Opening"]);
+    for (const d of Object.values(moved)) expect(Math.abs(d[0]! - 400)).toBeLessThan(0.003);
+    expect(r.report.moved.map((o) => o.entity)).toEqual(["IfcDoor"]);
+  });
+
+  it.each([15, 90, 213])("a part turned by %d degrees, raised and moved keeps its own shape and spot", (angleDeg) => {
+    const text = scene("m");
+    const m = imported(text, link);
+    const part = find(m, "part");
+    const turnedModel = run(m, { type: "rotate_elements", ids: [part.id], angleDeg });
+    const edited = run(turnedModel, { type: "move_elements", ids: [part.id], delta: { x: 1000, y: -500 }, dzMm: 25 });
+    const r = back(edited, text, link);
+    const after = textFrom(r);
+    expect(Object.keys(went(text, after))).toEqual(["Diffuser"]);
+    // Its axis had no directions of its own: both are written now, as the schema asks.
+    expect(changedLines(text, after).filter((l) => l.includes("IFCDIRECTION"))).toHaveLength(2);
+    expect(facts(imported(after, link))).toEqual(facts(edited));
+  });
+});
+
+describe("several edits, and small ones", () => {
+  it("two objects moved differently, one of them by less than a millimetre", () => {
+    const text = scene("in");
+    const m = imported(text);
+    const edited = move(move(m, find(m, "component"), 0.3, 0), find(m, "part"), 1000, 1000);
+    const r = back(edited, text);
+    expect(went(text, textFrom(r))).toEqual({ Table: [0.3, 0, 0, 0, 0], Diffuser: [1000, 1000, 0, 0, 0] });
+  });
+
+  it("a storey that merged into the model's own level keeps its record", () => {
+    const text = scene().replace("'Level 1'", "'Ground'");
+    const m = imported(text);
+    expect(Object.values(m.elements).filter((e) => e.kind === "level").map((e) => e.id)).toContain("L1");
+    const after = textFrom(back(move(m, find(m, "component"), 10, 10), text));
+    expect(after).toContain("'Ground'");
+  });
+
+  it("two storeys with one name: the level named after the link still matches", () => {
+    const text = scene().replace("'Level 2'", "'Level 1'");
+    const m = imported(text, undefined, MODEL, "North block");
+    expect(Object.values(m.elements).flatMap((e) => (e.kind === "level" ? [e.name] : []))).toContain("Level 1 (North block)");
+    expect(textFrom(back(m, text))).toBe(text);
+  });
+
+  it("a roof made of its slabs moves with them", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const place = t.place(t.storeyPlacements.get("Level 1")!, t.axis3([0, 0, 2400]));
+    const roof = t.add("IFCROOF", `${t.guid()},$,'Roof',$,$,#${place},$,$,.NOTDEFINED.`);
+    t.contained.set(t.storeys.get("Level 1")!, [roof]);
+    const c = 1 / Math.hypot(1, 0.25);
+    const parts = ([1, -1] as const).map((up, i) => {
+      const position = t.axis3([6000, 2000 + i * 4000, 500], [0, -0.25 * up * c, c], [1, 0, 0]);
+      const along = [0, 0.25 * up * c, c] as const;
+      const own = t.place(place, t.axis3([0, 0, 0]));
+      return t.add("IFCSLAB", `${t.guid()},$,'Plane ${i + 1}',$,$,#${own},#${t.body([t.extrude(t.rect(12_000, 4000 / c), 40, position, along)])},$,.ROOF.`);
+    });
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${roof},(${parts.map((p) => `#${p}`).join(",")})`);
+    // A second object, still, so it shows where the link is.
+    t.product("Level 1", "IFCFURNISHINGELEMENT", "Table", [4000, 2000, 0], t.body([t.extrude(t.rect(1800, 900), 750)]));
+    const text = t.text();
+    const m = imported(text);
+    const rec = find(m, "architecture.roof");
+    expect(rec).toHaveProperty("provenance.ifcPartGlobalIds", [expect.any(String), expect.any(String)]);
+    const shift = (v: unknown): unknown => Array.isArray(v) ? v.map(shift) : typeof v === "object" && v !== null ? ("x" in v && "y" in v ? { ...v, x: Number(v.x) + 500, y: Number(v.y) } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shift(x)]))) : v;
+    const outlined = Object.fromEntries(["outline", "placement"].flatMap((k) => (Reflect.has(rec, k) ? [[k, shift(Reflect.get(rec, k))]] : [])));
+    const r = back(patchOf(m, rec.id, outlined), text);
+    expect(went(text, textFrom(r))).toEqual({ Roof: [500, 0, 0, 0, 0], "Plane 1": [500, 0, 0, 0, 0], "Plane 2": [500, 0, 0, 0, 0] });
+    // The planes stand under the roof, so its own line is the only one that changes.
+    expect(changedLines(text, textFrom(r))).toHaveLength(1);
+  });
+});
+
+describe("records other objects use too are never changed", () => {
+  /** The table's placement, axis and point, and what else uses each. */
+  const shared = (what: "placement" | "axis" | "point" | "directions") =>
+    scene("mm", (t, _k, ids) => {
+      const lines = (t as unknown as { lines: string[] }).lines;
+      const ref = (id: number, i: number) => Number([...(lines[id - 1] ?? "").matchAll(/#(\d+)/g)].map((m) => m[1])[i]);
+      const place = ref(ids.table!, 1);
+      const rel = ref(place, 1);
+      const axis = ref(place, 2);
+      const point = ref(axis, 1);
+      let own = place;
+      if (what === "axis") own = t.add("IFCLOCALPLACEMENT", `#${rel},#${axis}`);
+      if (what === "point") own = t.place(rel, t.add("IFCAXIS2PLACEMENT3D", `#${point},$,$`));
+      if (what === "directions") {
+        const [z, x] = [t.dir(0, 0, 1), t.dir(1, 0, 0)];
+        lines[axis - 1] = `#${axis}=IFCAXIS2PLACEMENT3D(#${point},#${z},#${x});`;
+        own = t.place(rel, t.add("IFCAXIS2PLACEMENT3D", `#${t.pt(9000, 9000, 0)},#${z},#${x}`));
+      }
+      const chair = t.add("IFCFURNISHINGELEMENT", `${t.guid()},$,'Chair',$,$,#${own},#${t.body([t.extrude(t.rect(500, 500), 450)])},$`);
+      t.contained.get(t.storeys.get("Level 1")!)!.push(chair);
+    });
+
+  it.each(["placement", "axis", "point", "directions"] as const)("a shared %s: the other object stays, then both move and nothing is left over", (what) => {
+    const text = shared(what);
+    const m = imported(text);
+    const [table, chair] = [byName(m, text, "Table"), byName(m, text, "Chair")];
+    const one = back(move(m, table, 300, 200), text);
+    expect(went(text, textFrom(one))).toEqual({ Table: [300, 200, 0, 0, 0] });
+    expect(unused(textFrom(one))).toEqual(unused(text));
+    // The one that stays keeps its own line: only the moved object may name a new record.
+    expect(textFrom(one)).toContain(linesOf(text).find((l) => l.includes("'Chair'"))!);
+    const two = back(move(move(m, table, 300, 200), chair, -100, 0), text);
+    expect(went(text, textFrom(two))).toEqual({ Table: [300, 200, 0, 0, 0], Chair: [-100, 0, 0, 0, 0] });
+    expect(unused(textFrom(two))).toEqual(unused(text));
+    expect(danglingReferences(readStep(textFrom(two)))).toEqual([]);
+    expect(facts(imported(textFrom(two)))).toEqual(facts(move(move(m, table, 300, 200), chair, -100, 0)));
+  });
+});
+
+describe("what is placed relative to a moved object", () => {
+  /** A lamp on the table (linked: it has no body), with a bulb on the lamp, and a port of the diffuser. */
+  const withChildren = () =>
+    scene("mm", (t, _k, ids) => {
+      const lines = (t as unknown as { lines: string[] }).lines;
+      const placeOf = (id: number) => Number([...(lines[id - 1] ?? "").matchAll(/#(\d+)/g)][1]?.[1]);
+      const lampAt = t.place(placeOf(ids.table!), t.axis3([100, 100, 750]));
+      const lamp = t.add("IFCCURTAINWALL", `${t.guid()},$,'Lamp',$,$,#${lampAt},$,$,.NOTDEFINED.`);
+      const bulb = t.add("IFCCURTAINWALL", `${t.guid()},$,'Bulb',$,$,#${t.place(lampAt, t.axis3([0, 0, 300]))},$,$,.NOTDEFINED.`);
+      t.contained.get(t.storeys.get("Level 1")!)!.push(lamp, bulb);
+      const port = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Port',$,$,#${t.place(placeOf(ids.diffuser!), t.axis3([0, 0, 300]))},$,.SINK.,.DUCT.,.SUPPLYAIR.`);
+      t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${ids.diffuser},(#${port})`);
+    });
+
+  it("its ports go with it, and anything else stays where it was and is named", () => {
+    const text = withChildren();
+    const m = imported(text);
+    const r = back(move(move(m, find(m, "component"), 300, 200), find(m, "part"), 1000, 0), text);
+    expect(went(text, textFrom(r))).toEqual({ Table: [300, 200, 0, 0, 0], Diffuser: [1000, 0, 0, 0, 0], Port: [1000, 0, 0, 0, 0] });
+    expect(r.report.stayed.map((o) => o.name)).toEqual(["Lamp"]);
+    expect(r.report.warnings.join("\n")).toContain('"Lamp"');
+  });
+
+  it("a turned object leaves them too", () => {
+    const text = withChildren().replace("IFCFURNISHINGELEMENT", "IFCAIRTERMINAL").replace(/('Table',\$,\$,#\d+,#\d+,\$)\)/, "$1,.DIFFUSER.)");
+    const m = imported(text);
+    const table = byName(m, text, "Table");
+    const r = back(run(m, { type: "rotate_elements", ids: [table.id], angleDeg: 40 }), text);
+    expect(Object.keys(went(text, textFrom(r)))).toEqual(["Table"]);
+  });
+});
+
+describe("a change it can't write stops the export and names the object", () => {
+  const text = scene();
+  let m: ModelState;
+  beforeAll(() => {
+    m = imported(text);
+  });
+
+  const edits: ReadonlyArray<readonly [string, (m: ModelState) => ModelState, RegExp]> = [
+    ["a wall made higher", (x) => patchOf(x, byName(x, text, "Wall A").id, { height: 3300 }), /IfcWall "Wall A".*changed: height/],
+    ["a wall made longer", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { end: { x: 7000, y: 0 } }); }, /IfcWall "Wall A".*changed: end\n?[^]*|joined to it/],
+    ["a wall moved and turned", (x) => patchOf(x, byName(x, text, "Wall A").id, { start: { x: 0, y: 100 }, end: { x: 6000, y: 300 } }), /IfcWall "Wall A".*changed: start, end/],
+    ["a door made wider", (x) => patchOf(x, find(x, "opening", "D-1").id, { width: 1000 }), /IfcDoor "Door".*changed: width/],
+    ["a door slid and made wider", (x) => patchOf(x, find(x, "opening", "D-1").id, { width: 1000, offset: 1600 }), /IfcDoor "Door".*changed: /],
+    ["a door in another wall", (x) => patchOf(x, find(x, "opening", "D-1").id, { hostId: byName(x, text, "Wall B").id }), /IfcDoor "Door".*changed: hostId/],
+    ["a new mark", (x) => patchOf(x, find(x, "part").id, { mark: "SD-9" }), /IfcAirTerminal "Diffuser".*changed: mark/],
+    ["another level", (x) => patchOf(x, find(x, "part").id, { levelId: "L1" }), /IfcAirTerminal "Diffuser".*changed: levelId/],
+    ["another type", (x) => patchOf(x, find(x, "part").id, { typeId: "other" }), /IfcAirTerminal "Diffuser".*changed: typeId/],
+    ["a value", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { values: { ...(Reflect.get(w, "values") as object), color: "red" } }); }, /IfcWall "Wall A".*changed: color/],
+    ["a class a person set", (x) => patchOf(x, find(x, "component").id, { classId: "arch.casework", classSource: undefined }), /Table.*changed: classId/],
+    ["a field nobody knows yet", (x) => patchOf(x, find(x, "component").id, { zzNew: 1 }), /Table.*changed: zzNew/],
+    ["a kept property", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { provenance: { ...(Reflect.get(w, "provenance") as object), ifcSets: [] } }); }, /1 of the \d+ imported objects[^]*IfcWall "Wall A".*changed: provenance/],
+    ["a level at another height", (x) => { const l = Object.values(x.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))!; return patchOf(x, l.id, { elevationMm: 3600 }); }, /level "Level 2".*changed: elevationMm; used by .*Diffuser/],
+    ["a type several objects use", (x) => { const t = Object.values(x.elements).find((e) => e.kind === "part_type")!; return patchOf(x, t.id, { zz: 1 }); }, /part type.*changed: zz; used by .*Diffuser/],
+    ["a copy", (x) => ({ ...x, elements: { ...x.elements, copy: { ...find(x, "part"), id: "copy" } as BimElement } }), /Diffuser.*a copy \(copy\)/],
+    ["a copy whose original is gone", (x) => { const p = find(x, "part"); return without({ ...x, elements: { ...x.elements, copy: { ...p, id: "copy" } as BimElement } }, p.id); }, /Diffuser.*a copy \(copy\)/],
+    ["a new wall", (x) => ({ ...x, elements: { ...x.elements, w9: { ...byName(x, text, "Wall B"), id: "w9", provenance: undefined } as unknown as BimElement } }), /wall \(w9\): new in the model/],
+    ["an object the file doesn't give", (x) => ({ ...x, elements: { ...x.elements, "imp.v1.other": { ...find(x, "component"), id: "imp.v1.other", provenance: undefined } as unknown as BimElement } }), /imp\.v1\.other.*this file doesn't give/],
+    ["a connection", (x) => ({ ...x, connections: [{ id: "c1", a: { elementId: find(x, "part").id, end: "start" }, b: { elementId: find(x, "component").id, end: "end" } }] as unknown as ModelState["connections"] }), /Diffuser.*newly connected to.*Table/],
+  ];
+  it.each(edits)("%s", (_name, edit, said) => {
+    const words = refusal(edit(m), text);
+    expect(words).toMatch(said);
+  });
+
+  it("one bad change stops the good ones too, and every bad one is named", () => {
+    const bad = patchOf(patchOf(move(m, find(m, "component"), 300, 200), find(m, "part").id, { mark: "X" }), byName(m, text, "Wall A").id, { height: 1 });
+    expect(refusal(bad, text)).toMatch(/2 changes can't[^]*(Wall A[^]*Diffuser|Diffuser[^]*Wall A)/);
+  });
+
+  it("a wall whose move stretched the walls joined to it: names them and says why", () => {
+    const corner = scene("mm", (t) => void t.wall("Level 1", "Wall C", [6000, 0], 4000, 200, 3000, 90));
+    const c = imported(corner);
+    const words = refusal(move(c, byName(c, corner, "Wall A"), 0, 500), corner);
+    expect(words).toMatch(/Wall C.*changed: /);
+    expect(words).toContain("Moving a wall also stretches the walls, slabs and ceilings joined to it");
+  });
+});
+
+describe("doors, holes and parts that can't follow", () => {
+  it("a wall that holds a door the model doesn't have", () => {
+    const text = scene();
+    const m = imported(text);
+    const gone = without(m, find(m, "opening", "D-1").id);
+    expect(refusal(move(gone, byName(gone, text, "Wall A"), 300, 0), text)).toMatch(/isn't in the model[^]*Wall A[^]*Door/);
+  });
+
+  it("a door whose hole is part of the wall's own shape can't slide", () => {
+    // No relation says which hole is the door's: the import finds its wall by where it stands.
+    const text = linesOf(scene()).filter((l) => !/IFCRELFILLSELEMENT|IFCRELVOIDSELEMENT/.test(l)).join("\n");
+    const m = imported(text);
+    const door = find(m, "opening", "D-1");
+    expect(refusal(move(m, door, 200, 0), text)).toMatch(/no separate hole[^]*IfcDoor "Door".*slid/);
+    // With its wall it can move: the hole is in the wall's shape.
+    expect(Object.keys(went(text, textFrom(back(move(m, byName(m, text, "Wall A"), 200, 0), text)))).sort()).toEqual(["Door", "Door 2", "Wall A"]);
+  });
+
+  it("a linked part of a moved object", () => {
+    const text = scene("mm", (t, _k, ids) => {
+      const shade = t.product("Level 1", "IFCCURTAINWALL", "Shade", [4000, 2000, 900], null, ".NOTDEFINED.");
+      t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${ids.diffuser},(#${shade})`);
+    });
+    const m = imported(text);
+    expect(refusal(move(m, byName(m, text, "Diffuser"), 300, 0), text)).toMatch(/can't be moved apart[^]*Diffuser[^]*moved[^]*Shade[^]*its part, not in the model/);
+  });
+
+  it("relations and placements that loop or point nowhere don't matter to what moves", () => {
+    const text = scene("mm", (t, _k, ids) => {
+      t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${ids.front},(#${ids.front})`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#99999,#99998`);
+      // Two placements each placed relative to the other, with an object on one.
+      const [one, two] = [t.place(null, t.axis3([1, 1, 1])), t.place(null, t.axis3([2, 2, 2]))];
+      const lines = (t as unknown as { lines: string[] }).lines;
+      lines[one - 1] = lines[one - 1]!.replace("($,", `(#${two},`);
+      lines[two - 1] = lines[two - 1]!.replace("($,", `(#${one},`);
+      t.add("IFCCURTAINWALL", `${t.guid()},$,'Lost',$,$,#${one},$,$,.NOTDEFINED.`);
+    });
+    const m = imported(text);
+    expect(went(text, textFrom(back(move(m, find(m, "component"), 1, 1), text)))).toEqual({ Table: [1, 1, 0, 0, 0] });
+  });
+});
+
+describe("an object deleted in the model", () => {
+  it("stays in the file, and the report names it", () => {
+    const text = scene();
+    const m = imported(text);
+    const r = back(without(m, find(m, "part").id), text);
+    expect(textFrom(r)).toBe(text);
+    expect(r.report.missing.map((o) => o.name)).toEqual(["Diffuser"]);
+    expect(r.report.warnings.join("\n")).toMatch(/still in the file: IfcAirTerminal "Diffuser"/);
+  });
+
+  it("a record marked deleted counts as gone", () => {
+    const text = scene();
+    const m = imported(text);
+    expect(back(patchOf(m, find(m, "component").id, { deleted: true }), text).report.missing.map((o) => o.name)).toEqual(["Table"]);
+  });
+});
+
+describe("the wrong file, or the right one placed elsewhere", () => {
+  const text = scene();
+  it("a model with nothing imported", () => expect(refusal(MODEL, text)).toContain("Nothing in this model was imported"));
+  it("a file nothing came from", () => {
+    const t = IfcText.start();
+    t.storey("Level 7", 0);
+    expect(refusal(imported(text), t.text())).toContain("Nothing in this model came from this IFC file");
+  });
+  it("text that isn't IFC", () => expect(refusal(imported(text), "hello")).toContain("can't be read as IFC"));
+  it("objects from two files", () => {
+    const m = imported(text);
+    const part = find(m, "part");
+    const two = { ...m, elements: { ...m.elements, "imp.v2.x": { ...part, id: "imp.v2.x", provenance: { ...(Reflect.get(part, "provenance") as object), source: "ver-2" } } as BimElement } };
+    expect(refusal(two, text)).toContain("2 imported files");
+  });
+  it("a link that was moved: says which place would fit, and that place works", () => {
+    const m = imported(text, LINK);
+    const said = /--base-placement (\S+)/.exec(refusal(m, text))?.[1];
+    expect(said).toBe("12.3456,-7.0123,0,30");
+    expect(textFrom(back(m, text, LINK))).toBe(text);
+    // From a wrong place given, it finds the same one.
+    expect(refusal(m, text, { dx: 1000, dy: 0, dz: 0, rotationDeg: 10 })).toContain("12.3456,-7.0123,0,30");
+  });
+  it("a file whose converted object was edited since", () => {
+    const edited = text.replace("'1 HR'", "'2 HR'");
+    expect(refusal(imported(text), edited)).toMatch(/2 of the \d+ imported objects still in the model don't read back/);
+  });
+  it("a file whose linked object was edited since goes through: nothing in the model can show it", () => {
+    const edited = text.replace("'Storefront'", "'Shopfront'");
+    const r = back(imported(text), edited);
+    expect(textFrom(r)).toBe(edited);
+    expect(r.report.linked).toBe(1);
+  });
+  it("the only object moved, with no mark from its import: can't tell it from a moved link", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.product("Level 1", "IFCFURNISHINGELEMENT", "Table", [4000, 2000, 0], t.body([t.extrude(t.rect(1800, 900), 750)]));
+    const m = imported(t.text());
+    expect(refusal(move(m, find(m, "component"), 300, 0), t.text())).toContain("Not one object is where the file has it");
+  });
+});
+
+describe("the materials and layer sets the import made", () => {
+  /** Wall A of 90 brick and 110 of a material with no name. */
+  const layered = scene("mm", (t, _k, ids) => {
+    const layers = [[`#${t.add("IFCMATERIAL", "'Brick',$,$")}`, 90], ["$", 110]].map(([m, mm]) => `#${t.add("IFCMATERIALLAYER", `${m},${mm},.F.,$,$,$,$`)}`);
+    const set = t.add("IFCMATERIALLAYERSET", `(${layers.join(",")}),'Brick wall',$`);
+    t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.a}),#${t.add("IFCMATERIALLAYERSETUSAGE", `#${set},.AXIS2.,.POSITIVE.,-100.,$`)}`);
+  });
+  const entryOf = (m: ModelState, name: string) => Object.values(m.elements).find((e) => e.kind === "service_catalog" && (e.entry as { name?: string }).name === name)!;
+  const edit = (m: ModelState, name: string, fields: object) => patchOf(m, entryOf(m, name).id, { entry: { ...(entryOf(m, name) as unknown as { entry: object }).entry, ...fields } });
+
+  it("not edited: the file comes back, and they aren't listed as left out", () => {
+    const r = back(imported(layered), layered);
+    expect(textFrom(r)).toBe(layered);
+    expect(r.report.notIncluded).toEqual({});
+  });
+
+  it.each([
+    ["Brick wall", { name: "Cavity wall" }, 'material layer set "Cavity wall": changed: name'],
+    ["Brick wall", { layers: [{ materialId: "project.brick", thicknessMm: 200 }] }, 'material layer set "Brick wall": changed: layers'],
+    ["Brick", { name: "Stone" }, 'material "Stone": changed: name'],
+    ["Brick", { color: "#ff0000" }, 'material "Brick": changed: color'],
+  ])("%s edited to %j: stops and names it", (name, fields, said) => {
+    expect(refusal(edit(imported(layered), name, fields), layered)).toContain(said);
+  });
+
+  it("ones the model had before the import are used as they are", () => {
+    const m = imported(layered);
+    const id = "etype:material:PROJECT.OLD_BRICK";
+    const brick = { ...entryOf(m, "Brick"), id, entry: { type: "material", id: "project.old_brick", name: "Brick", color: "#aa3322" } } as unknown as BimElement;
+    const host = { ...MODEL, elements: { ...MODEL.elements, [id]: brick } };
+    const m2 = imported(layered, undefined, host);
+    expect(JSON.stringify(entryOf(m2, "Brick wall"))).toContain("project.old_brick");
+    expect(textFrom(back(m2, layered))).toBe(layered);
+  });
+});
+
+describe("what the report says isn't in the file", () => {
+  it("an empty level, records no IFC export writes, and the project's settings", () => {
+    const text = scene();
+    const m = imported(text);
+    const level = { ...MODEL.elements["L1"], id: "L9", name: "Penthouse", elevationMm: 90_000 } as BimElement;
+    const r = back({ ...m, elements: { ...m.elements, L9: level, v1: { id: "v1", kind: "view", version: 1, authoredRev: {}, name: "Plan", viewType: "plan", cropMin: { x: 0, y: 0 }, cropMax: { x: 1, y: 1 } } as unknown as BimElement } }, text);
+    expect(textFrom(r)).toBe(text);
+    const said = r.report.warnings.join("\n");
+    expect(said).toMatch(/1 level with nothing on it isn't in the file: Penthouse/);
+    expect(said).toMatch(/1 view/);
+    expect(said).toMatch(/project's settings/);
+  });
+});
+
+describe("files written in other ways keep every byte they had", () => {
+  const plain = scene();
+  const table = /#(\d+)=IFCFURNISHINGELEMENT/.exec(plain)![1]!;
+  const variants: ReadonlyArray<readonly [string, string]> = [
+    ["CRLF line ends", plain.replace(/\n/g, "\r\n")],
+    ["no line end at the end", plain.trimEnd()],
+    ["a byte order mark", `\u00ef\u00bb\u00bf${plain}`],
+    ["two records on a line", plain.replace(/;\n(?=#\d+=IFCDIRECTION)/g, "; ")],
+    ["records over several lines, lower case and spaced", plain.replace(/=IFCCARTESIANPOINT\(\(/g, " = ifccartesianpoint (\n  ( ").replace(/\$,\$,\$,\$,/g, "$ ,\n\t$, $,$,")],
+    ["comments, with record text in them", plain.replace(/\n#(\d+)=IFCLOCALPLACEMENT/g, `\n/* #${table}=IFCWALL('it''s;'); */ #$1=IFCLOCALPLACEMENT`)],
+    ["names with record text, quotes and letters of another encoding", plain.replace("'Wall B'", `'#5=X(1);''\u00e9\u00ff /* '`).replace("'Storefront'", "'\\X2\\00E9\\X0\\ \\S\\i'")],
+  ];
+  it.each(variants)("%s", (_name, text) => {
+    const m = imported(new TextDecoder().decode(bytesOfText(text)));
+    expect(textFrom(back(m, text))).toBe(text);
+    const after = textFrom(back(move(m, byName(m, plain, "Table"), 300, 200), text));
+    // Take the one new point out of both: the rest is the same text.
+    const point = after.replace(/4300\.\s*,\s*2200\./, "4000.,2000.");
+    expect(point.length).toBe(text.length);
+    let differ = 0;
+    for (let i = 0; i < text.length; i++) if (after[i] !== text[i]) differ += 1;
+    expect(differ).toBe(2);
+    expect(went(text, after)).toEqual({ Table: [300, 200, 0, 0, 0] });
+  });
+
+  it("a file with a second DATA section, or a record number used twice, is refused when something moved", () => {
+    const m = imported(plain);
+    const moved = saved(move(m, find(m, "component"), 300, 200));
+    for (const text of [plain.replace("END-ISO", "DATA;\n#1=IFCWALL();\nENDSEC;\nEND-ISO"), plain.replace("ENDSEC;\nEND", "#1=IFCDIRECTION((1.,0.,0.));\nENDSEC;\nEND")]) {
+      expect(() => exportIfcOntoBase({ model: moved, base: bytesOfText(text) })).toThrow();
+    }
+  });
+});
