@@ -1,6 +1,7 @@
 import { meshFileId, meshFileInfoOf, meshFileRecord, type MeshFileInfo } from "../part-model/mesh-file";
 import { fromSI } from "@permitzip/bim-units";
 import { distanceToOutline, dot, sub } from "../geometry";
+import { dist3 } from "../routing/geometry";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
@@ -672,6 +673,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         for (const run of staged.runs.values()) replace(run);
         for (const [id, point] of proposal.points) acceptedPoints.set(id, point);
         if (staged.origins.length > 0) {
+          // A run extended into a fitting no longer has its source quantities.
+          // Keep the original sets readable, just as for a reviewed body change.
+          for (const { segmentId, end, point } of staged.origins) {
+            const run = byId.get(segmentId);
+            if (run?.kind === "run_segment" && dist3(run[end], point) > 1e-9) changedBodies.add(segmentId);
+          }
           const fitting: PlannedFitting = { ...own, extensionOrigins: staged.origins };
           replace(fitting);
           extended++;

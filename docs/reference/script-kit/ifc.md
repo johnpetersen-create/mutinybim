@@ -246,7 +246,7 @@ export default defineScript({
 
 ## ifc.fittings
 
-The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). Shows how an imported end cap or off-centre takeoff came in. Include `run_fitting` in `reads.kinds`. Read-only.
+The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). For a measured cap, `at` gives the closing face. The run end stays at the joint. A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). Shows how an imported end cap or off-centre takeoff came in. Include `run_fitting` in `reads.kinds`. Read-only.
 
 ```ts
 fittings(ctx: ScriptContext, runId: string): IfcRunFittingsRead

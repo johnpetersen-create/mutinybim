@@ -80,7 +80,7 @@ export interface IfcRunFitting {
   readonly label: string;
   /** Its GlobalId in the file it was imported from; null when it was drawn here. */
   readonly ifcGlobalId: string | null;
-  /** Where it is, mm: a branch's on the run's face, an elbow's, transition's or cap's at the run's end. */
+  /** Fitting position in mm, with z relative to the level. A measured cap reports its closing face. The run end stays at the joint. */
   readonly at: { readonly x: number; readonly y: number; readonly z: number };
   /** On the run's `start` or `end` (an elbow, transition or cap), or `branch` (a tap, tee or wye on the run). */
   readonly on: "start" | "end" | "branch";

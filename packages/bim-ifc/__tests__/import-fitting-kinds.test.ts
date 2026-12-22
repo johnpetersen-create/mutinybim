@@ -9,7 +9,7 @@
  * Fails before the fix: every cap and off-centre tap here stayed linked as "a kind of fitting that isn't read from
  * the file yet".
  */
-import { DEFAULT_SETTINGS, asRevision, fittingBody, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, fittingBody, keptSetsCurrent, keptSetsOf, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { elementSolid } from "../../bim-kernel/src/drawing/solids";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -220,6 +220,27 @@ function offsetTap(branch: { readonly side?: number; readonly top?: number; read
 }
 
 describe("taps off the centre of a rectangular duct's face", () => {
+  it.each([300, 350])("exports the source length only if seating the tap leaves the branch beginning at y=%s mm", (y) => {
+    const t = start();
+    const trunk = rectDuct(t, "Trunk", 0, 4000, 0, 3150, 600, 300, 3);
+    const b = duct(t, "Branch", [2000, y, 3210], [2000, 1500, 3210], 75);
+    const tap = fitting(t, "Takeoff", [1900, 300, 3110], [2100, 350, 3310], 2);
+    join(t, trunk.ports[2]!, tap.ports[0]!);
+    join(t, tap.ports[1]!, b.ports[0]!);
+    const length = t.add("IFCQUANTITYLENGTH", `'Length',$,$,${1500 - y}.,$`);
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${b.id}),#${set}`);
+    const { model, dropped } = landImport(hostModel(), plan(t).records);
+    expect(dropped).toEqual([]);
+    const branch = Object.values(model.elements).find((e): e is RunSegment => e.kind === "run_segment" && e.start.y > 0);
+    if (!branch) throw new Error("The branch did not land");
+    expect(branch.end.y - branch.start.y).toBe(1200);
+    expect(keptSetsOf(branch, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+    expect(keptSetsCurrent(branch, model.elements)).toBe(y === 300);
+    const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-20T00:00:00" });
+    expect(out.text.includes("Qto_DuctSegmentBaseQuantities")).toBe(y === 300);
+  });
+
   it("reads a branch out of the side above the centre line as a tap that far up the side", () => {
     const p = plan(offsetTap({ side: 3210 }));
     expect(linkedReasons(p)).toEqual([]);
