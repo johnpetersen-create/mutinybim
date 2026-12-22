@@ -1379,13 +1379,16 @@ function systemGroup(ctx: ImportRuleContext, id: string): ImportGroup | null {
   return group && SYSTEM_GROUPS.has(group.entity.toLowerCase()) ? group : null;
 }
 
-/** The first system the file puts a product in that this import can read, by its id. */
-function groupOf(ctx: ImportRuleContext, p: ImportProduct): { readonly id: string; readonly group: ImportGroup } | null {
+/** A native run or fitting has one system. Repeated membership is harmless, but file order cannot choose between systems. */
+function groupOf(ctx: ImportRuleContext, p: ImportProduct): { readonly id: string; readonly group: ImportGroup } | string | null {
+  let held: { id: string; group: ImportGroup } | null = null;
   for (const id of p.groupIds) {
     const group = systemGroup(ctx, id);
-    if (group) return { id, group };
+    if (!group) continue;
+    if (held && held.id !== id) return "the file assigns it to more than one system";
+    held = { id, group };
   }
-  return null;
+  return held;
 }
 
 /** The name of the one system made for the runs of a kind the file puts in no system, when nothing they join is in one. */
@@ -1438,6 +1441,7 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
 /** The system a run's file group becomes: the registered system kind whose IFC home and words match it. A run in no group: `systemOfNeighbours`. */
 function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain): MepSystem | string {
   const held = groupOf(ctx, p);
+  if (typeof held === "string") return held;
   if (!held) return systemOfNeighbours(ctx, p, domain);
   const { id: groupId, group } = held;
   return ctx.shared<MepSystem>(`system:${groupId}`, () => {
@@ -2058,6 +2062,8 @@ const runFitting: ImportRuleDef = {
   order: 20,
   convert(p, ctx) {
     if (p.conflictingSystemLabels) return fail("its system properties disagree");
+    const assignment = groupOf(ctx, p);
+    if (typeof assignment === "string") return fail(assignment);
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const type = p.predefinedType ?? "";
