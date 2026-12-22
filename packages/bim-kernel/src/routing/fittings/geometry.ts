@@ -806,7 +806,8 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const n = unit3(port.direction);
   const trunk = unit3(sub3(host.end, host.start));
   const w = widthAxisFor(n, linkedWidthAxisOf(elements, f, port) ?? trunk);
-  const L = takeoffDepth(rf, port.size);
+  const measured = measuredTapDepth(f);
+  const L = measured ?? takeoffDepth(rf, port.size);
   const face = port.position;
   const out = add3(face, scale3(n, L));
   const d = dims(port.size);
@@ -814,6 +815,11 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const faces = { [port.id]: { center: out, normal: n, size: port.size } };
   const takeoffs = { [port.id]: L };
   const base = { family: rf.family, plates: [] as Plate[], faces, takeoffs };
+  if (measured !== null) {
+    // Only the length and the branch section are known. No inferred flare, family or product.
+    const rings = [ring(face, n, w, port.size), ring(out, n, w, port.size)];
+    return { ...base, family: null, tubes: [{ rings, faceted: true }] };
+  }
   // Width runs along the trunk for a branch leaving sideways; `along` stretches the opening up the trunk.
   const alongIsA = Math.abs(dot3(w, trunk)) > 0.5;
   const opening = (extra: number, shiftUp: number, size: RunSize, shape?: RingShape): Ring => {
@@ -959,13 +965,37 @@ interface BodyMemo {
 }
 const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
 
+/** A measured takeoff is superseded by an explicit choice of fitting. */
+export function measuredTapDepth(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): number | null {
+  const d = f.tapDepthMm;
+  return !f.family && f.fittingType === "tap" && d !== undefined && Number.isFinite(d) && d > 0 ? d : null;
+}
+
+/** Straight material only at measured tap ends. Other ends keep their existing
+ * full-axis convention in duct schedules and IFC, including unauthored defaults. */
+export function measuredRunPiece(elements: Elements, seg: RunSegment): Pick<RunSegment, "start" | "end"> {
+  if (seg.domain !== "duct" || seg.flex) return seg;
+  const measured = (link: PortRef | undefined) => {
+    const f = link && elements[link.elementId];
+    return f?.kind === "run_fitting" && measuredTapDepth(f) !== null ? link : undefined;
+  };
+  const start = measured(seg.links.start);
+  const end = measured(seg.links.end);
+  return start || end ? straightPiece(elements, { ...seg, links: { ...(start && { start }), ...(end && { end }) } }) : seg;
+}
+
+/** A family or a physical collar cuts back a straight end. A bare plate does not. */
+export function cutsStraightEnd(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): boolean {
+  return f.family !== undefined || measuredTapDepth(f) !== null;
+}
+
 /**
  * Whether views draw this fitting with its library body. One with no family is drawn as a leg from each opening to its
- * centre, except a cap: its one opening is at its centre, so a leg has no length and it would draw nothing. A cap is
+ * centre, except a measured tap or a cap: its one opening is at its centre, so a leg has no length and it would draw nothing. A cap is
  * drawn with its system's default shape, and its record still names no family.
  */
-export function drawsLibraryBody(f: Pick<RunFitting, "family" | "fittingType">): boolean {
-  return f.family !== undefined || f.fittingType === "cap";
+export function drawsLibraryBody(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): boolean {
+  return cutsStraightEnd(f) || f.fittingType === "cap";
 }
 
 /**

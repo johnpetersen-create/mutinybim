@@ -96,6 +96,8 @@ export interface ImportRuleContext {
   openingsIn?(wall: ImportProduct): readonly ImportProduct[];
   /** Explicit fills of this host whose classes opt into measuring frame depth. */
   readonly depthFills?: readonly ImportProduct[];
+  /** Distance from the run face to the source branch end, verified while seating a tap. */
+  readonly tapDepthMm?: number;
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

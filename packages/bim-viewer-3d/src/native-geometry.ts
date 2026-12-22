@@ -22,6 +22,8 @@ import {
   FITTING_FAMILY_POINT,
   faceOpeningMesh,
   isFaceConnection,
+  cutsStraightEnd,
+  drawsLibraryBody,
   fittingBody,
   fittingMesh,
   openSectionTubes,
@@ -455,8 +457,8 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
       return solid ? [solid] : [];
     }
   }
-  // Library fittings, including swept bends, draw their own body.
-  if (el.kind === "run_fitting" && model && el.family !== undefined) {
+  // Includes the source-depth plates and takeoffs on imported runs.
+  if (el.kind === "run_fitting" && model && drawsLibraryBody(el)) {
     const solid = fittingMeshSolid(el, model.elements, levelElevationMm, group);
     if (solid) return [solid];
   }
@@ -467,7 +469,7 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
   if (el.kind === "run_segment") {
     const libraryEnds = model !== undefined && [el.links.start, el.links.end].some((l) => {
       const f = l ? model.elements[l.elementId] : undefined;
-      return f?.kind === "run_fitting" && f.family !== undefined;
+      return f?.kind === "run_fitting" && cutsStraightEnd(f);
     });
     const piece = libraryEnds && model ? straightPiece(model.elements, el) : null;
     if (piece && piece.lengthMm <= 0) return [];
@@ -1634,12 +1636,12 @@ function cachedElementSolids(
     let dep2: unknown;
     let dep3: unknown;
     if (kind === "run_fitting") {
-      dep2 = el.family !== undefined ? fittingBody(model.elements, el) : undefined;
+      dep2 = drawsLibraryBody(el) ? fittingBody(model.elements, el) : undefined;
     } else {
       const startF = el.links.start ? model.elements[el.links.start.elementId] : undefined;
       const endF = el.links.end ? model.elements[el.links.end.elementId] : undefined;
-      dep2 = startF?.kind === "run_fitting" && startF.family !== undefined ? fittingBody(model.elements, startF) : startF;
-      dep3 = endF?.kind === "run_fitting" && endF.family !== undefined ? fittingBody(model.elements, endF) : endF;
+      dep2 = startF?.kind === "run_fitting" && cutsStraightEnd(startF) ? fittingBody(model.elements, startF) : startF;
+      dep3 = endF?.kind === "run_fitting" && cutsStraightEnd(endF) ? fittingBody(model.elements, endF) : endF;
     }
     const hit = elementSolidsMemo.get(el);
     if (

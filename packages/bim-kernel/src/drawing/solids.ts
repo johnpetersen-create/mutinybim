@@ -13,7 +13,7 @@ import { mountedPositions } from "../part-mount";
 import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex-path";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { drawsLibraryBody, fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { elementViewCategory } from "../categories/element";
@@ -167,7 +167,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       if (len3(along) < 1e-6) return null;
       const fromLibrary = [el.links.start, el.links.end].some((l) => {
         const f = l ? model.elements[l.elementId] : undefined;
-        return f?.kind === "run_fitting" && f.family !== undefined;
+        return f?.kind === "run_fitting" && cutsStraightEnd(f);
       });
       const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       const s = piece ? lift(piece.start, z) : a;

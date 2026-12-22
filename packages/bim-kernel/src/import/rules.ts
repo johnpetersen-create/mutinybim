@@ -2056,6 +2056,7 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
       ...(branch2 && second ? [{ id: OPPOSITE_BRANCH_PORT, position: second.branch, direction: second.outward, size: branch2.segment.size, link: { elementId: branch2.segment.id, port: branch2.end } }] : []),
     ],
     ...angle,
+    ...(!make && shape === SIDE_BRANCH && host.domain === "duct" && ctx.tapDepthMm !== undefined && { tapDepthMm: ctx.tapDepthMm }),
     host: hosted.angleDeg === undefined ? hosted : { ...hosted, dir: { x: at.outward.x, y: at.outward.y } },
     ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };

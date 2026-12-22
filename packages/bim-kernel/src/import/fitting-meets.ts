@@ -3,7 +3,7 @@ import type { RunSegment } from "../types";
 import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
 import type { ImportPoint, ImportPort, ImportProduct } from "./types";
-import { runSweep, type StraightSweep } from "./shape";
+import { runSweep, straightSweep, type StraightSweep } from "./shape";
 import { capFace, offsetFaceHit } from "./fitting-kinds";
 
 /**
@@ -143,6 +143,7 @@ function faceHit(run: StraightSweep, from: ImportPoint, dir: ImportPoint): Impor
 /** A fitting read as this pass reads it: its kind, where its openings are, and which runs are drawn on to where. */
 interface Reading {
   readonly type: string;
+  readonly tapDepthMm?: number;
   /** Each connection point given a place (the fitting's and the far ones), by id. */
   readonly points: ReadonlyMap<string, ImportPoint>;
   /** The run ends drawn on, each to its point. */
@@ -183,7 +184,8 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
     if (!hit || (side.at && dist(hit, side.at) > MEET_MM)) return null;
     // The branch drawn on along its own line, to across from the hit.
     const to = add(branch.at, mul(branch.out, dot(sub(hit, branch.at), branch.out)));
-    return { type: JUNCTION, points: at(hit, [branch], [side]), moves: [{ meeting: branch, to }] };
+    const tapDepthMm = dist(branch.at, to);
+    return { type: JUNCTION, ...(tapDepthMm > 1e-6 ? { tapDepthMm } : {}), points: at(hit, [branch], [side]), moves: [{ meeting: branch, to }] };
   }
   if (meetings.length === 3 && ends.length === 3) {
     const [a, b, c] = ends as [Meeting, Meeting, Meeting];
@@ -213,7 +215,7 @@ export function settleRank(reading: Reading | undefined): number {
 
 /** Proposals only. The original geometry and openings stay as supplied, even if a later rule declines the fitting. */
 export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p: ImportProduct) => boolean, isRun: (p: ImportProduct) => boolean): ReadonlyMap<string, Reading> {
-  const fittings = products.filter((p) => unsaid(p.predefinedType) && p.ports.length > 0 && isFitting(p));
+  const fittings = products.filter((p) => (unsaid(p.predefinedType) || (p.predefinedType === JUNCTION && !p.fittingMake && p.ports.length === 2)) && p.ports.length > 0 && isFitting(p));
   if (fittings.length === 0) return new Map();
   const owners = new Map<string, { readonly product: ImportProduct; readonly port: ImportPort }>();
   for (const product of products) for (const port of product.ports) owners.set(port.id, { product, port });
@@ -241,6 +243,16 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
     if (meetings.length !== fitting.ports.length) continue;
     const reading = readFitting(meetings) ?? readCap(fitting, meetings);
     if (!reading) continue;
+    // A declared junction already has a rule. Only reseat a physical collar if its one
+    // straight sweep exactly bridges the verified branch section and the trunk face.
+    if (fitting.predefinedType === JUNCTION) {
+      const move = reading.moves[0];
+      const from = move?.meeting.at;
+      const body = straightSweep(fitting.geometry);
+      if (!reading.tapDepthMm || !move || !from || !body || !sameSection(body, move.meeting.sweep)) continue;
+      if (!(dist(body.start, from) <= MEET_MM && dist(body.end, move.to) <= MEET_MM)
+        && !(dist(body.end, from) <= MEET_MM && dist(body.start, move.to) <= MEET_MM)) continue;
+    }
     // Positioned openings still need a local fitting. Check the proposed move to the face of a tap,
     // not just the distance to the host axis beyond that face.
     const box = fitting.geometry.bounds;
@@ -271,6 +283,7 @@ export function stageFitting(product: ImportProduct, reading: Reading, ctx: Impo
   const position = (port: ImportPort): ImportPort => ({ ...port, position: reading.points.get(port.id) ?? port.position });
   const staged: ImportRuleContext = {
     ...ctx,
+    ...(reading.tapDepthMm !== undefined && { tapDepthMm: reading.tapDepthMm }),
     converted: (id) => runs.get(id) ?? ctx.converted(id),
     joinedTo: (port) => ctx.joinedTo(port).map((join) => ({ ...join, port: position(join.port) })),
   };

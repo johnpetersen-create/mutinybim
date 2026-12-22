@@ -246,7 +246,7 @@ export default defineScript({
 
 ## ifc.fittings
 
-The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). For a measured cap, `at` gives the closing face. The run end stays at the joint. A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). Shows how an imported end cap or off-centre takeoff came in. Include `run_fitting` in `reads.kinds`. Read-only.
+The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). For a measured cap, `at` gives the closing face. The run end stays at the joint. A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). For a measured tap, `tapDepthMm` gives the distance from that face to the straight branch, otherwise null. Include `run_fitting` in `reads.kinds`. Read-only.
 
 ```ts
 fittings(ctx: ScriptContext, runId: string): IfcRunFittingsRead
@@ -293,7 +293,7 @@ export default defineScript({
     const run = ifc.fittings(ctx, TRUNK);
     ctx.report("Supply trunk fittings", run.fittings.map((f) => ({
       kind: f.fittingType, on: f.on, globalId: f.ifcGlobalId,
-      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t } : { at: f.at }),
+      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t, tapDepthMm: f.tapDepthMm } : { at: f.at }),
     })));
     if (ctx.model.find(RISER)) {
       const { size, plumb, widthAxis } = routes.section(ctx, RISER);

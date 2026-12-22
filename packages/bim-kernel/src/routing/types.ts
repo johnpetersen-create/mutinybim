@@ -256,6 +256,8 @@ export interface RunFitting extends RunElementBase {
   /** Authored: the library family (`FITTING_FAMILIES`) and its parameters. Absent on runs routed before families: the system's default applies. */
   readonly family?: string;
   readonly params?: Readonly<Record<string, number | string>>;
+  /** Measured distance from the trunk face to the straight branch for a tap without a named family. */
+  readonly tapDepthMm?: number;
   /** Authored: an engineer's own loss coefficient, which wins over every source. */
   readonly coefficientOverride?: CoefficientOverride;
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */

@@ -20298,7 +20298,7 @@ export default defineScript({
     const run = ifc.fittings(ctx, TRUNK);
     ctx.report("Supply trunk fittings", run.fittings.map((f) => ({
       kind: f.fittingType, on: f.on, globalId: f.ifcGlobalId,
-      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t } : { at: f.at }),
+      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t, tapDepthMm: f.tapDepthMm } : { at: f.at }),
     })));
     if (ctx.model.find(RISER)) {
       const { size, plumb, widthAxis } = routes.section(ctx, RISER);

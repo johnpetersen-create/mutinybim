@@ -4,7 +4,7 @@ import { partToWorld } from "../parts";
 import { flexPlanLines, flexPlanPoints } from "../routing/flex";
 import { FaceIndex, planProjector, projectSolid, splitHidden } from "./projection";
 import { elementSolid } from "./solids";
-import { drawsLibraryBody, fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
 import { resolveFitting } from "../routing/fittings/library";
 import { resolveSegmentFlowDirection } from "../routing/flow-direction";
 import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
@@ -935,7 +935,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   // Library fittings take real length: the straight piece stops where their bodies begin.
   const fromLibrary = [seg.links.start, seg.links.end].some((l) => {
     const f = l ? model.elements[l.elementId] : undefined;
-    return f?.kind === "run_fitting" && f.family !== undefined;
+    return f?.kind === "run_fitting" && cutsStraightEnd(f);
   });
   const piece = !singleLine && fromLibrary ? straightPiece(model.elements, seg) : null;
   const u = unit(sub(b, a));

@@ -36,6 +36,8 @@ import {
   elbowFrame,
   fittingBody,
   hasCapDepth,
+  measuredRunPiece,
+  measuredTapDepth,
   fittingMesh,
   insulationEnvelope,
   len3,
@@ -1026,12 +1028,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       for (const set of kept) {
         if (current) bag.keep(set);
         else if (set.kind === "quantities") {
-          // A straight pipe or duct sweeps its full axis. Recompute its standard
+          // Use the swept straight length, excluding a measured collar. Recompute its standard
           // Length after a join or edit. The chord of a flex run is not its length.
           if (element.kind === "run_segment" && !element.flex &&
               (entity === "IfcDuctSegment" || entity === "IfcPipeSegment") &&
               set.name === `Qto_${entity.slice(3)}BaseQuantities` && set.properties.some((p) => p.name === "Length")) {
-            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(element), unit: "mm" });
+            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(measuredRunPiece(els, element)), unit: "mm" });
             if (set.properties.length === 1) continue;
           }
           staleQuantitySets += 1;
@@ -1622,7 +1624,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (!envelope) warn(`${el.id}: the outside diameter is unknown. The body uses the trade size. Verify clearances against the selected product.`);
         else if (envelope.basis === "upper_bound") warn(`${el.id}: the body uses an upper bound for outside diameter. Verify the selected product before fabrication.`);
       }
-      const bounds = s.shape === "conduit" ? conduitEnds(el) : el.domain === "profile" ? straightPiece(els, el) : el;
+      const bounds = s.shape === "conduit" ? conduitEnds(el) : el.domain === "profile" ? straightPiece(els, el) : measuredRunPiece(els, el);
       if (bounds !== el) segmentEnds.set(el.id, bounds);
       // Flex is the tube the 3D view draws along its curve. A duct with flat sides lies the way the kernel draws it, as its ports and the fittings at its ends do: plumb, nothing else says which way it is turned.
       const body = el.flex
@@ -1687,7 +1689,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const resolved = fittingBody(els, el);
         // A measured cap is one straight sweep to its port. Write that exact leg below
         // so a reader can recover the closing face separately from the straight run.
-        if (!hasCapDepth(el)) {
+        const port = el.ports[0];
+        const face = port && resolved.faces[port.id];
+        if (port && face && measuredTapDepth(el) !== null) {
+          // The native route reaches the trunk face. IFC separates the straight
+          // branch and collar at the physical joint, including both mating ports.
+          const local = (v: Vec3) => ({ x: v.x - at.x, y: v.y - at.y, z: v.z - at.z });
+          const trunk = el.host && els[el.host.segmentId];
+          const along = trunk?.kind === "run_segment" ? { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } : undefined;
+          body = geo.legs([{ start: local(port.position), end: local(face.center), section: bodySectionOf(port.size), across: widthAxisOf(el.id, () => fittingWidthAt(els, el, port, along)) }]);
+          fittingFaces.set(el.id, resolved.faces);
+        } else if (!hasCapDepth(el)) {
           const mesh = fittingMesh(resolved);
           body = geo.mesh(mesh.positions.map((v, i) => v - (i % 3 === 0 ? at.x : i % 3 === 1 ? at.y : at.z)), mesh.indices, false);
         }
@@ -2387,9 +2399,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       continue;
     }
     const where = hostedPoints(trunk, el.host.s, el.host.side, el.host.dir, el.host.face, el.host.t, undefined, el.host);
-    push(branchesOn, trunk.id, { fitting: el, at: where.onAxis, outward: where.outward });
+    const joint = measuredTapDepth(el) !== null ? where.branch : where.onAxis;
+    push(branchesOn, trunk.id, { fitting: el, at: joint, outward: where.outward });
     // In the fitting's own coordinates when it is on the trunk's level; otherwise at the fitting's point.
-    trunkOf.set(el.id, { trunkId: trunk.id, at: el.levelId === trunk.levelId ? where.onAxis : el.position, outward: where.outward, along: { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } });
+    trunkOf.set(el.id, { trunkId: trunk.id, at: el.levelId === trunk.levelId ? joint : el.position, outward: where.outward, along: { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } });
   }
   // An inline item (a valve, a cleanout, a drip leg) sits on a pipe that stays one piece through it, and the kernel
   // stores no ports on it. It has a face at each end of its laying length along the pipe: the item gets a port there

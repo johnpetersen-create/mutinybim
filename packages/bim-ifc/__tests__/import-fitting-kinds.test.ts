@@ -9,9 +9,10 @@
  * Fails before the fix: every cap and off-centre tap here stayed linked as "a kind of fitting that isn't read from
  * the file yet".
  */
-import { DEFAULT_SETTINGS, asRevision, fittingBody, keptSetsCurrent, keptSetsOf, landImport, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, fittingBody, keptSetsCurrent, keptSetsOf, landImport, measuredRunPiece, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { legacyScheduleRecord } from "../../bim-kernel/src/schedules/records";
 import { elementSolid } from "../../bim-kernel/src/drawing/solids";
-import { exportIfc, importIfc } from "../src";
+import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
 import { SUPPLY, disc, duct, fitting, nearEndTap, rectDuct, rectDuctAlong } from "./fitting-kinds-fixtures";
 import { join, linkedReasons, material, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
@@ -220,13 +221,14 @@ function offsetTap(branch: { readonly side?: number; readonly top?: number; read
 }
 
 describe("taps off the centre of a rectangular duct's face", () => {
-  it.each([300, 350])("exports the source length only if seating the tap leaves the branch beginning at y=%s mm", (y) => {
+  it.each([300, 350])("exports the seated length and retains tracking when the source branch starts at y=%s mm", (y) => {
     const t = start();
     const trunk = rectDuct(t, "Trunk", 0, 4000, 0, 3150, 600, 300, 3);
     const b = duct(t, "Branch", [2000, y, 3210], [2000, 1500, 3210], 75);
     const tap = fitting(t, "Takeoff", [1900, 300, 3110], [2100, 350, 3310], 2);
     join(t, trunk.ports[2]!, tap.ports[0]!);
     join(t, tap.ports[1]!, b.ports[0]!);
+    t.pset("Tracking", [b.id], { Reference: "Sample takeoff branch" });
     const length = t.add("IFCQUANTITYLENGTH", `'Length',$,$,${1500 - y}.,$`);
     const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${b.id}),#${set}`);
@@ -238,7 +240,19 @@ describe("taps off the centre of a rectangular duct's face", () => {
     expect(keptSetsOf(branch, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
     expect(keptSetsCurrent(branch, model.elements)).toBe(y === 300);
     const out = exportIfc({ model, project: PROJECT, timeStamp: "2026-12-20T00:00:00" });
-    expect(out.text.includes("Qto_DuctSegmentBaseQuantities")).toBe(y === 300);
+    const back = readIfcSource(out.text, READ);
+    const ductB = back.products.find((item) => item.entity === "IfcDuctSegment" && item.geometry.extrusions[0]?.along.y);
+    const straight = measuredRunPiece(model.elements, branch);
+    expect(straight.start.y).toBe(y);
+    const row = legacyScheduleRecord(model, branch, []);
+    expect(row?.numbers.length).toBe(1500 - y);
+    expect(row?.reads).toContain(branch.links.start?.elementId);
+    const body = elementSolid(model, branch, 0);
+    expect(body?.pieces[0]?.r0[0]?.y).toBe(y);
+    expect(body?.pieces[0]?.r1[0]?.y).toBe(1500);
+    expect(ductB?.geometry.extrusions[0]?.along.y).toBeCloseTo(1500 - y, 6);
+    expect(ductB?.runLength).toBe(1500 - y);
+    expect(ductB?.properties.Tracking?.Reference).toBe("Sample takeoff branch");
   });
 
   it("reads a branch out of the side above the centre line as a tap that far up the side", () => {
@@ -356,7 +370,7 @@ function fittingsOf(model: ModelState) {
   const runOf = (id: string) => runs.findIndex((r) => r.id === id);
   return Object.values(model.elements)
     .filter((e): e is RunFitting => e.kind === "run_fitting")
-    .map((f) => ({ type: f.fittingType, at: f.position, host: f.host ? { ...f.host, segmentId: runOf(f.host.segmentId) } : undefined }))
+    .map((f) => ({ type: f.fittingType, depth: f.tapDepthMm, at: f.position, host: f.host ? { ...f.host, segmentId: runOf(f.host.segmentId) } : undefined }))
     .sort((a, b) => a.type.localeCompare(b.type));
 }
 
@@ -377,6 +391,7 @@ describe("export → import → export", () => {
     expect(linkedReasons(again)).toEqual([]);
     const second = landImport(empty(), again.records);
     expect(second.dropped).toEqual([]);
+    expect(fittingsOf(first.model).find((f) => f.type === "tap")?.depth).toBe(50);
     expect(fittingsOf(second.model)).toEqual(fittingsOf(first.model));
     expect(segments(again).find((s) => s.size.shape === "rect")?.start.x).toBe(1000);
     expect(fittingsOf(first.model).map((f) => f.type)).toEqual(["cap", "tap"]);

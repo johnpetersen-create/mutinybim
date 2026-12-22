@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, measuredTapDepth, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -77,6 +77,8 @@ export interface IfcRunFitting {
   readonly elementId: string;
   /** elbow, transition, tap, tee, wye, cap, offset or accessory. */
   readonly fittingType: string;
+  /** Measured distance from the trunk face to the straight branch, mm. Null when unknown or superseded by a family. */
+  readonly tapDepthMm: number | null;
   readonly label: string;
   /** Its GlobalId in the file it was imported from; null when it was drawn here. */
   readonly ifcGlobalId: string | null;
@@ -212,7 +214,7 @@ export const ifc = {
       const read = (id: string | undefined, on: IfcRunFitting["on"]): IfcRunFitting[] => {
         const f = id ? model.elements[id] : undefined;
         if (!f || f.kind !== "run_fitting" || ("deleted" in f && f.deleted)) return [];
-        const base = { elementId: f.id as string, fittingType: f.fittingType as string, label: f.label, ifcGlobalId: globalIdOf(f), at: { x: r(f.position.x), y: r(f.position.y), z: r(f.position.z) }, on };
+        const base = { elementId: f.id as string, fittingType: f.fittingType as string, tapDepthMm: measuredTapDepth(f), label: f.label, ifcGlobalId: globalIdOf(f), at: { x: r(f.position.x), y: r(f.position.y), z: r(f.position.z) }, on };
         const h = on === "branch" ? f.host : undefined;
         if (!h || h.segmentId !== run.id) return on === "branch" ? [] : [base];
         const face = h.dir ? "level" : h.face ?? (h.side > 0 ? "left" : "right");
