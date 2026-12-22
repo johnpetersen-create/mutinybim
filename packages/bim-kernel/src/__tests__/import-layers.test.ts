@@ -16,8 +16,8 @@
  * - Layer rules: a lower layer importing a higher one fails, unless the edge
  *   is listed in the baseline (today's debts, shrink-only).
  *
- * When a baseline entry no longer occurs the test still passes and says so:
- * delete the entry (the ratchet only goes down).
+ * A baseline entry that no longer occurs fails too, because it would let the
+ * same import back in unnoticed: delete the entry (the ratchet only goes down).
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -279,16 +279,17 @@ function ratchet(groups: readonly (readonly string[])[], violations: Readonly<Re
   const stale: string[] = [];
   const cycles: (readonly string[])[] = [];
   const edges: { rule: LayerRule; edge: string }[] = [];
-  const matched = new Set<number>();
   for (const group of groups) {
-    const at = baseline.runtimeCycleGroups.findIndex((b) => group.every((f) => b.includes(f)));
-    if (at < 0) {
+    if (!baseline.runtimeCycleGroups.some((b) => group.every((f) => b.includes(f)))) {
       failures.push(`New or grown runtime import cycle (${group.length} files): ${group.join(", ")}`);
       cycles.push(group);
-    } else matched.add(at);
+    }
   }
   baseline.runtimeCycleGroups.forEach((b, i) => {
-    if (!matched.has(i)) stale.push(`Baseline cycle group ${i} (${b.length} files) is gone. Delete it from runtimeCycleGroups in ${rel(BASELINE_FILE)} and commit that.`);
+    const left = groups.filter((group) => group.every((f) => b.includes(f)));
+    if (left.some((group) => group.length === b.length)) return;
+    if (left.length > 0) stale.push(`Baseline cycle group ${i} got smaller. Replace it in runtimeCycleGroups in ${rel(BASELINE_FILE)} with ${left.map((group) => JSON.stringify(group)).join(", ")} and commit that.`);
+    else stale.push(`Baseline cycle group ${i} (${b.length} files) is gone. Delete it from runtimeCycleGroups in ${rel(BASELINE_FILE)} and commit that.`);
   });
   for (const rule of LAYER_RULES) {
     const allowed = new Set(baseline.layerViolations[rule.id] ?? []);
@@ -381,9 +382,8 @@ describe("MutinyBIM import layers", () => {
 
   it("has no runtime import cycle or layer violation beyond the baseline", () => {
     const report = ratchet(cycleGroups(graph), layerViolations(graph, relativeEdges), baseline);
-    for (const note of report.stale) console.warn(`[import-layers] ${note}`);
     if (report.failures.length > 0) throw new Error(explain(report, graph, lines));
-    expect(report.failures).toEqual([]);
+    if (report.stale.length > 0) throw new Error(report.stale.join("\n"));
   });
 
   it("fails on the round-4 shape: the spine importing view and organization commands again", () => {
@@ -414,6 +414,21 @@ describe("MutinyBIM import layers", () => {
     expect(text).toContain(`use \`import type\``);
     expect(text).toContain(`\n  ${from}:7 imports ${to}`);
     expect(text).toContain("\n  a.ts:2 imports b.ts\n  b.ts:3 imports a.ts\n");
+  });
+
+  it("a baseline entry that no longer occurs is reported with where to delete it", () => {
+    const report = ratchet([], {}, { runtimeCycleGroups: [["a.ts", "b.ts"]], layerViolations: { "public-entry-only": ["a.ts -> b.ts"] } });
+    expect(report.failures).toEqual([]);
+    expect(report.stale).toEqual([
+      expect.stringContaining("Delete it from runtimeCycleGroups in packages/bim-kernel/src/__tests__/import-cycles.baseline.json"),
+      expect.stringContaining('"a.ts -> b.ts" no longer occurs. Delete it from public-entry-only in packages/bim-kernel/src/__tests__/import-cycles.baseline.json'),
+    ]);
+  });
+
+  it("a cycle that lost a file is reported with the smaller group to keep", () => {
+    const stale = (group: string[]) => ratchet([group], {}, { runtimeCycleGroups: [["a.ts", "b.ts", "c.ts"]], layerViolations: {} }).stale;
+    expect(stale(["a.ts", "b.ts"])).toEqual([expect.stringContaining('with ["a.ts","b.ts"] and commit that.')]);
+    expect(stale(["a.ts", "b.ts", "c.ts"])).toEqual([]);
   });
 
   it("finds a deliberately added two-file cycle", () => {

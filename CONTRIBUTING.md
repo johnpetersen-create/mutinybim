@@ -290,7 +290,8 @@ these rules.
   Never raise a budget to get a green build.
 - **Ratchets only go down.** Some tests keep counts: trade words in the
   kernel, import cycles, layer violations. A count may fall. It may never
-  rise. When yours falls, lower the baseline in the same pull request.
+  rise. When yours falls, lower the baseline in the same pull request. Most
+  of these checks fail until you do, and print the command or edit to make.
 - **Open value lists.** Stored ids stay open strings: readers keep values they
   do not know, writers are strict. A newer server must never break an older
   browser.

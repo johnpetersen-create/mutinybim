@@ -15,14 +15,14 @@
  * a choice someone makes on purpose.
  *
  * Fails when a file's count rises, or when a file the baseline doesn't list
- * has one. Passes and prints the new numbers when a count falls: lower
- * `r257-lengths-in-display-units.baseline.json` to them
- * (R257_LENGTHS_WRITE=1 rewrites it; only ever commit a baseline that goes
- * down).
+ * has one. Also fails when a count falls and the baseline doesn't, because
+ * the gap would hide the next one: R257_LENGTHS_WRITE=1 rewrites
+ * `r257-lengths-in-display-units.baseline.json`. Only ever commit
+ * a baseline that goes down.
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { hitsIn, whereNew, type Rise } from "./new-lines";
+import { hitsIn, tooHigh, whereNew, type Rise } from "./new-lines";
 
 const PACKAGES = path.join(__dirname, "..", "..");
 const REPO = path.join(PACKAGES, "..");
@@ -93,8 +93,8 @@ describe("r257 lengths in display units", () => {
       })));
     }
     expect(rises).toEqual([]);
-    const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-    if (total(now) < total(baseline)) console.log(`[r257-lengths] raw-mm and private-imperial lengths fell ${total(baseline)} -> ${total(now)}. Run \`R257_LENGTHS_WRITE=1 npx jest packages/bim-kernel/__tests__/r257-lengths-in-display-units.test.ts\` and commit the lower counts in r257-lengths-in-display-units.baseline.json.`);
+    const high = tooHigh(baseline, now, "Run `R257_LENGTHS_WRITE=1 npx jest packages/bim-kernel/__tests__/r257-lengths-in-display-units.test.ts` and commit r257-lengths-in-display-units.baseline.json.");
+    if (high !== null) throw new Error(high);
   });
 
   it("a failure names the line and what to use instead", () => {

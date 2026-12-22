@@ -14,9 +14,9 @@
  * case-insensitively, with each term and its plural (`circuit`, `circuits`).
  *
  * Fails when a term's total rises, or when a file the baseline doesn't list
- * uses any term. Passes and prints the new numbers when a total falls: lower
- * `trade-terms.baseline.json` to them (TRADE_TERMS_WRITE=1 rewrites it; only
- * ever commit a baseline that goes down).
+ * uses any term. Also fails when a total falls and the baseline doesn't,
+ * because the gap would hide the next word: TRADE_TERMS_WRITE=1 rewrites
+ * `trade-terms.baseline.json`. Only ever commit a baseline that goes down.
  *
  * The terms, and why each is a trade's and not the kernel's:
  * - electrical, plumbing, mechanical: the three first-party trades by name.
@@ -36,7 +36,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { newHits, show, type Hit } from "../../__tests__/new-lines";
+import { newHits, show, tooHigh, type Hit } from "../../__tests__/new-lines";
 
 const TERMS = [
   "electrical", "plumbing", "mechanical",
@@ -147,7 +147,7 @@ describe("trade terms in packages/bim-kernel (shrink-only)", () => {
     const now = countKernel();
     const ms = performance.now() - t0;
     if (process.env.TRADE_TERMS_WRITE === "1") {
-      const baseline: Baseline = { comment: "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: lower these when a trade moves into a pack; never raise one.", terms: [...TERMS], files: now };
+      const baseline: Baseline = { comment: "Trade-specific words per kernel source file (trade-terms.test.ts). Shrink-only: each word's total over all files may fall, never rise. One file's count may rise when a word moves between files.", terms: [...TERMS], files: now };
       writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, 2)}\n`);
     }
     const baseline = readBaseline();
@@ -156,11 +156,11 @@ describe("trade terms in packages/bim-kernel (shrink-only)", () => {
     const is = totals(now);
     const rose = TERMS.filter((t) => is[t] > was[t]).map((t) => `${t}: ${was[t]} → ${is[t]}`);
     const newFiles = Object.keys(now).filter((f) => !(f in baseline.files)).map((f) => `${f} (${Object.entries(now[f] ?? {}).map(([t, n]) => `${t} ${n}`).join(", ")})`);
-    const fell = TERMS.filter((t) => is[t] < was[t]).map((t) => `${t}: ${was[t]} → ${is[t]}`);
     const problem = failure(now, baseline.files, (file) => readFileSync(path.join(ROOT, file), "utf8"));
     if (problem !== null) throw new Error(problem);
     expect({ rose, newFiles }).toEqual({ rose: [], newFiles: [] });
-    if (fell.length > 0) process.stdout.write(`[trade-terms] fewer trade terms in the kernel: ${fell.join("; ")}. Run \`TRADE_TERMS_WRITE=1 npx jest packages/bim-kernel/src/__tests__/trade-terms.test.ts\` and commit the lower counts in trade-terms.baseline.json.\n`);
+    const high = tooHigh(was, is, "Run `TRADE_TERMS_WRITE=1 npx jest packages/bim-kernel/src/__tests__/trade-terms.test.ts` and commit trade-terms.baseline.json.");
+    if (high !== null) throw new Error(high);
     expect(ms).toBeLessThan(2000);
   });
 
