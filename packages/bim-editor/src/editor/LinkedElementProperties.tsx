@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CircleAlert, ListX, MapPin } from 'lucide-react'
-import { linkedPropertiesAdvice } from '@permitzip/bim-kernel'
+import { linkedPropertiesAdvice } from '@permitzip/bim-library/ifc-authoring-tools'
 import type { PropertyRow, ReferenceItemProperties } from '@permitzip/bim-viewer-3d'
 import type { RevitElementParameters, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ui/accordion'

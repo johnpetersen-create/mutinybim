@@ -4,7 +4,8 @@
  * property sets (type values), quantity sets, the systems it belongs to and
  * its connection ports. Reads Fragments item data; no three.js here.
  */
-import { ifcAuthoringTool, ifcHeaderProgram, linkedGlobalIdSchema } from "@permitzip/bim-kernel";
+import { ifcAuthoringTool, ifcHeaderProgram } from "@permitzip/bim-library/ifc-authoring-tools";
+import { linkedGlobalIdSchema } from "@permitzip/bim-kernel";
 import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
 
 export interface PropertyRow {

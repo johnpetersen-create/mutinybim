@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ifcAuthoringTool, linkedPropertiesAdvice, type Command, type IfcAuthoringEvidence } from "@permitzip/bim-kernel";
+import { ifcAuthoringTool, linkedPropertiesAdvice, type IfcAuthoringEvidence } from "@permitzip/bim-library";
+import type { Command } from "@permitzip/bim-kernel";
 
 /**
  * G-923: what the properties panel tells a person who selects an element of a linked IFC that carries no
  * properties. The advice names the program the file says wrote it, never Revit unless the file is Revit's, and is
- * neutral when the file doesn't say. Each row is worked by the kernel's own `ifcAuthoringTool` and
+ * neutral when the file doesn't say. Each row is worked by the IFC adapter's `ifcAuthoringTool` and
  * `linkedPropertiesAdvice`, the functions behind the panel, from what a file states: its IfcApplication's full name
  * and its FILE_NAME header.
  */

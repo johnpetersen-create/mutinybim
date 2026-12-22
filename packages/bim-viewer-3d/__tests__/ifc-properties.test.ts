@@ -194,6 +194,7 @@ describe("the program that wrote a linked file survives conversion", () => {
   const NO_HEADER = "FILE_NAME('f.ifc','2026-12-21T00:00:00',('Someone'),('Office'),'IFC Engine DLL','none','');";
 
   it("names the IfcApplication the conversion keeps", async () => {
+    expect(await authoringTool(withSource(NO_HEADER, "'Autodesk Revit Architecture 2024 (ENU)','Revit'"), true)).toBe("Revit");
     expect(await authoringTool(withSource(NO_HEADER, "'ARCHICAD-64','ArchiCAD'"), true)).toBe("Archicad");
     expect(await authoringTool(withSource(NO_HEADER, "'Synthetic','SYN'"), true)).toBe("Synthetic");
   }, 60_000);

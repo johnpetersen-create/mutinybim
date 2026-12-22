@@ -89,7 +89,6 @@ export * from "./reference-contact";
 export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";
-export * from "./linked-authoring-tool";
 export * from "./reference-geometry";
 export * from "./commands/levels";
 export * from "./routing/types";

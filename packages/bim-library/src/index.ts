@@ -9,6 +9,7 @@ export * from "./validate";
 export * from "./file-provider";
 export * from "./conformance";
 export * from "./builtin/aec";
+export * from "./builtin/ifc-authoring-tools";
 export * from "./builtin/mep";
 export * from "./builtin/round-damper";
 export * from "./space-uses";
