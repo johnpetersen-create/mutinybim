@@ -2076,9 +2076,6 @@
     }
   },
   "packages/bim-lint/src/geometry/member.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
-    },
     "no-restricted-syntax": {
       "count": 1
     }

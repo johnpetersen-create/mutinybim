@@ -519,6 +519,30 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
   return out;
 }
 
+/** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
+const BODILESS_KINDS: ReadonlySet<string> = new Set([
+  "view", "view_template", "sheet", "viewport", "tag", "dimension", "drawing_item",
+  "determination", "question", "requirement_state", "observation", "issued_artifact",
+]);
+
+/**
+ * Whether a check with these options could answer differently after an edit to
+ * records of `kinds` only. False for a sheet title or a text note, so a host
+ * can skip indexing the whole model. An unknown kind, or a rule that reads
+ * one of them, is checked.
+ */
+export function clashChecksRead(model: ModelState, options: RawClashReportOptions, kinds: Iterable<string>): boolean {
+  const asked = [...new Set(kinds)];
+  if (asked.some((kind) => !BODILESS_KINDS.has(kind))) return true;
+  if (asked.length === 0) return false;
+  const types = allowedRules(options.types);
+  const only = options.onlyRules ? new Set(options.onlyRules) : null;
+  const config = readLintConfig({ ruleset: options.ruleset ?? (only ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
+  return rulesFor([...activeLintRules(), ...PROXIMITY_REVIEWS], effectiveLintConfig(model, config))
+    .filter((rule) => (!types || types.has(rule.id)) && (!only || only.has(rule.id)))
+    .some((rule) => !rule.kinds || [...rule.kinds, ...(rule.reads ?? [])].some((kind) => asked.includes(kind)));
+}
+
 /** Named inputs for a scoped host to look up under the model's installed add-ons. */
 export function junctionInputRules() {
   return activeLintRules().flatMap(rule =>
@@ -560,9 +584,11 @@ export function evaluateClashes(
   touchedIds: readonly string[] = [],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
+  /** Stop with an error once `performance.now()` passes this. Tested between elements, not while the model is indexed. */
+  deadline?: number,
 ): readonly Finding[] {
   const scoped = touchedScopeOf(model, options, touchedIds)?.ids ?? touchedIds;
-  return evaluateScopedClashes(model, options, scoped, input, linkedSources);
+  return evaluateScopedClashes(model, options, scoped, input, linkedSources, deadline);
 }
 
 // Re-expanding a bounded scope would add the next page of instances while
@@ -573,6 +599,7 @@ function evaluateScopedClashes(
   scoped: readonly string[],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
+  deadline?: number,
 ): readonly Finding[] {
   const scope: ClashScope = options.scope ?? "all";
   const ids =
@@ -650,6 +677,7 @@ function evaluateScopedClashes(
   }
   const raw = engine.check({
     config,
+    ...(deadline !== undefined ? { deadline } : {}),
     ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(only ? { onlyRules: only } : {}),

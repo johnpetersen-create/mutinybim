@@ -11,7 +11,11 @@ import {
   executeCommand,
   withUpgradePolicy,
   type ModelState,
+  type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
+import { pinSpaceUse } from "@permitzip/bim-calc";
+import { BUILTIN_SPACE_USES, SPACE_USE_LIBRARY_ID, SPACE_USE_RATE_TARGETS } from "@permitzip/bim-library";
+import { setAirflowBasis } from "@permitzip/bim-pack-thermal";
 import {
   HVAC_LOADS_TABLE_KIND,
   PSYCHROMETRIC_COIL_TABLE_KIND,
@@ -104,5 +108,68 @@ describe("Sheet M-301 HVAC Loads & Psychrometric Coil block tables (#307)", () =
     expect(block.text).toContain("Summer 0.4% DOAS Enthalpy");
     expect(block.text).toContain("Winter 99.6% Heating");
     expect(block.text).toContain("Richmond, VA");
+  });
+
+  describe("a saved airflow that could count the outdoor air's load", () => {
+    /** The studio on one unit, its load saved by the design-day calculation. `current` also saves how the airflow was sized. */
+    const saved = (current: boolean): ModelState => {
+      let model = makeModelWithLoads();
+      const run = (command: Parameters<typeof executeCommand>[1]) => {
+        const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+        if (!result.ok) throw new Error(result.error.message);
+        model = result.model;
+      };
+      const old = model.elements[asElementId("lp-104")];
+      if (old?.kind !== "load_point") throw new Error("lp-104");
+      const values = current ? setAirflowBasis(old.values, { roomCoolingSensibleW: 3900, roomHeatingW: 3000, coolingSupplyDeltaTC: 75 / 9, heatingSupplyDeltaTC: 170 / 9 }) : old.values;
+      run({ type: "edit_load_point", loadId: old.id, values, source: { kind: "calc", ref: "thermal:ashrae_design_day_reference:abc" } });
+      const partType: PartTypeDefinition = {
+        familyName: "Rooftop unit", typeName: "900 cfm", category: "mechanical_equipment",
+        typeParams: [{ name: "supply_cfm", label: "Supply airflow", kind: "number", unit: "cfm" }], typeValues: { supply_cfm: 900 },
+        instanceParams: [], geometry: [{ kind: "box", center: [0, 0, 500], size: [1000, 1000, 1000] }], connectors: [], symbol: [{ kind: "rect", center: [0, 0], size: [1000, 1000] }], tagFields: [], source: { kind: "builtin", libraryVersion: "test" },
+      };
+      run({ type: "place_part", partId: asElementId("rtu"), typeId: asElementId("test:rtu@1"), levelId: asElementId("L1"), position: { x: 20_000, y: 0 }, mark: "RTU-9", partType });
+      run({ type: "create_zone", zoneId: asElementId("z-104"), name: "Studio", purpose: "thermal", spaceIds: [asElementId("sp-104")], servedBy: asElementId("rtu") });
+      // An office, so the 62.1 check has an outdoor air rate and runs.
+      const office = BUILTIN_SPACE_USES.find((u) => u.id === "office_space");
+      const use = office ? pinSpaceUse(SPACE_USE_LIBRARY_ID, office, SPACE_USE_RATE_TARGETS) : "office_space";
+      const studio = model.elements["sp-104"];
+      if (typeof use === "string" || studio?.kind !== "space") throw new Error("no office use");
+      return { ...model, elements: { ...model.elements, "sp-104": { ...studio, use } } };
+    };
+
+    it("prints with a mark and the reason, not as a current airflow", () => {
+      const block = renderHvacLoadsTable(saved(false), { kind: "model" });
+      expect(block.text).toContain("| 640 * |");
+      expect(block.text).toContain("CAN'T CHECK: * 1 of 1 room airflow is out of date");
+      expect(block.unresolved).toEqual(["hvac_loads.supply_airflow"]);
+      expect(block.text).not.toContain("Assumes supply air");
+    });
+
+    it("never reaches the coil or the ASHRAE 62.1 check", () => {
+      const stale = renderPsychrometricCoilTable(saved(false), { kind: "model" });
+      expect(stale.text).toContain("Coil Total Load | — | Btu/h | Needs current room airflows");
+      expect(stale.text).not.toContain("Mixed Air");
+      expect(stale.text).not.toContain("640");
+      expect(stale.text).toContain("Vps = 900 CFM");
+      expect(stale.text).toContain("CAN'T CHECK: the coil load. ASHRAE 62.1 figures leave out the rooms' saved airflows. 1 of 1 room airflow is out of date");
+      expect(stale.unresolved).toContain("hvac_loads.supply_airflow");
+
+      const current = renderPsychrometricCoilTable(saved(true), { kind: "model" });
+      expect(current.text).toContain("@ 640 CFM");
+      expect(current.text).toContain("Vps = 640 CFM");
+      expect(current.text).not.toContain("out of date");
+    });
+
+    it("prints the supply air a current airflow assumes, in the model's units", () => {
+      const model = saved(true);
+      const printed = renderHvacLoadsTable(model, { kind: "model" });
+      expect(printed.text).toContain("Assumes supply air 15 °F below the room in cooling and 34 °F above it in heating");
+      expect(printed.text).not.toContain("out of date");
+      expect(printed.unresolved).toEqual([]);
+      const metric = renderHvacLoadsTable({ ...model, settings: { ...model.settings, unitSystem: "metric" } }, { kind: "model" });
+      expect(metric.text).toMatch(/Assumes supply air 8\.3 \S+ below the room in cooling and 18\.9 \S+ above it/);
+      expect(metric.text).not.toContain("°F");
+    });
   });
 });

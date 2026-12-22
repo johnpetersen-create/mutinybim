@@ -1,32 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 import { writeFileSync } from "node:fs";
 import { setPriority } from "node:os";
+import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { ensureFirstPartyAddOns } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
-import { elementsFromRows, meshFileBodies, type BimElement, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elementsFromRows, meshFileBodies, type BimElement, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ObjectClass, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
 import type { ScriptRenderedImage } from "../host";
 import { installLocalOptInAddOns } from "../local/opt-in";
+import { printPdf, type PdfPrintJob } from "../scripts/print-pdf";
 import { renderScriptRequests } from "../scripts/render-images";
+import { savedDrawingsHere, type DrawnImage, type DrawnPdf, type ImageDrawing, type ViewPdfDrawing } from "./saved-drawings";
 import { solidEngineFor } from "./solid-engine";
 
 /**
  * The process that draws sheets and views for `views.ts`: it is sent a saved
- * model in pieces, draws each picture with the renderer every host uses
- * (`renderScriptRequests`), and answers with each as it is made, so the ones
- * finished before a limit still reach the script. It serves one job at a time
- * and forgets each when the next begins.
+ * model in pieces, draws each picture or PDF with the code every host uses
+ * (`renderScriptRequests`, `printPdf`, `savedDrawingsHere`), and answers with
+ * each as it is made, so the pictures finished before a limit still reach the
+ * script. It serves one job at a time and forgets each when the next begins.
  */
+
+/** What one job draws. */
+export type RenderTask =
+  | {
+      readonly pictures: readonly ScriptRenderRequest[];
+      readonly backgrounds: ViewBackgrounds;
+      readonly fonts: { readonly fontFiles?: readonly string[]; readonly fontDirs?: readonly string[] };
+    }
+  /** Each PDF with the linked plans its own sheets show. The first refusal ends the job. */
+  | { readonly pdfs: readonly PdfPrintJob[]; readonly backgrounds: readonly (ViewBackgrounds | undefined)[] }
+  /** `classes`: every class of a firm's library. Absent: the built-in categories. */
+  | { readonly drawing: ImageDrawing; readonly classes?: readonly ObjectClass[] }
+  | { readonly viewPdf: ViewPdfDrawing; readonly classes?: readonly ObjectClass[] };
 
 /** Server to renderer. A model comes as `job`, any number of pieces, then `draw`. */
 export type ViewRenderInput =
   | {
       readonly job: {
         readonly model: Omit<ModelState, "elements">;
-        readonly requests: readonly ScriptRenderRequest[];
+        /** The model's own keys in order, `elements` among them: a PDF names the model by a digest of its JSON. */
+        readonly keys: readonly string[];
+        readonly task: RenderTask;
         readonly linked: readonly Omit<LinkedSurfaceSource, "elements">[];
-        readonly backgrounds: ViewBackgrounds;
-        readonly fonts: { readonly fontFiles?: readonly string[]; readonly fontDirs?: readonly string[] };
         /** Add-ons the server draws this model with, `id@version`. */
         readonly addOns: readonly string[];
       };
@@ -40,7 +57,10 @@ export type ViewRenderInput =
 /** Renderer to server. */
 export type ViewRenderAnswer =
   | { readonly image: ScriptRenderedImage; readonly index: number }
-  /** This picture was refused, or there is nothing of that id to draw (no words). */
+  | { readonly pdf: ExportedArtifact; readonly index: number }
+  | { readonly drawn: DrawnImage; readonly index: number }
+  | { readonly drawnPdf: DrawnPdf; readonly index: number }
+  /** This part was refused, or there is nothing of that id to draw (no words). */
   | { readonly index: number; readonly refused?: string }
   | { readonly done: true }
   /** Nothing of the job can be drawn. */
@@ -59,16 +79,31 @@ try {
 }
 
 ensureFirstPartyAddOns();
+ensureBimChartKinds();
 await installLocalOptInAddOns();
 
 let job: Extract<ViewRenderInput, { job: unknown }>["job"] | undefined;
 let rows: BimElement[] = [];
 let linked: LinkedSurfaceElement[][] = [];
 
+/** The categories a firm's library draws with, rebuilt from its classes over the built-in ones. */
+function categoriesOf(classes: readonly ObjectClass[] | undefined): CategoryRegistry {
+  if (!classes) return builtinCategoryRegistry();
+  const base = builtinRegistry();
+  const layered = base.extend();
+  for (const cls of classes) {
+    if (base.getClass(cls.id)) layered.replaceClass(cls);
+    else layered.addClass(cls);
+  }
+  return buildCategoryRegistry({ classes: layered.build() });
+}
+
 async function draw(): Promise<void> {
   if (!job) return;
-  const { requests, backgrounds, fonts, addOns } = job;
-  const model: ModelState = { ...job.model, elements: elementsFromRows(rows) };
+  const { task, addOns, keys } = job;
+  // Named first in the model's own order: the spreads after fill the values in without moving a key.
+  const inOrder = Object.fromEntries(keys.map((key) => [key, undefined]));
+  const model: ModelState = { ...inOrder, ...job.model, elements: elementsFromRows(rows) };
   const linked3d = job.linked.map((source, i): LinkedSurfaceSource => ({ ...source, elements: linked[i] ?? [] }));
   job = undefined;
   rows = [];
@@ -77,12 +112,32 @@ async function draw(): Promise<void> {
   const missing = addOns.filter((id) => !here.has(id));
   if (missing.length > 0) return answer({ failed: `This model draws with add-ons the view renderer doesn't have (${missing.join(", ")}). List them in MUTINYBIM_OPT_IN_ADDONS and restart the server.` });
   await solidEngineFor(model);
-  for (const [index, request] of requests.entries()) {
+  if ("pictures" in task) {
+    for (const [index, request] of task.pictures.entries()) {
+      try {
+        const [image] = await renderScriptRequests(model, [request], { ...task.fonts, backgrounds: task.backgrounds, linked3d });
+        await answer(image ? { image, index } : { index });
+      } catch (err) {
+        await answer({ index, refused: words(err) });
+      }
+    }
+  } else if ("pdfs" in task) {
+    for (const [index, pdf] of task.pdfs.entries()) {
+      try {
+        await answer({ pdf: await printPdf(model, pdf, task.backgrounds[index]), index });
+      } catch (err) {
+        await answer({ index, refused: words(err) });
+        break;
+      }
+    }
+  } else {
     try {
-      const [image] = await renderScriptRequests(model, [request], { ...fonts, backgrounds, linked3d });
-      await answer(image ? { image, index } : { index });
+      const categories = categoriesOf(task.classes);
+      await answer("drawing" in task
+        ? { drawn: await savedDrawingsHere.image(model, task.drawing, { categories }), index: 0 }
+        : { drawnPdf: await savedDrawingsHere.viewPdf(model, task.viewPdf, { categories }), index: 0 });
     } catch (err) {
-      await answer({ index, refused: words(err) });
+      await answer({ index: 0, refused: words(err) });
     }
   }
   await answer({ done: true });

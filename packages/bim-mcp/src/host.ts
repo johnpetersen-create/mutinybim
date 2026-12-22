@@ -106,7 +106,12 @@ export type ScriptFileExporter = (
   args: { project_id: string; model_id?: string },
   model: ModelState,
   requests: readonly ScriptExportRequest[],
-  context?: { readonly approvedWrite: boolean; readonly pinnedSheet?: PinnedSheetAccess },
+  context?: {
+    readonly approvedWrite: boolean;
+    readonly pinnedSheet?: PinnedSheetAccess;
+    /** Aborts when the caller stops waiting for a run's files. Never given for an approved export, which carries on. */
+    readonly signal?: AbortSignal;
+  },
 ) => Promise<readonly ScriptExportedFile[]>;
 
 /** A command built against the model the edit will land on, or the refusal in words. */

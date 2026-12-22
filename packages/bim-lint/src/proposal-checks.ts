@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, elementEntries, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { activePackSet, withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { LintEngine } from "./engine";
 import { activeLintRules } from "./rules";
 import { rulesFor } from "./rules/registry";
@@ -111,6 +112,8 @@ export interface MergeProposalChecks {
 export interface MergeProposalCheckOptions {
   /** Revision pins from the preview. The check input remains the source model. */
   readonly comparison?: { readonly baseRevision: number; readonly mainHead: number };
+  /** Work kept from earlier checks of this model and its branches. The answer is the same without it. */
+  readonly reuse?: ProposalCheckReuse;
   /** How many findings `top` lists (default 10, at most 50). */
   readonly top?: number;
   /** Optional total limit on sheets read. Skipped sheets keep the check incomplete. */
@@ -152,7 +155,98 @@ function live(model: ModelState, id: string): BimElement | undefined {
   return isLiveElement(el) ? el : undefined;
 }
 
-function clashFindings(model: ModelState, present: readonly string[], limit: number): { findings: MergeCheckFinding[]; note?: string } {
+/** Different sets of changes one branch head keeps answers for. */
+const KEPT_PER_HEAD = 4;
+
+/** Ids whose records differ between two models, by object: branches share every record they didn't change. */
+function changedRecords(before: ModelState, after: ModelState): string[] {
+  const out: string[] = [];
+  for (const [id, el] of elementEntries(after.elements)) if (!Object.hasOwn(before.elements, id) || before.elements[id] !== el) out.push(id);
+  for (const [id] of elementEntries(before.elements)) if (!Object.hasOwn(after.elements, id)) out.push(id);
+  return out;
+}
+
+/**
+ * What a host keeps between proposal checks of one model and its branches.
+ *
+ * The checks read only the branch head and the ids it changed, so an answer
+ * holds until one of those differs. It is kept by the head's own (immutable)
+ * state object: an edit to the branch makes a new one. Whatever depends on
+ * the target, such as the revisions named in the summary, is never kept.
+ *
+ * The clash index of the last model checked is moved to the next one by the
+ * records that differ, instead of indexing the whole model again.
+ *
+ * Holds one index and, for each head the host still holds, a few answers.
+ * Keep one per served model, and only pass it models with the same reader's
+ * private notes removed.
+ */
+export class ProposalCheckReuse {
+  private readonly answers = new WeakMap<ModelState, { readonly packs: unknown; readonly byChanges: Map<string, MergeProposalChecks> }>();
+  private held: { readonly engine: LintEngine; readonly model: ModelState; readonly packs: unknown } | null = null;
+  /** Work done so far, for tests and measurements. */
+  readonly work = { checked: 0, reused: 0, indexed: 0, advanced: 0, advancedRecords: 0 };
+
+  /** Lets go of the clash index (the larger part). Answers stay; the next new check indexes the model again. */
+  releaseIndex(): void {
+    this.held = null;
+  }
+
+  get holdsIndex(): boolean {
+    return this.held !== null;
+  }
+
+  /** @internal */
+  answer(model: ModelState, key: string): MergeProposalChecks | undefined {
+    const kept = this.answers.get(model);
+    const found = kept?.packs === packsOf(model) ? kept?.byChanges.get(key) : undefined;
+    if (found) this.work.reused += 1;
+    return found;
+  }
+
+  /** @internal */
+  keep(model: ModelState, key: string, checks: MergeProposalChecks): void {
+    this.work.checked += 1;
+    // A check that failed is tried again.
+    if (!MERGE_CHECK_KINDS.every(kind => checks.checks[kind].ran)) return;
+    const packs = packsOf(model);
+    let kept = this.answers.get(model);
+    if (!kept || kept.packs !== packs) {
+      kept = { packs, byChanges: new Map<string, MergeProposalChecks>() };
+      this.answers.set(model, kept);
+    }
+    const oldest = kept.byChanges.size >= KEPT_PER_HEAD ? kept.byChanges.keys().next().value : undefined;
+    if (oldest !== undefined) kept.byChanges.delete(oldest);
+    kept.byChanges.set(key, checks);
+  }
+
+  /** @internal */
+  *engineFor(model: ModelState): Generator<void, LintEngine> {
+    const packs = packsOf(model);
+    const held = this.held;
+    // Dropped first: an index left half moved by an error is never read again.
+    this.held = null;
+    const engine = held?.engine ?? new LintEngine();
+    const changed = held && held.packs === packs &&
+      held.model.settings === model.settings && held.model.connections === model.connections ? changedRecords(held.model, model) : null;
+    if (changed) {
+      this.work.advanced += 1;
+      this.work.advancedRecords += changed.length;
+      engine.advance(model, changed);
+    } else {
+      this.work.indexed += 1;
+      yield* engine.buildSteps(model);
+    }
+    this.held = { engine, model, packs };
+    return engine;
+  }
+}
+
+function packsOf(model: ModelState): unknown {
+  return withDefaultModelStatePacks(model, activePackSet);
+}
+
+function* clashFindings(model: ModelState, present: readonly string[], limit: number, reuse: ProposalCheckReuse): Generator<void, { findings: MergeCheckFinding[]; note?: string }> {
   if (present.length === 0) return { findings: [] };
   // Print Proof and validation still see every document. Conserve the coordination
   // budget for model changes, unless a configured rule also checks or reads documents.
@@ -166,8 +260,7 @@ function clashFindings(model: ModelState, present: readonly string[], limit: num
   });
   // An empty id list would ask the engine to check the whole model.
   if (!candidates.length) return { findings: [] };
-  const engine = new LintEngine();
-  engine.build(model);
+  const engine = yield* reuse.engineFor(model);
   // A type-only edit can move a placed body or its clearance into another element.
   // Use the same indexed expansion as lintEdit, bounded by the proposal budget.
   const affected = engine.withTypedInstances(candidates.slice(0, limit), model, model);
@@ -258,23 +351,44 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
   return step.value;
 }
 
-/** Hosts can yield between Print Proof batches without rebuilding validation and clash indexes. */
+/** The checks let other work in after this long. */
+const PAUSE_AFTER_MS = 12;
+
+/** The same checks for a host or page with other work to do: they pause while the clash index is built, between checks and between Print Proof batches. */
 export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
   const batches = proposalBatches(model, changedIds, options);
+  let since = -Infinity;
   for (;;) {
     signal?.throwIfAborted();
     const step = batches.next();
     if (step.done) return step.value;
+    if (performance.now() - since < PAUSE_AFTER_MS) continue;
     await new Promise<void>(resume => setTimeout(resume, 0));
+    since = performance.now();
   }
 }
 
 const PROOF_BATCH = 8;
 
 function* proposalBatches(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Generator<void, MergeProposalChecks> {
-  const scope: MergeCheckScope | undefined = options.comparison && {
-    model: "source", baseRevision: options.comparison.baseRevision, targetRevision: options.comparison.mainHead,
-  };
+  const { comparison, reuse, ...rest } = options;
+  // JSON turns NaN and both infinities into null, although they give different
+  // check limits. Answer those uncommon requests directly.
+  const key = reuse && changedIds && Object.values(rest).every(value => typeof value !== "number" || Number.isFinite(value))
+    ? JSON.stringify([rest, [...new Set(changedIds)].sort()]) : null;
+  let checks = key === null ? undefined : reuse?.answer(model, key);
+  if (!checks) {
+    checks = yield* sourceBatches(model, changedIds, options);
+    if (key !== null) reuse?.keep(model, key, checks);
+  }
+  if (!comparison) return checks;
+  // Read from the comparison on every call: the target moves while the branch's own findings hold.
+  const scope: MergeCheckScope = { model: "source", baseRevision: comparison.baseRevision, targetRevision: comparison.mainHead };
+  return { ...checks, scope, words: changedIds === null ? checks.words : `${mergeCheckScopeWords(model.revision, scope)} ${checks.words}` };
+}
+
+/** The checks of the branch head alone. Nothing here may depend on the target. */
+function* sourceBatches(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions): Generator<void, MergeProposalChecks> {
   if (changedIds === null) {
     const note = "The server couldn't identify the branch changes.";
     const counts = { error: 0, warning: 0, info: 0 };
@@ -282,7 +396,7 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
     return {
       version: MERGE_CHECKS_VERSION, revision: model.revision, checked: 0, removed: 0, sheets: [], counts, total: 0,
       complete: false, checks: { clash: skipped, validation: skipped, sheet: skipped }, top: [],
-      ...(scope && { scope }), blocking: false, words: `Checks didn't run. ${note}`,
+      blocking: false, words: `Checks didn't run. ${note}`,
     };
   }
   const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
@@ -311,12 +425,14 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
     summary[kind] = { ...prior, ran: false, note: `Couldn't run: ${why(err)}` };
   };
   try {
-    const { findings, note } = clashFindings(model, present, maxClash);
+    const { findings, note } = yield* clashFindings(model, present, maxClash, options.reuse ?? new ProposalCheckReuse());
     collect("clash", findings, note);
   } catch (err) { failed("clash", err); }
+  yield;
   try {
     collect("validation", changed.size ? validationFindings(model, changed) : []);
   } catch (err) { failed("validation", err); }
+  yield;
 
   const numbers: string[] = [];
   try {
@@ -356,7 +472,6 @@ function* proposalBatches(model: ModelState, changedIds: readonly string[] | nul
     checks: summary,
     top,
     blocking: false,
-    ...(scope && { scope }),
-    words: scope ? `${mergeCheckScopeWords(model.revision, scope)} ${words}` : words,
+    words,
   };
 }

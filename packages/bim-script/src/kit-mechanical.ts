@@ -28,12 +28,14 @@ import {
   type ModelState,
   type PartInstance,
   type PartTypeDefinition,
+  type QuantityBag,
   type RunInsulation,
   type RunSegment,
   type RunSize,
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { thermalLoadBag } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
@@ -50,7 +52,7 @@ import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-un
  * automated duct sizing, building pressurization / air balance, inline dampers &
  * accessories, and air terminal connections.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Keeps `@permitzip/bim-script` free of Mechanical pack imports by issuing
  * ordinary kernel commands (`set_system_design`, `resize_stretch`, `connect_into`,
  * `set_parameters`, `place_run_accessory`, `insertPartOnRun`) and invoking
  * registered Mechanical pack calcs/reads (`mechanical.duct_size`,
@@ -592,9 +594,11 @@ export interface DesignDayLoadsSpec {
   readonly indoorHeatingF?: number;
   /** Indoor relative humidity (%). Default 50%. */
   readonly indoorRhPct?: number;
-  /** Cooling supply air ΔT (°F). Default 20 °F. */
+  /** Room air less supply air in cooling (°F). It sizes room airflow, not the load. Default 20 °F: 55 °F supply into a 75 °F room. Packaged units often supply 60 to 62 °F, so use 13 to 15. */
   readonly supplyDeltaTF?: number;
-  /** Design infiltration rate (ACH). Default 0.3 ACH. */
+  /** Supply air less room air in heating (°F). It sizes room airflow, not the load. Default 34 °F: 104 °F supply into a 70 °F room. */
+  readonly heatingSupplyDeltaTF?: number;
+  /** Infiltration for every exposed room (ACH). Omit to keep each room's own rate. */
   readonly infiltrationAch?: number;
   /** Include unconditioned / unzoned spaces (default false when zones exist). */
   readonly includeUnconditioned?: boolean;
@@ -609,7 +613,11 @@ export interface DesignDayLoadsResult {
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly heatingTotalBtuh: number;
+  /** Sum of the room airflows, each from the room's own load without outdoor air. */
   readonly supplyCfm: number;
+  /** The supply air differences the airflows assume (°F). Not the output of a selected unit. */
+  readonly supplyDeltaTF: number;
+  readonly heatingSupplyDeltaTF: number;
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
@@ -1750,6 +1758,7 @@ export const mechanical = {
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
       ...(spec.indoorRhPct !== undefined ? { indoor_rh_pct: spec.indoorRhPct } : {}),
       ...(spec.supplyDeltaTF !== undefined ? { supply_delta_t_f: spec.supplyDeltaTF } : {}),
+      ...(spec.heatingSupplyDeltaTF !== undefined ? { heating_supply_delta_t_f: spec.heatingSupplyDeltaTF } : {}),
       ...(spec.infiltrationAch !== undefined ? { infiltration_ach: spec.infiltrationAch } : {}),
       ...(spec.includeUnconditioned !== undefined ? { include_unconditioned: spec.includeUnconditioned } : {}),
     };
@@ -1763,6 +1772,8 @@ export const mechanical = {
         coolingLatentBtuh: 0,
         heatingTotalBtuh: 0,
         supplyCfm: 0,
+        supplyDeltaTF: 0,
+        heatingSupplyDeltaTF: 0,
         ft2PerTon: null,
         appliedLoadPoints: 0,
         spaces: [],
@@ -1799,26 +1810,29 @@ export const mechanical = {
         readonly source: { readonly kind: "calc"; readonly ref: string };
         readonly mark: string;
         readonly note: string;
-        readonly values: Record<string, unknown>;
+        readonly values: QuantityBag;
       }> = [];
       for (const row of spaceRows) {
         const spaceId = typeof row.spaceId === "string" ? row.spaceId : null;
         if (!spaceId) continue;
         const num = typeof row.number === "string" && row.number ? row.number : spaceId;
-        const coolS = typeof row.coolingSensibleBtuh === "number" ? row.coolingSensibleBtuh : 0;
-        const coolL = typeof row.coolingLatentBtuh === "number" ? row.coolingLatentBtuh : 0;
         const coolT = typeof row.coolingTotalBtuh === "number" ? row.coolingTotalBtuh : 0;
         const heatT = typeof row.heatingTotalBtuh === "number" ? row.heatingTotalBtuh : 0;
-        const cfm = typeof row.supplyCfm === "number" ? row.supplyCfm : 0;
-        const values: Record<string, unknown> = {
-          ...(cfm > 0 ? { cfm } : {}),
-          custom: [
-            { name: "hvac.cooling_sensible", unit: "W", value: Math.round(coolS * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.cooling_latent", unit: "W", value: Math.round(coolL * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.cooling_total", unit: "W", value: Math.round(coolT * 0.29307107 * 100) / 100, add: "sum" },
-            { name: "hvac.heating_total", unit: "W", value: Math.round(heatT * 0.29307107 * 100) / 100, add: "sum" },
-          ],
-        };
+        const watts = (key: string): number => (typeof row[key] === "number" ? convert(row[key], "Btu/h", "W") : 0);
+        // The room's own loads and the assumed supply air say how the airflow was sized, so a reader knows it is current.
+        const values = thermalLoadBag({
+          coolingSensibleW: watts("coolingSensibleBtuh"),
+          coolingLatentW: watts("coolingLatentBtuh"),
+          coolingTotalW: watts("coolingTotalBtuh"),
+          heatingTotalW: watts("heatingTotalBtuh"),
+          supplyAirflowM3PerS: typeof row.supplyCfm === "number" ? convert(row.supplyCfm, "cfm", "m3/s") : 0,
+          airflowBasis: {
+            roomCoolingSensibleW: watts("roomCoolingSensibleBtuh"),
+            roomHeatingW: watts("roomHeatingBtuh"),
+            coolingSupplyDeltaTC: (val("supply_delta_t_f") * 5) / 9,
+            heatingSupplyDeltaTC: (val("heating_supply_delta_t_f") * 5) / 9,
+          },
+        });
         const source = { kind: "calc" as const, ref: "thermal:ashrae_design_day_reference:script" };
         const note = `Design-day HVAC loads (${String(row.peakCoolingConditionId ?? "summer")}): ${Math.round(coolT)} Btu/h cool / ${Math.round(heatT)} Btu/h heat`.slice(0, 200);
         const existingId = existingBySpace.get(spaceId);
@@ -1853,6 +1867,8 @@ export const mechanical = {
       coolingLatentBtuh: val("cooling_latent_btuh"),
       heatingTotalBtuh: val("heating_total_btuh"),
       supplyCfm: val("supply_cfm"),
+      supplyDeltaTF: val("supply_delta_t_f"),
+      heatingSupplyDeltaTF: val("heating_supply_delta_t_f"),
       ft2PerTon: typeof ft2 === "number" ? ft2 : null,
       appliedLoadPoints,
       spaces: spaceRows,

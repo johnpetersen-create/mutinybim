@@ -14,7 +14,7 @@ import {
   agentAiClient, askPerson, checksGated, DECLINED, EXPORTS_ASK, localRehearsal, NO_VERIFICATION, NOBODY_TO_ASK, runAgent,
   startLocalAgent, AGENT_RUN_META_KEY, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
 } from "../src";
-import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
+import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn, type TurnContext } from "./recorded";
 
 jest.setTimeout(180_000);
 
@@ -213,6 +213,69 @@ describe("bim-agent loop", () => {
       turns.splice(1, 0, { tool: "bim_model_summary", args: { model_id: "other" } });
       const { result } = await run(s, turns);
       expect(result.toolCalls.filter((t) => !t.ok).map((t) => t.name)).toEqual(["bim_model_summary", "bim_apply_output"]);
+      expect(s.agent.state.decisions).toEqual([]);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
+  });
+
+  it("runs no tool call from a reply cut off at the output limit, and asks for it again", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const turns = addLevelTurns(MODEL);
+      // The check call stops mid-script, the way a reply that hit max_tokens does.
+      turns.splice(2, 0, { tool: "bim_check_output", args: '{"script":{"source":"import { defineScript', finish: "length" });
+      const { result, replies } = await run(s, turns);
+      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m." });
+      expect(result.toolCalls.map((c) => [c.name, c.ok])).toEqual([
+        ["bim_script_reference", true], ["bim_check_output", false], ["bim_check_output", true], ["bim_run_script", true], ["bim_apply_output", true]]);
+      expect(result.toolCalls[1]?.status).toBe("cut_off");
+      expect(await levels(s.server)).toEqual(["Level 1", "Level 2"]);
+      // The next call carries the note and not the half-written call, so the conversation stays valid.
+      const next = JSON.stringify(replies.sent[3]?.body.messages);
+      expect(next).toContain("hit the output limit");
+      expect(next).not.toContain("call_3");
+    } finally { await teardown(s); }
+  });
+
+  it("discards an entire interrupted multi-call review, even if the first call was complete", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const turns = addLevelTurns(MODEL);
+      turns.splice(5, 0, { tool: "bim_script_reference", args: {}, finish: "max_tokens",
+        secondCall: { name: "bim_check_output", args: '{"script":' } });
+      const { result, replies, lines } = await run(s, turns);
+      expect(result.status).toBe("done");
+      expect(result.toolCalls.slice(-2).map((c) => c.status)).toEqual(["cut_off", "cut_off"]);
+      expect(lines.filter((line) => line.startsWith("review:"))).toHaveLength(2);
+      expect(result.applies.filter((a) => a.landed)).toHaveLength(1);
+      const retry = JSON.stringify(replies.sent[6]?.body.messages);
+      expect(retry).toContain("hit the output limit");
+      expect(retry).not.toMatch(/call_6|second_6/);
+    } finally { await teardown(s); }
+  });
+
+  it("resets the consecutive cut-off count after a complete tool turn", async () => {
+    const s = await setup(() => askPerson());
+    try {
+      const call = { tool: "bim_script_reference", args: { search: "level" } };
+      const cut = { ...call, finish: "length" };
+      const { result } = await run(s, [{ text: "Look up levels." }, cut, cut, call, cut, { text: "Nothing was saved." }]);
+      expect(result).toMatchObject({ status: "done", steps: 6 });
+      expect(result.toolCalls.map((c) => c.ok)).toEqual([false, false, true, false]);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
+  });
+
+  it("never applies from a cut-off reply, even with whole arguments, and stops after repeated cut-offs", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const cutApply = { tool: "bim_apply_output", finish: "length",
+        args: (ctx: TurnContext) => (ctx.lastToolAnswer()?.apply_with as { args: Record<string, unknown> }).args } as const;
+      const { result, replies } = await run(s, [...addLevelTurns(MODEL).slice(0, 4), cutApply, cutApply, cutApply]);
+      expect(result).toMatchObject({ status: "stopped", reason: "steps" });
+      expect(result.message).toMatch(/cut off at its output limit 3 times.*Nothing landed\./);
+      expect(replies.sent).toHaveLength(7);
+      expect(result.applies).toEqual([]);
       expect(s.agent.state.decisions).toEqual([]);
       expect(await levels(s.server)).toEqual(["Level 1"]);
     } finally { await teardown(s); }

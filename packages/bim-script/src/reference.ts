@@ -5689,7 +5689,10 @@ export interface DesignDayLoadsSpec {
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
   readonly indoorRhPct?: number;
+  /** Room air less supply air in cooling (°F). Sizes room airflow, not the load. Default 20 (55 °F supply into 75 °F). */
   readonly supplyDeltaTF?: number;
+  /** Supply air less room air in heating (°F). Sizes room airflow, not the load. Default 34 (104 °F supply into 70 °F). */
+  readonly heatingSupplyDeltaTF?: number;
   readonly infiltrationAch?: number;
   readonly includeUnconditioned?: boolean;
   readonly apply?: boolean;
@@ -5701,7 +5704,11 @@ export interface DesignDayLoadsResult {
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly heatingTotalBtuh: number;
+  /** Sum of the room airflows, each from the room's own load without outdoor air. */
   readonly supplyCfm: number;
+  /** The supply air differences the airflows assume (°F). Not the output of a selected unit. */
+  readonly supplyDeltaTF: number;
+  readonly heatingSupplyDeltaTF: number;
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
@@ -6590,6 +6597,7 @@ export interface RunEnergyPlusSpec {
   readonly indoorHeatingTempC?: number;
   readonly indoorRelativeHumidity?: number;
   readonly supplyAirDeltaTC?: number;
+  readonly supplyAirHeatingDeltaTC?: number;
   readonly infiltrationAch?: number;
   readonly timeoutMs?: number;
   /** Writes coil loads with outdoor air only; a room-only or partly solved space is left alone (summary.writebackSkipped). */

@@ -196,6 +196,17 @@ export class LintEngine {
     }));
   }
 
+  /** `build` without linked models, in small steps. The engine keeps what it had read until the last one. */
+  *buildSteps(model: ModelState): Generator<void, void> {
+    const state = new IndexState(model.elements);
+    const steps = state.buildSteps();
+    // Each step enters the model's own add-on set: other models are read in the pauses.
+    while (!withDefaultModelStatePacks(model, () => steps.next()).done) yield;
+    this.current = model;
+    this.state = state;
+    this.linkedModels = [];
+  }
+
   /** Replace the linked models' read-only elements. */
   setLinked(linked: readonly LinkedModelIndex[]): void {
     this.linkedModels = linked;

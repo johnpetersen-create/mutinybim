@@ -329,6 +329,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
       const indoorRelativeHumidity = readFiniteNumber(opts, "indoorRelativeHumidity");
       const supplyAirDeltaTC = readFiniteNumber(opts, "supplyAirDeltaTC");
+      const supplyAirHeatingDeltaTC = readFiniteNumber(opts, "supplyAirHeatingDeltaTC");
       const infiltrationAch = readFiniteNumber(opts, "infiltrationAch");
       const timeoutMs = readFiniteNumber(opts, "timeoutMs") ?? config.timeoutMs;
 
@@ -372,6 +373,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
         ...(indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity } : {}),
         ...(supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC } : {}),
+        ...(supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC } : {}),
         ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
       });
 

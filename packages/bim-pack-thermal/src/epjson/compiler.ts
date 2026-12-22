@@ -173,6 +173,10 @@ export interface EpJsonCompileOptions {
    * holding the room there, not a fixed share of the sensible load.
    */
   readonly indoorRelativeHumidity?: number;
+  /** Room air less supply air that EnergyPlus sizes each zone's cooling airflow on, K. Default: 12.8 °C (55 °F) supply air. */
+  readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air that EnergyPlus sizes each zone's heating airflow on, K. Default: 40 °C (104 °F) supply air. */
+  readonly supplyAirHeatingDeltaTC?: number;
 }
 
 export interface EpJsonCompileCounts {
@@ -1015,12 +1019,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
       sizingZoneObj[`SizingZone_${zoneName}`] = {
         zone_or_zonelist_name: zoneName,
-        zone_cooling_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_input_method: opts.supplyAirDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_cooling_design_supply_air_temperature: 12.8,
-        zone_cooling_design_supply_air_temperature_difference: 11.1,
-        zone_heating_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_difference: opts.supplyAirDeltaTC ?? 11.1,
+        zone_heating_design_supply_air_temperature_input_method: opts.supplyAirHeatingDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_heating_design_supply_air_temperature: 40.0,
-        zone_heating_design_supply_air_temperature_difference: 18.9,
+        zone_heating_design_supply_air_temperature_difference: opts.supplyAirHeatingDeltaTC ?? 18.9,
         zone_cooling_design_supply_air_humidity_ratio: 0.0085,
         zone_heating_design_supply_air_humidity_ratio: 0.008,
         design_specification_outdoor_air_object_name: dsoaName,

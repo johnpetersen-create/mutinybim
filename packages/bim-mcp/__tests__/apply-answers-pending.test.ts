@@ -56,6 +56,36 @@ it("shares the first answer window before switching to short status polls", asyn
   }
 });
 
+describe("an apply that ended before anyone was told it was pending", () => {
+  const result = (status: string): ToolResult => ({ content: [{ type: "text", text: JSON.stringify({ status, revision: 1 }) }] });
+  const callWith = (work: () => Promise<ToolResult>, stillAllowed = async () => true) => ({ key: "same", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed });
+
+  it("gives a saved result to the same call again, without running it twice", async () => {
+    const ended = jest.fn();
+    const ledger = createApplyLedger({ ended });
+    const work = jest.fn(async () => result("saved"));
+    expect(await ledger.answer(callWith(work))).toEqual(result("saved"));
+    const again = await ledger.answer(callWith(work));
+    expect(JSON.parse((again.content[0] as { text: string }).text)).toMatchObject({ status: "saved", revision: 1 });
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("runs a refused one again, and a saved one the caller can no longer read", async () => {
+    const ledger = createApplyLedger();
+    const refused = jest.fn(async () => result("refused"));
+    await ledger.answer(callWith(refused));
+    await ledger.answer(callWith(refused));
+    expect(refused).toHaveBeenCalledTimes(2);
+
+    const other = createApplyLedger();
+    const saved = jest.fn(async () => result("saved"));
+    await other.answer(callWith(saved));
+    await other.answer(callWith(saved, async () => false));
+    expect(saved).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("bim_apply_output answers pending instead of timing out", () => {
   let models: LocalModelServer;
   let client: Client | undefined;

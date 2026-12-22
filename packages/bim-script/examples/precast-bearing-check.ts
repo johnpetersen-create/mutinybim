@@ -47,6 +47,8 @@ export default defineScript({
       column("C-1", 0, 0), column("C-2", 30, 0), column("C-3", 0, 40), column("C-4", 30, 40),
       girder("IT-1", 0), girder("IT-2", 40),
     ];
+    // The sloped edge beam frames flush into both girder faces. Neither plumb cut sits on a ledge.
+    ids.push(building.beam(ctx, { level: l2, from: at(2, 1), to: at(2, 39), width: inch(12), depth: inch(18), endOffset: ft(-1), mark: "E-1" }));
     const dt1 = tee("DT-1", 10, 4);
     let dt2 = tee("DT-2", 22, 1);
     const topping = building.floor(ctx, { level: l2, thickness: inch(3), points: [at(4, 0), at(28, 0), at(28, 40), at(4, 40)] });

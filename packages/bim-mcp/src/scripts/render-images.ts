@@ -238,7 +238,7 @@ function highlightBoxesForSheet(model: ModelState, sheetId: string, ids: readonl
   return boxes;
 }
 
-type ResvgModule = {
+export type ResvgModule = {
   Resvg: new (
     svg: string,
     options?: {
@@ -316,7 +316,7 @@ export function resolveRenderFontFiles(opts: {
   return [...cachedDefaultFontFiles];
 }
 
-async function loadResvg(): Promise<ResvgModule | null> {
+export async function loadResvg(): Promise<ResvgModule | null> {
   if (!resvgLoader) {
     // Dynamic runtime import so @permitzip/bim-mcp keeps zero mandatory native deps in edge/lightweight builds.
     const pkgName = "@resvg/resvg-js";

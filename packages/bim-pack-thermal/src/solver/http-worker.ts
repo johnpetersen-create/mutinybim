@@ -138,6 +138,7 @@ export class HttpThermalSolver implements ThermalSolver {
           indoorHeatingTempC: request.indoorHeatingTempC,
           indoorRelativeHumidity: request.indoorRelativeHumidity,
           supplyAirDeltaTC: request.supplyAirDeltaTC,
+          supplyAirHeatingDeltaTC: request.supplyAirHeatingDeltaTC,
           infiltrationAch: compiled.infiltrationAch,
         },
       });

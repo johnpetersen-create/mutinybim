@@ -15269,6 +15269,88 @@ export default defineScript({
 });
 ```
 
+## Room airflow from room loads
+
+Changes nothing. Works each room's supply airflow from its own load, with the outdoor air's load left on the coil, at the assumed 55 °F supply air and at the unit's own (60 °F by default) with mechanical.designDayLoads supplyDeltaTF, says whether cooling, heating or outdoor air set it, and runs the ASHRAE 62.1 multiple-zone check with each set of airflows. On Showcase it works the rooms of sheet M-301.
+
+Run it: `npm run example -- room-airflow --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/room-airflow.ts`](../../packages/bim-script/examples/room-airflow.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * How much supply air each room needs, and what a unit's real supply air does
+ * to it.
+ *
+ * A room's airflow comes from the room's own load: its sensible cooling or
+ * heat loss over the supply air difference, and never less than its outdoor
+ * air. The outdoor air's load is on the coil. It is in `coolingSensibleBtuh`
+ * and not in `roomCoolingSensibleBtuh`, so it adds to the unit's size and not
+ * to the room's airflow. Each is at its own peak: the coil when its total load
+ * is highest, the room when its sensible load is. So a room with little outdoor
+ * air can read a little higher than its coil.
+ *
+ * `mechanical.designDayLoads` assumes 55 °F supply air into a 75 °F room
+ * unless told otherwise. Packaged units often deliver air at 60 to 62 °F,
+ * which needs more of it for the same room. The script works both, then runs
+ * the ASHRAE 62.1 multiple-zone check with each set of airflows.
+ *
+ * The script reads the model it runs on and changes nothing. On Showcase it
+ * works the rooms of sheet M-301. To save the loads, add `apply: true`.
+ * Run it: `npm run example -- room-airflow --showcase`.
+ */
+import { defineScript, mechanical, type DesignDayLoadsResult } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Compared each room's supply airflow at the assumed supply air temperature and at the unit's own, and the outdoor air the system needs with each." },
+  reads: { all: true, calc: ["mech.thermal_design_day_loads", "mech.ventilation_multi_zone"] },
+  parameters: {
+    room_f: { type: "number", label: "Room temperature in cooling, °F", default: 75 },
+    supply_f: { type: "number", label: "The unit's supply air temperature in cooling, °F", default: 60 },
+  },
+  run(ctx, { room_f, supply_f }) {
+    ctx.label("Room airflow from room loads");
+    // On Showcase, the seven rooms RTU-1 serves; elsewhere, every conditioned room.
+    const served = ctx.model.ofKind("zone").filter((z) => z.servedBy === "rtu-1").flatMap((z) => z.spaceIds ?? []);
+    const rooms = { indoorCoolingF: room_f, ...(served.length > 0 ? { spaceIds: served } : {}) };
+
+    const assumed = mechanical.designDayLoads(ctx, rooms);
+    if (!assumed.ok || assumed.spaces.length === 0) {
+      ctx.report("No rooms with a load", { note: "Add rooms with walls, a floor and a ceiling or roof, then run this again.", issues: assumed.issues });
+      return;
+    }
+    const selected = mechanical.designDayLoads(ctx, { ...rooms, supplyDeltaTF: room_f - supply_f });
+
+    const systemOutdoorAir = (label: string, loads: DesignDayLoadsResult) => {
+      const zones = loads.spaces
+        .filter((s) => Number(s.oaCfm) > 0)
+        .map((s) => ({ zoneId: String(s.spaceId), name: `${s.number} ${s.name}`, voz: Number(s.oaCfm), primaryAirflow: Number(s.supplyCfm) }));
+      const system = mechanical.ventilationMultiZone(ctx, { systemLabel: label, zones });
+      return { supplyCfm: Math.round(loads.supplyCfm), ev: system.ev, outdoorAirIntakeCfm: system.votCfm === null ? null : Math.round(system.votCfm), criticalRoom: system.criticalZoneName };
+    };
+
+    ctx.report(
+      "Room airflow",
+      assumed.spaces.map((s, i) => ({
+        room: `${s.number} ${s.name}`,
+        coilSensibleBtuh: Math.round(Number(s.coolingSensibleBtuh)),
+        roomSensibleBtuh: Math.round(Number(s.roomCoolingSensibleBtuh)),
+        roomHeatLossBtuh: Math.round(Number(s.roomHeatingBtuh)),
+        outdoorAirCfm: Math.round(Number(s.oaCfm)),
+        setBy: s.airflowGovernedBy,
+        cfmAssumed: Math.round(Number(s.supplyCfm)),
+        cfmSelected: Math.round(Number(selected.spaces[i]?.supplyCfm)),
+      })),
+    );
+    ctx.report("System", {
+      assumed: { supplyAirF: room_f - assumed.supplyDeltaTF, ...systemOutdoorAir("Assumed supply air", assumed) },
+      selected: { supplyAirF: supply_f, ...systemOutdoorAir("Unit's supply air", selected) },
+      note: "The coil load is the same in both. Only the airflow moves.",
+    });
+  },
+});
+```
+
 ## EnergyPlus loads with outdoor air
 
 Changes nothing. Reads each zone's design outdoor air in the EnergyPlus model (the governing ventilation result, Voz, with its source), checks it against the design-day calculation, reports what a native run returns (summary.nativeLoadBasis: coil loads with outdoor air and a solved latent load, or the room's own load with the latent load unknown) and queues a design-day run. On Showcase it lists the rooms of sheet M-305.
@@ -18393,7 +18475,7 @@ export default defineScript({
 
 ## Precast bearing and a beam-column clash
 
-Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: ["structure"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).
+Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: ["structure"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, flush ends of a sloped edge beam, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).
 
 Run it: `npm run example -- precast-bearing-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/precast-bearing-check.ts`](../../packages/bim-script/examples/precast-bearing-check.ts).
 
@@ -18447,6 +18529,8 @@ export default defineScript({
       column("C-1", 0, 0), column("C-2", 30, 0), column("C-3", 0, 40), column("C-4", 30, 40),
       girder("IT-1", 0), girder("IT-2", 40),
     ];
+    // The sloped edge beam frames flush into both girder faces. Neither plumb cut sits on a ledge.
+    ids.push(building.beam(ctx, { level: l2, from: at(2, 1), to: at(2, 39), width: inch(12), depth: inch(18), endOffset: ft(-1), mark: "E-1" }));
     const dt1 = tee("DT-1", 10, 4);
     let dt2 = tee("DT-2", 22, 1);
     const topping = building.floor(ctx, { level: l2, thickness: inch(3), points: [at(4, 0), at(28, 0), at(28, 40), at(4, 40)] });

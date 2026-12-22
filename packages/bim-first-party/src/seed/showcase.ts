@@ -217,6 +217,7 @@ import { showcasePathOfTravel } from "./showcase-path-of-travel";
 import { showcaseEnvelopeCodeSheet } from "./showcase-envelope-code";
 import { showcaseSheetImagesSheet } from "./showcase-sheet-images";
 import { showcasePresentationRenderSheet } from "./showcase-presentation-render";
+import { showcaseDesignDayLoads } from "./showcase-design-day-loads";
 import { showcaseHeatingDutyNote } from "./showcase-heating-duty";
 import { showcaseHvacZonesSheet } from "./showcase-hvac-zones";
 import { NECK_SWAP_GROUP, NECK_SWAP_SYSTEM, showcaseTerminalNeckSwap, showcaseTerminalNeckSwapRuns, showcaseTerminalNeckSwapSheet } from "./showcase-terminal-neck-swap";
@@ -3657,7 +3658,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
-      at: { x: 125, y: 569 }, width: 215, textSize: 2.5,
+      at: { x: 125, y: 581 }, width: 215, textSize: 2.5,
       paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] }],
     },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
@@ -4323,151 +4324,8 @@ function buildShowcase(modelId: string): ModelState {
     // so ASHRAE 62.1-2019 Normative Appendix A evaluates real multi-zone system ventilation efficiency Ev without double-counting OA.
     { type: "create_zone", zoneId: "zone-thermal-rtu1", name: "RTU-1 Level 1 Thermal Zone", purpose: "thermal", spaceIds: ["sp-102", "sp-103", "sp-104", "sp-105"], servedBy: "rtu-1" },
     { type: "create_zone", zoneId: "zone-vent-rtu1", name: "RTU-1 Level 2 Thermal & Vent Zone", purpose: "ventilation", spaceIds: ["sp-201", "sp-202", "sp-203"], servedBy: "rtu-1" },
-    {
-      type: "create_load",
-      loads: [
-        {
-          id: "lp-thermal-sp-102",
-          anchor: { kind: "space", id: "sp-102" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-102",
-          note: "L1 Restroom design load (Richmond VA 4A, 0.4% summer / 99.6% winter)",
-          values: {
-            cfm: 120,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 791, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 264, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 1055, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 938, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.0566, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-103",
-          anchor: { kind: "space", id: "sp-103" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-103",
-          note: "L1 Reception & Break design load",
-          values: {
-            cfm: 340,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 2227, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 645, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 2872, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 2462, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.1605, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-104",
-          anchor: { kind: "space", id: "sp-104" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-104",
-          note: "L1 Design Studio (non-convex L-shape, FullExterior solar distribution)",
-          values: {
-            cfm: 640,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 4220, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 1172, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 5392, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 4513, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.302, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-105",
-          anchor: { kind: "space", id: "sp-105" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-105",
-          note: "L1 Print / Plotter design load",
-          values: {
-            cfm: 120,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 879, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 176, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 1055, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 821, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.0566, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-201",
-          anchor: { kind: "space", id: "sp-201" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-201",
-          note: "L2 Conference Room design load (high occupant latent gain)",
-          values: {
-            cfm: 260,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 1583, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 645, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 2228, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 1817, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.1227, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-202",
-          anchor: { kind: "space", id: "sp-202" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-202",
-          note: "L2 Restroom design load",
-          values: {
-            cfm: 100,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 645, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 234, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 879, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 762, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.0472, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-        {
-          id: "lp-thermal-sp-203",
-          anchor: { kind: "space", id: "sp-203" },
-          basis: "calc",
-          source: { kind: "calc", ref: "thermal:ashrae-design-day:v1" },
-          mark: "TH-203",
-          note: "L2 Mezzanine Loft under sloped shed roof",
-          values: {
-            cfm: 420,
-            custom: [
-              { name: "hvac.cooling_sensible", value: 2110, unit: "W", add: "sum" },
-              { name: "hvac.cooling_latent", value: 586, unit: "W", add: "sum" },
-              { name: "hvac.cooling_total", value: 2696, unit: "W", add: "sum" },
-              { name: "hvac.heating_total", value: 2286, unit: "W", add: "sum" },
-              { name: "hvac.supply_airflow", value: 0.1982, unit: "m3/s", add: "sum" },
-            ],
-          },
-        },
-      ],
-    },
+    // The rooms' loads and the sheet's basis note are worked from the finished model: showcaseDesignDayLoads.
     { type: "create_sheet", sheetId: "sheet-m301", number: "M-301", name: "HVAC LOAD CALCULATIONS & VENTILATION", discipline: "mechanical", group: "Mechanical", sortOrder: 403 },
-    {
-      type: "create_text_note",
-      itemId: "note-m301-basis",
-      ownerId: "sheet-m301",
-      at: { x: 45, y: 38 },
-      width: 720,
-      paragraphs: [
-        { runs: [{ text: "HVAC LOAD CALCULATION & VENTILATION DESIGN BASIS — ASHRAE FUNDAMENTALS & STANDARD 62.1-2019", bold: true }] },
-        { runs: [{ text: "1. SITE & DESIGN DAYS: RICHMOND, VA (ASHRAE CLIMATE ZONE 4A, STATION KRIC, ELEV 50 m, ISA BAROMETRIC 100.73 kPa). SUMMER 0.4% RTU COOLING: 95°F DB / 76°F WB (20°F DR). SUMMER 0.4% DOAS PEAK ENTHALPY: 90°F DB / 92.0 kJ/kg. WINTER 99.6% HEATING: 14°F DB." }] },
-        { runs: [{ text: "2. EQUIPMENT VERIFICATION: CARRIER 48FCDA06 5.0-TON PACKAGED GAS/ELECTRIC RTU-1 (2,000 CFM SUPPLY, 400 CFM MIN OA) SERVES CONDITIONED L1 & L2 ZONES. CALCULATED BUILDING PEAK COOLING = 55,200 BTU/H (4.60 TONS, 92% RATED CAPACITY); HEATING = 46,400 BTU/H." }] },
-        { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR COMPLETE ASHRAE 90.1-2019 BUILDING ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
-      ],
-    },
     {
       type: "add_field_block",
       itemId: "blk-m301-loads",
@@ -9057,6 +8915,8 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "Recheck after edits. Try egress-designated-exits in a new model." }] },
     ],
   }]);
+  // M-301: the loads and airflows of the rooms RTU-1 serves, calculated from the finished model.
+  m = runCmds(m, showcaseDesignDayLoads(m));
   // M-301: 201 Conference's winter heating duty and heat pump input, worked last from the finished model.
   m = runCmds(m, [showcaseHeatingDutyNote(m)]);
   // M-304: the finished envelope checked against IECC 2021 C402 as a Group R building in climate zone 1A (an alternate).
@@ -9108,13 +8968,15 @@ function buildShowcase(modelId: string): ModelState {
       "architecture.keep_out_operator_side": "right",
     } },
     { type: "create_element", elementId: "showcase-ohdoor-wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 5000 }, placement: { kind: "line", start: pt(100000, 50000), end: pt(112000, 50000) } },
-    { type: "create_hosted", elementId: "showcase-ohdoor-door", kind: "opening", openingType: "door", mark: "OH-1", hostId: "showcase-ohdoor-wall", s: 6000, side: 1, typeId: "showcase-ohdoor-high-lift", size: { widthMm: 3000, heightMm: 2400 }, values: { "architecture.door_operation": "ROLLINGUP" } },
+    { type: "create_hosted", elementId: "showcase-ohdoor-door", kind: "opening", openingType: "door", mark: "OH-1", hostId: "showcase-ohdoor-wall", s: 6000, side: 1, typeId: "showcase-ohdoor-high-lift", size: { widthMm: 3000, heightMm: 2400 }, values: { "architecture.door_operation": "ROLLINGUP", "opening.cut_start_mm": 40, "opening.cut_end_mm": 75, "opening.cut_above_mm": 90 } },
     { type: "set_element_class", elementIds: ["showcase-ohdoor-door"], classId: "arch.sectional_door" },
+    { type: "create_hosted", elementId: "showcase-ohdoor-control", kind: "opening", openingType: "door", mark: "OH-2", hostId: "showcase-ohdoor-wall", s: 10000, side: 1, typeId: "showcase-ohdoor-high-lift", size: { widthMm: 3000, heightMm: 2400 }, values: { "architecture.door_operation": "ROLLINGUP" } },
+    { type: "set_element_class", elementIds: ["showcase-ohdoor-control"], classId: "arch.sectional_door" },
     { type: "route_run", idPrefix: "showcase-ohdoor-duct", levelId: "L1", domain: "duct", size: { shape: "rect", width: 600, height: 400 }, elevationMm: 3300, insulation: null, system: { id: OVERHEAD_DOOR_SUPPLY_SYSTEM, kind: "supply_air", name: "Supply air" }, points: [pt(104300, 51000), pt(107700, 51000)] },
     // A coordination plan must show the overhead run. The architectural
     // floor-plan template deliberately hides it. Cut through the right track.
     { type: "create_view", viewId: "view-ohdoor-high-lift", name: "Overhead duct at door OH-1", viewType: "floor_plan",
-      crop: { min: pt(102200, 48100), max: pt(109800, 54300) },
+      crop: { min: pt(103700, 48100), max: pt(112300, 54300) },
       props: { level: "Level 1", scale: 24, discipline: "mechanical", viewTopMm: 5000, cutHeightMm: 1200, visualStyle: "hidden_line" } },
     { type: "create_view", viewId: "view-ohdoor-track-section", name: "OH-1 • Section through the track", viewType: "section",
       crop: { min: pt(0, -300), max: pt(4000, 4400) },
@@ -9132,6 +8994,7 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "HEIGHTS ABOVE GARAGE FLOOR", bold: true }] },
       { runs: [{ text: "Headroom limit   3300 mm     /     Bottom of duct   3100 mm" }] },
       { runs: [{ text: "Top of track   3030 mm     /     Door head   2400 mm" }] },
+      { runs: [{ text: "Both doors are 3000 × 2400 mm. OH-1 has 40 mm left, 75 mm right and 90 mm head lining. OH-2 fits its opening without lining." }] },
     ] },
   ]);
 

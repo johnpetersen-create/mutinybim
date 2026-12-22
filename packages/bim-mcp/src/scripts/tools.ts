@@ -67,7 +67,10 @@ import {
   sliceAsModel,
   sliceModel,
   stairArrivalDependencies,
-  verifyLanded,
+  landedDiff,
+  landedNeedsClashCheck,
+  LANDED_FINDINGS_MS,
+  verifyLandedInTurns,
   type ClashReport,
   type ModelSlice,
   type OutputCheck,
@@ -2625,6 +2628,20 @@ function composeAfterSave(
   };
 }
 
+let landedChecks: Promise<unknown> = Promise.resolve();
+
+/**
+ * Checks after a save index the whole model, so this process runs one at a
+ * time, whoever saved. Waiting counts toward a check's time limit: in a rush
+ * of saves the later ones still compare what landed, and say what they left out.
+ */
+function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>): Promise<T> {
+  const endsAt = performance.now() + LANDED_FINDINGS_MS;
+  const mine = landedChecks.then(() => check(endsAt));
+  landedChecks = mine.catch(() => undefined);
+  return mine;
+}
+
 /**
  * After a script's edit is saved: what landed against what the preview said,
  * and the findings the save introduced (`verifyLanded`). Reopen a single-model file or
@@ -2655,9 +2672,11 @@ function verificationAfterSave(
       if (after.revision !== saved.revision) return unavailable("The read returned Rev " + after.revision + ".");
       if ("durable" in readback && !(readback.durable >= saved.revision)) return unavailable("The read has not confirmed that revision durable.");
       // Linked models are outside the save: one read serves the before and after clash checks.
+      // An edit no clash rule reads (a sheet title, a note) needs neither them nor a clash check.
+      const diff = landedDiff(preview.base, after);
       let linked: readonly LinkedSurfaceSource[] | undefined;
       let linkedNote: string | undefined;
-      if (helpers.linkedSurfaces) {
+      if (helpers.linkedSurfaces && landedNeedsClashCheck(preview.base, after, diff)) {
         try {
           const fetched = await helpers.linkedSurfaces(extra, args.project_id, after.modelId);
           linked = fetched.sources;
@@ -2666,8 +2685,10 @@ function verificationAfterSave(
           linkedNote = "Clashes with linked models were not checked: the linked models could not be read.";
         }
       }
+      const verified = await oneLandedCheckAtATime((endsAt) => verifyLandedInTurns(
+        { before: preview.base, after, preview, diff, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) }, { endsAt }));
+      // Others were answered meanwhile, so access can have changed since the save.
       if (!await canReadLanding(helpers, extra, args, access)) return unavailable("Access changed during the save.");
-      const verified = verifyLanded({ before: preview.base, after, preview, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) });
       return { verification: { ...verified, evidence: {
         source: readback.source, model_id: after.modelId, base_revision: preview.base.revision, saved_revision: saved.revision,
         read_revision: after.revision, ...("durable" in readback ? { durable_through: readback.durable } : {}),
@@ -3421,7 +3442,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             await drawingEngine(helpers);
             const target = { project_id: args.project_id, model_id: args.model_id };
             const model = await confirmedExportModel(helpers, extra, target, run.head);
-            exportedFiles = await writeScriptExports(helpers, extra, target, model, exportRequests, false, pinnedSheet);
+            exportedFiles = await writeScriptExports(helpers, extra, target, model, exportRequests, false, {
+              ...(pinnedSheet ? { pinnedSheet } : {}),
+              // A presentation render lives beyond one call. Its presence
+              // must not make an unapproved PDF in the batch uncancellable.
+              ...(!exportRequests.some((r) => r.render) || exportRequests.some((r) => r.target === "pdf") ? { signal: extra.signal } : {}),
+            });
           } catch (err) {
             exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
           }

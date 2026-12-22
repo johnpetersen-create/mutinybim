@@ -709,6 +709,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     } }]);
   }, 120_000);
 
+  it("room-airflow sizes the M-301 rooms from their own loads at two supply air temperatures without saving", async () => {
+    const start = freshShowcase();
+    const result = await runExample(KIT_EXAMPLE_SOURCES["room-airflow"] ?? "", { repoRoot: REPO_ROOT, start });
+    const [rooms, system] = result.report as readonly { label: string; value: unknown }[];
+    const rows = rooms?.value as { room: string; coilSensibleBtuh: number; roomSensibleBtuh: number; outdoorAirCfm: number; setBy: string; cfmAssumed: number; cfmSelected: number }[];
+    expect(rows).toHaveLength(7);
+    const conference = rows.find((r) => r.room === "201 CONFERENCE");
+    if (!conference) throw new Error("no 201 Conference");
+    expect(conference.setBy).toBe("cooling");
+    // Its outdoor air is on the coil only, and 60 °F supply air needs a third more air than 55 °F.
+    expect(conference.roomSensibleBtuh).toBeLessThan(conference.coilSensibleBtuh);
+    expect(conference.cfmAssumed).toBeCloseTo(conference.roomSensibleBtuh / (1.05 * 20), -1);
+    expect(conference.cfmSelected / conference.cfmAssumed).toBeCloseTo(4 / 3, 1);
+    // The saved loads of M-301 are the same calculation.
+    const saved = Object.values(start.elements).find((e) => e.id === "lp-thermal-sp-201");
+    expect(saved?.kind === "load_point" ? Math.round(saved.values.cfm ?? 0) : null).toBe(conference.cfmAssumed);
+    const { assumed, selected } = system?.value as Record<"assumed" | "selected", { supplyCfm: number; ev: number; outdoorAirIntakeCfm: number }>;
+    expect(selected.supplyCfm).toBeGreaterThan(assumed.supplyCfm);
+    expect(assumed.ev).toBeGreaterThan(0.5);
+    expect(result.model.elements).toEqual(start.elements);
+  }, 120_000);
+
   it("school-ventilation draws the M-306 school rooms clear of the Showcase and brings the art room within its recirculation limit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["school-ventilation"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

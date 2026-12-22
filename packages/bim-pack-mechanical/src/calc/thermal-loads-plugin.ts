@@ -5,8 +5,11 @@ import { defineCalc, type CalcIssue, type CalcStep, type CalcValue } from "@perm
 import { siteOf, spacesOfZone, zonesServedBy, type ElementId } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
 import {
+  DEFAULT_COOLING_SUPPLY_DELTA_T_C,
+  DEFAULT_HEATING_SUPPLY_DELTA_T_C,
   evaluateAnalyticalDesignDaySpaces,
   extractThermalEnvelopeAndAssumptions,
+  type ThermalAirflowGovernor,
 } from "@permitzip/bim-pack-thermal";
 
 function round2(v: number): number {
@@ -24,7 +27,13 @@ export interface DesignDaySpaceLoadRow {
   readonly coolingLatentBtuh: number;
   readonly coolingTotalBtuh: number;
   readonly heatingTotalBtuh: number;
+  /** The room's peak sensible cooling load without outdoor air: what sizes its cooling airflow. */
+  readonly roomCoolingSensibleBtuh: number;
+  /** The room's peak heat loss without outdoor air: what sizes its heating airflow. */
+  readonly roomHeatingBtuh: number;
   readonly supplyCfm: number;
+  /** Which airflow is the largest: cooling, heating or the outdoor air minimum. */
+  readonly airflowGovernedBy: ThermalAirflowGovernor;
   readonly oaCfm: number;
   readonly peakCoolingConditionId: string;
   readonly peakHeatingConditionId: string;
@@ -46,6 +55,8 @@ export interface DesignDayLoadsDetail {
   readonly siteLabel: string;
   readonly barometricPressurePa: number;
   readonly designConditionsEvaluated: readonly string[];
+  /** The supply air the room airflows assume. Not the output of a selected unit. */
+  readonly supplyAirAssumption: { readonly coolingDeltaTF: number; readonly heatingDeltaTF: number };
   readonly spaces: readonly DesignDaySpaceLoadRow[];
   readonly totals: {
     readonly coolingSensibleBtuh: number;
@@ -73,18 +84,19 @@ const input = z.object({
   indoor_cooling_f: z.number().optional().describe("Indoor cooling setpoint (°F). Defaults to 75 °F."),
   indoor_heating_f: z.number().optional().describe("Indoor heating setpoint (°F). Defaults to 70 °F."),
   indoor_rh_pct: z.number().min(10).max(90).optional().describe("Indoor design relative humidity (%). Defaults to 50%."),
-  supply_delta_t_f: z.number().min(5).max(35).optional().describe("Cooling supply air ΔT (°F). Defaults to 20 °F."),
+  supply_delta_t_f: z.number().min(5).max(35).optional().describe("Room air less supply air in cooling (°F). Sizes room airflow, not the load. Defaults to 20 °F (55 °F supply into a 75 °F room). Packaged units often supply 60 to 62 °F: use 13 to 15."),
+  heating_supply_delta_t_f: z.number().min(5).max(90).optional().describe("Supply air less room air in heating (°F). Sizes room airflow, not the load. Defaults to 34 °F (104 °F supply into a 70 °F room)."),
   infiltration_ach: z.number().min(0).max(5).optional().describe("Design infiltration rate override (ACH). Omit to use per-space authored/ASHRAE values."),
   include_unconditioned: z.boolean().optional().describe("Include spaces outside any thermal/ventilation zone (default false when zones exist)."),
 });
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.0.1",
+  version: "1.1.0",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
   summary:
-    "Computes per-space and building peak cooling (sensible, latent, total Btu/h & tons), peak heating (Btu/h), and supply airflow (CFM) across all site design days (RTU DB, DOAS peak enthalpy, winter 99.6%) from #304 3D analytical space boundaries, site ISA barometric pressure, ASHRAE clear-sky solar, ASHRAE 90.1 internal loads, and 62.1 outdoor air.",
+    "Computes per-space and building peak cooling (sensible, latent, total Btu/h & tons), peak heating (Btu/h), and supply airflow (CFM, from the room's own load without outdoor air, at an adjustable supply air difference) across all site design days (RTU DB, DOAS peak enthalpy, winter 99.6%) from #304 3D analytical space boundaries, site ISA barometric pressure, ASHRAE clear-sky solar, ASHRAE 90.1 internal loads, and 62.1 outdoor air.",
   codeFamily: null,
   needsModel: true,
   input,
@@ -120,6 +132,7 @@ export const thermalDesignDayLoadsCalc = defineCalc({
       ...(args.indoor_heating_f !== undefined ? { indoorHeatingTempC: ((args.indoor_heating_f - 32) * 5) / 9 } : {}),
       ...(args.indoor_rh_pct !== undefined ? { indoorRelativeHumidity: args.indoor_rh_pct / 100 } : {}),
       ...(args.supply_delta_t_f !== undefined ? { supplyAirDeltaTC: (args.supply_delta_t_f * 5) / 9 } : {}),
+      ...(args.heating_supply_delta_t_f !== undefined ? { supplyAirHeatingDeltaTC: (args.heating_supply_delta_t_f * 5) / 9 } : {}),
       ...(args.infiltration_ach !== undefined ? { infiltrationAch: args.infiltration_ach } : {}),
       // Design outdoor air is the evaluator's default: the governing ventilation result (Voz) from the
       // registered outdoor-air reader, the same figure the EnergyPlus export writes for each zone.
@@ -143,7 +156,10 @@ export const thermalDesignDayLoadsCalc = defineCalc({
         coolingLatentBtuh: toBtuh(spRes.coolingLatentW),
         coolingTotalBtuh: toBtuh(spRes.coolingTotalW),
         heatingTotalBtuh: toBtuh(spRes.heatingTotalW),
+        roomCoolingSensibleBtuh: toBtuh(spRes.airflowBasis.roomCoolingSensibleW),
+        roomHeatingBtuh: toBtuh(spRes.airflowBasis.roomHeatingW),
         supplyCfm: round2(convert(spRes.supplyAirflowM3PerS, "m3/s", "cfm")),
+        airflowGovernedBy: spRes.airflowBasis.governedBy,
         oaCfm: round2(convert(spRes.outdoorAirM3PerS, "m3/s", "cfm")),
         peakCoolingConditionId: spRes.peakCoolingConditionId,
         peakHeatingConditionId: spRes.peakHeatingConditionId,
@@ -179,10 +195,14 @@ export const thermalDesignDayLoadsCalc = defineCalc({
     const nonConvexSpaceIds = evaluated.boundaries.spaces.filter((s) => !s.isConvex).map((s) => s.spaceId);
     const watertightCount = evaluated.boundaries.spaces.filter((s) => s.watertight).length;
 
+    const coolingDeltaTF = args.supply_delta_t_f ?? Math.round(DEFAULT_COOLING_SUPPLY_DELTA_T_C * 18) / 10;
+    const heatingDeltaTF = args.heating_supply_delta_t_f ?? Math.round(DEFAULT_HEATING_SUPPLY_DELTA_T_C * 18) / 10;
+
     const detail: DesignDayLoadsDetail = {
       siteLabel: site.location?.label ?? "Default site",
       barometricPressurePa: Math.round(evaluated.barometricPa),
       designConditionsEvaluated: [...evaluated.activeCooling, ...evaluated.activeHeating].map((c) => c.id),
+      supplyAirAssumption: { coolingDeltaTF, heatingDeltaTF },
       spaces: rows,
       totals: { ...totals, coolingTons, ft2PerTon },
       envelope: {
@@ -201,13 +221,15 @@ export const thermalDesignDayLoadsCalc = defineCalc({
       { key: "cooling_latent_btuh", label: "Peak cooling latent", value: totals.coolingLatentBtuh, unit: "Btu/h", cite: [] },
       { key: "heating_total_btuh", label: "Peak heating total", value: totals.heatingTotalBtuh, unit: "Btu/h", cite: [] },
       { key: "supply_cfm", label: "Total design supply airflow", value: totals.supplyCfm, unit: "cfm", cite: [] },
+      { key: "supply_delta_t_f", label: "Assumed cooling supply air difference", value: coolingDeltaTF, unit: "delta_degF", cite: [] },
+      { key: "heating_supply_delta_t_f", label: "Assumed heating supply air difference", value: heatingDeltaTF, unit: "delta_degF", cite: [] },
       { key: "ft2_per_ton", label: "Cooling intensity", value: ft2PerTon, unit: null, cite: [] },
       { key: "space_count", label: "Spaces evaluated", value: rows.length, unit: null, cite: [] },
     ];
 
     const steps: CalcStep[] = rows.map((r) => ({
       label: `${r.number ? `${r.number} ` : ""}${r.name}`,
-      detail: `Cool ${Math.round(r.coolingTotalBtuh)} Btu/h (${Math.round(r.coolingSensibleBtuh)} S + ${Math.round(r.coolingLatentBtuh)} L), Heat ${Math.round(r.heatingTotalBtuh)} Btu/h, Supply ${Math.round(r.supplyCfm)} cfm [${r.peakCoolingConditionId}]`,
+      detail: `Cool ${Math.round(r.coolingTotalBtuh)} Btu/h (${Math.round(r.coolingSensibleBtuh)} S + ${Math.round(r.coolingLatentBtuh)} L), Heat ${Math.round(r.heatingTotalBtuh)} Btu/h, Supply ${Math.round(r.supplyCfm)} cfm from ${r.airflowGovernedBy === "cooling" ? `${Math.round(r.roomCoolingSensibleBtuh)} Btu/h room sensible at ${Math.round(coolingDeltaTF)} °F` : r.airflowGovernedBy === "heating" ? `${Math.round(r.roomHeatingBtuh)} Btu/h room heat loss at ${Math.round(heatingDeltaTF)} °F` : "the outdoor air minimum"} [${r.peakCoolingConditionId}]`,
       cite: [],
     }));
 
