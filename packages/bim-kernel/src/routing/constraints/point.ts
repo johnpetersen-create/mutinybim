@@ -1,3 +1,5 @@
+import { lineLevelId } from "../../joins/rows";
+import { wallSpan } from "../../placement/wall-span";
 import { lengthText, unitSystemOf } from "../../display-units";
 import { ceilingsAt } from "../../ceilings/ceiling-index";
 import { SURFACE_ROLE_POINT } from "../../ceilings/types";
@@ -6,8 +8,7 @@ import { isPackRefusal, type PackRefusal } from "../../packs/points";
 import { activePackSet } from "../../packs/scope";
 import { designLimitsFor, type DesignLimitLayer, type DesignLimitSelector, type DesignLimitSources } from "../../policy/design-limits";
 import { formatRating, ratingKindRow, ratingOf } from "../../registry/rating-kind-point";
-import { boundarySegmentsNear } from "../../spaces/boundaries/boundary-index";
-import { ratedSegmentsNear } from "../../spaces/boundaries/point";
+import { boundarySegmentsNear, ratedRouteSegmentsNear } from "../../spaces/boundaries/boundary-index";
 import type { BoundarySegment } from "../../spaces/boundaries/rows";
 import { boundingElementWords } from "../../spaces/boundaries/preview";
 import { editBatchCommandSchemas, isEditBatchCommand, MAX_EDIT_BATCH_STEPS, type Command, type EditBatchCommand } from "../../commands";
@@ -75,7 +76,14 @@ export function routeSpanFrame(span: RouteSpan) {
   return {
     station(p: Vec2) {
       const fraction = plan ? alongPlan(p) / plan : 0;
-      return { atMm: fraction * length, centreMm: startZ + fraction * rise };
+      const centreMm = startZ + fraction * rise;
+      return {
+        atMm: fraction * length,
+        centreMm,
+        // Flat spans preserve exact face contact, even at a fractional datum.
+        bottomMm: rise ? centreMm - halfHeight : span.bottomMm,
+        topMm: rise ? centreMm + halfHeight : span.topMm,
+      };
     },
     /** Inline parts can span a gap cut into the run, beyond the trimmed ends. */
     contains(p: Vec2, elevationMm: number, extendEnds = false): boolean {
@@ -322,10 +330,13 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
   for (const seg of boundarySegmentsNear(elements, levelId, box)) meet(seg);
   // Rated elements that don't bound rooms (contract 1.12.0, the rated index); a refusal from it leaves the room-bounding elements above.
   for (const ratingKind of new Set(rules.map((r) => r.ratingKind))) {
-    const rated = ratedSegmentsNear(model, levelId, box, ratingKind);
-    if (!("refused" in rated)) for (const seg of rated) meet(seg);
+    if (ratingKindRow(ratingKind)) {
+      for (const seg of ratedRouteSegmentsNear(elements, levelId, box, ratingKind)) meet(seg);
+    }
   }
   const along = (p: Vec2) => Math.hypot(p.x - span.start.x, p.y - span.start.y);
+  const datum = elements[levelId];
+  const frame = routeSpanFrame(span);
   const crossings = [...met].map(([elementId, points]) => ({ elementId, at: { x: points.reduce((s, p) => s + p.x, 0) / points.length, y: points.reduce((s, p) => s + p.y, 0) / points.length } }));
   crossings.sort((a, b) => along(a.at) - along(b.at) || (a.elementId < b.elementId ? -1 : 1));
   const requests: { rule: CrossingRule; hit: RouteConstraintHit }[] = [];
@@ -333,6 +344,18 @@ function crossingHits(model: ModelState, span: RouteSpan, rules: readonly Crossi
   for (const { elementId, at } of crossings) {
     const el = elements[elementId];
     if (!el) continue;
+    if (el.kind === "wall") {
+      const wallLevel = elements[lineLevelId(el, elements)];
+      // Never compare offsets from unrelated datums without both elevations.
+      if (datum?.kind !== "level" || wallLevel?.kind !== "level") {
+        if (lineLevelId(el, elements) !== levelId) continue;
+      }
+      const shift = datum?.kind === "level" && wallLevel?.kind === "level" ? datum.elevationMm - wallLevel.elevationMm : 0;
+      const { base, top } = wallSpan(el, at);
+      // Query the same projected station for a drawn leg and an unsaved preview.
+      const { bottomMm, topMm } = frame.station(at);
+      if (bottomMm + shift >= top || topMm + shift <= base) continue;
+    }
     for (const rule of rules) {
       const value = ratingOf(elements, el, rule.ratingKind);
       if (value === null || value < rule.atLeast) continue;

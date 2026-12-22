@@ -125,20 +125,24 @@ function locateInStack(message, file) {
 
 // `jest --json --outputFile <file>`; `--testLocationInResults` adds the test's own line.
 function parseJest(json) {
+  // Loaded here because the summary job checks out only .github/scripts.
+  const { wholeOf } = require("../../tools/jest/parts.cjs").default;
   const out = [];
   for (const suite of json.testResults || []) {
     if (suite.status !== "failed") continue;
-    const file = repoPath(suite.name) || suite.name;
+    // The tests of a part, such as x.part-1-of-4.test.ts, are written in x.test.ts.
+    const suitePath = wholeOf(suite.name);
+    const file = repoPath(suitePath) || suitePath;
     const failed = (suite.assertionResults || []).filter((a) => a.status === "failed");
     if (!failed.length) {
       const msg = suite.message || suite.failureMessage || "Test suite failed to run";
-      const loc = locateInStack(msg, suite.name) || { line: 1, col: 1 };
+      const loc = locateInStack(msg, suitePath) || { line: 1, col: 1 };
       out.push({ file, ...loc, message: firstMessageLines(msg, 8) || "Test suite failed to run", title: "Jest: suite failed to run" });
       continue;
     }
     for (const a of failed) {
       const msg = (a.failureMessages || []).join("\n") || "failed";
-      const loc = locateInStack(msg, suite.name) || (a.location ? { line: a.location.line, col: a.location.column } : { line: 1, col: 1 });
+      const loc = locateInStack(msg, suitePath) || (a.location ? { line: a.location.line, col: a.location.column } : { line: 1, col: 1 });
       out.push({ file, ...loc, message: `${a.fullName}\n${firstMessageLines(msg)}`, title: `Jest: ${a.fullName}` });
     }
   }

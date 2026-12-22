@@ -5,6 +5,7 @@ import {
   HttpThermalSolver,
   planThermalLoadWriteback,
   thermalLoadBasisOf,
+  unitAirStatesCommands,
   findBuiltInWeatherStation,
   resolveSiteClimate,
   registerEpJsonExportTarget,
@@ -400,7 +401,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       }
 
       const writebackPlan = planThermalLoadWriteback(model, solved);
-      const writebackCommands = writebackPlan.commands;
+      // The saved air states go last: they are stamped with the inputs as the batch leaves them.
+      const writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt: new Date().toISOString() })];
       const wantsWriteback = request.writeback === true;
 
       const summary: Record<string, unknown> = {
@@ -440,6 +442,18 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         })),
         // Each packaged unit's coil load, published capacity, air states and unmet hours, as EnergyPlus reported them.
         ...(solved.hvacSystems ? { hvacSystems: solved.hvacSystems } : {}),
+        // Which modes each unit ran in. The air states themselves are saved in the model by the writeback.
+        ...(solved.unitAirStates
+          ? {
+              unitAirStates: solved.unitAirStates.map((u) => ({
+                equipmentId: u.equipmentId,
+                equipmentMark: u.equipmentMark,
+                modes: u.modes,
+                values: u.values.length,
+                mismatches: u.mismatches.map((m) => m.message),
+              })),
+            }
+          : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
         writebackSkipped: writebackPlan.skipped,

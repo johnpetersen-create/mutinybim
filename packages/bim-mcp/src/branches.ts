@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
-import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
+import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -165,7 +165,8 @@ export interface BranchProposalPlan {
   readonly checksWords?: string;
 }
 export type BranchProposalPlanResult =
-  | { readonly status: "planned"; readonly plan: BranchProposalPlan }
+  // Findings describe the preview. Keep them out of the plan that binds approval.
+  | { readonly status: "planned"; readonly plan: BranchProposalPlan; readonly checkResults?: ScriptPullRequest["checks"] }
   | { readonly status: "refused"; readonly message: string };
 
 /** A merge proposal a host keeps: the branch's proposal as scripts read it, and which branch it is. */

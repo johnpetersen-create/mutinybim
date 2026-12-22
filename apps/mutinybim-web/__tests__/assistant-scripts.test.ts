@@ -131,7 +131,8 @@ async function call(client: Client, name: string, args: Body): Promise<Body> {
 
 async function waitingApproval(cookie: string): Promise<string> {
   for (let i = 0; i < 60; i += 1) {
-    const id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    // The history page can still link an earlier, already approved branch creation.
+    const id = (await (await fetch(`${base}/api/hosted/approvals/waiting`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
     if (id) return id;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -2120,7 +2121,7 @@ function openMain(author: string, baseId: string, principal: { id: string; displ
   });
 }
 
-test("an approved script saves the editor's merge proposal for the person, and only after approval each time", async () => {
+async function proposalFixture() {
   const email = "proposal-author@example.test";
   const author = await signUp(email, "Proposal author");
   const viewerEmail = "proposal-viewer@example.test";
@@ -2147,6 +2148,50 @@ test("an approved script saves the editor's merge proposal for the person, and o
   const listed = async () => (await merges({ action: "list" })).proposals as Body[];
   const client = await connect(await signInAssistant(author));
   const viewerClient = await connect(await signInAssistant(viewer), () => "accept");
+  return { author, principal, baseId, branchId, branch, modelId, merges, listed, client, viewerClient };
+}
+
+test("a hosted merge preview shows the editor's findings before submission and distinguishes a repaired branch", async () => {
+  const { branchId, branch, modelId, merges, listed, client, viewerClient } = await proposalFixture();
+  const run = (agent: Client, step: "checks" | "propose") => call(agent, "bim_run_script", {
+    project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: KIT_EXAMPLE_SOURCES["merge-proposal-checks"]! }, values: { step },
+  });
+  try {
+    expect(await branch.edit({ type: "create_sheet", sheetId: "option-a-sheet", number: "A-102", name: "PLAN",
+      fields: { client: "Sample Regional Transit Authority, Capital Programs and Facilities Design Division" } },
+      { idempotencyKey: "option-a-sheet" })).toMatchObject({ status: "saved" });
+    const comparison = await branch.mergeRequest({ type: "merge_preview" });
+    if (comparison.type !== "merge_preview_result") throw new Error("No merge preview");
+    const { branchName, baseRevision, branchHead, mainHead, parts } = comparison.preview;
+    const preview = await run(client, "propose");
+    expect(preview).toMatchObject({ status: "previewed", nothing_changed: true, approval: "ask_every_time",
+      proposal: { branch_head: branchHead, target_head: mainHead, checks: expect.any(String),
+        check_results: { revision: branchHead, scope: { model: "source", baseRevision, targetRevision: mainHead },
+          complete: true, counts: { error: 1 }, top: [expect.objectContaining({ check: "sheet", rule: "title_block_overflow", sheet: "A-102" })] } } });
+    const refused = await run(viewerClient, "propose");
+    expect(refused).toMatchObject({ status: "has_issues", nothing_changed: true, message: expect.stringContaining("needs edit access") });
+    expect(refused).not.toHaveProperty("proposal");
+    expect(JSON.stringify(refused)).not.toContain("title_block_overflow");
+    expect(await listed()).toEqual([]);
+
+    // Submit from the editor and compare its findings with the previous script preview.
+    const { id } = await merges({ action: "propose", body: { branchId, branchName, baseRevision, branchHead, mainHead, digests: parts.map(p => p.deltaDigest) } });
+    const pull = (await merges({ action: "pullGet", id })).pull as Body;
+    expect(pull.checks).toMatchObject((preview.proposal as { check_results: Body }).check_results);
+
+    expect(await branch.edit({ type: "set_sheet_properties", sheetId: "option-a-sheet", fields: { client: "Sample" } },
+      { idempotencyKey: "repair-sheet" })).toMatchObject({ status: "saved" });
+    expect(await run(client, "checks")).toMatchObject({ status: "reported", report: [{ value: { proposals: [
+      { id, sourceChanged: true, counts: { error: 1 }, checkedRevision: branchHead },
+    ] } }] });
+    expect(await run(client, "propose")).toMatchObject({ status: "previewed", nothing_changed: true,
+      proposal: { refreshes: id, check_results: { revision: branchHead + 1, complete: true, total: 0, top: [] } } });
+    expect((await merges({ action: "pullGet", id })).pull).toMatchObject({ branchHead });
+  } finally { branch.close(); await Promise.all([client.close(), viewerClient.close()]); }
+}, 180_000);
+
+test("an approved script saves the editor's merge proposal for the person, and only after approval each time", async () => {
+  const { author, principal, baseId, branchId, branch, modelId, merges, listed, client, viewerClient } = await proposalFixture();
   const script = (body: string) => ({ reads: {}, source: `import { defineScript, branches } from "@permitzip/bim-script";
     export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { ${body} } });` });
   const run = (agent: Client, body: string, model_id = modelId) => call(agent, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id, script: script(body) });
@@ -2545,14 +2590,22 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
       export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) { ${action} } });`;
     return call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id, ...(branch ? { branch } : {}), script: { source, reads } });
   };
-  const save = async (preview: Body) => {
+  const save = async (preview: Body, review: "assistant" | "plan") => {
     expect(preview).toMatchObject({ status: "previewed" });
-    const saved = await call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    const applying = call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    // A routed duct now has visual evidence and waits for the owner's page decision.
+    if (review === "plan") {
+      const id = await waitingApproval(owner);
+      const page = await fetch(`${base}/approvals/${id}?view=after`, { headers: { cookie: owner } });
+      expect(await page.text()).toContain('data-layer="after"');
+      await approveOnPage(owner, id);
+    }
+    const saved = await applying;
     expect(saved).toMatchObject({ status: "saved" });
     return saved;
   };
   try {
-    const made = await save(await run('branches.create(ctx, { name: "Coordination", from: "main" });'));
+    const made = await save(await run('branches.create(ctx, { name: "Coordination", from: "main" });'), "assistant");
     const branch = (made.branch as { id: string }).id;
     const duct = `routes.along(ctx, {
       id: "sample-duct", level: ctx.model.levels()[0].id, domain: "duct", size: routes.round(units.mm(150)),
@@ -2562,7 +2615,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     const sheet = `const plan = documents.planView(ctx, { name: "Branch plan", level: ctx.model.levels()[0].id });
       const sheet = documents.sheet(ctx, { number: "M-101", name: "Branch plan" });
       documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(250) });`;
-    await save(await run(duct + sheet, branch));
+    await save(await run(duct + sheet, branch), "plan");
     const report = 'ctx.report("hits", checks.clashes(ctx, { scope: "all", includeLinked: true }).flatMap(f => (f.linked ?? []).map(l => l.globalId)));';
     // The edit above read the proposal with reads.all: its preview, its apply and the approved save each rechecked Main's registration.
     expect(verify).toHaveBeenCalledTimes(3);
@@ -2581,7 +2634,7 @@ test("a pinned branch IFC report checks saved geometry and revalidates before pu
     const pinnedEdit = await run(duct.replace("sample-duct", "second"), branch, [revision]);
     expect(pinnedEdit).toMatchObject({ status: "previewed", linked_revisions: [revision], apply_with: { args: { linked_revisions: [revision] } } });
     verify.mockClear();
-    await save(pinnedEdit);
+    await save(pinnedEdit, "plan");
     // After the apply's own run, and again once the person has approved.
     expect(verify).toHaveBeenCalledTimes(2);
     const proof = 'documents.renderSheet(ctx, "M-101", { maxPx: 512 });';

@@ -11,7 +11,7 @@ import { libraryPortFrom } from '../../contracts/bim/library/http-library-port'
 import type { SubmitCommand } from '../views-sheets/types'
 import { registryCatalog } from './registry-catalog'
 import { viewScheduleDefinition } from './schedule-planner'
-import { documentIndex, scheduleV2Form, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
+import { documentIndex, formScheduleRow, scheduleV2Form, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Button } from '../../ui/button'
@@ -347,23 +347,24 @@ export function FormScheduleOpens({ view, model, onOpenSheet, onOpenFormEditor }
   const viewport = model ? documentIndex(model).viewportByView.get(view.id) : undefined
   const sheet = viewport && model ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined
   const form = view.props?.formSchedule
-  const canEditForm = Boolean(form?.kind && form.elementId && onOpenFormEditor)
+  const hint = form && formScheduleRow(form.kind)?.readOnlyHint
+  const canEditForm = Boolean(!hint && form?.kind && form.elementId && onOpenFormEditor)
   return (
     <Empty data-testid="model-schedule-form-only">
       <EmptyHeader>
         <EmptyTitle>{view.name} is laid out by its form</EmptyTitle>
         <EmptyDescription>
-          {canEditForm
+          {hint ?? (canEditForm
             ? `Open the interactive schedule editor to edit this schedule directly, or open ${sheet ? `${sheet.number} · ${sheet.title}` : 'its sheet'} to arrange it on paper.`
             : sheet
               ? `It is drawn on ${sheet.number} · ${sheet.title}; open that sheet to read it and change it (its template and rules are in its properties).`
-              : 'Put it on a sheet from its properties (Place on sheet), then open that sheet to read it.'}
+              : 'Put it on a sheet from its properties (Place on sheet), then open that sheet to read it.')}
         </EmptyDescription>
       </EmptyHeader>
       {(sheet && onOpenSheet) || canEditForm ? (
         <EmptyContent>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {form?.kind && form.elementId && onOpenFormEditor && (
+            {canEditForm && form?.kind && form.elementId && onOpenFormEditor && (
               <Button onClick={() => onOpenFormEditor(form.kind, form.elementId!)} data-testid="model-schedule-open-form">
                 Edit interactive schedule
               </Button>

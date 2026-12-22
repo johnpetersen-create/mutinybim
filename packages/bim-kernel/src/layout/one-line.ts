@@ -65,6 +65,8 @@ export type OneLineItem =
   | { readonly shape: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
   | {
       readonly shape: "text";
+      /** Printed cap height. Omit to preserve the standard one-line lettering. */
+      readonly textSizeMm?: number;
       readonly at: Vec2;
       readonly widthMm: number;
       readonly lines: readonly OneLineTextLine[];
@@ -132,7 +134,8 @@ export function measureOneLineText(lines: readonly OneLineTextLine[], width: num
 }
 
 /** Printed height of a note of these lines at this width, wrapping included. */
-export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
+export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH, size?: number): number {
+  if (size !== undefined && lines.length) return layoutNote(lines.map(l => ({ runs: [l] })), { width, height: null, size }).height;
   if (lines.length === 0) return 0;
   const perLine = Math.max(1, Math.floor(width / CHAR_MM));
   const rows = lines.reduce((s, l) => s + Math.max(l.minRows ?? 1, Math.ceil(l.text.length / perLine)), 0);
@@ -141,7 +144,8 @@ export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LAB
 const textHeight = oneLineTextHeight;
 
 /** Printed width of a note of these lines, at most `width`. */
-export function oneLineTextWidth(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
+export function oneLineTextWidth(lines: readonly OneLineTextLine[], width = LABEL_WIDTH, size?: number): number {
+  if (size !== undefined && lines.length) return Math.min(width, Math.max(...lines.map(l => textWidth(l.bold ? "bold" : "regular", l.text, emForCapHeight(size)))));
   if (lines.length === 0) return 0;
   return Math.min(width, Math.max(...lines.map((l) => l.text.length)) * CHAR_MM);
 }
@@ -185,7 +189,7 @@ export function oneLineItemsExtent(items: readonly OneLineItem[]): { min: Vec2; 
         break;
       case "text":
         grow(item.at);
-        grow({ x: item.at.x + item.widthMm, y: item.at.y - textHeight(item.lines, item.widthMm) });
+        grow({ x: item.at.x + item.widthMm, y: item.at.y - textHeight(item.lines, item.widthMm, item.textSizeMm) });
         break;
     }
   }
@@ -316,7 +320,7 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
             ownerId,
             at: item.at,
             width: item.widthMm,
-            textSize: textSizeMm,
+            textSize: item.textSizeMm ?? textSizeMm,
             paragraphs: item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) })),
           },
         ];

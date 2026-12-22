@@ -59,7 +59,7 @@ describe("a pipe's Revit size label", () => {
     expect(nominals(p)).toEqual([12.7, 12.7, 12.7, 9.525]);
   });
 
-  it.each(['0.5"', '0.5"ø', '0.500"\\X\\F8', '1/2"⌀', '15 mm⌀'])("retains the review for a nominal copper body labelled %s", (label) => {
+  it.each(['0.5"', '0.5"ø', '0.500"\\X\\F8', '1/2"⌀', '15 mm⌀', 'DN15', 'DN 15ø', '½″', '1/2 in'])("retains the review for a nominal copper body labelled %s", (label) => {
     const t = start();
     const a = segment(t, "IFCPIPESEGMENT", "Nominal", [0, 0, 3000], [3000, 0, 3000], { r: 12.7 / 2 });
     t.pset("Dimensions", [a.id], { Size: label });
@@ -71,17 +71,19 @@ describe("a pipe's Revit size label", () => {
     expect(p.report.pipeSizeReview?.groups).toMatchObject([{ nominalMm: 12.7, outsideMm: 15.875, reviewed: false }]);
   });
 
-  it.each([false, true])("keeps conflicting size labels linked in either order (reverse %s)", (reverse) => {
-    const t = start();
-    const a = segment(t, "IFCPIPESEGMENT", "Conflicting labels", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
-    const labels = [["Dimensions", '0.5"'], ["PSet_Revit_Dimensions", '3/8"']] as const;
-    for (const [set, Size] of reverse ? [...labels].reverse() : labels) t.pset(set, [a.id], { Size });
-    t.pset("Mechanical", [a.id], COLD);
-    material(t, "Copper", [a.id]);
-    const p = plan(t);
-    expect(nominals(p)).toEqual([]);
-    expect(linkedReasons(p)).toEqual(["its size labels give different nominal diameters"]);
-    expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
+  it.each(["DN15", '½"', '0.5"'])("keeps conflicting size labels linked in either order (%s)", (half) => {
+    for (const reverse of [false, true]) {
+      const t = start();
+      const a = segment(t, "IFCPIPESEGMENT", "Conflicting labels", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+      const labels = [["Dimensions", half], ["PSet_Revit_Dimensions", '3/8"']] as const;
+      for (const [set, Size] of reverse ? [...labels].reverse() : labels) t.pset(set, [a.id], { Size });
+      t.pset("Mechanical", [a.id], COLD);
+      material(t, "Copper", [a.id]);
+      const p = plan(t);
+      expect(nominals(p)).toEqual([]);
+      expect(linkedReasons(p)).toEqual(["its size labels give different nominal diameters"]);
+      expect(p.report.pipeSizeReview?.total ?? 0).toBe(0);
+    }
   });
 
   it.each([false, true])("keeps conflicting IFC nominal diameters linked before label or OD fallback (reverse %s)", (reverse) => {
@@ -158,6 +160,20 @@ describe("a pipe's Revit size label", () => {
     t.pset("Mechanical", [a.id], COLD);
     material(t, "Copper", [a.id]);
     expect(nominals(plan(t))).toEqual([12.7]);
+  });
+
+  it.each(["15 mm", '½"', '1/2"'])("compares DN 15 and %s in either order, keeping the smaller body linked", (label) => {
+    for (const reverse of [false, true]) {
+      const t = start();
+      const a = segment(t, "IFCPIPESEGMENT", "Matching labels", [0, 0, 3000], [3000, 0, 3000], { r: 6.35 });
+      const labels = [["Dimensions", "DN 15"], ["PSet_Revit_Dimensions", label]] as const;
+      for (const [set, Size] of reverse ? [...labels].reverse() : labels) t.pset(set, [a.id], { Size });
+      t.pset("Mechanical", [a.id], COLD);
+      material(t, "Copper", [a.id]);
+      const p = plan(t);
+      expect(nominals(p)).toEqual([]);
+      expect(p.report.pipeSizeReview?.groups).toMatchObject([{ nominalMm: 12.7, outsideMm: 15.875, reviewed: false }]);
+    }
   });
 
   it("does not widen a nominal-diameter body to the labelled product's outside diameter", () => {

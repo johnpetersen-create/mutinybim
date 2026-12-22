@@ -3,6 +3,7 @@ import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphi
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
+import { duplicateTinFootprint } from "./tin-face-footprints";
 import { civilViewElevationFrame } from "./vertical-datum";
 
 /**
@@ -132,6 +133,8 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     if (typeof f === "string") return { ok: false, reason: `${raw.name}: ${f}` };
     faces.push(f);
   }
+  const duplicate = duplicateTinFootprint(points, faces);
+  if (duplicate) return { ok: false, reason: `${raw.name}: ${duplicate}` };
   const unit = raw.linearUnit;
   const source = typeof raw.sourceLinearUnit === "string" && raw.sourceLinearUnit.trim() !== "" ? raw.sourceLinearUnit : unit;
   return {
@@ -369,6 +372,7 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
 }
 
 interface IndexedTinTri {
+  readonly order: number;
   readonly ax: number;
   readonly ay: number;
   readonly az: number;
@@ -387,13 +391,29 @@ interface IndexedTinTri {
   readonly maxY: number;
 }
 
+interface GradingEvaluator extends SurfaceEvaluator {
+  facesIn(box: SurfaceBoundsMm): readonly IndexedTinTri[];
+}
+
+// Records are replaced on edit. Use their identity, not the surface ID, so
+// the kernel's sampler and Civil's face queries share the same triangle grid.
+const gradingIndexes = new WeakMap<BimElement, GradingEvaluator>();
+
 /**
  * Spatially-indexed `SurfaceEvaluator` for a `civil.grading_surface` TIN:
  * answers `elevationAt(xMm, yMm)` and `slopeAt(xMm, yMm)` in O(1) average time
  * via a uniform 2D triangle grid, powering kernel `querySurfaceElevation`,
  * `sampleSurfaceAlongPath`, and `"terrain"` surface binding.
  */
-export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
+export function gradingSurfaceQuery(el: BimElement): GradingEvaluator | null {
+  const cached = gradingIndexes.get(el);
+  if (cached) return cached;
+  const result = buildGradingIndex(el);
+  if (result) gradingIndexes.set(el, result);
+  return result;
+}
+
+function buildGradingIndex(el: BimElement): GradingEvaluator | null {
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
   const pts = surfacePointsMm(decoded.surface);
@@ -427,7 +447,7 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
     if (tMinY < minY) minY = tMinY;
     if (tMaxX > maxX) maxX = tMaxX;
     if (tMaxY > maxY) maxY = tMaxY;
-    tris.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, cx: c.x, cy: c.y, cz: c.z, det, riseX, riseY, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
+    tris.push({ order: tris.length, ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, cx: c.x, cy: c.y, cz: c.z, det, riseX, riseY, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
   }
   if (tris.length === 0 || !Number.isFinite(minX)) return null;
 
@@ -477,6 +497,20 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
   const bounds: SurfaceBoundsMm = { minX, minY, maxX, maxY };
   return {
     boundsMm: () => bounds,
+    facesIn(box) {
+      // Return each candidate once, in the same order as point evaluation.
+      const hits = new Set<IndexedTinTri>();
+      const ix1 = clampCell(Math.floor((box.maxX - minX) / cellW));
+      const iy1 = clampCell(Math.floor((box.maxY - minY) / cellH));
+      for (let iy = clampCell(Math.floor((box.minY - minY) / cellH)); iy <= iy1; iy++) {
+        for (let ix = clampCell(Math.floor((box.minX - minX) / cellW)); ix <= ix1; ix++) {
+          for (const t of cells.get(iy * gridN + ix) ?? []) {
+            if (t.minX <= box.maxX && t.maxX >= box.minX && t.minY <= box.maxY && t.maxY >= box.minY) hits.add(t);
+          }
+        }
+      }
+      return [...hits].sort((a, b) => a.order - b.order);
+    },
     elevationAt: (xMm, yMm) => hitTriangle(xMm, yMm)?.zMm ?? null,
     slopeAt: (xMm, yMm): SurfaceSlope | null => {
       const hit = hitTriangle(xMm, yMm);

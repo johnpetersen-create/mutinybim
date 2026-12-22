@@ -1837,7 +1837,9 @@ function proposalPlanWords(p: BranchProposalPlan): string {
       p.refreshes ? `; it replaces your open proposal ${p.refreshes}` : "");
 }
 
-function proposalPlanFields(p: BranchProposalPlan) {
+type PlannedProposal = Extract<BranchProposalPlanResult, { status: "planned" }>;
+
+function proposalPlanFields({ plan: p, checkResults }: PlannedProposal) {
   return {
     proposal: {
       branch: { id: p.branchId, name: p.branchName },
@@ -1852,6 +1854,7 @@ function proposalPlanFields(p: BranchProposalPlan) {
       ...(p.refreshes ? { refreshes: p.refreshes } : {}),
       ...(p.pull ? { pull_version: p.pull.version } : {}),
       ...(p.checksWords ? { checks: p.checksWords } : {}),
+      check_results: checkResults ?? null,
     },
   };
 }
@@ -2451,8 +2454,10 @@ async function applyAnalysisWritebacks(args: {
     }
 
     const chunks: Command[][] = [];
-    for (let offset = 0; offset < commands.length; offset += MAX_EDIT_BATCH_STEPS) {
-      chunks.push(commands.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
+    // Saved analysis records go in their own batch, last: a model server that doesn't store them yet still takes the loads.
+    const records = commands.filter((c) => c.type === "save_analysis_result");
+    for (const group of [commands.filter((c) => c.type !== "save_analysis_result"), records]) {
+      for (let offset = 0; offset < group.length; offset += MAX_EDIT_BATCH_STEPS) chunks.push(group.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
     }
 
     const parsedBatches: Command[] = [];
@@ -3719,11 +3724,14 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             } else mergeProblem = previewed.message;
           }
           // The proposal as the host's review store would save it. Nothing is submitted until the person approves.
-          let proposalPlan: BranchProposalPlan | null = null;
+          let proposalPlan: PlannedProposal | null = null;
           if (got.check.ok && liveProblem === null && effectiveModelId && got.output.branchAction.action === "propose_merge") {
             const planned = await planBranchProposal(helpers, extra, args.project_id, { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}) });
-            if (planned?.status === "planned") proposalPlan = planned.plan;
-            else if (planned) mergeProblem = planned.message;
+            if (planned?.status === "planned") {
+              if (planned.plan.branchId !== run.branchRef?.branchId || planned.plan.branchHead !== run.slice.revision) {
+                mergeProblem = "The source branch changed while preparing the checks. Preview the proposal again.";
+              } else proposalPlan = planned;
+            } else if (planned) mergeProblem = planned.message;
           }
           const ok = got.check.ok && liveProblem === null && mergeProblem === null;
           const previewAct = got.output.branchAction;
@@ -3749,7 +3757,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...branchRuleFields(previewRule),
             ...(approval === "ask_every_time" && tier.tier === "ask_every_time" ? { approval_reasons: tier.reasons } : {}),
             ...approvalAsked,
-            ...(liveProblem ? { message: liveProblem } : mergeProblem ? { message: mergeProblem } : mergePreview ? { message: `${mergePreview.message} Base: ${mergePreview.result.base.kind === "fork" ? "the fork point" : "the last merge"} (source Rev ${mergePreview.result.sourceHead}, target Rev ${mergePreview.result.targetHead}).` } : proposalPlan ? { message: `Would propose merging ${proposalPlanWords(proposalPlan)}. Nothing is submitted until the person approves it. Saving the proposal doesn't approve or apply the merge.` } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
+            ...(liveProblem ? { message: liveProblem } : mergeProblem ? { message: mergeProblem } : mergePreview ? { message: `${mergePreview.message} Base: ${mergePreview.result.base.kind === "fork" ? "the fork point" : "the last merge"} (source Rev ${mergePreview.result.sourceHead}, target Rev ${mergePreview.result.targetHead}).` } : proposalPlan ? { message: `Would propose merging ${proposalPlanWords(proposalPlan.plan)}. Nothing is submitted until the person approves it. Saving the proposal doesn't approve or apply the merge.` } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
             ...idPart(sid, !ok),
             nothing_changed: true,
             ms: run.result.ok ? run.result.ms : 0,

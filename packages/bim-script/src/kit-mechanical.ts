@@ -1,3 +1,4 @@
+import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
   asElementId,
@@ -37,11 +38,23 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, thermalLoadBag, thermalLoadTargets } from "@permitzip/bim-pack-thermal";
+import type { ProvisionSet, ProvisionSetInput } from "@permitzip/bim-calc";
+import {
+  DEFAULT_COOLING_SUPPLY_DELTA_T_C,
+  DEFAULT_HEATING_SUPPLY_DELTA_T_C,
+  DEHUMIDIFICATION_SETPOINT_PARAM,
+  SELECTION_BASIS_PARAM_DEFS,
+  designHumidity,
+  selectionBasisParam,
+  thermalLoadBag,
+  thermalLoadTargets,
+  type SelectionBasisKey,
+} from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
+import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-parts";
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
@@ -140,6 +153,12 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 function isSelectionDetail(v: unknown): v is Omit<UnitSelectionReport, "ok"> {
   const d = asRecord(v);
   return d !== null && typeof d.verdict === "string" && typeof d.summary === "string" && Array.isArray(d.checks) && Array.isArray(d.states) && Array.isArray(d.issues);
+}
+
+/** `mech.energy_code_check` returns null when it could not read the units. */
+function isEnergyCodeDetail(v: unknown): v is Omit<EnergyCodeReport, "ok" | "openItems" | "issues"> {
+  const d = asRecord(v);
+  return d !== null && typeof d.climateZoneNote === "string" && Array.isArray(d.units) && Array.isArray(d.overall) && asRecord(d.code) !== null && asRecord(d.tables) !== null;
 }
 
 // ------------------------------------------------------------------ types
@@ -359,7 +378,7 @@ export interface PlaceDamperSpec {
   readonly fromEnd?: Measure | number;
   /** Fractional position along segment in `(0, 1)` when `at` and `fromEnd` are omitted (default `0.5`). */
   readonly fraction?: number;
-  /** Optional explicit damper `part_type` id (otherwise auto-creates/reuses an inline damper matching the duct size). */
+  /** Optional explicit damper `part_type` id (otherwise auto-creates/reuses an inline damper matching the duct size and air service). */
   readonly typeId?: string;
   /** Optional damper mark (e.g. `"FD-1"`, `"VD-3"`). */
   readonly mark?: string;
@@ -435,6 +454,8 @@ export interface PsychrometricAirInput {
   readonly humidityRatio?: Measure | number;
   /** Specific enthalpy (`Measure` of `specific_enthalpy` or kJ/kg number, SI 0 °C datum). */
   readonly enthalpy?: Measure | number;
+  /** ASHRAE chart value in Btu/lb of dry air (0 °F datum). Omit enthalpy when using this. */
+  readonly enthalpyBtuLb?: number;
 }
 
 export interface PsychrometricPressureInput {
@@ -527,6 +548,12 @@ export interface UnitSelectionSpec {
     readonly outdoorAir?: Measure | number;
     readonly airflow?: Measure | number;
   };
+  /**
+   * Also keep the cooling conditions, loads and humidity setpoint on the placed
+   * unit (its `design_*` values). An `hvac_system_schematic` then draws the
+   * unit's air states and airflows, solved again each time it is drawn.
+   */
+  readonly saveToUnit?: boolean;
 }
 
 export type UnitSelectionStatus = "pass" | "fail" | "not_verified";
@@ -591,6 +618,84 @@ export interface UnitSelectionReport {
   } | null;
   readonly heating: { readonly mixedDryBulbF: number; readonly riseF: number; readonly leavingDryBulbF: number; readonly requiredLeavingDryBulbF: number } | null;
   readonly issues: readonly string[];
+}
+
+/** `mechanical.energyCodeCheck`: which units, and what the model can't say about the project. */
+export interface EnergyCodeCheckSpec {
+  /** Placed units by id or mark, or part type ids. Default: every placed fan cooling unit. */
+  readonly units?: readonly string[];
+  /** A code by id: "iecc_2021", or one saved with `mechanical.saveEnergyCode`. Default: the project's energy code of record. With neither, the check doesn't run. */
+  readonly code?: string;
+  /** Such as "4A", as the code names it. Default: the site's stated zone; an estimated one is never used. */
+  readonly climateZone?: string;
+  /** Left out: checked as `all_other`, and the report says it was assumed. */
+  readonly occupancy?: "all_other" | "group_r";
+  readonly storiesAboveGrade?: number;
+  readonly ventilationHoursPerYear?: number;
+  /** Values for the project facts the code declares itself (`facts` with `of: "project"`). */
+  readonly project?: Readonly<Record<string, number | string | boolean>>;
+  /** Values for a unit the model doesn't hold yet, by the unit's id or mark. They win over the part's. */
+  readonly given?: Readonly<Record<string, EnergyCodeGiven>>;
+}
+
+export interface EnergyCodeGiven extends EnergyCodeData, Omit<Partial<HvacRatings>, keyof EnergyCodeData> {
+  /** Values for the unit facts the code declares itself, by parameter name. */
+  readonly declared?: Readonly<Record<string, number | string | boolean>>;
+}
+
+export interface EnergyCodeProvisionResult {
+  /** The provision's id in the code. */
+  readonly id: string;
+  readonly label: string;
+  readonly requirement: "required" | "not_required" | "unknown";
+  /** Whether the selected product provides it; `unknown` when its data doesn't say. */
+  readonly provided: "yes" | "no" | "unknown";
+  readonly section: string;
+  readonly input: string;
+  readonly reason: string;
+  /** The local changes this answer rests on, each with its reason. */
+  readonly amendments: readonly string[];
+}
+
+/** `mechanical.energyCode`: a code as data, to read or to amend. */
+export interface EnergyCodeRecord {
+  /** Every code this model can use, by id. */
+  readonly codes: readonly string[];
+  /** The code with its amendments applied: parameters, tables, exceptions and provisions. Null when it can't be used. */
+  readonly code: ProvisionSet | null;
+  readonly amendments: readonly string[];
+  readonly problem: string | null;
+  /** What a formula in a code may read about a unit and the project. */
+  readonly vocabulary: readonly { readonly name: string; readonly label: string; readonly type: "quantity" | "text" | "boolean"; readonly unit?: string }[];
+}
+
+/** Columns and rows ready for `documents.staticTable(ctx, table)`. */
+export interface EnergyCodeTable {
+  readonly name: string;
+  readonly columns: readonly { readonly key: string; readonly label: string; readonly widthMm: number; readonly align?: "left" | "center" | "right" }[];
+  readonly rows: readonly Readonly<Record<string, string>>[];
+  readonly footerNotes: readonly string[];
+}
+
+export interface EnergyCodeReport {
+  /** False when the check could not run (`issues` says why). It is not a verdict. */
+  readonly ok: boolean;
+  /** The code used, why it was chosen, and every local change it holds. */
+  readonly code: { readonly id: string; readonly label: string; readonly jurisdiction: string | null; readonly source: string | null; readonly chosen: "named" | "code_of_record"; readonly notes: readonly string[]; readonly amendments: readonly string[] } | null;
+  readonly climateZone: string | null;
+  readonly climateZoneNote: string;
+  readonly occupancy: "all_other" | "group_r";
+  readonly occupancyAssumed: boolean;
+  readonly units: readonly { readonly id: string; readonly label: string; readonly typeName: string; readonly checks: readonly EnergyCodeProvisionResult[] }[];
+  /** Required and not provided, required and not stated, or unknown. */
+  readonly openItems: readonly { readonly unit: string; readonly provision: string; readonly requirement: "required" | "unknown"; readonly provided: "no" | "unknown" | "yes"; readonly section: string; readonly reason: string }[];
+  /** Provisions over all the units together, such as the building's cooling without economizers. */
+  readonly overall: readonly EnergyCodeProvisionResult[];
+  readonly skipped: readonly string[];
+  readonly notChecked: readonly string[];
+  /** `comcheck` holds the values to type into COMcheck by hand. Nothing is sent there. */
+  readonly tables: { readonly requirements: EnergyCodeTable; readonly openItems: EnergyCodeTable; readonly comcheck: EnergyCodeTable } | null;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
 }
 
 export interface MultiZoneVentilationZoneSpec {
@@ -705,6 +810,51 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
 
 // ------------------------------------------------------------------ public API
 
+
+export interface DeliveryAirState { readonly dryBulbC: number; readonly relativeHumidity: number }
+export interface DeliveryAirStream { readonly dryAirKgPerS: number; readonly leaving: DeliveryAirState | "untreated" }
+export interface OutdoorAirDeliverySpec {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly room: DeliveryAirState;
+  readonly primaryDryAirKgPerS: number;
+  readonly fanHeatW: number;
+  readonly supply: DeliveryAirStream | readonly (DeliveryAirStream & { readonly hour: number })[];
+}
+export interface AirDeliveryLoad { readonly sensibleW: number; readonly latentW: number; readonly totalW: number }
+export interface AirDeliveryHour {
+  readonly hour: number;
+  readonly spaceLoad: AirDeliveryLoad;
+  readonly residual: AirDeliveryLoad;
+  readonly upstream: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly delivery: AirDeliveryLoad & { readonly waterKgPerS: number };
+  readonly coil: AirDeliveryLoad;
+  readonly coilWaterKgPerS: number;
+  readonly offCoil: { readonly dryBulbC: number; readonly humidityRatioKgPerKg: number } | null;
+  readonly warnings: readonly string[];
+  readonly netW: number;
+  readonly roomSupplyKgPerS: number;
+  readonly exhaustKgPerS: number;
+  readonly recirculatedKgPerS: number;
+  readonly inletDryBulbC: number;
+  readonly inletHumidityRatio: number;
+  readonly outdoorDryBulbC: number;
+  readonly outdoorHumidityRatio: number;
+  readonly deliveredDryBulbC: number;
+  readonly deliveredHumidityRatio: number;
+}
+export interface OutdoorAirDeliveryReport {
+  readonly spaceId: string;
+  readonly conditionId: string;
+  readonly destination: "room" | "return";
+  readonly fanHeatW: number;
+  readonly barometricPa: number;
+  readonly rows: readonly AirDeliveryHour[];
+  readonly upstreamPeak: AirDeliveryHour;
+  readonly coilPeak: AirDeliveryHour;
+  readonly netPeak: AirDeliveryHour;
+}
 
 /** Options for `mechanical.designDayLoads(ctx, spec?)`. */
 export interface DesignDayLoadsSpec {
@@ -1578,20 +1728,26 @@ export const mechanical = {
           }
         : buildInlineDamperDefinition(kind, seg, systemKind, spec.flip === true);
 
-      const pinned = m.elements[built.typeId]?.kind === "part_type";
+      // Legacy level damper IDs encode size alone. Keep compatible pins and
+      // explicit choices intact, but never retag a damper serving another duct.
+      const existing = m.elements[built.typeId];
+      const otherService = !spec.typeId && existing?.kind === "part_type" &&
+        existing.definition.connectors.some((c) => c.domain === "duct" && c.systemKind && c.systemKind !== systemKind);
+      const typeId = otherService ? `${built.typeId}.${systemKind}` : built.typeId;
+      const pinned = m.elements[typeId]?.kind === "part_type";
       const idPrefix = spec.id ?? ctx.id("dmp");
       const meta = DAMPER_LABELS[kind];
       const plan = insertPartOnRun(m, {
         runId: seg.id,
         atMm,
-        partDefinitionId: built.typeId,
+        partDefinitionId: typeId,
         ...(!pinned && built.definition ? { partType: built.definition } : {}),
         idPrefix,
         ...(spec.flip ? { flip: true } : {}),
         mark: spec.mark ?? `${meta.code}-${idPrefix.slice(-4).toUpperCase()}`,
       });
       if ("refused" in plan) throw new ScriptRunError(`mechanical.placeDamper: ${plan.refused}`);
-      return { id: `${idPrefix}-part`, segmentId: seg.id, atMm, typeId: built.typeId, commands: plan };
+      return { id: `${idPrefix}-part`, segmentId: seg.id, atMm, typeId, commands: plan };
     });
 
     for (const cmd of resolved.commands) ctx.editSteps(cmd);
@@ -1802,11 +1958,6 @@ export const mechanical = {
       if (v.kind !== "humidity_ratio") throw new ScriptRunError(`${what} must be a humidity_ratio measure, got ${v.kind}.`);
       return measureIn(v, "kg/kg");
     };
-    const enthalpyKJ = (v: Measure | number, what: string): number => {
-      if (typeof v === "number") return v;
-      if (v.kind !== "specific_enthalpy") throw new ScriptRunError(`${what} must be a specific_enthalpy measure, got ${v.kind}.`);
-      return measureIn(v, "kJ/kg");
-    };
     const pressureInputs = (): Record<string, number> => {
       if (spec.barometricPressure !== undefined) {
         const pa =
@@ -1831,7 +1982,7 @@ export const mechanical = {
       ...(a.wetBulb !== undefined ? { wet_bulb_c: tempC(a.wetBulb, `${label} wetBulb`) } : {}),
       ...(a.dewPoint !== undefined ? { dew_point_c: tempC(a.dewPoint, `${label} dewPoint`) } : {}),
       ...(a.humidityRatio !== undefined ? { humidity_ratio_kg_per_kg: humidityRatioKgPerKg(a.humidityRatio, `${label} humidityRatio`) } : {}),
-      ...(a.enthalpy !== undefined ? { enthalpy_kj_per_kg: enthalpyKJ(a.enthalpy, `${label} enthalpy`) } : {}),
+      ...(a.enthalpy !== undefined || a.enthalpyBtuLb !== undefined ? { enthalpy_kj_per_kg: moistAirInputKJPerKg(a.enthalpy, a.enthalpyBtuLb, `${label} enthalpy`) } : {}),
     });
 
     const wrap = (res: ReturnType<ScriptContext["calc"]>): PsychrometricsResult => {
@@ -1865,15 +2016,16 @@ export const mechanical = {
           `Site design condition "${spec.idOrBasis}" wasn't found. Add it with building.setSiteLocation(ctx, { designConditions: [...] }).`,
         );
       }
+      const humidity = designHumidity(cond);
       const moisture: Record<string, number> =
-        cond.enthalpyKJPerKg !== undefined && (cond.basis === "peak_enthalpy" || (cond.wetBulbC === undefined && cond.dewPointC === undefined))
-          ? { enthalpy_kj_per_kg: cond.enthalpyKJPerKg }
-          : cond.dewPointC !== undefined && (cond.basis === "peak_dew_point" || cond.wetBulbC === undefined)
-            ? { dew_point_c: cond.dewPointC }
-            : cond.wetBulbC !== undefined
-              ? { wet_bulb_c: cond.wetBulbC }
-              : cond.relativeHumidity !== undefined
-                ? { relative_humidity: cond.relativeHumidity * 100 }
+        humidity?.kind === "enthalpy"
+          ? { enthalpy_kj_per_kg: humidity.kJPerKg }
+          : humidity?.kind === "dew_point"
+            ? { dew_point_c: humidity.tempC }
+            : humidity?.kind === "wet_bulb"
+              ? { wet_bulb_c: humidity.tempC }
+              : humidity?.kind === "relative_humidity"
+                ? { relative_humidity: humidity.fraction * 100 }
                 : { relative_humidity: cond.season === "winter" ? 80 : 50 };
       return wrap(ctx.calc({ calc: "mech.psychrometric_state", inputs: { dry_bulb_c: cond.dryBulbC, ...moisture, ...pIn } }));
     }
@@ -1963,34 +2115,106 @@ export const mechanical = {
         ...(h.airflow !== undefined ? { airflow_cfm: amount(h.airflow, "flow_air", "heating.airflow") } : {}),
       };
     }
+    const cooling = {
+      outdoor_db_f: outdoor.db,
+      outdoor_wb_f: outdoor.wb,
+      room_db_f: degF(spec.room.dryBulb, "room.dryBulb"),
+      room_rh_pct: spec.room.relativeHumidityPct,
+      ...(spec.room.maxRelativeHumidityPct !== undefined ? { max_room_rh_pct: spec.room.maxRelativeHumidityPct } : {}),
+      ...(spec.room.uaBtuhPerF !== undefined ? { room_ua_btuh_per_f: spec.room.uaBtuhPerF } : {}),
+      outdoor_air_cfm: amount(spec.outdoorAir, "flow_air", "outdoorAir"),
+      room_sensible_btuh: amount(spec.roomLoad.sensible, "thermal_power", "roomLoad.sensible"),
+      room_latent_btuh: amount(spec.roomLoad.latent, "thermal_power", "roomLoad.latent"),
+      ...(spec.plenumHeat !== undefined ? { plenum_btuh: amount(spec.plenumHeat, "thermal_power", "plenumHeat") } : {}),
+      fan_w: spec.fan.watts,
+      fan_position: spec.fan.position,
+    } satisfies Partial<Record<SelectionBasisKey, number | string>>;
+    const setpoint = spec.room.humiditySetpointPct;
     const res = ctx.calc({
       calc: "mech.unit_selection",
-      inputs: {
-        unit: spec.unit,
-        outdoor_db_f: outdoor.db,
-        outdoor_wb_f: outdoor.wb,
-        room_db_f: degF(spec.room.dryBulb, "room.dryBulb"),
-        room_rh_pct: spec.room.relativeHumidityPct,
-        ...(spec.room.maxRelativeHumidityPct !== undefined ? { max_room_rh_pct: spec.room.maxRelativeHumidityPct } : {}),
-        ...(spec.room.humiditySetpointPct !== undefined ? { humidity_setpoint_pct: spec.room.humiditySetpointPct } : {}),
-        ...(spec.room.uaBtuhPerF !== undefined ? { room_ua_btuh_per_f: spec.room.uaBtuhPerF } : {}),
-        outdoor_air_cfm: amount(spec.outdoorAir, "flow_air", "outdoorAir"),
-        room_sensible_btuh: amount(spec.roomLoad.sensible, "thermal_power", "roomLoad.sensible"),
-        room_latent_btuh: amount(spec.roomLoad.latent, "thermal_power", "roomLoad.latent"),
-        ...(spec.plenumHeat !== undefined ? { plenum_btuh: amount(spec.plenumHeat, "thermal_power", "plenumHeat") } : {}),
-        fan_w: spec.fan.watts,
-        ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}),
-        ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}),
-        fan_position: spec.fan.position,
-        ...(heating ? { heating } : {}),
-      },
+      inputs: { unit: spec.unit, ...cooling, ...(setpoint !== undefined ? { humidity_setpoint_pct: setpoint } : {}), ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}), ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}), ...(heating ? { heating } : {}) },
     });
     const detail = res.ok ? res.run.detail : null;
     if (!isSelectionDetail(detail)) {
       const summary = res.ok ? (res.run.issues[0]?.message ?? "The selection check returned nothing.") : res.reason;
       return { ok: false, verdict: "not_verified", summary, source: null, checks: [], states: [], stages: [], balance: null, dehumidification: null, heating: null, issues: [summary] };
     }
+    if (spec.saveToUnit) {
+      const found = onWorking(ctx, "mechanical.selectUnit:unit", (m) => {
+        const own = m.elements[spec.unit];
+        const part = own?.kind === "part" ? own : elementsOfKind(m.elements, "part").find((p) => p.mark === spec.unit);
+        const type = part ? m.elements[part.typeId] : undefined;
+        return part && type?.kind === "part_type" ? { id: part.id, params: new Set(type.definition.instanceParams.map((p) => p.name)) } : null;
+      });
+      if (!found) throw new ScriptRunError(`mechanical.selectUnit: saveToUnit needs a placed unit; "${spec.unit}" is not one.`);
+      // Every value is written, an unused one cleared, so none is left from an earlier load.
+      const values: Record<string, number | string | null> = Object.fromEntries(SELECTION_BASIS_PARAM_DEFS.map((d) => [d.name, null]));
+      for (const [key, v] of Object.entries(cooling)) values[selectionBasisParam(key as SelectionBasisKey)] = typeof v === "number" ? Math.round(v * 1000) / 1000 : v;
+      if (setpoint !== undefined && found.params.has(DEHUMIDIFICATION_SETPOINT_PARAM)) values[DEHUMIDIFICATION_SETPOINT_PARAM] = setpoint;
+      if (!found.params.has(selectionBasisParam("room_db_f"))) throw new ScriptRunError(`mechanical.selectUnit: the type of "${spec.unit}" can't keep a design load. Save the type again with PartBuilder.coolingCapacityTables.`);
+      ctx.edit({ type: "set_parameters", id: found.id, scope: "instance", values });
+    }
     return { ok: true, ...detail };
+  },
+
+  /**
+   * Checks each fan cooling unit against the project's energy code of record,
+   * or a code you name, from its published data (`PartBuilder.hvacRatings`,
+   * `coolingCapacityTables`, `energyCodeData`): required, not required or
+   * unknown, the section, the input used and whether the product provides it.
+   * There is no default edition: with no code recorded or named it doesn't
+   * run. A missing input is unknown, never a pass. Needs
+   * `mech.energy_code_check` in reads.calc and licensed review against the
+   * locally adopted, amended code.
+   */
+  energyCodeCheck(ctx: ScriptContext, spec: EnergyCodeCheckSpec = {}): EnergyCodeReport {
+    const given = Object.fromEntries(Object.entries(spec.given ?? {}).map(([unit, { declared, ...data }]) => [unit, { ...declared, ...energyCodeValues(data, `energyCodeCheck given["${unit}"]`) }]));
+    const res = ctx.calc({
+      calc: "mech.energy_code_check",
+      inputs: {
+        ...(spec.units ? { units: [...spec.units] } : {}),
+        ...(spec.code !== undefined ? { code_basis: spec.code } : {}),
+        ...(spec.climateZone !== undefined ? { climate_zone: spec.climateZone } : {}),
+        ...(spec.occupancy ? { occupancy: spec.occupancy } : {}),
+        ...(spec.storiesAboveGrade !== undefined ? { stories_above_grade: spec.storiesAboveGrade } : {}),
+        ...(spec.ventilationHoursPerYear !== undefined ? { ventilation_hours_per_year: spec.ventilationHoursPerYear } : {}),
+        ...(spec.project ? { project: { ...spec.project } } : {}),
+        ...(spec.given ? { given } : {}),
+      },
+    });
+    const issues = res.ok ? res.run.issues.map((i) => ({ severity: i.severity, message: i.message })) : [{ severity: "error", message: res.reason }];
+    const detail = res.ok ? res.run.detail : null;
+    if (!isEnergyCodeDetail(detail)) {
+      return { ok: false, code: null, climateZone: null, climateZoneNote: "", occupancy: spec.occupancy ?? "all_other", occupancyAssumed: !spec.occupancy, units: [], openItems: [], overall: [], skipped: [], notChecked: [], tables: null, issues };
+    }
+    // Keep the script review list in step with the printed open-items table.
+    const openItems = [...detail.units, { label: "ALL UNITS", checks: detail.overall }].flatMap((u) => u.checks.flatMap((c) =>
+      c.requirement === "not_required" || (c.requirement === "required" && c.provided === "yes") ? [] : [{ unit: u.label, provision: c.id, requirement: c.requirement, provided: c.provided, section: c.section, reason: c.reason }]));
+    return { ok: true, ...detail, openItems, issues };
+  },
+
+  /**
+   * An energy code as data: its parameters, tables, exceptions and provisions
+   * with any amendments applied, the ids of the codes this model can use, and
+   * what a formula may read. Default: the project's energy code of record.
+   */
+  energyCode(ctx: ScriptContext, id?: string): EnergyCodeRecord {
+    return ctx.read<EnergyCodeRecord>("mechanical.energy_code", id === undefined ? {} : { id });
+  },
+
+  /**
+   * Saves an energy code in the project: a whole edition, or a place's or
+   * firm's amendments to one (`base` and `changes`, each with its reason).
+   * It is checked first, formulas and units included, and refused with every
+   * problem in words. When its instrument, edition and jurisdiction match the
+   * project's code of record, the check and the check rule use it. A model
+   * manager's edit. Gives back the code's id.
+   */
+  saveEnergyCode(ctx: ScriptContext, code: ProvisionSetInput): string {
+    const { problem } = ctx.read<EnergyCodeRecord>("mechanical.energy_code", { check: code });
+    if (problem) throw new ScriptRunError(`mechanical.saveEnergyCode: ${problem}`);
+    ctx.edit({ type: "save_catalog_entry", entry: { type: "energy_code", name: code.id, set: code } });
+    return code.id;
   },
 
   /**
@@ -2090,6 +2314,11 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */
+  outdoorAirDelivery(ctx: ScriptContext, spec: OutdoorAirDeliverySpec): OutdoorAirDeliveryReport {
+    return ctx.read<OutdoorAirDeliveryReport>("mechanical.outdoor_air_delivery", spec);
   },
 
   /**

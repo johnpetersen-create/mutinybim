@@ -106,6 +106,22 @@ describe("kit reference declarations and examples", () => {
     files.set("/ex/fire-rating-durations.ts", kit.KIT_EXAMPLE_SOURCES["fire-rating-durations"]!);
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
+    files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/unit-air-states.ts", `
+      import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const air = parts.unitAirPath({ fan: "blow_through", economizer: true, economizerHighLimitF: 70,
+        economizerHighLimitBtuLb: 28, coolingStages: 2, damperActuators: "linked",
+        connectors: { outdoor: "oa", relief: "relief" } });
+      const ids: string[] = air.sections.map(section => section.id);
+      const states = thermal.unitAirStates(ctx, "rtu-1");
+      const names: string[] = states.parts.map(part => part.objectName);
+      const readings: (number | null)[] = states.values.map(row => row.value);
+      // @ts-expect-error A missing simulation value cannot be treated as a number.
+      const assumed: number[] = states.values.map(row => row.value);
+      // @ts-expect-error Unknown motor arrangements are not authored choices.
+      parts.unitAirPath({ fan: "draw_through", economizer: true, damperActuators: "unspecified" });
+    `);
     // The stored script schema requires labeled options, unlike a part parameter.
     files.set("/ex/script-choice.ts", `
       import type { ParameterDecl } from "@permitzip/bim-script";

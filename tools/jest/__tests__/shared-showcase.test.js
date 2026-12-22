@@ -7,7 +7,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildSheetSceneFor, elementsOfKind, executeCommand, issuesOf, PIPE_RUN_CHECK_POINT, recordSlots, sceneToSvg, validateModel, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PackSet, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { pack, unpack } from "../exact-copy.js";
-import { build, BUILDS_FOR_REAL, sharedShowcase, touchesBuild } from "../shared-showcase.js";
+import { build, BUILDS_FOR_REAL, buildsForReal, sharedShowcase, touchesBuild } from "../shared-showcase.js";
 
 const rootDir = path.resolve(__dirname, "../../..");
 let folder;
@@ -108,6 +108,16 @@ it("copies reserved field names as own data without changing the record prototyp
   expect(Object.keys(copy)).toEqual(Object.keys(source));
   expect(copy["__proto__"]).toBe(copy.other);
   expect(Object.isFrozen(copy.other)).toBe(true);
+});
+
+it("builds for real in every part of a slow test file that mocks something", () => {
+  const whole = path.join(folder, "slow.test.ts");
+  const parts = [1, 2].map((n) => path.join(folder, `slow.part-${n}-of-2.test.ts`));
+  for (const part of parts) fs.writeFileSync(part, 'import "./slow.test";');
+  fs.writeFileSync(whole, "jest.fn();");
+  expect([whole, ...parts].map(buildsForReal)).toEqual([false, false, false]);
+  fs.writeFileSync(whole, "jest." + "mock('x');");
+  expect([whole, ...parts].map(buildsForReal)).toEqual([true, true, true]);
 });
 
 it("keeps what JSON would change", () => {

@@ -500,9 +500,17 @@ describe("i9 import service", () => {
     const runs = new InMemoryImportRuns();
     let readable = true;
     let revokeOnRead = false;
+    let revokeOnOpen = false;
     const makeService = () => new ImportService({
       runs, verify: async (token) => ({ userId: token }), canRead: async () => readable,
-      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
+      servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => ({
+        ...depsFor(host),
+        openBranch: async (id) => {
+          const branch = await depsFor(host).openBranch(id);
+          if (revokeOnOpen) readable = false;
+          return branch;
+        },
+      }),
       convert: (input) => ({ result: fetchAndRead(input, async () => {
         if (revokeOnRead) readable = false;
         return new Response(text);
@@ -587,6 +595,16 @@ describe("i9 import service", () => {
       expect(await host.registry.list("site-1")).toEqual([]);
       revokeOnRead = false;
       readable = true;
+      // If access ends after branch creation, a restored receipt must not offer
+      // a link to the cancelled branch after the reviewer gets access back.
+      revokeOnOpen = true;
+      const interrupted = await finish(await post(selected, 202));
+      expect(interrupted).toMatchObject({ status: "failed", report: null, branch: null });
+      expect((await host.registry.list("site-1")).map(b => b.state)).toEqual(["closed"]);
+      revokeOnOpen = false;
+      readable = true;
+      expect(await restored.progress(interrupted.runId, { userId: rao.id }, "site-1"))
+        .toMatchObject({ status: "failed", report: null, branch: null });
       // The same set of disciplines and an explicit zero transform describe the same view.
       const valid = await finish(await post({ ...selected, name: "Reviewed copper",
         disciplines: ["mechanical", "plumbing"], placement: originPlacement }, 202));

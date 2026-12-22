@@ -1,3 +1,4 @@
+import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
 import { hasIncompleteLoad } from "../connections/engine";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
@@ -307,10 +308,10 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
     case "spaces":
       return info?.spaces ?? null;
     case "kaic": {
-      const aic = rawParam(elements, part, "aic", "sccr", "kaic", "aic_rating");
-      if (typeof aic !== "number") return typeof aic === "string" ? aic : null;
-      // Ratings are entered in amps (22000) or, by some, in kA (22).
-      return aic >= 1000 ? aic / 1000 : aic;
+      const rating = interruptingRatingA(elements, part);
+      if (rating !== null) return rating / 1000;
+      const text = rawParam(elements, part, "aic", "sccr", "kaic", "aic_rating");
+      return typeof text === "string" ? text : null;
     }
     default:
       return undefined;
@@ -339,7 +340,7 @@ function ownField(elements: Elements, part: PartInstance, path: string): Resolve
     case "kaic":
     case "aic": {
       const v = ownDistributionField(elements, part, distributionOf(elements, part), "kaic") ?? null;
-      return out(v, typeof v === "number" ? `${num(v)} kAIC` : v === null ? "" : String(v));
+      return out(v, typeof v === "number" ? `${faultCurrentKA(v * 1000)} kAIC` : v === null ? "" : String(v));
     }
   }
   const info = distributionOf(elements, part);

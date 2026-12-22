@@ -1,4 +1,4 @@
-import { nominalDn, nominalDnText, nominalSizeText, sizeLabel } from "../src";
+import { nominalDn, nominalDnText, nominalPipeInches, nominalSizeText, sizeLabel } from "../src";
 
 const IN = 25.4;
 
@@ -21,6 +21,15 @@ describe("metric nominal pipe sizes (DN, ISO 6708)", () => {
     [48, 1200],
   ])('%s" is DN%s', (inches, dn) => {
     expect(nominalDn(inches * IN)).toBe(dn);
+  });
+
+  it("round trips single inch and DN designations without inferring a nominal from an unqualified measurement", () => {
+    for (const inches of [0.125, 0.25, 0.375, 0.5, 0.75, 1, 1.25, 1.5, 2.5, 3, 4, 12]) {
+      const pipe = { shape: "pipe" as const, nominalMm: inches * IN, material: "copper" as const };
+      for (const units of ["imperial", "metric"] as const) expect(nominalPipeInches(nominalSizeText(pipe, units))).toBe(inches);
+    }
+    for (const label of ["1-1/2 in.", '1 1/2"', "1½″", "DN 40"]) expect(nominalPipeInches(label)).toBe(1.5);
+    for (const label of ['1/0"', "12.7", "15 mm", "DN15-DN10", "DN13", '1/2" - 3/8"']) expect(nominalPipeInches(label)).toBeNull();
   });
 
   it("maps a stored inch size to its DN, not its rounded millimetres (3\" is DN80, not DN76)", () => {

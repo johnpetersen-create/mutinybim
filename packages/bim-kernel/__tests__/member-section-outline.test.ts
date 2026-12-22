@@ -171,6 +171,15 @@ describe("a member's own section outline", () => {
     expect(memberSectionOutline(beam(m, "s"))).not.toBeNull();
   });
 
+  it("does not give a pierced W profile the catalogue weight of an unpierced member", () => {
+    const m = twoLevels("member-outline-web-hole");
+    const sectionHole = [{ x: 81, y: -40 }, { x: 84, y: -40 }, { x: 84, y: -100 }, { x: 81, y: -100 }];
+    const make = { type: "create_element", elementId: "b", levelId: "L1", kind: "beam", sectionOutline: W12, sectionHole, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: LEN, y: 0 } } };
+    expect(m.refused({ ...make, values: { "struct.section": "W12X26" } })).toMatch(/outline does not match/i);
+    m.ok(make);
+    expect(measureElement(m.head.elements, beam(m))?.values["qto.mass"]).toBeUndefined();
+  });
+
   it("refuses a solid block named for the steel I of the same size before it can yield a catalogue weight", () => {
     const m = twoLevels("member-outline-name");
     const box = [{ x: 0, y: 0 }, { x: 164.85, y: 0 }, { x: 164.85, y: -309.88 }, { x: 0, y: -309.88 }];

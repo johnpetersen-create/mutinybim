@@ -82,8 +82,8 @@ export function hasPositions(kind: DistributionKind): boolean {
 /**
  * Overcurrent protection role of a distribution node:
  * - `"branch_ocpd"`: panelboard/switchboard (outgoing link `ratingA` is the breaker)
- * - `"integral_ocpd"`: fused disconnect (`mainA` fuses are the OCPD)
- * - `"passthrough"`: non-fused disconnect, ATS, meter, tap box, transformer, generator
+ * - `"integral_ocpd"`: disconnect with fuses or an enclosed breaker
+ * - `"passthrough"`: plain disconnect switch, ATS, meter, tap box, transformer, generator
  */
 export type OcpdRole = "branch_ocpd" | "integral_ocpd" | "passthrough";
 
@@ -98,7 +98,7 @@ export interface DistributionInfo {
   /** Numbered positions (panel circuits), or null when it has none to number (a transformer). */
   readonly spaces: number | null;
   readonly busA: number | null;
-  /** Main breaker rating; null for main lugs only. */
+  /** Main breaker or fuse rating; null for main lugs only. */
   readonly mainA: number | null;
   readonly kva: number | null;
   /** The connector its feeder lands on (a transfer switch's normal side). */
@@ -224,7 +224,14 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   const alternateInput = kind === "transfer_switch" ? alternateConnector(connectors) : null;
   const busA = num(type, part, "bus_rating", "bus_a", "amps", "rating");
   const mains = str(type, part, "mains");
-  const mainA = num(type, part, "main_rating", "main_a", "main_breaker", "fuse_rating", "fuse_a") ?? (mains && /MCB|MAIN BREAKER/i.test(mains) ? (Number(/(\d{1,32})\s{0,32}A/i.exec(mains)?.[1]) || busA) : null);
+  const breakerMains = mains !== null && /MCB|MAIN BREAKER/i.test(mains);
+  // Resolve the protective device and its amperage from the same fields.
+  // A disconnect may retain other ratings when its installed device changes.
+  const fuseA = num(type, part, "fuse_rating", "fuse_a");
+  const breakerA = num(type, part, "main_breaker");
+  const genericA = num(type, part, "main_rating", "main_a");
+  const ratedA = kind === "disconnect" ? fuseA ?? breakerA ?? genericA : genericA ?? breakerA ?? fuseA;
+  const mainA = ratedA ?? (breakerMains ? (Number(/(\d{1,32})\s{0,32}A/i.exec(mains)?.[1]) || busA) : null);
   const spaces = num(type, part, "circuits", "spaces", "poles");
   const name = partName(type, part);
   if (kind === "transformer") {
@@ -246,8 +253,11 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   if (!hasPositions(kind)) {
     if (kind === "disconnect") {
       const words = `${type.definition.familyName} ${type.definition.typeName}`;
-      const fused = mainA !== null || (!/non[- ]?fused/i.test(words) && /\bfused\b/i.test(words));
-      const ocpdRole: OcpdRole = fused ? "integral_ocpd" : "passthrough";
+      // A specific fuse rating takes precedence. Retain the legacy fuse interpretation
+      // of a generic main rating unless the type explicitly declares a breaker.
+      const breaker = fuseA === null && (breakerMains || breakerA !== null);
+      const fused = !breaker && (mainA !== null || (!/non[- ]?fused/i.test(words) && /\bfused\b/i.test(words)));
+      const ocpdRole: OcpdRole = fused || breaker ? "integral_ocpd" : "passthrough";
       return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole, fused };
     }
     return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole: "passthrough" };
