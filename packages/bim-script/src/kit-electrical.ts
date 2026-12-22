@@ -1,4 +1,4 @@
-import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { isReadonlyArray, builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
@@ -287,7 +287,7 @@ function resolveLuminaireIds(
   model: ModelState,
   target: string | PlacedPart | readonly (string | PlacedPart)[],
 ): string[] {
-  const refs = Array.isArray(target) ? target : [target];
+  const refs = isReadonlyArray(target) ? target : [target];
   const ids = new Set<string>();
   for (const r of refs) {
     const id = typeof r === "string" ? r : r.id;

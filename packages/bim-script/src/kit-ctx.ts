@@ -156,7 +156,7 @@ export function guardKitNamespaces(): void {
   for (const call of ctxFirstKitCalls().values()) {
     const ns = KIT_NAMESPACES[call.namespace] as Record<string, unknown>;
     const descriptor = Object.getOwnPropertyDescriptor(ns, call.member);
-    const fn = descriptor?.value;
+    const fn: unknown = descriptor?.value;
     if (typeof fn !== "function" || GUARDED.has(fn) || !descriptor?.writable) continue;
     const original = fn as (...args: unknown[]) => unknown;
     const guarded = function (this: unknown, ...args: unknown[]): unknown {

@@ -1,4 +1,4 @@
-import { lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { portInfo, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
@@ -130,6 +130,40 @@ function supportContact(ctx: RuleContext, el: BimElement, pair: PairResult): boo
   if (type?.kind !== "part_type" || type.definition.connectors.length) return false;
   if ("tradeSizeMm" in run.size) return tradeSizeEnvelope(run.size)?.basis === "standard";
   return run.size.shape !== "pipe" || !!pipeRow(run.size);
+}
+
+/** A straight riser can end flush at the underside of the roof, on a
+ * down-facing equipment port. A reducer with zero takeout at that port
+ * is the same connection. Never excuse a gap, an open end or a crossing. */
+function rooftopPortContact(ctx: RuleContext, run: BimElement, pair: PairResult): boolean {
+  if (pair.other.kind !== "roof" || run.kind !== "run_segment" || run.flex ||
+      pair.measure.kind !== "gap" || pair.measure.gapMm > SERVICE_OVERLAP_EPS_MM) return false;
+  if (Math.hypot(run.start.x - run.end.x, run.start.y - run.end.y) > SERVICE_OVERLAP_EPS_MM) return false;
+  const end = run.start.z > run.end.z ? "start" : "end";
+  const link = run.links[end];
+  if (!link) return false;
+  const elements = ctx.model.elements;
+  const point = run[end];
+  const z = levelElevation(elements, run.levelId) + point.z;
+  const next = elements[link.elementId];
+  // An equipment base can be at this height even after someone moved or
+  // rotated the unit away from the riser. Check the actual connected face.
+  const atPort = (ref: PortRef, fromId: string, fromPort: string): boolean => {
+    const part = elements[ref.elementId];
+    if (part?.kind !== "part" || part.planned || ctx.body(part.id)?.kind !== "equipment" ||
+        !ctx.coexists(run.id, part.id)) return false;
+    const port = portInfo(elements, ref);
+    return !!port && port.link?.elementId === fromId && port.link.port === fromPort &&
+      port.direction.z < -0.999 && Math.hypot(port.position.x - point.x, port.position.y - point.y,
+        levelElevation(elements, part.levelId) + port.position.z - z) <= SERVICE_OVERLAP_EPS_MM;
+  };
+  const connected = next?.kind === "run_fitting" && next.fittingType === "transition"
+    ? next.ports.some(p => p.link && atPort(p.link, next.id, p.id) &&
+        Math.hypot(p.position.x - point.x, p.position.y - point.y,
+          levelElevation(elements, next.levelId) + p.position.z - z) <= SERVICE_OVERLAP_EPS_MM)
+    : atPort(link, run.id, end);
+  return connected && ctx.surfacesAt(point.x, point.y).some(s =>
+    s.elementId === pair.other.elementId && Math.abs(s.bottom - z) <= SERVICE_OVERLAP_EPS_MM);
 }
 
 function linkedDeckRun(el: BimElement, other: BodyRecord): boolean {
@@ -456,7 +490,11 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     // Two elements whose heights are both assumed from different level names can't be compared in height.
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId) {
-      if (!OUR_OBSTACLES.has(other.kind)) continue;
+      // Roof solids follow their actual slopes and openings. Test routed services against
+      // that material without treating equipment seated on the roof as a penetration.
+      if (other.kind === "roof") {
+        if (el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "duct_segment") continue;
+      } else if (!OUR_OBSTACLES.has(other.kind)) continue;
       if (isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
       if (ctx.joined(el.id, other.elementId)) continue;
       // Demolished before the other is built (or built after it is gone): they never meet.
@@ -471,7 +509,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     // The native penetration rule can only pick up a native slab. A linked
     // deck has no native void record. Never discard a riser just for being plumb.
     if (surface && body.plumb && other.elementId && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
-    const isStructure = other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
+    const isStructure = other.kind === "roof" || other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);
@@ -913,7 +951,7 @@ export const coordinationRules: readonly RuleDef[] = [
       const units = unitSystemOf(ctx.model);
       for (const p of pairsOf(ctx, el)) {
         if (p.linkedFace || linkedContact(el, p.other) || isHardOverlap(p, tol) || otherSideSpeaks(ctx, el, p) || p.crossing) continue;
-        if (supportContact(ctx, el, p) || bearingContact(ctx, el, p.other, p.measure, SERVICE_OVERLAP_EPS_MM)) continue;
+        if (rooftopPortContact(ctx, el, p) || supportContact(ctx, el, p) || bearingContact(ctx, el, p.other, p.measure, SERVICE_OVERLAP_EPS_MM)) continue;
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export * from "./internal-loads";
+export * from "./gain-schedules";
 export * from "./epjson/compiler";
 export * from "./epjson/curves-and-schedules";
 export * from "./epjson/hvac-topology";

@@ -149,10 +149,16 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     const etSegs = allSegs.filter((el) => el.systemId === "sys-dcw" && el.id.startsWith("dcw-et1"));
     expect(etSegs.length).toBeGreaterThan(0);
 
-    // WS-1 generic WH CW+HW coupling: sys-dcw carries full building CW+HW demand (>= 50 WSFU) & passes pressure check
+    // Four 10-unit WCs plus five mixed fixtures at 2 combined units each.
+    // The project LAV catalogue (1.5 cold, 1.5 hot) overrides the family's
+    // 1-unit defaults. Subtracting only 1 per cold lavatory counted 52 here.
     const waterReport = waterReportOf(model.elements, "sys-dcw");
     expect(waterReport).not.toBeNull();
-    expect(waterReport?.totalFixtureUnits).toBeGreaterThanOrEqual(50);
+    expect(waterReport?.totalFixtureUnits).toBe(50);
+    expect(model.elements["dcw-street-s1"]).toMatchObject({ flow: 50 });
+    expect(model.elements["dcw-lav1-s1"]).toMatchObject({ flow: 1.5 });
+    expect(model.elements["dcw-wh-s1"]).toMatchObject({ flow: 7.5 });
+    expect(waterReportOf(model.elements, "sys-dhw")?.totalFixtureUnits).toBe(7.5);
     expect(waterReport?.pass).toBe(true);
     expect(waterReport?.deviceLosses.map((d) => d.label)).toEqual(
       expect.arrayContaining([expect.stringMatching(/MTR-1/), expect.stringMatching(/RPZ-1/)]),

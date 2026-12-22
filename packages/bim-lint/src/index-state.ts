@@ -1,4 +1,4 @@
-import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, hostIdOf, hostVoidRow, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, hasFlatSides, levelElevation, placedFloor, type BodyRole } from "./shapes";
@@ -542,17 +542,24 @@ export class IndexState {
     }
   }
 
-  /** Refile the same hosted openings we include in an edit's scope.
-   * Their solid and clearance both depend on their wall even when the
-   * opening record itself is unchanged. Use the kernel's carried index. */
+  /** Include both directions in edit scope and cache invalidation. Wall
+   * openings depend on their host. A faceted roof's solid depends on each
+   * hosted cut, including the old host when a hatch moves or is deleted. */
   withHostedOpenings(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
     let out: Set<string> | undefined;
-    for (const id of ids) {
-      if (prev[id]?.kind !== "wall" && next[id]?.kind !== "wall") continue;
-      for (const data of [prev, next]) {
-        for (const child of hostedIds(data, id)) {
-          if (data[child]?.kind === "opening") (out ??= new Set(ids)).add(child);
+    for (const data of [prev, next]) {
+      for (const id of ids) {
+        const el = data[id];
+        if (!el) continue;
+        if (el.kind === "wall") {
+          for (const child of hostedIds(data, id)) {
+            if (data[child]?.kind === "opening") (out ??= new Set(ids)).add(child);
+          }
         }
+        const hostId = hostIdOf(el);
+        if (!hostId || !hostVoidRow(el.kind)) continue;
+        const host = data[hostId];
+        if (host && surfaceFaceRow(host.kind)?.role === "roof") (out ??= new Set(ids)).add(hostId);
       }
     }
     return out ? [...out] : ids;
@@ -595,6 +602,12 @@ export class IndexState {
       // A riser's flat-sided section is turned by what it joins. Its box holds it at any turn, so only its solids and measurements are read again.
       for (const id of this.turnDependents(prev, next, ids)) {
         this.forgetPairs(id);
+        const fitting = next[id];
+        // A bend can reach farther around a corner when the riser turns.
+        if (fitting?.kind === "run_fitting" && fitting.fittingType === "elbow") {
+          this.put(fitting);
+          continue;
+        }
         const slot = this.slotOf.get(id);
         if (slot !== undefined) this.pieceCache.delete(slot);
       }

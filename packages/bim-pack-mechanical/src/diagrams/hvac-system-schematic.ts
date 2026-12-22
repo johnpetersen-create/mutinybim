@@ -51,7 +51,7 @@ import {
   isSchematicCategory,
 } from "../connections/couplings";
 import { controlsIndexOf } from "../controls/resolve";
-import { airflowText, isReturnAirStream } from "../connections/air-link-flow";
+import { airflowText, airPressureText, isReturnAirStream } from "../connections/air-link-flow";
 import { drawnRunSelects } from "./air-schematic";
 import { drawControlTags, laneSpace, linksDrawnByTags, railNotesHeight, taggedPoints, tagRailsOf, type TagRail } from "./control-tags";
 import { appendSchematicLinks, visibleSchematicLinks } from "./schematic-links";
@@ -98,6 +98,7 @@ const STREAM_CODE: Readonly<Record<string, string>> = {
   outside_air: "OA",
   relief_air: "RLA",
   transfer_air: "TA",
+  "mechanical.transfer_air": "TA",
   chilled_water_supply: "CWS",
   chilled_water_return: "CWR",
   heating_water_supply: "HWS",
@@ -279,7 +280,7 @@ function buildHvacEquipmentLines(elements: Elements, part: PartInstance, liveCfm
   }
   const esp = paramValue(def, part.values, "static_pressure");
   if (typeof esp === "number" && Number.isFinite(esp) && esp > 0) {
-    metrics.push(`${esp.toFixed(2)} in.w.g.`);
+    metrics.push(airPressureText(esp, units));
   }
 
   if (metrics.length > 0) lines.push({ text: metrics.join(" · ") });
