@@ -31,8 +31,12 @@ import {
   slabTop,
   readSlabEdgeThickenings,
   wallBodyProfile,
+  elbowFrame,
   fittingBody,
   fittingMesh,
+  insulationEnvelope,
+  len3,
+  ringPoint,
   flexPoints,
   flexRings,
   ifcOrganizationProperties,
@@ -237,23 +241,23 @@ const hasFlatSides = (size: RunSize | undefined): boolean => size?.shape === "re
 const WRAP_SIDES = 32;
 
 /**
- * A hollow tube along a flex run's rings: its outside `outer` times each ring's radius, its inside `inner` times it,
- * closed at both ends by a flat ring face, so it is a closed body. Each face turns out of the material: the outside
- * away from the centre line, the inside towards it, the ends along the run.
+ * Join two sets of kernel rings with outward-facing triangles, including
+ * annular ends. The bore stays open. A fitting uses its own local origin.
  */
-function hollowTubeMesh(rings: readonly Ring[], outer: number, inner: number): { readonly positions: number[]; readonly indices: number[] } | null {
-  if (rings.length < 2 || !(outer > inner) || !(inner > 0)) return null;
+function hollowTubeMesh(rings: readonly Ring[], inner: readonly Ring[], origin: Vec3) {
+  const first = rings[0];
+  if (!first || rings.length < 2 || rings.length !== inner.length) return null;
   const positions: number[] = [];
   const indices: number[] = [];
-  const n = WRAP_SIDES;
+  const n = first.shape === "rect" ? 4 : WRAP_SIDES;
   // Ring i's point j on the outside is i*2n + j, on the inside i*2n + n + j.
-  for (const r of rings) {
-    for (const k of [outer, inner]) {
+  for (const [i, outside] of rings.entries()) {
+    const inside = inner[i];
+    if (!inside || !(len3(outside.a) > len3(inside.a) && len3(outside.b) > len3(inside.b))) return null;
+    for (const r of [outside, inside]) {
       for (let j = 0; j < n; j++) {
-        const t = (2 * Math.PI * j) / n;
-        const c = Math.cos(t) * k;
-        const s = Math.sin(t) * k;
-        positions.push(r.center.x + r.a.x * c + r.b.x * s, r.center.y + r.a.y * c + r.b.y * s, r.center.z + r.a.z * c + r.b.z * s);
+        const p = ringPoint(r, (2 * Math.PI * j) / n + (n === 4 ? Math.PI / 4 : 0));
+        positions.push(p.x - origin.x, p.y - origin.y, p.z - origin.z);
       }
     }
   }
@@ -1280,14 +1284,50 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
   };
 
-  /** A flex run's insulation along its curve, as a closed tube `t` thick; null when it is as thick as the flex is wide. */
-  const flexInsulationBody = (el: RunSegment, t: number, liner: boolean): StepRef | null => {
-    const rings = flexRings(el);
-    const first = rings[0];
-    const r = first ? Math.hypot(first.a.x, first.a.y, first.a.z) : 0;
-    if (!(r > 0) || !(t > 0)) return null;
-    const mesh = hollowTubeMesh(rings, liner ? 1 : (r + t) / r, liner ? (r - t) / r : 1);
-    return mesh ? geo.mesh(mesh.positions, mesh.indices, true) : null;
+  /** The kernel draws these layers about the same centerline as the metal.
+   * Decline collapsed liners rather than exporting the drawing's minimum bore. */
+  const insulationMesh = (el: RunSegment | RunFitting, rings: readonly Ring[], origin: Vec3) => {
+    const layer = el.insulation;
+    if (!layer || !(layer.thicknessMm > 0)) return null;
+    const liner = layer.kind === "liner";
+    if (liner && rings.some((r) => Math.min(len3(r.a), len3(r.b)) - layer.thicknessMm < 1)) return null;
+    const skin = insulationEnvelope(model, el)[0]?.rings;
+    if (!skin) return null;
+    return liner ? hollowTubeMesh(rings, skin, origin) : hollowTubeMesh(skin, rings, origin);
+  };
+  // A smooth radius bend has one continuous tube. Mitres, branches and
+  // projecting wraps that fold over the throat retain the explicit warning.
+  const elbowLayers = new Map<string, ReturnType<typeof insulationMesh>>();
+  const elbowLayer = (el: RunFitting) => {
+    if (el.fittingType !== "elbow" || !el.insulation || !el.family) return null;
+    if (elbowLayers.has(el.id)) return elbowLayers.get(el.id);
+    let mesh = null;
+    try {
+      const body = fittingBody(els, el);
+      const tube = body.tubes[0];
+      const turn = elbowFrame(el, els);
+      const extra = el.insulation.kind === "wrap" ? el.insulation.thicknessMm : 0;
+      if (turn && body.family?.geometry === "radius_elbow" && body.tubes.length === 1 && tube && !tube.faceted &&
+          (body.radiusMm ?? 0) > turn.planeDim / 2 + extra) {
+        mesh = insulationMesh(el, tube.rings, el.position);
+      }
+    } catch (err) {
+      console.error("[bim-ifc] elbow insulation could not be resolved", { fittingId: el.id, err });
+    }
+    elbowLayers.set(el.id, mesh);
+    return mesh;
+  };
+  // End the straight covering at each modeled elbow face so their material
+  // is counted only once. The duct's stored routing nodes stay unchanged.
+  const coveringBounds = (seg: RunSegment) => {
+    const link = (end: "start" | "end") => {
+      const port = seg.links[end];
+      const other = port && els[port.elementId];
+      return other?.kind === "run_fitting" && elbowLayer(other) ? port : undefined;
+    };
+    const start = link("start");
+    const end = link("end");
+    return start || end ? straightPiece(els, { ...seg, links: { ...(start ? { start } : {}), ...(end ? { end } : {}) } }) : seg;
   };
   /** Fittings whose insulation is written with no shape, for one line in the report once every record is written. */
   const shapelessInsulation = new Set<string>();
@@ -1561,7 +1601,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const outside: Section = el.insulation.kind === "liner" ? drawn : "diameter" in drawn ? { diameter: drawn.diameter + 2 * t } : { width: drawn.width + 2 * t, height: drawn.height + 2 * t };
         // A flex run is drawn along its curve (`flexRings`), which a straight sweep wouldn't follow: its insulation is a
         // closed hollow tube over the same rings, the inside of a wrap on the flex's own surface, the outside of a liner.
-        const body = el.flex ? flexInsulationBody(el, t, el.insulation.kind === "liner") : geo.sweepHollow(el.start, el.end, outside, t, hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
+        const ends = el.flex ? el : coveringBounds(el);
+        const mesh = el.flex ? insulationMesh(el, flexRings(el), { x: 0, y: 0, z: 0 }) : null;
+        const body = el.flex ? mesh && geo.mesh(mesh.positions, mesh.indices, true)
+          : "lengthMm" in ends && ends.lengthMm <= 0 ? null
+          : geo.sweepHollow(ends.start, ends.end, outside, t, hasFlatSides(s) ? widthAxisOf(el.id, () => segmentWidthAxis(els, el)) : undefined);
         if (!body) warn(`${el.id}: its insulation is in the file with its thickness but no shape: it is as thick as the run is wide, or the run has no length. Check its insulation, then export again.`);
         coverings.push(writeInsulation(el, el.insulation, product, body));
       }
@@ -1593,9 +1637,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // Its make and settings, so they come back on import.
       putFittingMake(bag, el);
       if (el.insulation) {
-        // Its thickness and material travel; a shape around a fitting's body isn't written yet.
-        coverings.push(writeInsulation(el, el.insulation, product, null));
-        shapelessInsulation.add(el.id);
+        const mesh = elbowLayer(el);
+        const layer = mesh ? geo.mesh(mesh.positions, mesh.indices, true) : null;
+        coverings.push(writeInsulation(el, el.insulation, product, layer));
+        if (!layer) shapelessInsulation.add(el.id);
       }
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its underside up, as thick as it is. In its room when it has one.

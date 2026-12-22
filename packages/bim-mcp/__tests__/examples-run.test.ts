@@ -2306,6 +2306,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(field<Record<string, unknown>>(byMark("S-101"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.08 });
   }, 120_000);
 
+  it("lined-return-elbow-sound: each elbow's attenuation, the unit noise in the office and the speech between offices, read from the ducts drawn", async () => {
+    const r = await run("lined-return-elbow-sound");
+    const value = <T>(label: string) => r.report?.find((x) => x.label.startsWith(label))?.value as T;
+    // 1.5 ft of riser and 4 ft of level leg, 18x18 clear: 5.5 x (3.45 + 0.1) + 4 dB of elbow at 1000 Hz; nothing published for lined duct at 8000 Hz.
+    const elbow = value<{ basis: string; attenuation: Record<string, number | string>; pieces: { dB: (number | null)[] }[] }>("One lined return elbow");
+    expect(elbow.attenuation["1000 Hz"]).toBeCloseTo(23.5, 1);
+    expect(elbow.attenuation["8000 Hz"]).toBe("withheld");
+    expect(elbow.pieces).toHaveLength(3);
+    expect(elbow.pieces[1]?.dB).toEqual([0, 1, 2, 3, 4, 6, 8, 10]);
+    expect(elbow.basis).toMatch(/Not a measurement and not a rating/);
+    const noise = value<{ nc: number; target: { verdict: string }; dBAAtMost: number }>("Unit noise in Office A");
+    expect(noise).toMatchObject({ nc: 41, target: { verdict: "over" } });
+    const talk = value<{ difference: Record<string, number | string>; speechBands: number; issues: string[] }>("Office A to Office B");
+    expect(talk.difference["250 Hz"]).toBe("withheld");
+    expect(talk.issues.join("\n")).toMatch(/not an STC/);
+    expect(talk.issues.join("\n")).toMatch(/they are not what carries sound between these rooms/);
+    expect(ofKind(r.model, "run_fitting")).toHaveLength(2);
+  }, 120_000);
+
   it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {
     const r = await run("hvac-zone-map");
     type Row = { unit: string; object: string; zones: string[]; controlZone?: string; controlZoneBasis?: string; heating?: string; capacity?: string; airflow?: string; efficiency?: string; terminals?: string[] };

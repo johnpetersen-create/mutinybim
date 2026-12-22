@@ -5568,6 +5568,121 @@ export interface VentilationRecirculationCheck {
   readonly status: "not_applicable" | "within" | "over";
   readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
 }
+export type OctaveBandHz = 63 | 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000;
+/** Decibels by band. Leave a band out where the source gives none: it is withheld, never guessed. */
+export type OctaveBandLevels = { readonly [Hz in OctaveBandHz]?: number | null };
+/** Absorption by band, or six values from 125 to 4000 Hz as acoustics.takeoff reports them, or eight from 63 to 8000 Hz. */
+export type SoundAbsorption = OctaveBandLevels | readonly (number | null)[];
+/** 63 to 8000 Hz in order. Null: withheld, and issues says why. */
+export type OctaveBandValues = readonly (number | null)[];
+
+export interface SoundSurfaceSpec {
+  readonly name: string;
+  readonly area: Measure;
+  readonly absorption: SoundAbsorption;
+  /** Where the absorption values come from. */
+  readonly source: string;
+}
+export type ClearDuctSize = { readonly clearWidth: Measure; readonly clearHeight: Measure } | { readonly clearDiameter: Measure };
+/** One piece of a sound path, in the order the sound meets them. */
+export type SoundPathPiece =
+  | ({ readonly kind: "duct"; readonly label?: string; readonly length: Measure; readonly liner?: Measure; readonly velocity?: Measure; readonly flex?: boolean; readonly wrapped?: boolean } & ClearDuctSize)
+  | { readonly kind: "elbow"; readonly label?: string; readonly shape?: "rect" | "round"; readonly turnDimension: Measure; readonly angleDeg?: number; readonly liner?: Measure; readonly vanes?: boolean; readonly ductLinedBothSides?: boolean; readonly velocity?: Measure }
+  | { readonly kind: "branch"; readonly label?: string; readonly branchArea: Measure; readonly totalArea: Measure }
+  | ({ readonly kind: "end_reflection"; readonly label?: string; readonly mounting: "acoustic_ceiling" | "hard_surface"; readonly straightBefore?: Measure; readonly linearDiffuser?: boolean } & ClearDuctSize)
+  | { readonly kind: "plenum"; readonly label?: string; readonly outletWidth: Measure; readonly outletHeight: Measure; readonly distance: Measure; readonly angleDeg: number; readonly surfaces: readonly SoundSurfaceSpec[] }
+  | { readonly kind: "data"; readonly label: string; readonly insertionLoss: OctaveBandLevels; readonly source: string }
+  | { readonly kind: "element"; readonly elementId: string; readonly label?: string; readonly liner?: Measure; readonly turnDimension?: Measure; readonly vanes?: boolean; readonly ductLinedBothSides?: boolean };
+
+export type SoundRoomSpec =
+  | { readonly distance: Measure; readonly surfaces: readonly SoundSurfaceSpec[] }
+  | { readonly distance: Measure; readonly roomConstantFt2: OctaveBandLevels };
+
+export interface DuctAcousticsSpec {
+  readonly title?: string;
+  /** One path on its own, for its attenuation. */
+  readonly path?: readonly SoundPathPiece[];
+  /** Sound sources with the manufacturer's sound power and the path each takes to the room. */
+  readonly sources?: readonly {
+    readonly name: string;
+    readonly power: OctaveBandLevels;
+    /** The manufacturer's document and the operating point it is for. */
+    readonly source: string;
+    readonly path?: readonly SoundPathPiece[];
+    readonly count?: number;
+  }[];
+  readonly room?: SoundRoomSpec;
+  readonly target?: { readonly nc?: number; readonly dba?: number; readonly source: string };
+}
+export interface SoundIssue {
+  readonly severity: string;
+  readonly message: string;
+}
+export interface SoundPathResult {
+  readonly pieces: readonly { readonly kind: string; readonly label: string; readonly elementId?: string; readonly attenuationDb: OctaveBandValues; readonly atLeastDb: OctaveBandValues; readonly withheld: readonly string[]; readonly notes: readonly string[]; readonly source: readonly string[] }[];
+  readonly attenuationDb: OctaveBandValues;
+  /** Minimum loss by band. Null when no lower bound is known. */
+  readonly atLeastDb: OctaveBandValues;
+}
+export interface DuctAcousticsResult {
+  readonly bandsHz: readonly OctaveBandHz[];
+  readonly basis: string;
+  readonly path: SoundPathResult | null;
+  readonly sources: readonly { readonly name: string; readonly source: string; readonly count: number; readonly powerDb: OctaveBandValues; readonly path: SoundPathResult; readonly levelDb: OctaveBandValues; readonly atMostDb: OctaveBandValues }[];
+  readonly room: {
+    readonly roomConstantFt2: OctaveBandValues;
+    readonly roomFactorDb: OctaveBandValues;
+    readonly levelDb: OctaveBandValues;
+    readonly atMostDb: OctaveBandValues;
+    readonly nc: number | null;
+    readonly ncAtLeast: number | null;
+    readonly ncAtMost: number | null;
+    readonly governingHz: number | null;
+    readonly dba: number | null;
+    readonly dbaAtMost: number | null;
+    /** The rating in words, with the bands that are missing. */
+    readonly text: string;
+    readonly target: { readonly nc?: number; readonly dba?: number; readonly source: string; readonly verdict: "met" | "over" | "not_proven" } | null;
+  } | null;
+  readonly notCovered: readonly string[];
+  readonly issues: readonly SoundIssue[];
+  /** The published tables and equations behind the numbers. */
+  readonly citations: readonly string[];
+}
+
+export interface RoomCrosstalkSpec {
+  readonly title?: string;
+  readonly from: { readonly name: string; readonly level: OctaveBandLevels; readonly source: string; readonly opening: Measure };
+  readonly path: readonly SoundPathPiece[];
+  readonly to: { readonly name: string } & SoundRoomSpec;
+  /** The wall beside the path: its transmission loss per band is used, its STC is only recorded. */
+  readonly partition?: { readonly area: Measure; readonly transmissionLoss: OctaveBandLevels; readonly source: string; readonly stc?: number };
+  /** The ceiling's tested CAC: recorded, not combined. */
+  readonly ceiling?: { readonly cac: number; readonly source: string };
+  readonly background?: { readonly level: OctaveBandLevels; readonly source: string };
+}
+export interface RoomCrosstalkResult {
+  readonly bandsHz: readonly OctaveBandHz[];
+  readonly basis: string;
+  readonly from: string;
+  readonly to: string;
+  readonly path: SoundPathResult;
+  readonly sourceLevelDb: OctaveBandValues;
+  readonly openingLevelDb: OctaveBandValues;
+  readonly partitionLevelDb: OctaveBandValues | null;
+  readonly levelDb: OctaveBandValues;
+  readonly atMostDb: OctaveBandValues;
+  /** Source room less receiving room. A level difference, never an STC. */
+  readonly levelDifferenceDb: OctaveBandValues;
+  readonly differenceAtLeastDb: OctaveBandValues;
+  /** Mean of 500 to 4000 Hz. */
+  readonly speechDifferenceDb: number | null;
+  readonly speechDifferenceAtLeastDb: number | null;
+  readonly aboveBackgroundDb: OctaveBandValues | null;
+  readonly notCovered: readonly string[];
+  readonly issues: readonly SoundIssue[];
+  readonly citations: readonly string[];
+}
 export interface DesignDayLoadsSpec {
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;

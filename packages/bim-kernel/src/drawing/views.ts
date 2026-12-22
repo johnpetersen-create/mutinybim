@@ -53,7 +53,7 @@ import { clipSegment } from "../reference";
 import { applyReferenceDisplayForView, resolveReferenceDisplay } from "../reference-display";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
-import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
+import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
@@ -1871,7 +1871,7 @@ function drawPlan(
   // Services and equipment are never cut by a plan: it shows them whole through its range, so they hide whole.
   const projector = planProjector(ceiling);
   const cutProjector = planProjector(ceiling, ceiling ? rcpCutZ : floor + (view.props?.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM));
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const index = new FaceIndex();
   const top = new Map<string, number>();
   const roles = new Map<string, SolidRole>();
   const tones = new Map<string, Tone>();
@@ -2895,7 +2895,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
     if (look.singleLineBelowMm !== null) return look.singleLineBelowMm > 0 && (s.sizeMm ?? 0) < look.singleLineBelowMm;
     return isSingleLineRun(domain, s.sizeMm !== undefined ? { shape: "round", diameter: s.sizeMm } : undefined, detail, null);
   };
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const index = new FaceIndex();
   const faces: Face[] = [];
   const cutPlane = Number.isFinite(projector.nearMax) ? projector.nearMax : null;
   for (const x of projected) {
@@ -2915,7 +2915,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
   // Linked-model context (`linked-3d.ts`): hidden by the view's own faces and by itself, never hiding the work.
   let contextIndex: FaceIndex | null = null;
   if (context.length > 0) {
-    contextIndex = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+    contextIndex = new FaceIndex();
     const contextFaces: Face[] = [];
     for (const f of faces) contextIndex.add(f);
     for (const x of context) {

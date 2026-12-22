@@ -74,6 +74,10 @@ export interface PinnedSheetAccess {
 export interface ScriptRenderContext {
   readonly pinnedSheet?: PinnedSheetAccess;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
+  /** Aborts when the caller gives the tool call up, so nothing goes on drawing for nobody. */
+  readonly signal?: AbortSignal;
+  /** Words for pictures the renderer left out while still returning others; they reach the caller as `render_note`. */
+  readonly onNote?: (words: string) => void;
 }
 
 /** One exported 3D/BIM file produced for a script's `ctx.export` / `documents.exportModel` request. */

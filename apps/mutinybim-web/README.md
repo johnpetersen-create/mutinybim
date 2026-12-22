@@ -1004,6 +1004,28 @@ Check machine CPU and memory charts alongside those readings. A delayed tick alo
 cannot identify a slow request or prove memory exhaustion. A process that never
 resumes cannot write this warning. Check machine exits and proxy errors too.
 
+### Sheet and view pictures
+
+`documents.renderView` and `documents.renderSheet` pictures are drawn on this
+machine, in a process of their own (`packages/bim-mcp/src/render/views.ts`),
+never in the web process. Drawing a busy 3D view is seconds of solid work, and
+the rasterizer is native code: in the web process it would stop every editor,
+fail the health check, and take the whole app down if it crashed or ran out of
+memory.
+
+- **Limits** (`VIEW_RENDER_LIMITS`): 30 s for one run's pictures, waiting
+  included; 1.5 GB of JavaScript heap and 2 GB in all per process; two runs
+  drawing at once and six waiting. Past a limit the process is ended, the
+  finished pictures and the script's other results still come back, and
+  `render_note` says in words what wasn't drawn and what to try.
+- **Memory.** At most 4 GB for pictures beside the web process's own 3 GB
+  heap on the 8 GB machine, and only while two heavy runs draw at once (the
+  whole Showcase campus in 3D takes about 0.9 GB). If the machine still runs
+  short, Linux ends a picture's process before the web process.
+- **Between runs** a process stays loaded for two minutes, because loading
+  takes about 3 s. It is given the model for one job and none of the app's
+  secrets.
+
 ### Render machine
 
 Presentation renders (`rendering.renderStill`, `rendering.renderFlythrough`)

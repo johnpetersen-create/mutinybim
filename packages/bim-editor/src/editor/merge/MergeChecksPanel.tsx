@@ -45,7 +45,7 @@ export function MergeChecksPanel({ model, changedIds, projectName, baseRevision,
   useEffect(() => {
     // After the dialog paints: the clash check reads the whole branch.
     const controller = new AbortController()
-    const timer = setTimeout(async () => {
+    const check = async () => {
       try {
         const checks = await mergeProposalChecksAsync(model, changedIds, { comparison: { baseRevision, mainHead }, ...(projectName !== undefined ? { projectName } : {}) }, controller.signal)
         if (!controller.signal.aborted) setRun({ key, checks })
@@ -54,7 +54,8 @@ export function MergeChecksPanel({ model, changedIds, projectName, baseRevision,
         console.error('[ProposeMerge] the automated checks failed', err)
         setRun({ key, checks: null, error: err instanceof Error ? err.message : 'The checks did not run.' })
       }
-    }, 0)
+    }
+    const timer = setTimeout(() => void check(), 0)
     return () => { clearTimeout(timer); controller.abort() }
     // `key` covers the model's revision and the changed ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
