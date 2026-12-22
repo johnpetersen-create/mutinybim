@@ -3316,8 +3316,8 @@ export const building = {
     });
   },
   /**
-   * A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and
-   * function, the face its first layer is on (a wall's `material.exterior_side`), and whether the layers add up to
+   * A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its colour,
+   * thickness and function, the face its first layer is on (a wall's `material.exterior_side`), and whether the layers add up to
    * its thickness within the IFC import's tolerance (10 mm, or 2 % of a thicker element). `fits` is the check an IFC
    * import makes before bringing a file's layers in, and an IFC export makes before saying where they lie. Its own
    * layer set, else its type's. Null when it names none.
@@ -3339,7 +3339,10 @@ export const building = {
       return {
         layerSet: set.id,
         name: set.name ?? null,
-        layers: set.layers.map((l) => ({ materialId: l.materialId, material: materialIn(model.elements, l.materialId)?.name ?? null, thicknessMm: l.thicknessMm, function: l.function ?? null })),
+        layers: set.layers.map((l) => {
+          const material = materialIn(model.elements, l.materialId);
+          return { materialId: l.materialId, material: material?.name ?? null, color: material?.color ?? null, opacity: material ? (material.opacity ?? 1) : null, thicknessMm: l.thicknessMm, function: l.function ?? null };
+        }),
         exteriorSide: side === "left" || side === "right" ? side : null,
         totalMm,
         thicknessMm,
@@ -4346,6 +4349,9 @@ export interface ElementLayers {
     readonly materialId: string;
     /** The material's name; null when this model doesn't have it. */
     readonly material: string | null;
+    /** Its surface colour, `#rrggbb` (one an IFC import made has the file's), and opacity, 0 to 1. Null with `material`. */
+    readonly color: string | null;
+    readonly opacity: number | null;
     readonly thicknessMm: number;
     readonly function: string | null;
   }[];

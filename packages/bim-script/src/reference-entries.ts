@@ -2430,11 +2430,11 @@ export default defineScript({
   },
   {
     name: "building.layers",
-    summary: "A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.",
+    summary: "A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.",
     signature: "layers(ctx: ScriptContext, elementId: string): ElementLayers | null",
     example: kitExampleSource("ifc-layers"),
-    topics: ["layers", "material layers", "layer set", "assembly", "build-up", "ifc import", "ifc export", "exterior side", "wall layers", "slab layers"],
-    searchPhrases: ["what layers does this wall have", "read wall build-up", "layers from ifc"],
+    topics: ["layers", "material layers", "layer set", "assembly", "build-up", "ifc import", "ifc export", "exterior side", "wall layers", "slab layers", "material colour", "ifc colours"],
+    searchPhrases: ["what layers does this wall have", "read wall build-up", "layers from ifc", "what colour did this ifc material come in"],
   },
   {
     name: "building.ceilingTileCenter",
@@ -5608,10 +5608,10 @@ export default defineScript({
   },
   {
     name: "rendering.defineMaterial",
-    summary: "Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). Returns its id.",
+    summary: "Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.",
     signature: "defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string",
     example: kitExampleSource("project-materials-assemblies"),
-    topics: ["project material", "custom material", "define material", "new material", "finish", "stucco", "stone", "tile", "wood", "pbr", "r per inch", "conductivity", "cool roof", "solar reflectance", "emittance", "license", "credit"],
+    topics: ["project material", "custom material", "define material", "new material", "finish", "stucco", "stone", "tile", "wood", "pbr", "r per inch", "conductivity", "cool roof", "solar reflectance", "emittance", "license", "credit", "display colour", "display color only", "ifc colour"],
   },
   {
     name: "rendering.defineLayerSet",

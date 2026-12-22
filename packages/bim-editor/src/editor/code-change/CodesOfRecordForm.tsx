@@ -60,6 +60,7 @@ export function CodesOfRecordForm({
   canEdit,
   onSaveCode,
   onSaveJurisdiction,
+  renderImpact,
 }: {
   readonly codes: readonly CodeOfRecord[]
   readonly structuralCodes?: readonly StructuralCodeRecordState[]
@@ -68,6 +69,8 @@ export function CodesOfRecordForm({
   /** Saves the code in the model; confirmed changes notify signers, while drafts do not. */
   readonly onSaveCode: (code: CodeOfRecord, details?: CodeSaveDetails) => Promise<string>
   readonly onSaveJurisdiction: (j: JurisdictionId) => Promise<void>
+  /** What saving would affect, shown above Save. Null: nothing to save yet, or a draft, which leaves the code of record alone. */
+  readonly renderImpact?: (entered: CodeOfRecord | null) => React.ReactNode
 }) {
   const [view, setView] = useState<'codes' | 'place'>('codes')
   const [discipline, setDiscipline] = useState<string>('building')
@@ -183,30 +186,34 @@ export function CodesOfRecordForm({
           ? 'Nothing changed yet.'
           : null
 
+  const entered: CodeOfRecord = {
+    discipline: codeDiscipline,
+    instrument: instrument.trim(),
+    edition: edition.trim(),
+    ...(adoptedAs.trim() ? { adoptedAs: adoptedAs.trim() } : {}),
+    ...(codePlace ? { jurisdiction: codePlace } : {}),
+    ...(sameEdition && selectedCode?.amendment ? { amendment: selectedCode.amendment } : {}),
+  }
+  const isDraft = discipline === 'structural' && confirmation === 'unconfirmed'
+
   const submit = async () => {
-    setSave({ state: 'saving' })
+    if (why !== null || save.state === 'saving') return
+    // Notification delivery can finish after the reviewer has moved to a
+    // different code. Only the save that is still on screen owns its result.
+    const pending: Save = { state: 'saving' }
+    setSave(pending)
     try {
-      const code: CodeOfRecord = {
-        discipline: codeDiscipline,
-        instrument: instrument.trim(),
-        edition: edition.trim(),
-        ...(adoptedAs.trim() ? { adoptedAs: adoptedAs.trim() } : {}),
-        ...(codePlace ? { jurisdiction: codePlace } : {}),
-        ...(sameEdition && selectedCode?.amendment ? { amendment: selectedCode.amendment } : {}),
-      }
       const words = discipline === 'structural'
-        ? await onSaveCode(code, { confirmation, sourceReference: sourceReference.trim() })
-        : await onSaveCode(code)
-      setSave({ state: 'saved', words })
+        ? await onSaveCode(entered, { confirmation, sourceReference: sourceReference.trim() })
+        : await onSaveCode(entered)
+      setSave((current) => current === pending ? { state: 'saved', words } : current)
     } catch (err) {
       console.error('[CodesOfRecordForm] saving the code of record failed', {
         discipline,
         err,
       })
-      setSave({
-        state: 'error',
-        message: err instanceof Error ? err.message : 'The code wasn’t saved.',
-      })
+      const message = err instanceof Error ? err.message : 'The code wasn’t saved.'
+      setSave((current) => current === pending ? { state: 'error', message } : current)
     }
   }
 
@@ -299,7 +306,11 @@ export function CodesOfRecordForm({
               </Field>
               <Field>
                 <FieldLabel htmlFor="codes-structural-confirmation">Confirmation</FieldLabel>
-                <Select value={confirmation} onValueChange={(value) => value === 'confirmed' || value === 'unconfirmed' ? setConfirmation(value) : undefined}>
+                <Select value={confirmation} onValueChange={(value) => {
+                  if (value !== 'confirmed' && value !== 'unconfirmed') return
+                  setConfirmation(value)
+                  setSave({ state: 'idle' })
+                }}>
                   <SelectTrigger id="codes-structural-confirmation" data-testid="codes-structural-confirmation" disabled={!canEdit}>
                     <SelectValue />
                   </SelectTrigger>
@@ -316,7 +327,7 @@ export function CodesOfRecordForm({
               </Field>
               <Field>
                 <FieldLabel htmlFor="codes-structural-source">Source or project reference</FieldLabel>
-                <Input id="codes-structural-source" value={sourceReference} onChange={(e) => setSourceReference(e.target.value)} placeholder="Code Study document, permit basis, or adoption record" disabled={!canEdit} required />
+                <Input id="codes-structural-source" value={sourceReference} onChange={(e) => { setSourceReference(e.target.value); setSave({ state: 'idle' }) }} placeholder="Code Study document, permit basis, or adoption record" disabled={!canEdit} required />
                 <FieldDescription>Saved with this edition as determination input provenance.</FieldDescription>
               </Field>
             </>
@@ -345,7 +356,7 @@ export function CodesOfRecordForm({
             <Field>
               <FieldLabel htmlFor="codes-edition">Edition</FieldLabel>
               {discipline === 'structural' ? (
-                <Select value={editionOptions.includes(edition) ? edition : undefined} onValueChange={setEdition} disabled={!canEdit}>
+                <Select value={editionOptions.includes(edition) ? edition : undefined} onValueChange={(value) => { setEdition(value); setSave({ state: 'idle' }) }} disabled={!canEdit}>
                   <SelectTrigger id="codes-edition" data-testid="codes-structural-edition"><SelectValue placeholder="Select a code edition" /></SelectTrigger>
                   <SelectContent><SelectGroup>
                     {editionOptions.map((year) => <SelectItem key={year} value={year}>{STRUCTURAL_CODE_FAMILIES.find((row) => row.id === structuralFamily)?.label} {year}</SelectItem>)}
@@ -382,6 +393,7 @@ export function CodesOfRecordForm({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
+            {renderImpact?.(why === null && !isDraft ? entered : null)}
             <Button onClick={() => void submit()} disabled={why !== null || save.state === 'saving'} data-testid="codes-save">
               {save.state === 'saving' ? <Spinner data-icon="inline-start" /> : null}
               {discipline === 'structural'
@@ -403,7 +415,7 @@ export function CodesOfRecordForm({
             <Alert variant="destructive">
               <AlertDescription className="flex flex-wrap items-center gap-2">
                 {save.message}
-                <Button size="xs" variant="outline" onClick={() => void submit()}>
+                <Button size="xs" variant="outline" disabled={why !== null} onClick={() => void submit()}>
                   Retry
                 </Button>
               </AlertDescription>

@@ -3335,6 +3335,9 @@ export interface ElementLayers {
     readonly materialId: string;
     /** The material's name; null when this model doesn't have it. */
     readonly material: string | null;
+    /** Its surface colour, \`#rrggbb\` (one an IFC import made has the file's), and opacity, 0 to 1. Null with \`material\`. */
+    readonly color: string | null;
+    readonly opacity: number | null;
     readonly thicknessMm: number;
     readonly function: string | null;
   }[];
@@ -7160,6 +7163,8 @@ export interface RenderingMaterialInfo {
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
   readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
   readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true: the colour is only how it looks, not a measured surface (an IFC import's material). */
+  readonly displayColorOnly?: true;
   /** true for a material saved in this model (rendering.defineMaterial). */
   readonly project?: true;
 }
@@ -7186,6 +7191,8 @@ export interface RenderingProjectMaterialSpec {
   readonly rPerInch?: number;
   readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
   readonly reflectance?: number; readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true: the colour is only how it looks, not a measured surface; light reads keep standard values. Leave it out to clear it. */
+  readonly displayColorOnly?: true;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number;
   readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
   readonly provenance?: RenderingAssetProvenance;

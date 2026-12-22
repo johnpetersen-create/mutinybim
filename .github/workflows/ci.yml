@@ -71,7 +71,7 @@ jobs:
         run: $REPORT --kind lines --name "ESLint suppressions" -- node eslint/check-suppressions.mjs "$BASE_SHA"
       - name: ESLint (types, hooks, boundaries and layers) and package license check
         run: $REPORT --kind eslint --name "ESLint and package license check" -- npm run lint
-      # Fast tier about 2 s, mutation tests about 1 min. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
+      # Fast tier about 5 s, mutation tests about 20 s. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
       - name: Station 9 benchmark, fast tier
         run: $REPORT --kind lines --name "Station 9 benchmark, fast tier" -- node node_modules/tsx/dist/cli.mjs benchmarks/station-9/run.mts --ci
       - name: Station 9 benchmark, the runner's mutation tests

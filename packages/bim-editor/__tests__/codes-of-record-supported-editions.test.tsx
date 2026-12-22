@@ -23,6 +23,7 @@ import { CODE_OF_RECORD_DISCIPLINE_LABELS } from '../src/contracts/bim/code-chan
 import { TooltipProvider } from '../src/ui/tooltip'
 
 const AUTHORITY = 'ws://127.0.0.1:3095/sync'
+const SAVED_LOCALLY = 'Saved. Nobody was notified, because no record is kept here of which code each approval was checked against.'
 const ANOTHER = 'Another code (type it)'
 
 beforeAll(() => {
@@ -99,7 +100,7 @@ describe('Codes of Record: supported editions for electrical, plumbing and fuel 
     }
     const last = options[options.length - 1]!
     fireEvent.click(screen.getByTestId('codes-save'))
-    await screen.findByText('Saved.')
+    await screen.findByText(SAVED_LOCALLY)
     expect(form.submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'record_determination', key: `code_of_record.${discipline}`, value: last.label, edition: last.edition }), expect.any(String))
     expect(codesOfRecord(form.model().elements)).toContainEqual(expect.objectContaining({ discipline, instrument: last.instrument, edition: last.edition }))
   })
@@ -178,7 +179,7 @@ describe('Codes of Record: supported editions for electrical, plumbing and fuel 
     expect(screen.getByLabelText('Code')).toHaveValue('UPC')
     expect(screen.getByTestId('codes-no-tables')).toBeVisible()
     fireEvent.click(screen.getByTestId('codes-save'))
-    await screen.findByText('Saved.')
+    await screen.findByText(SAVED_LOCALLY)
     expect(codesOfRecord(form.model().elements)).toEqual([{ ...original, adoptedAs: 'Local revision' }])
     form.rerender()
     await pickDiscipline('fuel_gas')
@@ -200,7 +201,7 @@ describe('Codes of Record: supported editions for electrical, plumbing and fuel 
     fireEvent.change(screen.getByLabelText('Edition'), { target: { value: '2021' } })
     expect(screen.getByTestId('codes-no-tables')).toBeVisible()
     fireEvent.click(screen.getByTestId('codes-save'))
-    await screen.findByText('Saved.')
+    await screen.findByText(SAVED_LOCALLY)
     expect(codesOfRecord(form.model().elements)[0]).toMatchObject({ instrument: 'NFPA 54', edition: '2021', jurisdiction: { subdivision: 'US-VA' } })
   })
 
