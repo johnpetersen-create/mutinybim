@@ -142,6 +142,11 @@ describe("which way the air runs on a service link", () => {
     expect(mechanicalLogicalLinks(described("BAS-1"))[0]?.kind).toBe("control");
   });
 
+  it("keeps a controls adapter independent of the return grille's air direction without a design hint", () => {
+    const elements = model(unit, rg1, link("lnk-1", "unit-1", "sa", [["rg-1", "neck"]], { adapter: "controls" }));
+    expect(lines(elements)).toEqual(["unit-1#sa → rg-1#neck supply_air/control"]);
+  });
+
   it("leaves a control link as it was drawn", () => {
     const elements = model(unit, rg1, link("lnk-1", "unit-1", "sa", [["rg-1", "neck"]], { description: "Start interlock", design: { mechanical: { kind: "control", label: "Start" } } }));
     expect(lines(elements)).toEqual(["unit-1#sa → rg-1#neck supply_air/control"]);

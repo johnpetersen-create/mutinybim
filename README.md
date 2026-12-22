@@ -24,7 +24,7 @@ cd mutinybim
 or keys):
 
 ```bash
-npm install
+npm ci
 npm run demo
 ```
 
@@ -135,7 +135,7 @@ See [ROADMAP.md](ROADMAP.md).
 You need Node 22.13 or newer.
 
 ```bash
-npm install
+npm ci
 npm run demo
 ```
 

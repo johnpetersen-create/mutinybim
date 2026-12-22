@@ -156,6 +156,7 @@ From an add-on.
 | `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
 | `load-voltage-mismatch` | warning | 1 | `default`, `issue` | none | A power load whose panel can't serve its voltage or poles |
 | `feeder-raceway` | warning | 1 | `default`, `issue` | [`minimumTradeSizeIn`](#feeder-raceway) | Feeder raceway missing, inconsistent with the schedule or unverified |
+| `fire-alarm-connectivity` | warning | 1 | `default`, `issue` | none | A fire-alarm device with no circuit, an empty or broken circuit, a missing panel or type, or a device on a circuit type it does not accept. Model integrity only: no spacing, capacity or code check |
 | `photometrics-normal-illuminance` | warning | 1 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
 | `photometrics-egress-compliance` | error | 1 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
 | `electrical.site_spill_light` | warning | 1 | `default`, `issue` | none | Exterior site lighting exceeds property-line spill light limit (IES/IDA MLO) |
@@ -166,7 +167,7 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 4 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `outside-building` | error | 5 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
@@ -251,15 +252,22 @@ Built in.
 | `dry-vent-rise` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5) |
 | `vent-drain-back` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2) |
 | `air-admittance-valve-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them |
+| `vent-roof-terminal` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent terminal at or below the modeled roof, or missing roof geometry (IPC 903, vent terminals). Check the required extension and distances from openings separately |
 | `vent-header-sizing` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1) |
 | `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
 | `zone-pressure-off-target` | warning | 1 | `default`, `issue` | none | A zone positive where it should be negative (or the reverse) |
 | `building-pressure-off-target` | warning | 1 | `default`, `issue` | none | The building's net air against its slightly positive target |
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
-| `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
+| `duct-rated-crossing` | warning | 2 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
+| `control-point-no-device` | error | 1 | `default`, `issue` | none | A control point whose device or equipment section is gone |
+| `control-point-no-controller` | error | 1 | `default`, `issue` | none | A control point with no controller |
+| `control-terminal-used-twice` | error | 1 | `default`, `issue` | none | Two control points on one controller terminal |
+| `control-object-used-twice` | warning | 1 | `default`, `issue` | none | Two control points on one network object |
+| `control-interlock-source-missing` | error | 1 | `default`, `issue` | none | A control point interlocked to a point that is gone |
+| `control-device-no-point` | warning | 1 | `default`, `issue` | none | A sensor or controlled device with no control point |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |

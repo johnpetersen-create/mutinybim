@@ -57,7 +57,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.moveViewport`](#documentsmoveviewport): Moves a placed viewport on its sheet: `{ x, y }` is its new centre, `{ by: { x, y } }` moves it by that much.
 - [`documents.removeViewport`](#documentsremoveviewport): Takes a placed view off its sheet (the viewport id `documents.place` returned).
 - [`documents.pointIn3dView`](#documentspointin3dview): Where a place in the model is in a saved 3D view's picture: the frame a note's or tag's `at` is given in on that view (lengths right of and above the point the camera looks at). `target` is a model point (`{ x, y, z }`) or a point on an element (`{ element, at?: "center" | "top" | "bottom" | { x, y, z } }`). `offset` moves the result on paper at the view's scale (`right`, `up`; negative for left and down), so text sits a set paper distance from what it describes.
-- [`documents.editSchedule`](#documentseditschedule): Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter, sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
+- [`documents.editSchedule`](#documentseditschedule): Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
+- [`documents.scheduleTemplates`](#documentsscheduletemplates): Lists schedule templates from enabled add-ons.
 - [`documents.schedule`](#documentsschedule): Creates a schedule view and returns its id.
 - [`documents.takeoffSchedule`](#documentstakeoffschedule): Creates the standard takeoff schedule and returns its view id.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
@@ -2009,7 +2010,7 @@ export default defineScript({
 
 ## documents.editSchedule
 
-Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter, sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
+Edits a list or form schedule view in one undo step: add, move, remove, rename or `patch_column_heading`, `rename_title`/`patch_title`, filter (the whole list; `op: "in"` / `"not_in"` take a list of values), sort, group, totals; on form/panel schedules: `rename_title`, `patch_title`, `upsert_form_note`, `remove_form_note`, `patch_form_note`, `patch_form_header`, `patch_form_column_heading`.
 
 ```ts
 editSchedule(ctx: ScriptContext, viewId: string, steps: ScheduleEditStep[]): void
@@ -2033,15 +2034,45 @@ export default defineScript({
 
 </details>
 
-## documents.schedule
+## documents.scheduleTemplates
 
-Creates a schedule view and returns its id. Pass `classes` (any class from `documents.scheduleFields(ctx)`, e.g. `mep.system`, `mep.riser`, `mep.pipe`, `mep.load_point`) with `columns` as field paths or `ScheduleColumn` objects (wrap formula paths in curly braces `{field}`), OR `category` + string `columns`. Supports `graphics` (`SheetTableGraphics`) and `footerNotes`. `itemize: false` combines rows (one per group with `groups`, e.g. one per piece mark with a count): a column with a total (`totals: true` gives one to every field that adds, such as `qto.volume`) shows the aggregate of its row's elements, other columns their shared value or `<varies>` (example `piece-mark-schedule`). Place with `documents.place`; edit with `documents.editSchedule`.
+Lists schedule templates from enabled add-ons. Use an id with documents.schedule. Extra filters narrow the template. Slab concrete totals include the edge volume shown separately and slabs without a type mark.
 
 ```ts
-schedule(ctx: ScriptContext, spec: { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string }): string
+scheduleTemplates(ctx: ScriptContext): readonly { id: string; name: string; addon: string; description: string | null }[]
 ```
 
-Topics: schedule, make a schedule, schedule columns, schedule formula, formula column, curly braces, room schedule, space schedule, equipment schedule, table, classes, mep.system, table graphics, zebra stripe, header fill, border, itemize, grouped rows, piece mark, summed column
+Topics: schedule template, add-on schedule, slab type, concrete takeoff, grouped quantities
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const preset = documents.scheduleTemplates(ctx).find(t => t.id === "struct:schedule_template:slab_quantity_schedule");
+    if (!preset) throw new Error("Enable the Structural add-on.");
+    ctx.note({ publicNote: "Group solid concrete slab quantities by type for review." });
+    const id = documents.schedule(ctx, { name: preset.name, template: preset.id });
+    ctx.report("Concrete by slab type", documents.scheduleRows(ctx, id).totals);
+  },
+});
+```
+
+</details>
+
+## documents.schedule
+
+Creates a schedule view and returns its id. Choose a `template` id from documents.scheduleTemplates(ctx) or pass `classes` (any class from `documents.scheduleFields(ctx)`, e.g. `mep.system`, `mep.riser`, `mep.pipe`, `mep.load_point`) with `columns` as field paths or `ScheduleColumn` objects (wrap formula paths in curly braces `{field}`), OR `category` + string `columns`. `filters` keep the rows that pass every one: `{ path, op, value }`, with `op: "in"` / `"not_in"` and a list of values to pick several (example `schedule-pick-values`). Supports `graphics` (`SheetTableGraphics`) and `footerNotes`. `itemize: false` combines rows (one per group with `groups`, e.g. one per piece mark with a count): a column with a total (`totals: true` gives one to every field that adds, such as `qto.volume`) shows the aggregate of its row's elements, other columns their shared value or `<varies>` (example `piece-mark-schedule`). Place with `documents.place`; edit with `documents.editSchedule`.
+
+```ts
+schedule(ctx: ScriptContext, spec: { template: string; name: string; filters?: readonly ScheduleFilter[]; id?: string } | { name: string; category: ScheduleCategory; columns: readonly string[]; title?: string; itemize?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string } | { name: string; classes: readonly string[]; columns: readonly (string | ScheduleColumn)[]; levels?: readonly string[]; filters?: readonly ScheduleFilter[]; sort?: readonly (string | { path: string; direction: "asc" | "desc" })[]; groups?: readonly (string | { path: string; header?: boolean; footer?: boolean; totals?: boolean })[]; totals?: boolean; itemize?: boolean; includeSubclasses?: boolean; graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number }; footerNotes?: readonly string[]; id?: string }): string
+```
+
+Topics: schedule, make a schedule, schedule columns, schedule formula, formula column, curly braces, room schedule, space schedule, equipment schedule, table, classes, mep.system, table graphics, zebra stripe, header fill, border, itemize, grouped rows, piece mark, summed column, filter, several values, in, not_in
 
 <details><summary>Example script</summary>
 
@@ -3284,7 +3315,7 @@ export default defineScript({
 
 ## documents.exportModel
 
-Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
+Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model only, not one level. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
 
 ```ts
 exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest

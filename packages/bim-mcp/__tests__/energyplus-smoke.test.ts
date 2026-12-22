@@ -19,6 +19,10 @@
  * at the same entering air, with two stages, short of capacity, and with the
  * reheat coil holding a humidity setpoint.
  *
+ * The return-plenum example's rooms return through a ceiling plenum: the unit's
+ * return air is warmer than with the same rooms in duct, and the heat picked up
+ * is reported.
+ *
  * Needs the EnergyPlus binary: `MUTINYBIM_ENERGYPLUS_BIN`, else `energyplus`
  * on the PATH; skipped otherwise. CI's EnergyPlus job installs 26.1.0 and sets
  * MUTINYBIM_ENERGYPLUS=required, so there a missing binary fails instead of
@@ -31,7 +35,7 @@ import { join, resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import type { ModelState } from "@permitzip/bim-kernel";
-import { compileModelToEpJson, coolingCapacityAt, parseEnergyPlusSummaryOutput, planThermalLoadWriteback, sumThermalSpaceLoads, type HvacSystemResult } from "@permitzip/bim-pack-thermal";
+import { RETURN_AIR_PATH_PARAM, compileModelToEpJson, coolingCapacityAt, parseEnergyPlusSummaryOutput, planThermalLoadWriteback, sumThermalSpaceLoads, type HvacSystemResult } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -84,6 +88,32 @@ describe("energyplus-smoke", () => {
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalHeatPump, PTHP_VPAK-1/i);
     }, 600_000);
 
+    const withDrawThroughFan = (model: ModelState, typeId: string): ModelState => {
+      const type = model.elements[typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing packaged unit type");
+      const sections = ["mixing_box", "cooling_coil", "heating_coil", "fan"].map((role, order) => ({ id: `s${order}`, name: `Section ${order + 1}`, role, order, params: {} }));
+      return { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, sections } } } };
+    };
+
+    it("simulates the same air handler with its fan after the coils, as its sections show it", async () => {
+      const { model } = await runExample(KIT_EXAMPLE_SOURCES["hvac-zone-map"] ?? "", { repoRoot: REPO_ROOT, modelId: "hvac-draw-through", ...(runner ? { runner } : {}) });
+      const ahu = Object.values(model.elements).find((e) => e.kind === "part" && e.mark === "AHU-1");
+      const type = ahu?.kind === "part" ? model.elements[ahu.typeId] : undefined;
+      if (type?.kind !== "part_type") throw new Error("the example has no AHU-1");
+      const sectioned = withDrawThroughFan(model, type.id);
+      const compiled = compileModelToEpJson(sectioned, { hvacMode: "auto" });
+      const [unitary] = Object.values((compiled.epJson as Record<string, Record<string, Record<string, unknown>>>)["AirLoopHVAC:UnitarySystem"] ?? {});
+      expect(unitary?.fan_placement).toBe("DrawThrough");
+      const input = join(dir, "draw-through.epJSON");
+      writeFileSync(input, compiled.jsonText);
+      const out = join(dir, "draw-through-out");
+      const run = spawnSync(BIN, ["-d", out, input], { encoding: "utf8", timeout: 300_000 });
+      const err = readFileSync(join(out, "eplusout.err"), "utf8");
+      const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
+      expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+      expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
+    }, 600_000);
+
     it("simulates the full Showcase export with no severe error, every window inside its base surface", () => {
       const compiled = compileModelToEpJson(createShowcaseDemoModel("energyplus-smoke-showcase"), { hvacMode: "auto" });
       // The window across the 219A / 219B room line is written once per room, and reported.
@@ -96,6 +126,7 @@ describe("energyplus-smoke", () => {
       const err = readFileSync(join(out, "eplusout.err"), "utf8");
       const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
       expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+      expect(err).not.toMatch(/not fully enclosed|entered zone volumes differ/i);
       expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
     }, 600_000);
 
@@ -132,6 +163,18 @@ describe("energyplus-smoke", () => {
         return { system: parsed.hvacSystems![0]!, compiled };
       };
       const table = (compiled: ReturnType<typeof compileModelToEpJson>) => compiled.hvacReport[0]!.coolingTables!.stages[1]!;
+
+      it("reports the actual coil inlet on a draw-through unit with published performance tables", () => {
+        const model = variant(coolingOnly);
+        const part = Object.values(model.elements).find((e) => e.kind === "part" && e.mark === "RTU-C1");
+        if (part?.kind !== "part") throw new Error("Missing RTU-C1");
+        const { system, compiled } = simulate("rtu-draw-through", withDrawThroughFan(model, part.typeId));
+        const nodes = compiled.hvacReport[0]?.nodes;
+        expect(nodes?.coilEntering).toBe(nodes?.mixedAir);
+        expect(system.unavailable).toEqual([]);
+        expect(system.cooling?.states.coilEntering).toBeDefined();
+        expect(system.cooling?.states.coilEntering).toEqual(system.cooling?.states.mixedAir);
+      }, 600_000);
 
       it("runs both stages, and a short unit flat out at its published capacity", () => {
         const { system, compiled } = simulate("rtu-stages", variant(coolingOnly));
@@ -193,6 +236,34 @@ describe("energyplus-smoke", () => {
       });
     });
 
+    it("returns the return-plenum example's air through the plenum, and reports the heat it picks up", async () => {
+      const { model } = await runExample(KIT_EXAMPLE_SOURCES["return-plenum"] ?? "", { repoRoot: REPO_ROOT, modelId: "return-plenum", ...(runner ? { runner } : {}) });
+      const simulate = (name: string, m: ModelState): HvacSystemResult => {
+        const compiled = compileModelToEpJson(m, { hvacMode: "auto" });
+        const input = join(dir, `${name}.epJSON`);
+        writeFileSync(input, compiled.jsonText);
+        const out = join(dir, `${name}-out`);
+        const run = spawnSync(BIN, ["--design-day", "-d", out, input], { encoding: "utf8", timeout: 300_000 });
+        const err = readFileSync(join(out, "eplusout.err"), "utf8");
+        expect({ status: run.status, severe: err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l)) }).toEqual({ status: 0, severe: [] });
+        expect(err).not.toMatch(/not fully enclosed|entered zone volumes differ/i);
+        const systems = parseEnergyPlusSummaryOutput(compiled, undefined, readFileSync(join(out, "eplustbl.csv"), "utf8"), readFileSync(join(out, "eplusout.eso"), "utf8")).hvacSystems;
+        expect(systems).toHaveLength(1);
+        return systems![0]!;
+      };
+      const through = simulate("plenum", model);
+      const [plenum] = through.returnPlenums;
+      // The file room returns in duct, so two of the three rooms go through it.
+      expect(plenum?.roomZoneNames).toHaveLength(2);
+      expect(plenum!.heatPickupW!).toBeGreaterThan(500);
+      expect(plenum!.leavingDryBulbC!).toBeGreaterThan(plenum!.roomsDryBulbC! + 0.5);
+      // Every room in duct: the plenum still sits there, but no air passes through it.
+      const ducted: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).map(([id, el]) => [id, el.kind === "space" ? { ...el, values: { ...el.values, [RETURN_AIR_PATH_PARAM]: "ducted" } } : el])) as ModelState["elements"] };
+      const inDuct = simulate("ducted", ducted);
+      expect(inDuct.returnPlenums).toEqual([]);
+      expect(through.cooling!.states.returnAir!.dryBulbC).toBeGreaterThan(inDuct.cooling!.states.returnAir!.dryBulbC);
+    }, 600_000);
+
     it("returns coil loads with outdoor air and a solved latent load for a design-day ideal-loads run", () => {
       const model = createShowcaseDemoModel("energyplus-smoke-coil-loads");
       const compiled = compileModelToEpJson(model);
@@ -210,7 +281,8 @@ describe("energyplus-smoke", () => {
       const tablesOnly = parseEnergyPlusSummaryOutput(compiled, undefined, csv);
       const parsed = parseEnergyPlusSummaryOutput(compiled, undefined, csv, readFileSync(join(out, "eplusout.eso"), "utf8"));
       expect(parsed.warnings).toEqual([]);
-      expect(parsed.spaces).toHaveLength(compiled.counts.zones);
+      // One result per room; the return plenum on M-309 is a zone but no room.
+      expect(parsed.spaces).toHaveLength(compiled.spaceToZoneName.size);
       const roomSensible = new Map(tablesOnly.spaces.map((s) => [s.spaceId, s]));
       for (const space of parsed.spaces) {
         expect(space.loadBasis).toBe("coil_with_ventilation");

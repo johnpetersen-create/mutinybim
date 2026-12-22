@@ -69,6 +69,7 @@ Exact `endType` IDs declared by the active first-party add-ons (read from `conne
 | `duct` | `mechanical.formed_flange` | Formed flange (TDC / TDF) | — |
 | `duct` | `mechanical.threaded_flue` | Threaded flue (NPT) | `mechanical.flanged` (threaded flue to flange adapter) |
 | `duct` | `mechanical.atmosphere` | Open to atmosphere | — |
+| `duct` | `mechanical.plenum` | Open to a ceiling plenum | — |
 
 ## PartBuilder.mechanism
 

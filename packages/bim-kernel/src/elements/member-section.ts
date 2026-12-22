@@ -1,4 +1,4 @@
-import { triangulateSimplePolygon } from "../drawing/polygon-clip";
+import { pointInPolygon, triangulateSimplePolygon } from "../drawing/polygon-clip";
 import { areaConvexPieces } from "../placement/area-pieces";
 import type { ConvexLoft } from "../registry/kind-row-faces";
 import { selfIntersects } from "../spaces/space-geometry";
@@ -6,8 +6,9 @@ import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
 
 /**
  * A beam's or column's own cross-section outline (`sectionOutline`): one closed
- * outline with no holes, in millimetres, in the convention the precast catalogue
- * already draws its sections with.
+ * outer ring in millimetres, in the convention the precast catalogue
+ * already draws its sections with. The optional void is read only by the explicit
+ * net-property helpers. Existing drawing and quantity paths use the outer ring.
  *
  * - A beam's outline is across its line: `x` to the left of the line, looking
  *   from its start to its end, and `y` up. The top of the section is the
@@ -23,6 +24,33 @@ import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
  * counts only while that box still matches it: a member resized since gets a
  * rectangle of its new size, and undo brings the outline back.
  */
+
+/** Twelve corners of a symmetric, sharp-edged I profile, centred on x, with the centre or top at y = 0.
+ * No catalogue or material is assumed. Rounded or sloping faces need their own outline. */
+export function symmetricISectionOutline(dimensions: {
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly webMm: number;
+  readonly flangeMm: number;
+  readonly verticalDatum?: "center" | "top";
+}): SectionPoint[] | null {
+  const { widthMm, depthMm, webMm, flangeMm } = dimensions;
+  if (![widthMm, depthMm, webMm, flangeMm].every((v) => Number.isFinite(v) && v > 0)
+    || webMm >= widthMm || 2 * flangeMm >= depthMm) return null;
+  const b = widthMm / 2;
+  const w = webMm / 2;
+  // Build from the requested datum directly. Translating a centred outline
+  // afterwards can lose precision in the thickness at the top face.
+  const top = dimensions.verticalDatum === "top" ? 0 : depthMm / 2;
+  const bottom = top - depthMm;
+  const upper = top - flangeMm;
+  const lower = bottom + flangeMm;
+  return [
+    { x: -b, y: top }, { x: -b, y: upper }, { x: -w, y: upper }, { x: -w, y: lower },
+    { x: -b, y: lower }, { x: -b, y: bottom }, { x: b, y: bottom }, { x: b, y: lower },
+    { x: w, y: lower }, { x: w, y: upper }, { x: b, y: upper }, { x: b, y: top },
+  ];
+}
 
 /** Corners one outline may have. A rolled section with its fillets drawn as short lines has about 24. */
 export const SECTION_OUTLINE_MAX_POINTS = 256;
@@ -132,23 +160,32 @@ export function counterClockwise(points: readonly SectionPoint[]): readonly Sect
   return Object.freeze((area2(points) < 0 ? [...points].reverse() : [...points]).map((p) => Object.freeze({ x: p.x, y: p.y })));
 }
 
-/** Area, centroid height and centroidal second moment about a horizontal axis of a simple outline (shoelace sums). */
-export function sectionProperties(points: readonly SectionPoint[]): { readonly areaMm2: number; readonly cyMm: number; readonly ixMm4: number } {
-  let a2 = 0;
-  let cy6 = 0;
-  let ix12 = 0;
+/** Polygon moments about a nearby common origin. Normalizing the sign keeps
+ * both windings equivalent without copying the ring or reversing its edges. */
+function ringMoments(points: readonly SectionPoint[], origin: SectionPoint) {
+  let a2 = 0, sx6 = 0, sy6 = 0, ix12 = 0, iy12 = 0;
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
     const q = points[(i + 1) % points.length]!;
-    const c = p.x * q.y - q.x * p.y;
+    const x = p.x - origin.x, y = p.y - origin.y;
+    const u = q.x - origin.x, v = q.y - origin.y;
+    const c = x * v - u * y;
     a2 += c;
-    cy6 += (p.y + q.y) * c;
-    ix12 += (p.y * p.y + p.y * q.y + q.y * q.y) * c;
+    sx6 += (x + u) * c;
+    sy6 += (y + v) * c;
+    ix12 += (y * y + y * v + v * v) * c;
+    iy12 += (x * x + x * u + u * u) * c;
   }
-  const area = a2 / 2;
-  const cy = cy6 / (3 * a2);
-  const ixOrigin = ix12 / 12;
-  return { areaMm2: Math.abs(area), cyMm: cy, ixMm4: Math.abs(ixOrigin - area * cy * cy) };
+  const sign = a2 < 0 ? -1 : 1;
+  return { a: Math.abs(a2) / 2, sx: sign * sx6 / 6, sy: sign * sy6 / 6, ix: sign * ix12 / 12, iy: sign * iy12 / 12 };
+}
+
+/** Area, centroid height and centroidal second moment about a horizontal axis of a simple outline (shoelace sums). */
+export function sectionProperties(points: readonly SectionPoint[]): { readonly areaMm2: number; readonly cyMm: number; readonly ixMm4: number } {
+  const origin = points[0] ?? { x: 0, y: 0 };
+  const m = ringMoments(points, origin);
+  const cy = m.sy / m.a;
+  return { areaMm2: m.a, cyMm: cy + origin.y, ixMm4: Math.abs(m.ix - m.a * cy * cy) };
 }
 
 /**
@@ -414,4 +451,61 @@ export function columnSectionPieces(el: Column, z0: number, z1: number): readonl
   const sin = Math.sin(rad);
   const at = (q: SectionPoint, z: number) => ({ x: el.position.x + q.x * cos - q.y * sin, y: el.position.y + q.x * sin + q.y * cos, z });
   return sections.map((section) => ({ r0: section.map((q) => at(q, z0)), r1: section.map((q) => at(q, z1)) }));
+}
+
+/** Only two valid simple rings are eligible. A void starting inside stays
+ * inside if none of its edges touch or cross the outer ring, even at a notch. */
+export function sectionHoleProblem(outline: readonly SectionPoint[], hole: readonly SectionPoint[]): string | null {
+  const outer = sectionOutlineProblem(outline);
+  if (outer) return `the outline is invalid: ${outer}`;
+  const problem = sectionOutlineProblem(hole);
+  if (problem) return `the void is invalid: ${problem}`;
+  let a = hole.at(-1);
+  const last = outline.at(-1);
+  if (!a || !last || !pointInPolygon(a, outline, TOUCH_MM)) return "the void must lie completely inside the section";
+  for (const b of hole) {
+    let c = last;
+    for (const d of outline) {
+      if (segmentsMeet(a, b, c, d)) return "the void must not touch or cross the section's outer boundary";
+      c = d;
+    }
+    a = b;
+  }
+  return null;
+}
+
+/**
+ * Net section properties of an outline less an optional void, mm: area, centroid, and second moments about the
+ * centroidal axes. Each ring contributes its own origin moments (A, ∫x dA, ∫y dA, ∫x² dA, ∫y² dA), which subtract
+ * on the common origin, then move to the net centroid (parallel axis). Rings may wind either way. Invalid input raises a RangeError.
+ */
+export function netSectionProperties(outline: readonly SectionPoint[], hole?: readonly SectionPoint[]): { readonly areaMm2: number; readonly cxMm: number; readonly cyMm: number; readonly ixMm4: number; readonly iyMm4: number } {
+  const problem = hole === undefined ? sectionOutlineProblem(outline) : sectionHoleProblem(outline, hole);
+  if (problem) throw new RangeError(problem);
+  const origin = outline[0];
+  if (!origin) throw new RangeError("A section outline needs a corner");
+  const o = ringMoments(outline, origin);
+  const h = hole ? ringMoments(hole, origin) : { a: 0, sx: 0, sy: 0, ix: 0, iy: 0 };
+  const a = o.a - h.a;
+  const cx = (o.sx - h.sx) / a;
+  const cy = (o.sy - h.sy) / a;
+  return {
+    areaMm2: a,
+    cxMm: cx + origin.x,
+    cyMm: cy + origin.y,
+    ixMm4: o.ix - h.ix - a * cy * cy,
+    iyMm4: o.iy - h.iy - a * cx * cx,
+  };
+}
+
+/**
+ * A beam's or column's void as a counterclockwise ring, or null when it has none or the stored one isn't a valid void
+ * of its own outline (`sectionHoleProblem`). A void without a valid outline of its own is never kept.
+ */
+export function memberSectionHoleOutline(el: BimElement): readonly SectionPoint[] | null {
+  const outline = memberSectionOutline(el);
+  const raw: unknown = el.kind === "beam" || el.kind === "column" ? (el as Beam | Column).sectionHole : undefined;
+  if (!outline || !Array.isArray(raw)) return null;
+  const hole = raw as readonly SectionPoint[];
+  return sectionHoleProblem(outline, hole) ? null : counterClockwise(hole);
 }

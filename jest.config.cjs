@@ -26,6 +26,7 @@ module.exports = {
     "^manifold-3d$": "<rootDir>/node_modules/manifold-3d/manifold.js",
     "^@node-projects/acad-ts$": "<rootDir>/node_modules/@node-projects/acad-ts/dist/index.js",
   },
+  globalSetup: "<rootDir>/tools/jest/run-folder.cjs",
   setupFiles: ["<rootDir>/tools/jest/polyfills.cjs"],
   setupFilesAfterEnv: ["<rootDir>/tools/jest/setup.cjs"],
   restoreMocks: true,

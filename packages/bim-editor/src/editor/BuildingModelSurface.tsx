@@ -3524,7 +3524,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       const word = groupSelection.scope === 'box' ? 'Box selection' : groupSelection.scope === 'run' ? 'Run' : groupSelection.scope === 'branch' ? 'Branch' : 'System'
       const movable = groupSelection.ids.filter((id) => {
         const k = selectionModel?.elements[id]?.kind
-        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component' || k === 'column' || k === 'beam'
       }).length
       return { kind: 'group', label: `${word} (${groupSelection.ids.length})`, count: groupSelection.ids.length, runs: groupTotals?.summary.segments ?? 0, movable }
     }
@@ -5566,12 +5566,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {problem && status !== 'read_only' && status !== 'live' && !showDrawing && (
             <div className="absolute bottom-3 left-3 max-w-md" data-testid="building-model-connection-problem">
-              <Alert variant={problem.kind === 'no_model' ? 'default' : 'destructive'}>
+              <Alert variant={problem.kind === 'no_model' || problem.kind === 'loading' ? 'default' : 'destructive'}>
                 <Wind />
                 <AlertTitle>{problem.title}</AlertTitle>
                 <AlertDescription>
                   <p>{problem.message}</p>
-                  {problem.kind !== 'no_model' && (
+                  {problem.kind !== 'no_model' && problem.kind !== 'loading' && (
                     <Button size="sm" variant="outline" className="mt-2" onClick={() => sessionRef.current?.retry()}>
                       <RefreshCw data-icon="inline-start" />
                       Try again

@@ -1,10 +1,11 @@
-import { hostLineOf, hostVoidRow, openingCutOf, wallBaseAtMm, type BimElement, type ClassSolidPart, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
+import { openingFillOffsetMm, hostLineOf, hostVoidRow, openingCutOf, wallBaseAtMm, type BimElement, type ClassSolidPart, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
+import { FRAME_DEPTH_KEY } from "./parameters";
 import { resolveDoorSide } from "./graphics";
 import { FRAME_FACE_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
 export const SILL_PROUD_MM = 25;
-export const FRAME_DEPTH_KEY = "architecture.frame_depth";
+export { FRAME_DEPTH_KEY } from "./parameters";
 
 export interface Hole {
   /** Frame overlap into the opening. A lining outside its clear size has none. */
@@ -27,6 +28,7 @@ export interface Hole {
   readonly past: { readonly start: number; readonly end: number; readonly above: number };
   readonly wallMm: number;
   readonly frameMm: number;
+  readonly measuredFill: boolean;
   /** 1: opens to the wall's left; -1: its right. */
   readonly side: 1 | -1;
 }
@@ -69,9 +71,12 @@ export function holeOf(el: BimElement, ctx: KindSolidContext, profile: "frame" |
   if (b - a < 2 * overlapMm + 1 || hi - lo < 2 * overlapMm + 1) return null;
   const u = { x: dx / len, y: dy / len };
   const wallMm = line.widthMm > 0 ? line.widthMm : FRAME_FACE_MM * 2;
-  const frameMm = profile === "lining" ? wallMm : Math.min(positive(valueOf(el, ctx.elements, FRAME_DEPTH_KEY)) ?? wallMm, wallMm + 2 * SILL_PROUD_MM);
+  const across = el.kind === "opening" ? openingFillOffsetMm(el) : null;
+  const acrossMm = across ?? 0;
+  const depthMm = positive(valueOf(el, ctx.elements, FRAME_DEPTH_KEY)) ?? wallMm;
+  const frameMm = profile === "lining" ? wallMm : across !== null ? depthMm : Math.min(depthMm, wallMm + 2 * SILL_PROUD_MM);
   const hostBaseMm = host ? wallBaseAtMm(host, (a + b) / 2) : 0;
-  return { overlapMm, start: line.start, u, n: { x: -u.y, y: u.x }, a, b, lo: ctx.floorMm + hostBaseMm + lo, hi: ctx.floorMm + hostBaseMm + hi, past, wallMm, frameMm, side: resolveDoorSide(el, ctx.elements) };
+  return { overlapMm, measuredFill: across !== null, start: { x: line.start.x - u.y * acrossMm, y: line.start.y + u.x * acrossMm }, u, n: { x: -u.y, y: u.x }, a, b, lo: ctx.floorMm + hostBaseMm + lo, hi: ctx.floorMm + hostBaseMm + hi, past, wallMm, frameMm, side: resolveDoorSide(el, ctx.elements) };
 }
 
 /** A box in the wall: `s0..s1` along it, `d0..d1` across it from its centreline (toward its left), `z0..z1` up. */

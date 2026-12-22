@@ -44,7 +44,7 @@ import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
-import { airLinkMembers } from "./link-members";
+import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
@@ -123,6 +123,13 @@ function sameRunSize(a: RunSize, b: RunSize): boolean {
     return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
   }
   return false;
+}
+
+/** Whether a link's design says it is a control signal, written flat or under `mechanical`. */
+function isControlDesign(design: LinkMechanicalSystemsSpec["design"]): boolean {
+  const raw = asRecord(design);
+  const kind = (asRecord(raw?.mechanical) ?? raw)?.kind;
+  return kind === "control" || kind === "signal";
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -745,6 +752,11 @@ export interface UnitPeakLoad {
   readonly sumOfRoomPeaksBtuh: number;
   readonly supplyCfm: number;
   readonly outdoorAirCfm: number;
+  /** Air entering the unit before relief. Only the remainder reaches the mixer. */
+  readonly returnAirCfm: number;
+  readonly reliefAirCfm: number;
+  /** An open return assumes room conditions and omits plenum heat pickup. */
+  readonly openReturn: boolean;
   /** Nameplate net rating or nominal tons, for reference only. */
   readonly ratedBtuh: number | null;
   readonly ratedFrom: "net_rating" | "nominal_tons" | null;
@@ -1026,7 +1038,8 @@ export interface LinkMechanicalSystemsSpec {
 
 export interface LinkMechanicalSystemsResult {
   readonly linkId: string;
-  readonly adapter: "mechanical";
+  /** `"controls"` for a control signal from a unit's own controller. */
+  readonly adapter: "mechanical" | "controls";
   readonly sourceId: string;
   readonly sourcePort?: string;
   readonly role?: string;
@@ -2513,7 +2526,10 @@ export const mechanical = {
     });
 
     // From an air source, each member takes its air through one of its air duct connectors: say which member can't, and pick the one it can when that's unambiguous.
-    const members = airLinkMembers(ctx, sourceId, listed);
+    // A control signal from one (a unit's own controller) carries no air, so any device can be on it.
+    const signal = isControlDesign(spec.design) && isAirSource(ctx, sourceId);
+    const members = signal ? listed : airLinkMembers(ctx, sourceId, listed);
+    const adapter = signal ? "controls" : "mechanical";
 
     const sourcePort = spec.sourcePort?.trim() || undefined;
     const role = spec.role?.trim() || undefined;
@@ -2539,7 +2555,7 @@ export const mechanical = {
     ctx.edit({
       type: "create_service_link",
       linkId,
-      adapter: "mechanical",
+      adapter,
       sourceId,
       ...(sourcePort ? { sourcePort } : {}),
       members,
@@ -2550,7 +2566,7 @@ export const mechanical = {
 
     return {
       linkId,
-      adapter: "mechanical",
+      adapter,
       sourceId,
       ...(sourcePort ? { sourcePort } : {}),
       ...(role ? { role } : {}),

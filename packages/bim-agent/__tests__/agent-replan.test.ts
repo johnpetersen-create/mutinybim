@@ -90,10 +90,21 @@ describe("stall and replan", () => {
     const turns: Turn[] = [{ text: "Plan." }, check, check, { text: long }, check, check, check, check, { text: "The checker keeps timing out; nothing changed." }];
     const { result, replies } = await run(turns, checkFails(99), 1);
 
-    expect(result).toMatchObject({ status: "done", message: "The checker keeps timing out; nothing changed." });
+    expect(result).toMatchObject({ status: "stopped", reason: "problem" });
+    expect(result.toolCalls).toHaveLength(3);
     expect(result.replans).toHaveLength(1);
     expect(result.replans[0]!.plan.split("\n")).toHaveLength(8);
     expect(replies.sent.filter((s) => lastUserText(s.body).startsWith("You are not making progress"))).toHaveLength(1);
+  });
+
+  it("limits replans even when ordinary script findings keep coming", async () => {
+    const turns: Turn[] = [{ text: "Plan." }, check, check, { text: PLAN }, check, check, check, check, { text: "No edits." }];
+    const { result } = await run(turns, {
+      ...agent.tools, async call() { return { body: { status: "has_issues", message: ERROR }, text: ERROR, isError: false }; },
+    }, 1);
+    expect(result).toMatchObject({ status: "done", problems: [] });
+    expect(result.replans).toHaveLength(1);
+    expect(result.toolCalls).toHaveLength(6);
   });
 
   it("does not replan when steps fail differently or something succeeds between them", async () => {
@@ -172,11 +183,14 @@ it("services a clipped failure read before recording the revised plan, without r
     ...agent.tools,
     async call() {
       calls++;
-      return { body: { message: ERROR }, text: "x".repeat(13_000) + "full failure detail", isError: true };
+      return { body: { message: ERROR }, text: "diagnostic line ".repeat(800) + "x".repeat(64) + " full failure detail", isError: true };
     },
   });
   expect(calls).toBe(2);
-  expect(lastUserText(replies.sent[4]!.body)).toContain("full failure detail");
+  // An uninterrupted token is redacted before paging. The surrounding prose still needs a second page.
+  const detail = lastUserText(replies.sent[4]!.body);
+  expect(detail).toContain("[redacted] full failure detail");
+  expect(detail).not.toContain("x".repeat(64));
   expect(result.replans).toMatchObject([{ step: 5, plan: PLAN }]);
   expect(result.applies).toHaveLength(0);
 });

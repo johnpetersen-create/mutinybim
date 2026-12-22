@@ -291,7 +291,7 @@ export function elementPlacementOf(elements: Elements, el: BimElement): Placemen
     }
     case "opening": {
       const host = elements[el.hostId];
-      const position = host?.kind === "wall" ? openingPosition(host, el.offset) : el.position;
+      const position = host?.kind === "wall" ? openingPosition(host, el.offset, el) : el.position;
       const rotationDeg = host?.kind === "wall" ? (Math.atan2(host.end.y - host.start.y, host.end.x - host.start.x) * 180) / Math.PI : 0;
       return view({ kind: "point", levelId, position, offsetMm: stored?.kind === "point" ? stored.offsetMm : 0, rotationDeg }, false);
     }

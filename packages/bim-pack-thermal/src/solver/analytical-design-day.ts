@@ -14,6 +14,7 @@ import {
   type SpaceAnalyticalBoundaries,
 } from "@permitzip/bim-kernel";
 import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
+import { plenumGeometry } from "../epjson/return-plenum";
 import { resolveSpaceDesignOutdoorAir } from "../internal-loads";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
@@ -513,7 +514,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
   const indoorRh = options.indoorRelativeHumidity ?? 0.5;
   const infiltrationOverride = options.infiltrationAch !== undefined ? Math.max(0, options.infiltrationAch) : undefined;
 
-  const boundaries = options.boundaries ?? extractModelAnalyticalBoundaries(options.model);
+  const boundaries = options.boundaries ?? plenumGeometry(options.model, extractModelAnalyticalBoundaries(options.model)).boundaries;
   const allConds = options.designConditions ?? (site.designConditions && site.designConditions.length > 0 ? site.designConditions : DEFAULT_DESIGN_CONDITIONS);
   const coolingConditions = allConds.filter((c) => !isWinter(c));
   const heatingConditions = allConds.filter((c) => isWinter(c));
@@ -527,6 +528,8 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
 
   for (const sp of boundaries.spaces) {
     if (options.allowedSpaceIds && !options.allowedSpaceIds.has(sp.spaceId)) continue;
+    // A return plenum is no room: its heat reaches the unit in the return air, not as a room load.
+    if (sp.spaceRole === "plenum") continue;
     const zoneName = options.spaceToZoneName?.get(sp.spaceId) ?? `Zone_${sp.spaceId}`;
     if (options.spaceToZoneName && !options.spaceToZoneName.has(sp.spaceId)) continue;
     const spaceEl = options.model.elements[sp.spaceId];

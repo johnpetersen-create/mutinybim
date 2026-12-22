@@ -316,6 +316,8 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
   if (byDefault.length > 0) add("envelope", "No insulation value is given, so a typical one is assumed. Set the U-factor, R-value or SHGC on the type.", byDefault.map((a) => `${a.category}: ${(metric ? a.metricAssemblyName : undefined) ?? a.assemblyName}`));
 
   add("supply_air", `Room airflow assumes supply air ${difference(detail.supplyAirAssumption.coolingDeltaTF)} below the room in cooling and ${difference(detail.supplyAirAssumption.heatingDeltaTF)} above it in heating. Set these to the selected unit's supply air.`);
+  const openReturns = detail.units.filter((u) => u.openReturn).map((u) => u.mark);
+  if (openReturns.length > 0) add("equipment", "An open return uses room temperature and humidity. Verify the return path and heat picked up in the ceiling plenum.", openReturns);
   const fans = detail.units.filter((u) => u.fanAssumed).map((u) => u.mark);
   if (fans.length > 0) add("fan", `The unit gives no fan data, so ${DEFAULT_SUPPLY_FAN.pressureRisePa} Pa at ${DEFAULT_SUPPLY_FAN.totalEfficiency * 100}% efficiency is assumed.`, fans);
   const unrated = detail.units.filter((u) => u.ratedBtuh === null).map((u) => u.mark);

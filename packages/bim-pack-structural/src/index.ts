@@ -43,7 +43,8 @@ export type { StructuralLoadCriterionKey, StructuralLoadCriteriaReadResult, Stru
 export { STRUCTURAL_LOADING_STANDARD_DOMAIN, STRUCTURAL_LOADING_STANDARD_KEY, structuralLoadingStandardOfRecord } from "./governing-loading-standard";
 export type { StructuralLoadingStandardRead } from "./governing-loading-standard";
 export { STRUCTURAL_CATALOG_ENTRY_ROWS } from "./catalog/entry-rows";
-export { WIDE_FLANGE_SECTIONS, sectionById, memberSectionById, isPrecastSection, sectionProblem, type MemberSection, type WideFlangeSection } from "./sections";
+export { WIDE_FLANGE_SECTIONS, sectionById, memberSectionById, memberSectionNamed, isPrecastSection, sectionDefinitionText, sectionProblem, steelSectionNamed, type MemberSection, type SteelSection, type WideFlangeSection } from "./sections";
+export { SECTION_DEFINITION_KEY, readSectionDefinition, statedSectionNamed, wideFlangeOutline, type StatedWideFlangeSection, type WideFlangeDefinition } from "./sections-stated";
 export { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 export * from "./steel-catalogue";
 export * from "./steel-catalogue/lookup-table";
@@ -55,6 +56,25 @@ export { GRAVITY_LOAD_PATH_CALC, GRAVITY_LOAD_PATH_CALC_ID, GRAVITY_LOAD_PATH_CA
 export { straightBarMat, type RebarMatSpec } from "./rebar";
 export { REBAR, beta1, developmentLength, oneWayShearVc, requiredFlexuralSteel, slabMinSteelRatio, factoredFromService, LICENSED_REVIEW_NOTICE, type BarSize } from "./aci-concrete";
 export { spreadFooting, runSpreadFooting, spreadFootingInputSchema, SPREAD_FOOTING_CALC, SPREAD_FOOTING_CALC_ID, SPREAD_FOOTING_EXAMPLE, type SpreadFootingInput, type SpreadFootingResult, type FootingDirection } from "./spread-footing";
+export {
+  designPadAssembly,
+  runPadAssembly,
+  padCheckStatus,
+  padCheckInputOf,
+  padDesignSizesOf,
+  PAD_ASSEMBLY_CALC,
+  PAD_ASSEMBLY_CALC_ID,
+  PAD_ASSEMBLY_CALC_VERSION,
+  PAD_ASSEMBLY_EXAMPLE,
+  type PadAssemblyDetail,
+  type PadCheckRow,
+  type PadDesign,
+  type PadStatus,
+  type PadEngineOptions,
+} from "./pad-assembly";
+export { padAssemblySheetSpec, PAD_ASSEMBLY_SHEET, PAD_ASSEMBLY_SHEET_ID } from "./pad-assembly-sheet";
+export { padFootingAssemblyInputSchema, normalisePadInput, parseHssDesignation, type ColumnShape, type PadFootingAssemblyInput, type PadParsed } from "./pad-assembly-input";
+export { PAD_METHODS, ROD_TABLE, ROD_GRADES, rodStressArea, nutBearingArea, type PadMethod, type PadMethodId, type PadMethodRegistry, type MethodEvidence } from "./pad-assembly-basis";
 export { wallFooting, runWallFooting, wallFootingInputSchema, WALL_FOOTING_CALC, WALL_FOOTING_CALC_ID, WALL_FOOTING_EXAMPLE, type WallFootingInput, type WallFootingResult } from "./wall-footing";
 export { SPREAD_FOOTING_SHEET, SPREAD_FOOTING_SHEET_ID, FOOTING_BLOCK_DEPENDENCY, spreadFootingSheetSpec } from "./footing-sheet";
 export { rcColumn, runRcColumn, rcColumnInputSchema, RC_COLUMN_CALC, RC_COLUMN_CALC_ID, RC_COLUMN_EXAMPLE, type RcColumnInput, type RcColumnResult, type InteractionPoint } from "./rc-column";
@@ -79,7 +99,7 @@ export { PRESTRESSED_MEMBER_SHEET, PRESTRESSED_MEMBER_SHEET_ID, prestressedMembe
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
 export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckStrips } from "./tributary-zone";
 export { equipmentWeight, type EquipmentWeightInput, type EquipmentWeightResult } from "./equipment-weight";
-export { equipmentOperatingMass, frameOf, frameSupportsOf, STRUCT_KEYS, OPERATING_WEIGHT_STORAGE, STANDARD_GRAVITY, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameEquipment, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
+export { equipmentOperatingMass, frameOf, frameSupportsOf, sectionNameOf, STRUCT_KEYS, OPERATING_WEIGHT_STORAGE, STANDARD_GRAVITY, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameEquipment, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
 export {
   LOAD_PATH_READ_KINDS,
   structuralLoadPath,
@@ -90,6 +110,8 @@ export {
   LOAD_PATH_AGGREGATION,
   LOAD_CASES,
   LOAD_PATH_BASIS,
+  LOAD_PATH_DEAD_LOAD_COMPLETE,
+  LOAD_PATH_DEAD_LOAD_GAP,
   type Bearing,
   type BeamLoadResult,
   type CaseLoads,
@@ -111,10 +133,12 @@ export { outlineExtent } from "./footing-outline";
 export { FOOTING_BUTTS_KEY, buttsText, readFootingButts, type Butts, type ButtResult, type ButtsRead } from "./footing-butt";
 export * from "./anchorage";
 export { ANCHOR_ASSEMBLY_BODY, ANCHOR_ASSEMBLY_PLAN_GRAPHICS } from "./anchorage-views";
-export { ANCHOR_FIELD_PROVIDER, ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
+export { ANCHOR_FIELD_PROVIDER, GEOMETRY_OK, ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE, ANCHOR_SCHEDULE_TEMPLATES } from "./anchorage-fields";
 export { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID } from "./anchorage-lint";
 export { ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE } from "./pack";
 
 export * from "./plan-symbols";
+export { PAD_CALC_RECORD, SAVE_PAD_CALC, DELETE_PAD_CALC, PAD_CALC_RECORD_MAX_BYTES, PAD_CALC_RECORD_ROW, SAVE_PAD_CALC_COMMAND, DELETE_PAD_CALC_COMMAND, readPadCalcRecord, padCalcRecordFor, padCalcRecordCommand, padMethodologyOf, padCalcRecordId, type PadCalcRecord, type SavePadCalcCommand } from "./pad-calc-record";
+export { PAD_DESIGN_KEYS, PAD_SIZE_TYPE_PREFIX, PLATE_SIZE_TYPE_PREFIX, PadModelError, padApplyPlan, padGeometryDigest, padInputFromModel, padOrientationOf, padStaleOf, type FindElement, type PadApplyPlan, type PadApplyPlanSpec, type PadFromModelResult, type PadFromModelSpec, type PadPlannedCommand, type PadStaleResult } from "./pad-model";
 
 export * from "./foundation-types";
