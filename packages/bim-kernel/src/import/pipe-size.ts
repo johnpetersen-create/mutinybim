@@ -28,8 +28,14 @@ function namedMaterial(name: string): MaterialMatch | null {
     for (const product of pipeProductTable(set).rows) {
       const material = rows.get(product.materialId);
       if (!material) continue;
-      add(product.name, { material, spec: product.spec });
-      if (product.specLabel) add(`${material.label} ${product.specLabel}`, { material, spec: product.spec });
+      const match = { material, spec: product.spec };
+      add(product.name, match);
+      if (product.specLabel) {
+        // IFC writers also separate the full material and spec with a spaced dash.
+        // Register that exact spelling. Never strip punctuation from unknown labels.
+        add(`${material.label} ${product.specLabel}`, match);
+        add(`${material.label} - ${product.specLabel}`, match);
+      }
     }
     return byName;
   });
@@ -58,7 +64,9 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
     return exactId || !name ? reason : chosen(name, reason);
   }
   // An exported run can name the material's default product in its readable label without storing a spec.
-  const spec = stated?.spec?.trim() || (exactId ? undefined : match?.spec);
+  const storedSpec = stated?.spec?.trim();
+  if (storedSpec && match?.spec && storedSpec !== match.spec) return "its material labels disagree";
+  const spec = storedSpec || match?.spec;
   const materialId = material.id !== material.fallback ? material.id : undefined;
   const selection = { material: material.fallback, ...(materialId !== undefined ? { materialId } : {}), ...(spec !== undefined ? { spec } : {}) };
   let nominalMm = stated?.nominalMm;
