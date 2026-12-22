@@ -1,10 +1,6 @@
-import type postgres from "postgres";
+import { toJson } from "../pg-json";
 import type { QuerySql } from "../pg-store";
 import type { ImportRunRow, ImportRunStatus, ImportRunStore } from "./runs";
-
-function toJson(value: unknown): postgres.JSONValue {
-  return JSON.parse(JSON.stringify(value)) as postgres.JSONValue;
-}
 
 interface Row {
   id: string;

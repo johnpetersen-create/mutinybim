@@ -1,3 +1,4 @@
+import type { LinePattern } from "../annotation/detailing";
 import type { OneLineDevice, OneLineKind, OneLineTextLine } from "../layout/one-line";
 import { defineExtensionPoint } from "../packs/contract";
 import type { UnitSystem } from "../display-units";
@@ -80,7 +81,8 @@ export interface DiagramNode {
   readonly planned?: boolean;
   /** Visual tone driven by phase (e.g. "halftone" for existing equipment). */
   readonly tone?: "ink" | "halftone";
-  /** Draw the node and its feed dashed (e.g. demolished equipment). */
+  /** Stroke pattern for the node and its incoming feed. Takes precedence over dashed. */
+  readonly pattern?: LinePattern;
   readonly dashed?: boolean;
   /** Bus equipment with a main breaker (drawn ahead of its bus). */
   readonly mainBreaker?: boolean;

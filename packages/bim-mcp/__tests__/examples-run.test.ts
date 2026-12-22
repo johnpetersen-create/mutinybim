@@ -43,6 +43,24 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("previews symbol-less controls once without counting them as duplicates", async () => {
+    const source = `import { defineScript, parts, units } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+        const button = parts.part("Scene control", { type: "Button", category: "electrical_device" });
+        button.instanceParam("device_role", { label: "Role", kind: "text" });
+        button.box({ length: units.mm(50), width: units.mm(25), height: units.mm(60) });
+        for (let i = 0; i < 2; i++) ctx.edit({
+          type: "place_part", partId: "ctrl-" + i, typeId: "scene-button",
+          ...(i === 0 ? { partType: button.build() } : {}),
+          levelId: "level-1", position: { x: 1000 * i, y: 0 }, offsetMm: 1200, rotationDeg: 0,
+          mark: "SC-" + i, values: { device_role: "lighting_control" },
+        });
+      }});`;
+    const { preview } = await runScriptThroughCoreTools(starterModel("control-preview"), source, { repoRoot: REPO_ROOT, apply: false });
+    expect(preview).toMatchObject({ status: "previewed", duplicates: { total: 0 } });
+    expect(preview?.warnings).toMatchObject([{ code: "lighting-control-plan-symbol", count: 2, message: expect.stringContaining("SC-") }]);
+  });
+
   it("duplicate-review surfaces both footprint hits and a reversed pipe overlap automatically", async () => {
     const { report, model } = await run("duplicate-review");
     expect(report?.[0]?.value).toEqual({ "duplicate-footprint": 2, "duplicate-run": 1 });
@@ -2200,6 +2218,14 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(tap).toBeDefined();
   }, 120_000);
 
+  it("rated-wall-elevations on Showcase reports the barrier on the tap leg, not the low wall", async () => {
+    const start = freshShowcase();
+    const r = await runExample(KIT_EXAMPLE_SOURCES["rated-wall-elevations"] ?? "", { repoRoot: REPO_ROOT, start });
+    const findings = r.report?.find(row => row.label === "M-204 rated crossings")?.value;
+    expect(findings).toEqual([expect.objectContaining({ elements: ["m204-barrier", "m204-tap-1-s1"] })]);
+    expect(r.model.revision).toBe(start.revision);
+  }, 120_000);
+
   it("stack-schedule on Showcase: each stack's DFU once, building stories only (#1289, #1290, #1291)", async () => {
     const r = await runExample(KIT_EXAMPLE_SOURCES["stack-schedule"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     const stacks = r.report?.find((x) => x.label === "Stacks")?.value as { system: string; levels: string; floors: string; dfu: string; pieces: number }[] | undefined;
@@ -2534,6 +2560,12 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(Math.abs(x("WC-1") - x("IH-1"))).toBeCloseTo(19 * 304.8, 0);
     // Every leg carries its terminal's airflow: 100 CFM outdoor air and exhaust, 50 CFM bath exhaust and bedroom supply.
     const flows = (system: string) => ofKind(r.model, "run_segment").filter((s) => field<string>(s, "systemId") === system).map((s) => field<number>(s, "flow"));
+    expect(flows("ta-1")).toEqual([50, 50, 50]);
+    expect(r.report?.find((x) => x.label === "transfer")?.value).toMatchObject({
+      unitId: byMark("TG-1")?.id, systemKind: "mechanical.transfer_air",
+      terminals: [{ partId: byMark("TG-2")?.id, flow: 50 }],
+      connectedFlow: 50, scheduledFlow: 50, state: "matches",
+    });
     expect(new Set(flows("oa-erv"))).toEqual(new Set([100]));
     expect(new Set(flows("sa-erv"))).toEqual(new Set([50]));
     expect(Math.max(...(flows("ea-erv") as number[]))).toBe(100);
@@ -2682,5 +2714,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect([...zip.keys()].filter((n) => n.endsWith(".png"))).toHaveLength(13);
     expect([decodePng(zip.get("frame-0013.png")!).width, decodePng(zip.get("frame-0013.png")!).height]).toEqual([320, 180]);
     expect(report?.[0]?.value).toMatchObject({ still: { width: 640, height: 360 }, frames: { frames: 13, fps: 6 } });
+  }, 120_000);
+
+  it("schedule-footer-notes: sets, patches, and removes list schedule footer notes in one undo step (#1334)", async () => {
+    const { model: m, report, label } = await run("schedule-footer-notes");
+    const view = m.elements["sched-condensate-footer"];
+    expect(view?.kind).toBe("view");
+    const footerNotes = view?.kind === "view" ? view.props?.scheduleV2?.footerNotes : undefined;
+    const expected = [
+      "Route condensate drains to floor sink per IPC 314.2.",
+      "Confirmed riser sizes; confirm with equipment submittal.",
+    ];
+    expect(footerNotes).toEqual(expected);
+    expect(report?.find((r) => r.label === "Footer notes")?.value).toEqual(expected);
+    expect(label).toBe("Condensate Stack Schedule footer notes updated (2 notes)");
   }, 120_000);
 });

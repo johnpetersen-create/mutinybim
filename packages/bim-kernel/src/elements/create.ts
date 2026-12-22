@@ -440,6 +440,8 @@ export function checkedKindPlacement(p: DrawPlacement, id: ElementId): KindCreat
   }
   const outline = p.outline.map(roundVec);
   const holes = (p.holes ?? []).map((h) => h.map(roundVec));
+  const holeProblem = areaHolesProblem(outline, holes);
+  if (holeProblem) refuse("invalid_value", holeProblem, [id]);
   if (areaOf({ outline, holes }).planAreaMm2 <= 0) refuse("invalid_value", "The outline has no area. Give corners that enclose an area", [id]);
   return { kind: "area", outline, holes };
 }

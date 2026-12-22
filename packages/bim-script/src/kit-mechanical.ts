@@ -1,6 +1,7 @@
 import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
+  isReadonlyArray,
   asElementId,
   builtinPartType,
   elementsOfKind,
@@ -274,7 +275,7 @@ export interface AirBalanceResult {
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly pressure?: {
     readonly systemId: string;
-    /** External static pressure the fan needs: duct friction, routed fittings, and every inline part and terminal that has a pressure drop entered. */
+    /** External static pressure for a connected fan. Without a fan this is null. Read totalPa and issues for the provisional path loss. */
     readonly requiredEspInWc: number | null;
     readonly totalPa: number | null;
     readonly criticalEnd: string | null;
@@ -1154,6 +1155,10 @@ export type MechanicalLinkMemberRef =
   | PlacedPart
   | { readonly elementId: string; readonly connector?: string }
   | { readonly part: PlacedPart; readonly connector?: string };
+
+function isPlacedMember(entry: Exclude<MechanicalLinkMemberRef, string>): entry is PlacedPart {
+  return "connector" in entry && typeof entry.connector === "function";
+}
 
 export interface MechanicalLinkDesignSpec {
   readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
@@ -2725,7 +2730,7 @@ export const mechanical = {
     if (!sourceId) {
       throw new ScriptRunError("mechanical.linkSystems requires a non-empty `sourceId`.");
     }
-    if (!Array.isArray(spec.members) || spec.members.length === 0) {
+    if (!isReadonlyArray(spec.members) || spec.members.length === 0) {
       throw new ScriptRunError("mechanical.linkSystems requires at least one downstream member in `members`.");
     }
 
@@ -2735,7 +2740,7 @@ export const mechanical = {
         if (!id) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}] must be a non-empty element id.`);
         return { elementId: id };
       }
-      if ("connector" in entry && typeof entry.connector === "function") {
+      if (isPlacedMember(entry)) {
         return { elementId: entry.id };
       }
       if ("part" in entry) {

@@ -96,7 +96,12 @@ export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance
   if (couplingRole !== null) return couplingRole;
   // 3. Inline pass-through accessories and explicitly paired inline parts.
   if (inlineThrough(elements, part, connectorId).length > 0) return "passthrough";
-  // 4. Category-based inference for legacy and unannotated part definitions.
+  // 4. Directed peer services can root at an endpoint without requiring a particular equipment category.
+  if (c.flowDirection === "in" || c.flowDirection === "out") {
+    const source = serviceById(c.systemKind)?.sourceDirection;
+    if (source) return c.flowDirection === source ? "source" : "load";
+  }
+  // 5. Category-based inference for legacy and unannotated part definitions.
   const cat = def.category;
   if (cat === EQUIP_CAT_M) {
     const kind = c.systemKind;

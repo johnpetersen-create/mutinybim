@@ -25,6 +25,7 @@ import { ShowMainBeside } from '../branches/ShowMainBeside'
 import type { BranchChannel } from '../branches/useBranches'
 import { FormScheduleViewer, type FormScheduleEditors } from './FormScheduleViewer'
 import { createLocalScheduleConnection, wrapGridConnectionWithFallback } from './local-schedule-connection'
+import { ScheduleFooterNotes } from './ScheduleFooterNotes'
 import { QuantityHandoffButton } from './QuantityHandoff'
 
 const PRESENCE_COLORS = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626'] as const
@@ -260,6 +261,9 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
             columnWidths={prefs.columnWidths}
             onColumnWidthsChange={prefs.saveColumnWidths}
           />
+          {definition && definition.presentation.kind !== 'form' && (
+            <ScheduleFooterNotes key={view.id} viewId={view.id} notes={definition.footerNotes ?? []} submit={submit} blocked={editBlocked} />
+          )}
         </ScheduleErrorBoundary>
       ) : (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">

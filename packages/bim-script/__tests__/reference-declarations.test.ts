@@ -77,6 +77,14 @@ describe("kit reference declarations and examples", () => {
         const link: "service_link" = model.ofKind("service_link")[0].kind;
         const device: "vendor.device" = model.ofKind("vendor.device")[0].kind;
         const elevation: number = model.ofKind("level")[0].elevationMm;
+        const systems = new Set(["supply", "transfer"]);
+        model.ofKind("run_segment").filter(segment => systems.has(segment.systemId));
+        const fittingSystem: string = model.ofKind("run_fitting")[0].systemId;
+        const fittingLevel: string = model.ofKind("run_fitting")[0].levelId;
+        // @ts-expect-error a dynamic record need not belong to a routed system
+        systems.has(model.ofKind(dynamic)[0].systemId);
+        // @ts-expect-error a vendor record does not inherit the kernel's routing fields
+        systems.has(model.ofKind("vendor.device")[0].systemId);
         // @ts-expect-error a dynamic argument cannot promise any particular kind
         const fixed: "level" = model.ofKind(dynamic)[0].kind;
         // @ts-expect-error a literal kind does not establish an add-on field's type
