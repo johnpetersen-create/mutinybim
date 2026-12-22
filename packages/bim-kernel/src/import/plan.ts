@@ -15,6 +15,7 @@ import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelSt
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
+import { samePoint } from "../routing/geometry";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
 import { meetAtFittings, stageFitting } from "./fitting-meets";
@@ -223,11 +224,19 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
   // Where each planned record is, worked out on the first replacement (a file with no joins never builds it).
   let placeOf: Map<string, number> | null = null;
-  /** A planned record with a link added or taken off, in the place of the one with its id. */
+  const changedBodies = new Set<ElementId>();
+  /** A revised record, in the place of the one with its id. */
   const replace = (r: BimElement) => {
     placeOf ??= new Map(records.map((have, i) => [have.id, i]));
     const at = placeOf.get(r.id);
     if (at === undefined) throw new Error(`[bim-kernel/import] ${r.id} isn't a planned record, so it can't be replaced`);
+    // A fitting extension or squaring a run changes its body before kept sets are
+    // stamped. Keep the source measurements as history. A link alone changes no end.
+    const before = records[at];
+    if (before?.kind === "run_segment" && r.kind === "run_segment" && (
+      (before.start !== r.start && !samePoint(before.start, r.start, 0)) ||
+      (before.end !== r.end && !samePoint(before.end, r.end, 0))
+    )) changedBodies.add(r.id);
     records[at] = r;
     byId.set(r.id, r);
   };
@@ -374,7 +383,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
   type SizeGroup = { -readonly [K in keyof ImportPipeSizeGroup]: K extends "examples" ? string[] : ImportPipeSizeGroup[K] };
   const sizeGroups = new Map<string, SizeGroup>();
-  const changedBodies = new Set<ElementId>();
   const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
   const slopeReviewGroups: ImportPipeSlopeReviewRow[] = [];
   let slopeGroupCount = 0;

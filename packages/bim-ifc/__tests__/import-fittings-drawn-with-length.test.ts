@@ -10,7 +10,8 @@
  * Fails before the fix: every one of these fittings stayed linked as "a kind of fitting that isn't read from the
  * file yet".
  */
-import { landImport, settleDropped, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { keptSetsCurrent, keptSetsOf, landImport, settleDropped, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { exportIfc } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
 import { fitting as positionedFitting, join, linkedReasons, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
 
@@ -140,6 +141,27 @@ describe("fittings the file draws with length", () => {
 });
 
 describe("a proposed join commits only with its fitting", () => {
+  it.each([100, 150])("exports the original length only if the elbow leaves the duct unchanged (second radius %s)", (radius) => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
+    const b = duct(t, "B", [1000, 100, 3000], [1000, 1000, 3000], radius);
+    const elbow = fitting(t, "Elbow", [900, -100, 2900], [1100, 100, 3100], 2);
+    join(t, a.ports[1]!, elbow.ports[0]!);
+    join(t, elbow.ports[1]!, b.ports[0]!);
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$,900.,$");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    const p = plan(t);
+    const { model } = landImport(hostModel(), p.records);
+    const run = model.elements[segments(p)[0]!.id]!;
+    const extended = radius === 100;
+    expect(run).toMatchObject({ kind: "run_segment", end: { x: extended ? 1000 : 900 } });
+    expect(keptSetsOf(run, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+    expect(keptSetsCurrent(run, model.elements)).toBe(!extended);
+    const out = exportIfc({ model, project: { id: "test", name: "Duct" }, timeStamp: "2026-12-20T00:00:00" });
+    expect(out.text.includes("IFCQUANTITYLENGTH('Length',$,$,900.,$)")).toBe(!extended);
+  });
+
   it.each(["size", "system"])("keeps both ends when the elbow rule refuses its %s", (reason) => {
     const t = start();
     const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
