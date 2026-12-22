@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { asElementId, projectModelForAudience, sheetViewports, buildSheetSceneFor, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { asElementId, projectModelForAudience, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
-  describeExport,
   exportTo,
   type ExportTargetInput,
   type ExportedArtifact,
@@ -11,6 +10,7 @@ import { pdfExportIssue, type ScriptExportRequest } from "@permitzip/bim-script"
 import type { ScriptExportedFile } from "../host";
 import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "../render/job";
 import { reportLongCallProgress } from "./apply-ledger";
+import { printPdfsHere, requireActivePrint, type PdfPrintJob, type PdfPrinter } from "./print-pdf";
 
 export interface ExportArtifactToPersist {
   readonly request: ScriptExportRequest;
@@ -32,8 +32,18 @@ export interface PersistedExportLocation {
 export interface ExportScriptRequestsOptions {
   /** Called for each exported file so the host can save it and return a download URL or file path. */
   readonly persist?: (artifact: ExportArtifactToPersist) => Promise<PersistedExportLocation | void>;
-  /** Authorized plan cuts for the visible sheet viewports. Failure stops the entire batch before storage. */
-  readonly loadBackgrounds?: (views: readonly ViewElement[]) => Promise<ViewBackgrounds>;
+  /**
+   * Authorized plan cuts for the visible sheet viewports. Failure stops the entire batch before storage.
+   * When printing apart, the signal stops further reads on timeout or cancellation.
+   */
+  readonly loadBackgrounds?: (views: readonly ViewElement[], signal?: AbortSignal) => Promise<ViewBackgrounds>;
+  /**
+   * Who draws PDFs: `printPdfsApart` (`../render/views`) for a server that has
+   * other people to answer, or, by default, this process, on the calling thread.
+   */
+  readonly pdfPrinter?: PdfPrinter;
+  /** Aborts when nobody waits for the files any more. A host leaves it out once a person approved the export. */
+  readonly signal?: AbortSignal;
   /** Project metadata passed to `EXPORT_TARGET_POINT` writers. */
   readonly project?: { readonly id: string; readonly name: string; readonly number?: string };
   /** ISO 8601 timestamp passed to deterministic export writers (defaults to current time). */
@@ -138,61 +148,6 @@ async function ensureTargetLoaded(target: string): Promise<void> {
   }
 }
 
-/** Reuse the drawing-set printer, with only the explicitly requested saved sheets and their authorized cuts. */
-async function printSheetSet(input: ExportTargetInput, opts: ExportScriptRequestsOptions, ids: readonly string[]): Promise<ExportedArtifact> {
-  const { model, project } = input;
-  const views = new Map<string, ViewElement>();
-  let viewports = 0;
-  for (const id of ids) {
-    const sheet = model.elements[id];
-    if (!sheet || sheet.kind !== "sheet" || sheet.deleted) throw new Error("Choose existing sheets. Nothing was written.");
-    for (const { view } of sheetViewports(model, sheet)) {
-      views.set(view.id, view);
-      viewports++;
-    }
-  }
-  const backgrounds = await opts.loadBackgrounds?.([...views.values()]);
-  const { renderDrawingSet, nodeNoteFonts } = await import("@permitzip/bim-sheets");
-  const set = await renderDrawingSet(model, {
-    sheets: ids, projectName: project.name, projectNumber: project.number, backgrounds,
-    title: input.fileName ?? "Sheet review", noteFonts: nodeNoteFonts(), renderer: "mutinybim-mcp",
-    snapshotSha256: createHash("sha256").update(JSON.stringify(model)).digest("hex"),
-  });
-  if (set.sheetPdfs.length !== ids.length || set.sheetPdfs.some((page, i) => page.sheetId !== ids[i])) {
-    throw new Error("Printed sheets differ from the requested order. Nothing was written.");
-  }
-  return describeExport({ id: "pdf", label: "Sheet set PDF", mediaType: "application/pdf" }, input, {
-    bytes: set.pdf.bytes, fileName: input.fileName ?? "sheet-set.pdf",
-    summary: `Review print of ${ids.length} sheets at revision ${model.revision}.`,
-    warnings: set.printNotes,
-    counts: { sheets: ids.length, viewports, linkedPlans: Object.values(backgrounds ?? {}).filter(r => r.length > 0).length },
-  });
-}
-
-/** The printer loads fonts and linked backgrounds asynchronously. Keep this I/O outside the kernel writers. */
-async function printSheet(input: ExportTargetInput, opts: ExportScriptRequestsOptions): Promise<ExportedArtifact> {
-  const { model, scope } = input;
-  if (scope.kind !== "sheet") throw new Error("PDF requires a sheet scope. Nothing was written.");
-  const sheet = model.elements[scope.sheetId];
-  if (!sheet || sheet.kind !== "sheet" || sheet.deleted) throw new Error("Choose an existing sheet. Nothing was written.");
-  const views = sheetViewports(model, sheet).map(({ view }) => view);
-  const backgrounds = await opts.loadBackgrounds?.(views);
-  const scene = buildSheetSceneFor(model, sheet.id, {
-    projectName: input.project.name, projectNumber: input.project.number, backgrounds,
-  });
-  const { renderSheetPdf, modelPrintOptions, sheetPrintNotes } = await import("@permitzip/bim-sheets");
-  const snapshotSha256 = createHash("sha256").update(JSON.stringify(scene)).digest("hex");
-  const pdf = await renderSheetPdf(scene, {
-    title: sheet.number + " " + sheet.title, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp",
-  }, undefined, null, modelPrintOptions(model));
-  return describeExport({ id: "pdf", label: "Sheet PDF", mediaType: "application/pdf" }, input, {
-    bytes: pdf.bytes, fileName: input.fileName ?? sheet.number + ".pdf",
-    summary: "Review print of sheet " + sheet.number + " at revision " + model.revision + ".",
-    warnings: sheetPrintNotes(model, sheet.id, sheet.number, pdf),
-    counts: { sheets: 1, viewports: views.length, linkedPlans: Object.values(backgrounds ?? {}).filter(r => r.length > 0).length },
-  });
-}
-
 /**
  * Default host-side exporter for `bim_run_script` (`ctx.export` / `documents.exportModel`).
  * Runs each queued export through `EXPORT_TARGET_POINT` (`glb`, `obj`, `stl`, `ifc`,
@@ -220,6 +175,38 @@ export async function exportScriptRequests(
   const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact; readonly render?: PresentationRenderArtifact }[] = [];
   const renders = requests.filter((r) => r.render).length;
   let rendered = 0;
+  const inputOf = (req: ScriptExportRequest): ExportTargetInput => ({
+    model: shared,
+    project,
+    timeStamp,
+    scope: toKernelScope(req.scope),
+    ...(req.fileName !== undefined ? { fileName: req.fileName } : {}),
+    options: {
+      ...(req.detail !== undefined ? { detail: req.detail } : {}),
+      ...(req.centerAtOrigin !== undefined ? { centerAtOrigin: req.centerAtOrigin } : {}),
+      ...(req.unit !== undefined ? { unit: req.unit } : {}),
+      ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
+      ...(req.version !== undefined ? { version: req.version } : {}),
+      ...(req.mode !== undefined ? { mode: req.mode } : {}),
+      ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
+    },
+  });
+  const isPdf = (req: ScriptExportRequest) => !req.render && (req.scope.kind === "sheets" || req.target === "pdf");
+  /** The batch's PDFs, drawn together at the first one so a renderer is sent the model once. */
+  let printed: ExportedArtifact[] | undefined;
+  const print = async (): Promise<ExportedArtifact[]> => {
+    const jobs = requests.filter(isPdf).map((req): PdfPrintJob => {
+      const { model: _model, ...input } = inputOf(req);
+      return { input, ...(req.scope.kind === "sheets" ? { sheetIds: req.scope.sheetIds } : {}) };
+    });
+    const sheets = jobs.reduce((n, job) => n + (job.sheetIds?.length ?? 1), 0);
+    // A long set answers a tool call as a long render does: pending, then read back.
+    reportLongCallProgress({ done: rendered / Math.max(1, renders), message: `Printing ${sheets} sheet${sheets === 1 ? "" : "s"} to PDF on the server.` });
+    return [...await (opts.pdfPrinter ?? printPdfsHere)(shared, jobs, {
+      ...(opts.loadBackgrounds ? { loadBackgrounds: opts.loadBackgrounds } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })];
+  };
   for (const req of requests) {
     if (req.render) {
       // A presentation render: path traced in a render job from this saved revision, not written by an export target.
@@ -234,27 +221,19 @@ export async function exportScriptRequests(
       built.push({ req, artifact: renderArtifact(shared, req, render, timeStamp), render });
       continue;
     }
+    if (isPdf(req)) {
+      printed ??= await print();
+      const artifact = printed.shift();
+      if (!artifact) throw new Error("A PDF is missing from the print. Nothing was written.");
+      built.push({ req, artifact });
+      continue;
+    }
     await ensureTargetLoaded(req.target);
-    const input: ExportTargetInput = {
-      model: shared,
-      project,
-      timeStamp,
-      scope: toKernelScope(req.scope),
-      ...(req.fileName !== undefined ? { fileName: req.fileName } : {}),
-      options: {
-        ...(req.detail !== undefined ? { detail: req.detail } : {}),
-        ...(req.centerAtOrigin !== undefined ? { centerAtOrigin: req.centerAtOrigin } : {}),
-        ...(req.unit !== undefined ? { unit: req.unit } : {}),
-        ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
-        ...(req.version !== undefined ? { version: req.version } : {}),
-        ...(req.mode !== undefined ? { mode: req.mode } : {}),
-        ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
-      },
-    };
-    const artifact = req.scope.kind === "sheets" ? await printSheetSet(input, opts, req.scope.sheetIds)
-      : req.target === "pdf" ? await printSheet(input, opts) : exportTo(req.target, input);
-    built.push({ req, artifact });
+    built.push({ req, artifact: exportTo(req.target, inputOf(req)) });
   }
+  // A printer may finish after cancellation, or another export in the batch
+  // may take time. Check once before the first write, never between files.
+  if (printed) requireActivePrint(opts.signal);
   for (const { req, artifact, render } of built) {
     const bytes = artifact.bytes;
     const mime = artifact.row.mediaType;

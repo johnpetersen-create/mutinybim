@@ -40,6 +40,7 @@ import { ANCHOR_ASSEMBLY_MEASURE_RULE, ANCHOR_FIELD_PROVIDER, ANCHOR_SCHEDULE_TE
 import { anchorGeometryRule, anchorReviewRule } from "./anchorage-lint";
 import { STRUCTURAL_BODIES, pileLengthMm } from "./bodies";
 import { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_SYMBOLS } from "./detail-components";
+import { STRUCTURAL_PLAN_SYMBOLS, STRUCTURAL_PLAN_SYMBOL_FORMS } from "./plan-symbols";
 import { SIMPLE_BEAM_CALC } from "./calc";
 import { readFootingOutline, readFootingSteps } from "./footing-outline";
 import { readFootingButts } from "./footing-butt";
@@ -246,6 +247,6 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
   contribute(MEASURE_RULE_POINT, [...STRUCTURAL_MEASURE_RULES, ANCHOR_ASSEMBLY_MEASURE_RULE]),
   // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.
-  contribute(SYMBOL_POINT, STRUCTURAL_DETAIL_SYMBOLS),
-  contribute(COMPONENT_FORM_POINT, STRUCTURAL_COMPONENT_FORMS),
+  contribute(SYMBOL_POINT, [...STRUCTURAL_DETAIL_SYMBOLS, ...STRUCTURAL_PLAN_SYMBOLS]),
+  contribute(COMPONENT_FORM_POINT, [...STRUCTURAL_COMPONENT_FORMS, ...STRUCTURAL_PLAN_SYMBOL_FORMS]),
 ]);

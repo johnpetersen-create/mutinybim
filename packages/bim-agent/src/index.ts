@@ -11,9 +11,12 @@ export {
   type ApplyVerification, type PersonAsker, type Rehearsal,
 } from "./approval";
 export {
-  AGENT_TASK_CLASSES, agentSystemPrompt, PLAN_INSTRUCTION, runAgent, shortenToolResults, type AgentApply, type AgentEvent,
+  AGENT_TASK_CLASSES, agentSystemPrompt, CUT_OFF_CALLS, PLAN_INSTRUCTION, runAgent, shortenToolResults, type AgentApply, type AgentEvent,
   type AgentOptions, type AgentResult,
 } from "./loop";
+export {
+  DEFAULT_KEEP_BYTES, KeptAnswers, mayBeReadRequest, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest,
+} from "./kept";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";

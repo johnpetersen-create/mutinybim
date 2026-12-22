@@ -88,7 +88,7 @@ function landed(model: ModelState, text: string) {
   const after = landImport(emptyModel(), back.records).model;
   const byGuid = new Map<string, BimElement>();
   for (const r of Object.values(after.elements)) if ("provenance" in r && r.provenance?.ifcGlobalId) byGuid.set(r.provenance.ifcGlobalId, r);
-  return { back, after, of: (id: string) => beamOf(after, byGuid.get(out.report.globalIds[id] ?? "")?.id ?? "") };
+  return { back, after, isLinked: (id: string) => !byGuid.has(out.report.globalIds[id] ?? ""), of: (id: string) => beamOf(after, byGuid.get(out.report.globalIds[id] ?? "")?.id ?? "") };
 }
 
 describe("a level beam keeps its height through an IFC round trip (#258)", () => {
@@ -158,15 +158,15 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
-  it("lands every showcase beam with its section, its top and its bottom where they were", () => {
+  it("lands each level showcase beam at its original heights and keeps the sloped edge linked", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
     // as precast beams, since the importer reads the catalogue section they name.
-    // S-601 adds two girder and two double-tee envelopes, each a plain rectangular sweep.
+    // S-601 has two girders, two double tees and the sloped edge beam E-1.
     const bay = originals.filter((e) => e.id.startsWith("pc-"));
-    expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
+    expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-edge", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline, which go out and come back as that outline.
     // S-508's timber frame adds a plain rectangular beam along each side (#1513).
     const timber = originals.filter((e) => e.id.startsWith("s508-"));
@@ -177,11 +177,17 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     // alone cannot detect an old endpoint or a section changed on import.
     const stretched = originals.filter((beam) => beam.id.startsWith("s522-"));
     expect(stretched.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
-    expect(originals.length - example.length - stretched.length).toBe(84);
-    const { back, after, of } = landed(showcase, exported(showcase));
+    expect(originals.length - example.length - stretched.length).toBe(85);
+    const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 78, linked: [] });
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
     for (const before of originals) {
+      if (before.id === "pc-edge") {
+        const edge = line3d(showcase, before);
+        expect(edge.end.z - edge.start.z).toBe(-305);
+        expect(isLinked(before.id)).toBe(true);
+        continue;
+      }
       const got = of(before.id);
       if (stretched.includes(before)) {
         const want = line3d(showcase, before);

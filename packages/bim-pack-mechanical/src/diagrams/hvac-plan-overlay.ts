@@ -273,6 +273,9 @@ function rectRibbonPolygon(a: Vec2, b: Vec2, halfWidthMm: number): readonly Vec2
   ];
 }
 
+/** Which load a density shows: saved loads are coil loads, so a calculated one carries the room's outdoor air. */
+export const LOAD_DENSITY_BASIS_NOTE = "At the coil: calculated loads include outdoor air";
+
 function spaceLoadDensityBtuhPerFt2(
   model: ModelState,
   space: Space,
@@ -620,6 +623,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
         minLabel: `${lo}`,
         midLabel: `${Math.round((lo + hi) * 0.5)}`,
         maxLabel: `${hi}`,
+        note: LOAD_DENSITY_BASIS_NOTE,
         lighten: 0.56,
       });
     }

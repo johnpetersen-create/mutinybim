@@ -61,7 +61,7 @@ export interface LocalEditorHostOptions {
     readonly ifcImport?: EditorIfcImportPort
     sessionReferences(projectId: string, signal?: AbortSignal): Promise<readonly EditorReferenceInfo[]>
   }
-  /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
+  /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint?: string | null
 }
 

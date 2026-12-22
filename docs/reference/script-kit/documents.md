@@ -171,6 +171,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.oneLine`](#documentsoneline): Creates a static (`diagram`) or live (`live`) one-line/riser diagram view; live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints.
 - [`documents.detailLibrary`](#documentsdetaillibrary): The 2D detail library: components (id, name, category, default size in mm, whether it stretches), hatch and line patterns, line styles and weights.
 - [`documents.detailAssemblies`](#documentsdetailassemblies): Lists registered 2D detail assemblies from active packs.
+- [`documents.captureDetailAssembly`](#documentscapturedetailassembly): Reads a drawn detail view as a reusable drawing definition; refuses, naming the items, when it holds something a reusable detail can't carry.
+- [`documents.detailAssemblyPreview`](#documentsdetailassemblypreview): Draws a detail (a registered assembly id or a whole drawing) as an SVG picture without placing it.
+- [`documents.placedDetailState`](#documentsplaceddetailstate): Says whether a detail view still matches the library drawing it was placed from (none, unchanged, modified) and which item and revision that was.
+- [`documents.updatePlacedDetail`](#documentsupdateplaceddetail): Replaces a placed detail's drawing with a newer definition and moves its recorded source, as one edit; refuses to discard local changes unless told to.
 - [`documents.placeDetailAssembly`](#documentsplacedetailassembly): Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
 - [`documents.sheetContentLibrary`](#documentssheetcontentlibrary): Lists built-in and pack specification sheets, discipline legends, and detail assemblies.
 - [`documents.formKinds`](#documentsformkinds): The form schedule kinds the model's add-ons offer (panel, switchboard, feeder, connection_types, equipment_connections, lighting_controls…) and whether each is the schedule of one element.
@@ -3194,7 +3198,7 @@ export default defineScript({
 
 ## documents.renderSheet
 
-Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer. `regionMm` is in PAPER millimetres from the sheet's top-left corner (y down), not model millimetres. Set `linkedModels: false` to omit linked context from saved 3D views on the sheet.
+Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer. `regionMm` is in PAPER millimetres from the sheet's top-left corner (y down), not model millimetres. Set `linkedModels: false` to omit linked context from saved 3D views on the sheet. Shares the run's picture limits (see `documents.renderView`).
 
 ```ts
 renderSheet(ctx: ScriptContext, sheetRef: string, opts?: { label?: string; regionMm?: RenderBox; includeMarkups?: boolean; includeResolvedMarkups?: boolean; monochromeSheet?: boolean; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number }): ScriptRenderRequest
@@ -3221,13 +3225,13 @@ export default defineScript({
 
 ## documents.renderView
 
-Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box (one saved without a box frames the heights it prints, not a fixed 0–30 ft), with floor slabs, roofs and ceilings drawn as solids that hide what is behind them, and linked models (the architect's IFC) as halftone context unless `linkedModels: false`.
+Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box (one saved without a box frames the heights it prints, not a fixed 0–30 ft), with floor slabs, roofs and ceilings drawn as solids that hide what is behind them, and linked models (the architect's IFC) as halftone context unless `linkedModels: false`. A run's pictures share 30 s and 2 GB on the host; past that, the finished ones still come back with the script's other results, and render_note names the ones not drawn: give the view a tighter 3D crop box, set `linkedModels: false`, or render fewer in one run.
 
 ```ts
 renderView(ctx: ScriptContext, viewRef: string, opts?: { label?: string; regionMm?: RenderBox; modelRegion?: RenderBox; around?: readonly string[]; padding?: Measure; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number }): ScriptRenderRequest
 ```
 
-Topics: render view, view image, png, visual check, crop render, regionMm, modelRegion, render around elements, zoom view image, paper millimetres, paper mm, 3d render, iso render, linked model context, linked IFC walls, hidden line, printed 3d view
+Topics: render view, view image, png, visual check, crop render, regionMm, modelRegion, render around elements, zoom view image, paper millimetres, paper mm, 3d render, iso render, linked model context, linked IFC walls, hidden line, printed 3d view, render time limit, render takes too long, render timeout, render_note
 
 <details><summary>Example script</summary>
 
@@ -3250,13 +3254,13 @@ export default defineScript({
 
 ## documents.exportModel
 
-Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly.
+Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
 
 ```ts
 exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 ```
 
-Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, autocad, sketchup, blender, rhino, cad, mesh, part, download
+Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, autocad, sketchup, blender, rhino, cad, mesh, part, download, pdf time limit, export_note
 
 <details><summary>Example script</summary>
 
@@ -5734,12 +5738,133 @@ export default defineScript({
 
 </details>
 
+## documents.captureDetailAssembly
+
+Reads a drawn detail view as a reusable drawing definition; refuses, naming the items, when it holds something a reusable detail can't carry.
+
+```ts
+captureDetailAssembly(ctx: ScriptContext, viewRef: string, opts: CaptureDetailOptions): CapturedDetailAssembly
+```
+
+Topics: capture detail, save detail, reusable detail, typical detail, detail library
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const source = drafting.view(ctx, { name: "Typical footing", scale: 20, discipline: "structure" });
+    drafting.rect(ctx, { view: source, at: { x: units.mm(0), y: units.mm(0) }, width: units.mm(600), height: units.mm(300), lineStyle: "hidden" });
+    const captured = documents.captureDetailAssembly(ctx, source, { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings" });
+    if (!captured.ok || !captured.definition) throw new Error(captured.message ?? "Nothing captured");
+    const copy = drafting.view(ctx, { name: "Footing copy", scale: 20, discipline: "structure" });
+    documents.placeDetailAssembly(ctx, copy, captured.definition, { origin: { x: units.mm(100), y: units.mm(100) } });
+  },
+});
+```
+
+</details>
+
+## documents.detailAssemblyPreview
+
+Draws a detail (a registered assembly id or a whole drawing) as an SVG picture without placing it.
+
+```ts
+detailAssemblyPreview(ctx: ScriptContext, assembly: string | DetailAssemblyDef): DetailAssemblyPreviewResult
+```
+
+Topics: preview detail, detail picture, detail svg, detail library
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const first = documents.detailAssemblies(ctx)[0];
+    if (first) {
+      const picture = documents.detailAssemblyPreview(ctx, first.id);
+      ctx.report("Detail preview", { name: first.name, widthMm: picture.widthMm, heightMm: picture.heightMm });
+    } else {
+      ctx.report("Detail preview", "No detail assemblies are registered.");
+    }
+  },
+});
+```
+
+</details>
+
+## documents.placedDetailState
+
+Says whether a detail view still matches the library drawing it was placed from (none, unchanged, modified) and which item and revision that was.
+
+```ts
+placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState
+```
+
+Topics: detail revision, library revision, detail provenance, modified detail, detail source
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const view = documents.detailView(ctx, { name: "Footing at grid B", scale: 20 });
+    const mark = documents.placedDetailState(ctx, view);
+    ctx.label(mark.state === "none" ? "Not placed from a library item" : `Placed from revision ${mark.source?.revision}, ${mark.state}`);
+  },
+});
+```
+
+</details>
+
+## documents.updatePlacedDetail
+
+Replaces a placed detail's drawing with a newer definition and moves its recorded source, as one edit; refuses to discard local changes unless told to.
+
+```ts
+updatePlacedDetail(ctx: ScriptContext, viewRef: string, definition: DetailAssemblyDef, source: DetailSourceInput, opts?: { replaceLocalChanges?: boolean }): { itemCount: number }
+```
+
+Topics: update detail, newer revision, detail library update
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const source = { itemId: "typ-footing", scope: "firm:local", revision: 1, contentHash: "sha256:" + "1".repeat(64) };
+    const view = drafting.view(ctx, { name: "Footing at grid B", scale: 20, discipline: "structure" });
+    const drawing = { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings", widthMm: 600, heightMm: 300, items: [{ id: "pad", kind: "rect", points: [{ x: 0, y: 0 }, { x: 600, y: 300 }] }] };
+    documents.placeDetailAssembly(ctx, view, drawing, { source });
+    documents.updatePlacedDetail(ctx, view, drawing, { ...source, revision: 2, contentHash: "sha256:" + "2".repeat(64) });
+  },
+});
+```
+
+</details>
+
 ## documents.placeDetailAssembly
 
 Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
 
 ```ts
-placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assemblyId: string, opts?: PlaceDetailAssemblyOptions): readonly string[]
+placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assembly: string | DetailAssemblyDef, opts?: PlaceDetailAssemblyOptions): readonly string[]
 ```
 
 Topics: place detail assembly, detail assembly, standard detail

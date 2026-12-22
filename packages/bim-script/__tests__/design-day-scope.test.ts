@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { asRevision, DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { savedAirflowBasis, savedAirflowIsOutOfDate, THERMAL_WRITEBACK_CHANNELS } from "@permitzip/bim-pack-thermal";
+import { asRevision, channelValueIn, DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, mechanical, runScript, sliceModel, units } from "../src";
+import { building, defineScript, mechanical, runScript, sliceModel, units, type DesignDayLoadsSpec } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
 
-async function calculate(scope: "empty" | "missing" | "room", apply: boolean) {
+async function calculate(scope: "empty" | "missing" | "room", apply: boolean, supply: Pick<DesignDayLoadsSpec, "supplyDeltaTF" | "heatingSupplyDeltaTF"> = {}) {
   const model: ModelState = { modelId: "load-scope", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   let result: ReturnType<typeof mechanical.designDayLoads> | undefined;
   const script = defineScript({
@@ -23,13 +24,13 @@ async function calculate(scope: "empty" | "missing" | "room", apply: boolean) {
           ceilingHeight: units.mm(3000),
         });
       }
-      result = mechanical.designDayLoads(ctx, { apply, ...(scope === "missing" ? { spaceIds: ["unmatched"] } : {}) });
+      result = mechanical.designDayLoads(ctx, { apply, ...supply, ...(scope === "missing" ? { spaceIds: ["unmatched"] } : {}) });
       ctx.report("Load result", result.ok);
     },
   });
-  await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:scope" });
+  const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:scope" });
   if (!result) throw new Error("No design-day result");
-  return result;
+  return { ...result, output };
 }
 
 it.each(["empty", "missing"] as const)("rejects %s space scope even when the calculator ran", async (scope) => {
@@ -46,4 +47,21 @@ it.each([true, false])("keeps warnings non-blocking with apply=%s", async (apply
   expect(res.ok).toBe(true);
   expect(res.spaces).toHaveLength(1);
   expect(res.appliedLoadPoints).toBe(apply ? 1 : 0);
+});
+
+it("saves each room's airflow with the supply air difference it was sized with", async () => {
+  const res = await calculate("room", true, { supplyDeltaTF: 15, heatingSupplyDeltaTF: 30 });
+  expect(res).toMatchObject({ supplyDeltaTF: 15, heatingSupplyDeltaTF: 30 });
+  const commands = res.output.kind === "edits" ? res.output.batches.flatMap((b) => b.commands) : [];
+  const load = commands.flatMap((c) => (c.type === "create_load" ? c.loads : []))[0];
+  if (!load?.values) throw new Error("no load was saved");
+  const saved = { basis: load.basis, source: load.source, values: load.values };
+  expect(savedAirflowBasis(saved)).toMatchObject({ coolingSupplyDeltaTC: 8.3333, heatingSupplyDeltaTC: 16.6667 });
+  expect(savedAirflowIsOutOfDate(saved)).toBe(false);
+  // The sheet reads this channel before cfm, so both carry the airflow.
+  expect(channelValueIn(load.values, THERMAL_WRITEBACK_CHANNELS.supplyAirflow, "cfm")).toBeCloseTo(load.values.cfm ?? 0, 1);
+  // Five degrees less difference moves a third more air for the same load.
+  const usual = await calculate("room", false);
+  expect(res.coolingTotalBtuh).toBe(usual.coolingTotalBtuh);
+  expect(res.supplyCfm).toBeGreaterThan(usual.supplyCfm);
 });

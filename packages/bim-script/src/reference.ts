@@ -1824,7 +1824,7 @@ export interface ScriptPullRequest {
   commits?: { revision: number; actorName: string; actorKind: "agent" | "human" | "system"; committedAt: string; summary: string; elementCount: number }[];
   earlierCommits?: boolean;
   reviewers: (ScriptPullPerson & { state: "pending" | "approved" | "changes_requested" })[];
-  checks: { revision: number; complete: boolean; total: number; words: string;
+  checks: { checked?: number; removed?: number; scope?: { model: "source"; baseRevision: number; targetRevision: number }; revision: number; complete: boolean; total: number; words: string;
     counts: { error: number; warning: number; info: number };
     top: { check: string; severity: string; rule: string; message: string; elementIds: string[]; sheet?: string; level?: string }[];
   } | null;
@@ -1840,6 +1840,7 @@ export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: bool
 export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
 /** Checks run when a branch is proposed. The blocking flag is false because a proposal can be recorded. Target rules may still prevent merging. */
 export interface MergeProposalChecks {
+  readonly scope?: { model: "source"; baseRevision: number; targetRevision: number };
   readonly version: 1; readonly revision: number; readonly checked: number; readonly removed: number; readonly sheets: readonly string[];
   readonly counts: MergeCheckCounts; readonly total: number; readonly complete: boolean;
   readonly checks: { readonly clash: MergeCheckSummary; readonly validation: MergeCheckSummary; readonly sheet: MergeCheckSummary };
@@ -2711,7 +2712,7 @@ export type SpaceRegionLayoutReport =
     readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
     readonly editBasis?: SpaceRegionEditBasis;
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
-export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export interface SpaceEditSpec { readonly retrace?: true; readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
 export interface TagStylePresetSummary {
@@ -3710,6 +3711,57 @@ export interface PlaceDetailAssemblyOptions {
   readonly rotationDeg?: number;
   readonly idPrefix?: string;
   readonly detailGroup?: string;
+  /** Records which library item and revision this drawing was copied from (detail views only; scale 1, no rotation). */
+  readonly source?: DetailSourceInput;
+}
+/** Which library item and revision a placed detail was copied from. */
+export interface DetailSourceInput {
+  readonly itemId: string;
+  /** e.g. firm:local, project:7301. */
+  readonly scope: string;
+  readonly scopeName?: string;
+  readonly revision: number;
+  /** sha256:<hex> content hash of the library item at that revision. */
+  readonly contentHash: string;
+}
+export interface PlacedDetailState {
+  readonly state: "none" | "unchanged" | "modified";
+  readonly source?: DetailSourceInput & { readonly placedDigest: string };
+}
+export interface DetailAssemblyDef {
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly category: string;
+  readonly description?: string;
+  readonly standardRef?: string;
+  readonly defaultScale?: number;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly items: readonly Readonly<Record<string, unknown>>[];
+}
+export interface CaptureDetailOptions {
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly category: string;
+  readonly description?: string;
+  readonly standardRef?: string;
+  readonly defaultScale?: number;
+  readonly itemIds?: readonly string[];
+}
+export interface CapturedDetailAssembly {
+  readonly ok: boolean;
+  readonly definition?: DetailAssemblyDef;
+  readonly itemCount?: number;
+  readonly notices?: readonly string[];
+  readonly message?: string;
+  readonly unsupported?: readonly { readonly itemId: string; readonly shape: string; readonly message: string }[];
+}
+export interface DetailAssemblyPreviewResult {
+  readonly svg: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
 }
 export type SheetContentEntryKind = "spec_sheet" | "standard_legend" | "detail_assembly";
 export interface SheetContentLibraryFilter {
@@ -3914,6 +3966,58 @@ export interface WhichChangedReport<T> {
   readonly summary: string;
 }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export interface ExitMeasurement {
+  readonly value: Measure;
+  readonly verified: boolean;
+  readonly source: string;
+}
+export interface ExitWidthSpec {
+  readonly criteria: {
+    readonly source: string;
+    readonly maxCreditShare: number;
+    readonly maxRise: Measure;
+    readonly minRun: Measure;
+    readonly qualifyingStairPerPerson: Measure;
+    readonly otherStairPerPerson: Measure;
+    readonly levelPerPerson: Measure;
+  };
+  readonly exits: readonly {
+    readonly id: string;
+    readonly kind: "stair" | "level";
+    readonly minimum: Measure;
+    readonly rise?: ExitMeasurement;
+    readonly run?: ExitMeasurement;
+    readonly clearWidth?: ExitMeasurement;
+  }[];
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly assigned: Readonly<Record<string, number>>;
+  }[];
+}
+export interface ExitWidthRow {
+  readonly id: string;
+  readonly assigned: number;
+  readonly factor: "qualifying stair" | "other stair" | "level" | "unknown";
+  readonly perPerson: Measure | null;
+  readonly minimum: Measure;
+  readonly demand: Measure | null;
+  readonly required: Measure | null;
+  readonly cap: Measure | null;
+  readonly credited: Measure | null;
+  readonly status: "unknown" | "shortfall" | "met";
+  readonly message: string;
+}
+export interface ExitWidthReport {
+  readonly source: string;
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly rows: readonly ExitWidthRow[];
+    readonly status: "unknown" | "shortfall" | "met";
+  }[];
+  readonly review: string;
+}
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 /** checks.blockingInputs: one missing input and the results it holds back (firstIds: at most 10, in run order). */
 export interface BlockingInput { readonly input: string; readonly blocks: number; readonly blocksAll: boolean; readonly firstIds: readonly string[]; }
@@ -4186,6 +4290,21 @@ export type RegionTone = "ink" | "halftone" | "screened";
 export type NoteLeaderArrow = "arrow" | "filled_arrow" | "dot" | "filled_dot" | "tick" | "none";
 export type NoteAlign = "left" | "center" | "right";
 export interface DraftStyleSpec { lineStyle?: DetailLineStyleId; weight?: LineWeight2D; pattern?: LinePattern2D; category?: DraftingCategory; group?: string }
+export interface StructuralSymbolSpec {
+  view: string; at: PlanPoint; kind: "bare_deck" | "composite_deck" | "negative_moment";
+  note?: string; slab?: string; rotationDeg?: number; id?: string;
+  fields?: {
+    profile?: string; gauge?: string; deckType?: string; reference?: string; instructions?: string;
+    topping?: string | Measure; total?: string | Measure; wwr?: string; tosc?: string | Measure;
+    barSize?: string; barLength?: string | Measure; spacing?: string | Measure; cover?: string | Measure; location?: string;
+  };
+  options?: Readonly<Record<string, string | number | boolean | Measure>>;
+}
+export interface StructuralSymbolLink {
+  readonly itemId: string; readonly slabId: string;
+  readonly state: "current" | "stale" | "slab_missing" | "no_elevation" | "no_tosc_line";
+  readonly stated: string | null; readonly current: string | null;
+}
 export type DraftRectGeometry = { corner: PlanPoint; opposite: PlanPoint } | { at: PlanPoint; width: Measure; height: Measure };
 export interface DetailViewSpec { name: string; scale?: number; discipline?: string; crop?: { from: PlanPoint; to: PlanPoint }; id?: string }
 export interface DraftLeaderSpec { to: PlanPoint | Model3dTarget; elbow?: "auto" | PlanPoint | null; arrow?: NoteLeaderArrow }
@@ -5552,13 +5671,131 @@ export interface VentilationRecirculationCheck {
   readonly status: "not_applicable" | "within" | "over";
   readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
 }
+export type OctaveBandHz = 63 | 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000;
+/** Decibels by band. Leave a band out where the source gives none: it is withheld, never guessed. */
+export type OctaveBandLevels = { readonly [Hz in OctaveBandHz]?: number | null };
+/** Absorption by band, or six values from 125 to 4000 Hz as acoustics.takeoff reports them, or eight from 63 to 8000 Hz. */
+export type SoundAbsorption = OctaveBandLevels | readonly (number | null)[];
+/** 63 to 8000 Hz in order. Null: withheld, and issues says why. */
+export type OctaveBandValues = readonly (number | null)[];
+
+export interface SoundSurfaceSpec {
+  readonly name: string;
+  readonly area: Measure;
+  readonly absorption: SoundAbsorption;
+  /** Where the absorption values come from. */
+  readonly source: string;
+}
+export type ClearDuctSize = { readonly clearWidth: Measure; readonly clearHeight: Measure } | { readonly clearDiameter: Measure };
+/** One piece of a sound path, in the order the sound meets them. */
+export type SoundPathPiece =
+  | ({ readonly kind: "duct"; readonly label?: string; readonly length: Measure; readonly liner?: Measure; readonly velocity?: Measure; readonly flex?: boolean; readonly wrapped?: boolean } & ClearDuctSize)
+  | { readonly kind: "elbow"; readonly label?: string; readonly shape?: "rect" | "round"; readonly turnDimension: Measure; readonly angleDeg?: number; readonly liner?: Measure; readonly vanes?: boolean; readonly ductLinedBothSides?: boolean; readonly velocity?: Measure }
+  | { readonly kind: "branch"; readonly label?: string; readonly branchArea: Measure; readonly totalArea: Measure }
+  | ({ readonly kind: "end_reflection"; readonly label?: string; readonly mounting: "acoustic_ceiling" | "hard_surface"; readonly straightBefore?: Measure; readonly linearDiffuser?: boolean } & ClearDuctSize)
+  | { readonly kind: "plenum"; readonly label?: string; readonly outletWidth: Measure; readonly outletHeight: Measure; readonly distance: Measure; readonly angleDeg: number; readonly surfaces: readonly SoundSurfaceSpec[] }
+  | { readonly kind: "data"; readonly label: string; readonly insertionLoss: OctaveBandLevels; readonly source: string }
+  | { readonly kind: "element"; readonly elementId: string; readonly label?: string; readonly liner?: Measure; readonly turnDimension?: Measure; readonly vanes?: boolean; readonly ductLinedBothSides?: boolean };
+
+export type SoundRoomSpec =
+  | { readonly distance: Measure; readonly surfaces: readonly SoundSurfaceSpec[] }
+  | { readonly distance: Measure; readonly roomConstantFt2: OctaveBandLevels };
+
+export interface DuctAcousticsSpec {
+  readonly title?: string;
+  /** One path on its own, for its attenuation. */
+  readonly path?: readonly SoundPathPiece[];
+  /** Sound sources with the manufacturer's sound power and the path each takes to the room. */
+  readonly sources?: readonly {
+    readonly name: string;
+    readonly power: OctaveBandLevels;
+    /** The manufacturer's document and the operating point it is for. */
+    readonly source: string;
+    readonly path?: readonly SoundPathPiece[];
+    readonly count?: number;
+  }[];
+  readonly room?: SoundRoomSpec;
+  readonly target?: { readonly nc?: number; readonly dba?: number; readonly source: string };
+}
+export interface SoundIssue {
+  readonly severity: string;
+  readonly message: string;
+}
+export interface SoundPathResult {
+  readonly pieces: readonly { readonly kind: string; readonly label: string; readonly elementId?: string; readonly attenuationDb: OctaveBandValues; readonly atLeastDb: OctaveBandValues; readonly withheld: readonly string[]; readonly notes: readonly string[]; readonly source: readonly string[] }[];
+  readonly attenuationDb: OctaveBandValues;
+  /** Minimum loss by band. Null when no lower bound is known. */
+  readonly atLeastDb: OctaveBandValues;
+}
+export interface DuctAcousticsResult {
+  readonly bandsHz: readonly OctaveBandHz[];
+  readonly basis: string;
+  readonly path: SoundPathResult | null;
+  readonly sources: readonly { readonly name: string; readonly source: string; readonly count: number; readonly powerDb: OctaveBandValues; readonly path: SoundPathResult; readonly levelDb: OctaveBandValues; readonly atMostDb: OctaveBandValues }[];
+  readonly room: {
+    readonly roomConstantFt2: OctaveBandValues;
+    readonly roomFactorDb: OctaveBandValues;
+    readonly levelDb: OctaveBandValues;
+    readonly atMostDb: OctaveBandValues;
+    readonly nc: number | null;
+    readonly ncAtLeast: number | null;
+    readonly ncAtMost: number | null;
+    readonly governingHz: number | null;
+    readonly dba: number | null;
+    readonly dbaAtMost: number | null;
+    /** The rating in words, with the bands that are missing. */
+    readonly text: string;
+    readonly target: { readonly nc?: number; readonly dba?: number; readonly source: string; readonly verdict: "met" | "over" | "not_proven" } | null;
+  } | null;
+  readonly notCovered: readonly string[];
+  readonly issues: readonly SoundIssue[];
+  /** The published tables and equations behind the numbers. */
+  readonly citations: readonly string[];
+}
+
+export interface RoomCrosstalkSpec {
+  readonly title?: string;
+  readonly from: { readonly name: string; readonly level: OctaveBandLevels; readonly source: string; readonly opening: Measure };
+  readonly path: readonly SoundPathPiece[];
+  readonly to: { readonly name: string } & SoundRoomSpec;
+  /** The wall beside the path: its transmission loss per band is used, its STC is only recorded. */
+  readonly partition?: { readonly area: Measure; readonly transmissionLoss: OctaveBandLevels; readonly source: string; readonly stc?: number };
+  /** The ceiling's tested CAC: recorded, not combined. */
+  readonly ceiling?: { readonly cac: number; readonly source: string };
+  readonly background?: { readonly level: OctaveBandLevels; readonly source: string };
+}
+export interface RoomCrosstalkResult {
+  readonly bandsHz: readonly OctaveBandHz[];
+  readonly basis: string;
+  readonly from: string;
+  readonly to: string;
+  readonly path: SoundPathResult;
+  readonly sourceLevelDb: OctaveBandValues;
+  readonly openingLevelDb: OctaveBandValues;
+  readonly partitionLevelDb: OctaveBandValues | null;
+  readonly levelDb: OctaveBandValues;
+  readonly atMostDb: OctaveBandValues;
+  /** Source room less receiving room. A level difference, never an STC. */
+  readonly levelDifferenceDb: OctaveBandValues;
+  readonly differenceAtLeastDb: OctaveBandValues;
+  /** Mean of 500 to 4000 Hz. */
+  readonly speechDifferenceDb: number | null;
+  readonly speechDifferenceAtLeastDb: number | null;
+  readonly aboveBackgroundDb: OctaveBandValues | null;
+  readonly notCovered: readonly string[];
+  readonly issues: readonly SoundIssue[];
+  readonly citations: readonly string[];
+}
 export interface DesignDayLoadsSpec {
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
   readonly indoorRhPct?: number;
+  /** Room air less supply air in cooling (°F). Sizes room airflow, not the load. Default 20 (55 °F supply into 75 °F). */
   readonly supplyDeltaTF?: number;
+  /** Supply air less room air in heating (°F). Sizes room airflow, not the load. Default 34 (104 °F supply into 70 °F). */
+  readonly heatingSupplyDeltaTF?: number;
   readonly infiltrationAch?: number;
   readonly includeUnconditioned?: boolean;
   readonly apply?: boolean;
@@ -5570,7 +5807,11 @@ export interface DesignDayLoadsResult {
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly heatingTotalBtuh: number;
+  /** Sum of the room airflows, each from the room's own load without outdoor air. */
   readonly supplyCfm: number;
+  /** The supply air differences the airflows assume (°F). Not the output of a selected unit. */
+  readonly supplyDeltaTF: number;
+  readonly heatingSupplyDeltaTF: number;
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
@@ -6459,6 +6700,7 @@ export interface RunEnergyPlusSpec {
   readonly indoorHeatingTempC?: number;
   readonly indoorRelativeHumidity?: number;
   readonly supplyAirDeltaTC?: number;
+  readonly supplyAirHeatingDeltaTC?: number;
   readonly infiltrationAch?: number;
   readonly timeoutMs?: number;
   /** Writes coil loads with outdoor air only; a room-only or partly solved space is left alone (summary.writebackSkipped). */

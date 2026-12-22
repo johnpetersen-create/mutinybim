@@ -2214,10 +2214,10 @@ export default defineScript({
   },
   {
     name: "building.editSpace",
-    summary: "Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
+    summary: "With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
     example: layout(`    const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16 });`),
-    topics: ["edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
+    topics: ["retrace room", "repair space boundary", "refresh room from walls", "edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "assign a space use", "set room use"],
   },
   {
     name: "ctx.calcs",
@@ -2284,10 +2284,10 @@ export default defineScript({
   },
   {
     name: "building.spaceInWalls",
-    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
+    summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string",
     example: layout(`${WALLS}\n    building.spaceInWalls(ctx, { level: "L1", inside: { x: units.ft(15), y: units.ft(10) }, number: "101", name: "Office", use: "office_space" });`),
-    topics: ["rooms from walls", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
+    topics: ["rooms from walls", "stem wall", "wall below floor", "room boundary", "find rooms", "room", "space", "trace rooms", "enclosure", "occupancy", "space use"],
   },
   {
     name: "building.wallGapRepairPreview",
@@ -3282,24 +3282,24 @@ export default defineScript({
   },
   {
     name: "documents.renderSheet",
-    summary: "Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer. `regionMm` is in PAPER millimetres from the sheet's top-left corner (y down), not model millimetres. Set `linkedModels: false` to omit linked context from saved 3D views on the sheet.",
+    summary: "Queues a PNG image of one sheet (by id or sheet number) to be rasterized by the host and returned directly in bim_run_script's answer. `regionMm` is in PAPER millimetres from the sheet's top-left corner (y down), not model millimetres. Set `linkedModels: false` to omit linked context from saved 3D views on the sheet. Shares the run's picture limits (see `documents.renderView`).",
     signature: "renderSheet(ctx: ScriptContext, sheetRef: string, opts?: { label?: string; regionMm?: RenderBox; includeMarkups?: boolean; includeResolvedMarkups?: boolean; monochromeSheet?: boolean; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number }): ScriptRenderRequest",
     example: layout(`    const sh = documents.sheet(ctx, { number: "A-101", name: "Floor Plan" });\n    documents.renderSheet(ctx, sh, { includeMarkups: true, monochromeSheet: true });`, "{ ids: [] }"),
     topics: ["render sheet", "sheet image", "png", "visual check", "markup"],
   },
   {
     name: "documents.renderView",
-    summary: "Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box (one saved without a box frames the heights it prints, not a fixed 0–30 ft), with floor slabs, roofs and ceilings drawn as solids that hide what is behind them, and linked models (the architect's IFC) as halftone context unless `linkedModels: false`.",
+    summary: "Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box (one saved without a box frames the heights it prints, not a fixed 0–30 ft), with floor slabs, roofs and ceilings drawn as solids that hide what is behind them, and linked models (the architect's IFC) as halftone context unless `linkedModels: false`. A run's pictures share 30 s and 2 GB on the host; past that, the finished ones still come back with the script's other results, and render_note names the ones not drawn: give the view a tighter 3D crop box, set `linkedModels: false`, or render fewer in one run.",
     signature: "renderView(ctx: ScriptContext, viewRef: string, opts?: { label?: string; regionMm?: RenderBox; modelRegion?: RenderBox; around?: readonly string[]; padding?: Measure; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number }): ScriptRenderRequest",
     example: layout(`${PLAN}\n    documents.renderView(ctx, plan, { dpi: 150 });\n    // The same plan cropped to model coordinates: a 20 ft x 15 ft corner of the building.\n    documents.renderView(ctx, plan, { label: "Corner", modelRegion: { min: { x: units.ft(0), y: units.ft(0) }, max: { x: units.ft(20), y: units.ft(15) } }, dpi: 200 });`),
-    topics: ["render view", "view image", "png", "visual check", "crop render", "regionMm", "modelRegion", "render around elements", "zoom view image", "paper millimetres", "paper mm", "3d render", "iso render", "linked model context", "linked IFC walls", "hidden line", "printed 3d view"],
+    topics: ["render view", "view image", "png", "visual check", "crop render", "regionMm", "modelRegion", "render around elements", "zoom view image", "paper millimetres", "paper mm", "3d render", "iso render", "linked model context", "linked IFC walls", "hidden line", "printed 3d view", "render time limit", "render takes too long", "render timeout", "render_note"],
   },
   {
     name: "documents.exportModel",
-    summary: "Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: \"pdf\", scope: { sheet: \"M-101\" } }). For one combined PDF in list order use `scope: { sheets: [\"M-201\", \"M-101\"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly.",
+    summary: "Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: \"pdf\", scope: { sheet: \"M-101\" } }). For one combined PDF in list order use `scope: { sheets: [\"M-201\", \"M-101\"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.",
     signature: "exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest",
     example: layout(`    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });\n    const w = building.walls(ctx, { level: lv, height: units.ft(10), thickness: units.in(6), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in", fileName: "building-3d.dwg" });\n    documents.exportModel(ctx, { format: "glb", scope: { elements: [w.element(1)] }, detail: "fine", fileName: "wall-export.glb" });`),
-    topics: ["export", "pdf", "print pdf", "sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set", "vector PDF", "one PDF", "print sheet", "sheet pdf", "export pdf", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download"],
+    topics: ["export", "pdf", "print pdf", "sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set", "vector PDF", "one PDF", "print sheet", "sheet pdf", "export pdf", "export 3d", "glb", "gltf", "obj", "stl", "ifc", "dwg", "dxf", "autocad", "sketchup", "blender", "rhino", "cad", "mesh", "part", "download", "pdf time limit", "export_note"],
   },
   {
     name: "documents.underlays",
@@ -3856,6 +3856,13 @@ export default defineScript({
     topics: ["connector disposition", "connectorDispositions", "open_as_designed", "future port", "free connector", "unconnected port"],
   },
   {
+    name: "checks.exitWidth",
+    summary: "Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap. Include architecture.stair in reads.kinds. Give each stair its native id and supply verified rise, run and clear width with sources. A verified width below the physical minimum gets zero credit. Otherwise missing evidence leaves credited width unknown. A proven shortfall still counts, including assignments above the permitted share. Factors are lengths per person. Supply the criteria source and maxCreditShare as a fraction of total demand. Needs licensed review.",
+    signature: "exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport",
+    example: kitExampleSource("exit-width"),
+    topics: ["exit width", "egress width", "stair factors", "occupant scenarios", "per exit cap", "credited width", "verified rise and run"],
+  },
+  {
     name: "checks.floorFinishCoverage",
     summary: "Find gaps in a floor finish before staging edits. Give target { roomId } for a saved room or closed space, or { zone: { levelId, outline, offset? } } for an open plan. List only known finish pieces from one phase in finishIds. Supports flat arch.slab finish slabs and floor_finish components with a saved top area on the same level and plane. The zone offset defaults to zero above its level. No slab selection, phase filtering or box fallback. Supply implicitly closed PlanPoint rings for the zone and optional exclusions such as a stair opening. The check preserves saved holes, counts overlaps once, and reports disjoint uncovered polygons and areas. Pass if total uncovered area is within tolerance (default 1 mm² for numerical noise), fail otherwise. The area tolerance never changes the floor plane. Missing reads, slopes, hosted cuts or invalid geometry return not_verified with a reason. Read the IDs, all levels and registered cutter kinds. Limit 64 finish IDs, 64 exclusions, 512 corners in total, 2048 sweep lines and 128 gap pieces.",
     signature: "floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageSpec): FloorFinishCoverage",
@@ -4386,9 +4393,43 @@ export default defineScript({
     topics: ["detail assemblies", "standard details", "smacna"],
   },
   {
+    name: "documents.captureDetailAssembly",
+    summary: "Reads a drawn detail view as a reusable drawing definition; refuses, naming the items, when it holds something a reusable detail can't carry.",
+    signature: "captureDetailAssembly(ctx: ScriptContext, viewRef: string, opts: CaptureDetailOptions): CapturedDetailAssembly",
+    example: layout(`    const source = drafting.view(ctx, { name: "Typical footing", scale: 20, discipline: "structure" });\n    drafting.rect(ctx, { view: source, at: { x: units.mm(0), y: units.mm(0) }, width: units.mm(600), height: units.mm(300), lineStyle: "hidden" });\n    const captured = documents.captureDetailAssembly(ctx, source, { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings" });\n    if (!captured.ok || !captured.definition) throw new Error(captured.message ?? "Nothing captured");\n    const copy = drafting.view(ctx, { name: "Footing copy", scale: 20, discipline: "structure" });\n    documents.placeDetailAssembly(ctx, copy, captured.definition, { origin: { x: units.mm(100), y: units.mm(100) } });`),
+    topics: ["capture detail", "save detail", "reusable detail", "typical detail", "detail library"],
+  },
+  {
+    name: "documents.detailAssemblyPreview",
+    summary: "Draws a detail (a registered assembly id or a whole drawing) as an SVG picture without placing it.",
+    signature: "detailAssemblyPreview(ctx: ScriptContext, assembly: string | DetailAssemblyDef): DetailAssemblyPreviewResult",
+    example: layout(`    const first = documents.detailAssemblies(ctx)[0];
+    if (first) {
+      const picture = documents.detailAssemblyPreview(ctx, first.id);
+      ctx.report("Detail preview", { name: first.name, widthMm: picture.widthMm, heightMm: picture.heightMm });
+    } else {
+      ctx.report("Detail preview", "No detail assemblies are registered.");
+    }`),
+    topics: ["preview detail", "detail picture", "detail svg", "detail library"],
+  },
+  {
+    name: "documents.placedDetailState",
+    summary: "Says whether a detail view still matches the library drawing it was placed from (none, unchanged, modified) and which item and revision that was.",
+    signature: "placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState",
+    example: layout(`    const view = documents.detailView(ctx, { name: "Footing at grid B", scale: 20 });\n    const mark = documents.placedDetailState(ctx, view);\n    ctx.label(mark.state === "none" ? "Not placed from a library item" : \`Placed from revision \${mark.source?.revision}, \${mark.state}\`);`),
+    topics: ["detail revision", "library revision", "detail provenance", "modified detail", "detail source"],
+  },
+  {
+    name: "documents.updatePlacedDetail",
+    summary: "Replaces a placed detail's drawing with a newer definition and moves its recorded source, as one edit; refuses to discard local changes unless told to.",
+    signature: "updatePlacedDetail(ctx: ScriptContext, viewRef: string, definition: DetailAssemblyDef, source: DetailSourceInput, opts?: { replaceLocalChanges?: boolean }): { itemCount: number }",
+    example: layout(`    const source = { itemId: "typ-footing", scope: "firm:local", revision: 1, contentHash: "sha256:" + "1".repeat(64) };\n    const view = drafting.view(ctx, { name: "Footing at grid B", scale: 20, discipline: "structure" });\n    const drawing = { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings", widthMm: 600, heightMm: 300, items: [{ id: "pad", kind: "rect", points: [{ x: 0, y: 0 }, { x: 600, y: 300 }] }] };\n    documents.placeDetailAssembly(ctx, view, drawing, { source });\n    documents.updatePlacedDetail(ctx, view, drawing, { ...source, revision: 2, contentHash: "sha256:" + "2".repeat(64) });`),
+    topics: ["update detail", "newer revision", "detail library update"],
+  },
+  {
     name: "documents.placeDetailAssembly",
     summary: "Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.",
-    signature: "placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assemblyId: string, opts?: PlaceDetailAssemblyOptions): readonly string[]",
+    signature: "placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assembly: string | DetailAssemblyDef, opts?: PlaceDetailAssemblyOptions): readonly string[]",
     example: layout(`    const view = documents.detailView(ctx, { name: "Duct Takeoff Detail", scale: 12 });\n    const first = documents.detailAssemblies(ctx)[0];\n    if (first) documents.placeDetailAssembly(ctx, view, first.id, { origin: { x: units.mm(0), y: units.mm(0) } });`),
     topics: ["place detail assembly", "detail assembly", "standard detail"],
   },
@@ -4510,6 +4551,35 @@ export default defineScript({
     signature: "region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Roof Deck", scale: 16 });\n    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "metal_deck", tone: "halftone" });`),
     topics: ["filled region", "hatch", "masking region", "halftone", "screened", "concrete", "insulation", "metal deck", "solid fill", "black fill", "solid black", "grey fill", "shade", "poche"],
+  },
+  {
+    name: "drafting.structuralSymbol",
+    summary: "Place a bare_deck, composite_deck or negative_moment annotation. Supply text in note or use fields such as gauge, profile, topping and spacing. Measured lengths follow the project units. For a composite note use slab to read a flat slab's top elevation, or enter fields.tosc manually. Drawing only. The helper performs no reinforcement or deck design.",
+    signature: "structuralSymbol(ctx: ScriptContext, spec: StructuralSymbolSpec): string",
+    example: kitExampleSource("structural-plan-symbols"),
+    searchPhrases: ["metal deck symbol", "composite deck note", "negative moment reinforcement", "bare roof deck"],
+    topics: ["structural", "deck", "metal deck", "plan symbol", "negative moment", "reinforcement note", "TOSC", "boxed leader"],
+  },
+  {
+    name: "drafting.structuralSymbolLinks",
+    summary: "Check each linked composite deck note against its slab's current top elevation. Read all slabs, drawing items and levels. Manual notes are omitted. A missing slab or an ambiguous elevation line needs review.",
+    signature: "structuralSymbolLinks(ctx: ScriptContext): readonly StructuralSymbolLink[]",
+    example: layout(`    ctx.report("Slab elevations on deck notes", drafting.structuralSymbolLinks(ctx));`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["stale slab elevation", "check deck notes", "find linked deck symbols", "slab note no longer matches"],
+    topics: ["structural", "slab elevation", "linked notes", "TOSC", "stale"],
+  },
+  {
+    name: "drafting.refreshStructuralSymbol",
+    summary: "Update only the TOSC line on a linked composite deck symbol. Keep the other words, leader and note layout. A missing or sloped slab, manual note or ambiguous elevation line cannot be refreshed.",
+    signature: "refreshStructuralSymbol(ctx: ScriptContext, itemId: string): void",
+    example: layout(`    const stale = drafting.structuralSymbolLinks(ctx).find((link) => link.state === "stale");
+    if (stale) {
+      ctx.note({ publicNote: "Match the linked deck note to its slab elevation." });
+      drafting.refreshStructuralSymbol(ctx, stale.itemId);
+    }
+    ctx.report("Refreshed deck note", stale?.itemId ?? "None needed");`, '{ levels: true, kinds: ["drawing_item", "slab"] }'),
+    searchPhrases: ["refresh TOSC", "update slab elevation note", "refresh linked deck symbol"],
+    topics: ["structural", "deck", "slab elevation", "refresh", "TOSC"],
   },
   {
     name: "drafting.component",
@@ -4814,11 +4884,27 @@ export default defineScript({
     topics: ["mechanical", "hvac", "ventilation", "ashrae 62.1", "multi-zone", "ev", "vot", "outdoor air", "critical zone", "recirculation", "exhaust required", "note g", "art room", "science lab", "locker room"],
   },
   {
+    name: "mechanical.ductAcoustics",
+    summary: "What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss. Name drawn ducts and elbows by `elementId` and their clear size, liner, length and air speed are read. With `sources` (the manufacturer's sound power and where it is from, never a default) and a `room` it gives the room level, NC and dBA, checked against `target`. Unknowns are null with reasons in `issues`. A missing manufacturer value can hide a gain, so it withholds the bound too. A short boot is withheld: an elbow that changes size, or has less lined duct beside it than its own width, needs a tested insertion loss (a `data` piece). An engineering estimate from UFC 3-450-01, not a measurement, a rating or an STC. Not covered: noise the air makes, duct breakout, RC.",
+    signature: "ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult",
+    example: kitExampleSource("lined-return-elbow-sound"),
+    topics: ["mechanical", "hvac", "acoustics", "duct noise", "background noise", "sound attenuation", "insertion loss", "sound power", "octave band", "lined duct", "duct liner", "lined elbow", "return elbow", "sound boot", "silencer", "end reflection", "noise criteria", "NC", "dBA"],
+    searchPhrases: ["duct noise calculation", "how much sound does a lined elbow take off", "room NC from fan sound power"],
+  },
+  {
+    name: "mechanical.roomCrosstalk",
+    summary: "How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz. Takes the level in the source room with where it is from, the path pieces of `mechanical.ductAcoustics`, and the receiving room; add `partition` with its transmission loss per band to count the wall. It never reports an STC, which rates a partition, and a ceiling's CAC is recorded, not combined. Unknown bands are withheld in words. An engineering estimate, not a measurement or a rating.",
+    signature: "roomCrosstalk(ctx: ScriptContext, spec: RoomCrosstalkSpec): RoomCrosstalkResult",
+    example: kitExampleSource("lined-return-elbow-sound"),
+    topics: ["mechanical", "acoustics", "crosstalk", "cross talk", "speech privacy", "transfer duct", "return air plenum", "ceiling plenum", "room to room", "sound transmission", "STC", "CAC", "lined elbow", "transfer grille"],
+    searchPhrases: ["speech between rooms through the ceiling plenum", "transfer duct sound"],
+  },
+  {
     name: "mechanical.designDayLoads",
-    summary: "Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Solar gains use true bearings. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: \"calc\"`) onto each space.",
+    summary: "Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Loads are at the coil, with outdoor air. Each room's airflow comes from its own load without outdoor air (`roomCoolingSensibleBtuh`, `roomHeatingBtuh`), at least the outdoor air minimum, and `airflowGovernedBy` says which set it. The airflow assumes a supply air difference: set `supplyDeltaTF` (default 20) and `heatingSupplyDeltaTF` (default 34) to the unit's real supply air. Solar gains use true bearings. Example `room-airflow`. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: \"calc\"`) onto each space.",
     signature: "designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult",
-    example: route(`    const loads = mechanical.designDayLoads(ctx);\n    ctx.report("Design-day loads", { tons: loads.coolingTons, heatBtuh: loads.heatingTotalBtuh, cfm: loads.supplyCfm });`, '{ levels: true, kinds: ["site", "space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] }'),
-    topics: ["mechanical", "hvac", "thermal", "loads", "cooling", "heating", "design day", "energyplus", "tonnage", "load_point", "solar gains", "true bearings"],
+    example: route(`    const loads = mechanical.designDayLoads(ctx);\n    ctx.report("Design-day loads", { tons: loads.coolingTons, heatBtuh: loads.heatingTotalBtuh, cfm: loads.supplyCfm, supplyAirBelowRoomF: loads.supplyDeltaTF });`, '{ levels: true, kinds: ["site", "space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.thermal_design_day_loads"] }'),
+    topics: ["mechanical", "hvac", "thermal", "loads", "cooling", "heating", "design day", "energyplus", "tonnage", "load_point", "cfm", "supply airflow", "room airflow", "supply air temperature", "solar gains", "true bearings"],
   },
   {
     name: "mechanical.thermalDesignDayBasis",
@@ -5152,7 +5238,7 @@ export default defineScript({
   },
   {
     name: "pullRequests.get",
-    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
+    summary: "Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. The checks cover the source branch at checks.revision. When supplied, checks.scope gives the base and target revisions of the comparison. Rebase and refresh to include target changes. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.",
     signature: "get(ctx: ScriptContext): ScriptPullRequest | null",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
     ctx.report("Review", pr ? { title: pr.title, version: pr.version, mergePolicy: pr.mergePolicy ?? null, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");`, '{ pullRequests: "00000000-0000-4000-8000-000000000001" }'),
@@ -5214,7 +5300,7 @@ export default defineScript({
   },
   {
     name: "branches.proposeMerge",
-    summary: "Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
+    summary: "Request a merge proposal for the current hosted branch. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. Where available, read `proposal.checks` in `branches.list` or `branches.current` for clashes, validation and Print Proof on changed sheets. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.",
     signature: "proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void",
     example: layout(`    branches.proposeMerge(ctx, { summary: "Ready for review" });\n    ctx.label("Propose merge for review");`, "{}"),
     searchPhrases: ["merge branch", "merge a branch into main", "propose branch merge", "send branch for review", "request review before merging to main", "submit branch for approval", "merge to main", "refresh pull request", "refresh stale pull request", "resubmit updated branch", "submit latest revisions for review", "update merge proposal"],

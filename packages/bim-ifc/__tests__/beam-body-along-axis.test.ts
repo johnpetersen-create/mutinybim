@@ -127,7 +127,9 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     const model = createShowcaseDemoModel("beam-body-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
-    const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
+    const edge = beams(model).find((b) => b.id === "pc-edge");
+    if (!edge) throw new Error("Missing S-601 edge beam");
+    const level = beams(model).filter((b) => b.classId !== "struct.beam_precast" && b !== edge);
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
@@ -150,6 +152,19 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     ]);
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
     // Inspect the actual swept bodies as well as the importer’s reconstructed axes.
+    // The S-601 sloped edge is a swept rectangle, retained on the reference instead of flattened.
+    const edgeProduct = products.get(out.report.globalIds[edge.id] ?? "");
+    if (!edgeProduct) throw new Error("Missing S-601 edge extrusion");
+    const sweep = extrusionOf(file, edgeProduct);
+    const profile = file.entities.get(ref(sweep, 0))!;
+    expect([num(profile, 3), num(profile, 4)]).toEqual([305, 457]);
+    const sweepLength = num(sweep, 3);
+    if (sweepLength === null) throw new Error("Missing S-601 extrusion length");
+    expect(sweepLength).toBeCloseTo(Math.hypot(edge.end.y - edge.start.y, 305), 3);
+    const ratios = file.entities.get(ref(sweep, 2))?.args[0];
+    if (ratios?.kind !== "list" || ratios.items[1]?.kind !== "number") throw new Error("Missing fall direction");
+    expect(ratios.items[1].value * sweepLength).toBeCloseTo(-305, 2);
+    expect(of(edge)).toBeUndefined();
     for (const beam of edited) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
@@ -167,7 +182,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 78, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

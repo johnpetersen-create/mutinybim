@@ -45,7 +45,30 @@ Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-shortens older tool answers once and retries.
+shortens older tool answers once and retries. A reply cut off at its output
+limit runs none of its tool calls: the LLM is asked to send them again, and a
+third consecutive cut-off tool reply stops the run. A complete reply resets this count.
+
+### Long tool answers
+
+A tool answer longer than `resultChars` (default 12,000 characters) is cut
+before it goes to the LLM, and its full text is kept for the rest of the run.
+The cut note names it (`r3`); to see more, the LLM replies with only the line
+`read r3 12000` (answer id, character offset, optional length). The loop
+answers that from memory as the next turn: no tool runs, nothing is
+re-previewed, and it is not a tool. The system prompt says how. A read
+reply is never shown to the person (`onText` holds it back); progress shows
+only a `read` event ("reading more of r3"). A run may read at most
+`maxReads` times (default 10); past that the loop says the limit is reached,
+and that turn still counts as a step. Kept answers
+share a per-run cap, `keepBytes` (default 8 MiB); past it the oldest are
+dropped, and an answer bigger than the cap is not kept, which its cut note
+says. An excerpt contains untrusted historical tool data, delimited by
+`<tool-data>` marks. It never restores a preview or grants approval. Offsets
+count UTF-16 code units and pages keep Unicode pairs together. Context
+retries identify the original answer even when providers reuse a call ID.
+If the conversation fills up, the loop can omit older read pages and
+shorten the latest one. Retries still count as AI calls.
 
 ## Approval
 

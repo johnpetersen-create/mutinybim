@@ -12,7 +12,6 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "noEmit": true,
-    "esModuleInterop": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "types": ["node"],

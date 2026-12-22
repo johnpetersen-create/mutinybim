@@ -76,6 +76,7 @@ You need Node 22 or newer and Git.
 git clone https://github.com/permitzip/mutinybim.git
 cd mutinybim
 npm install
+npm ci --prefix services/bim-authority  # the model server's own packages, for its type check and tests
 npm run demo             # default Arch + MEP showcase editor at http://localhost:3095
 npm run demo:arch        # architecture-only 2-story pavilion showcase
 npm run demo:electrical  # commercial electrical power, lighting, controls & one-line showcase
@@ -91,28 +92,39 @@ store, run `docker compose up --build` instead (see the README).
 
 ```bash
 npm test               # unit tests (Jest)
-npm run typecheck      # TypeScript for packages
-npm run typecheck:web  # Web server, client and tests
+npm run typecheck      # TypeScript for everything
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
 ```
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
 Fetch `origin/main` first. Local checks compare with the common ancestor of
 your branch and `origin/main`. CI uses the base of the PR or merge group.
-Run `npm run typecheck:authority` separately for the model server.
+
+`npm run typecheck` checks the packages, web app, thermal worker and model
+server in turn, and stops at the first one with errors. To check one, run
+`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
+`typecheck:authority`.
+
+TypeScript 7 (`@typescript/native` in `package.json`) does all the type
+checking. The package named `typescript` is version 6, installed only because
+ESLint's TypeScript parser needs the older compiler library. Don't use it for
+anything else. When typescript-eslint has stable TypeScript 7 support, remove
+version 6 and rename `@typescript/native` to `typescript`.
 
 Mark class members that override a base member with `override`. In product
 TypeScript, use `unknown` for untyped inputs and narrow them before use.
 ESLint checks hook order and dependencies in TSX files and in TypeScript
 files in the UI packages and web client.
 
-Narrow nullable values before use. Check parsed JSON before treating it as a
-domain type and avoid double casts through `unknown`. ESLint records existing
+Narrow nullable values before use. Check replies, files and parsed JSON with a
+schema before treating them as a domain type (see "Data from outside" in
+[AGENTS.md](AGENTS.md)) and avoid double casts through `unknown`. ESLint records existing
 exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
 share one count. New paths start at zero, including renamed files.
 When you remove a violation, run
 `npx eslint packages services apps --prune-suppressions` and commit the
-decrease. CI rejects increases even if you regenerate the file.
+decrease. CI rejects increases even if you regenerate the file. Only the pull
+request that adds a rule to `eslint.config.mjs` can record counts for it.
 
 Run one package's tests while you work, for example:
 
@@ -265,7 +277,7 @@ engineering reports, never to code, models or pull requests (see
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm run typecheck:web`, `npm test`, `npm run lint`);
+   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.

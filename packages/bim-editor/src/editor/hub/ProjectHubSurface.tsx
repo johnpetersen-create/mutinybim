@@ -214,7 +214,8 @@ function ProjectRecords({
     [views],
   )
 
-  const [changeOrders, setChangeOrders] = useState<readonly HubChangeOrderRow[]>([])
+  const [orderList, setOrderList] = useState<{ projectId: string; rows: readonly HubChangeOrderRow[] } | null>(null)
+  const changeOrders = orderList?.projectId === projectId && host.data.changeOrders ? orderList.rows : []
   const [coReloadNonce, setCoReloadNonce] = useState(0)
   const [responsibilities, setResponsibilities] = useState<readonly LocalResponsibilityRow[]>([])
 
@@ -228,7 +229,7 @@ function ProjectRecords({
         .then((body) => {
           if (!live || typeof body !== 'object' || body === null) return
           const rows = (body as { readonly orders?: readonly HubChangeOrderRow[] }).orders ?? []
-          setChangeOrders(rows)
+          setOrderList({ projectId, rows })
         })
         .catch(() => {})
     }

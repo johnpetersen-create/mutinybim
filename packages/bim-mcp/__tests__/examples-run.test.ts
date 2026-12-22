@@ -163,6 +163,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     }]);
   }, 120_000);
 
+  it("exit-width credits the verified stair and leaves the other stair unknown", async () => {
+    const result = await run("exit-width");
+    expect(ofKind(result.model, "architecture.stair")).toHaveLength(2);
+    expect(result.report?.[0]?.value).toMatchObject({
+      scenarios: [
+        { name: "Day", status: "unknown", rows: [{ factor: "qualifying stair", status: "met" }, { factor: "unknown", credited: null }] },
+        { name: "Event", status: "shortfall", rows: [{ status: "shortfall" }, { credited: null }] },
+      ],
+    });
+  }, 120_000);
+
   it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["refusal-repair-hints"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
     expect(result.steps).toBe(0);
@@ -707,6 +718,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report).toMatchObject([{ label: "Zone air balance", value: {
       ok: true, run: { detail: { zones: [{ zoneId: "zone-thermal-rtu1" }], building: null, heat: [] } },
     } }]);
+  }, 120_000);
+
+  it("room-airflow sizes the M-301 rooms from their own loads at two supply air temperatures without saving", async () => {
+    const start = freshShowcase();
+    const result = await runExample(KIT_EXAMPLE_SOURCES["room-airflow"] ?? "", { repoRoot: REPO_ROOT, start });
+    const [rooms, system] = result.report as readonly { label: string; value: unknown }[];
+    const rows = rooms?.value as { room: string; coilSensibleBtuh: number; roomSensibleBtuh: number; outdoorAirCfm: number; setBy: string; cfmAssumed: number; cfmSelected: number }[];
+    expect(rows).toHaveLength(7);
+    const conference = rows.find((r) => r.room === "201 CONFERENCE");
+    if (!conference) throw new Error("no 201 Conference");
+    expect(conference.setBy).toBe("cooling");
+    // Its outdoor air is on the coil only, and 60 °F supply air needs a third more air than 55 °F.
+    expect(conference.roomSensibleBtuh).toBeLessThan(conference.coilSensibleBtuh);
+    expect(conference.cfmAssumed).toBeCloseTo(conference.roomSensibleBtuh / (1.05 * 20), -1);
+    expect(conference.cfmSelected / conference.cfmAssumed).toBeCloseTo(4 / 3, 1);
+    // The saved loads of M-301 are the same calculation.
+    const saved = Object.values(start.elements).find((e) => e.id === "lp-thermal-sp-201");
+    expect(saved?.kind === "load_point" ? Math.round(saved.values.cfm ?? 0) : null).toBe(conference.cfmAssumed);
+    const { assumed, selected } = system?.value as Record<"assumed" | "selected", { supplyCfm: number; ev: number; outdoorAirIntakeCfm: number }>;
+    expect(selected.supplyCfm).toBeGreaterThan(assumed.supplyCfm);
+    expect(assumed.ev).toBeGreaterThan(0.5);
+    expect(result.model.elements).toEqual(start.elements);
   }, 120_000);
 
   it("school-ventilation draws the M-306 school rooms clear of the Showcase and brings the art room within its recirculation limit", async () => {
@@ -1691,6 +1724,9 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
     const { model } = await run("room-rejoin-review");
+    const room = model.elements["demo-room-rejoin"];
+    if (room?.kind !== "space" || room.bounds.kind !== "bounded") throw Error("Expected an enclosed office");
+    expect(Math.min(...room.bounds.outline.map(p => p.x))).toBe(100);
     const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
       repoRoot: REPO_ROOT, apply: false, values: { review: true },
     });
@@ -2301,6 +2337,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const byMark = (mark: string) => ofKind(r.model, "part").find((p) => field<string>(p, "mark") === mark);
     expect(field<Record<string, unknown>>(byMark("VD-1"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.05, "mechanical.pressure_drop_airflow": 1000 });
     expect(field<Record<string, unknown>>(byMark("S-101"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.08 });
+  }, 120_000);
+
+  it("lined-return-elbow-sound: each elbow's attenuation, the unit noise in the office and the speech between offices, read from the ducts drawn", async () => {
+    const r = await run("lined-return-elbow-sound");
+    const value = <T>(label: string) => r.report?.find((x) => x.label.startsWith(label))?.value as T;
+    // 1.5 ft of riser and 4 ft of level leg, 18x18 clear: 5.5 x (3.45 + 0.1) + 4 dB of elbow at 1000 Hz; nothing published for lined duct at 8000 Hz.
+    const elbow = value<{ basis: string; attenuation: Record<string, number | string>; pieces: { dB: (number | null)[] }[] }>("One lined return elbow");
+    expect(elbow.attenuation["1000 Hz"]).toBeCloseTo(23.5, 1);
+    expect(elbow.attenuation["8000 Hz"]).toBe("withheld");
+    expect(elbow.pieces).toHaveLength(3);
+    expect(elbow.pieces[1]?.dB).toEqual([0, 1, 2, 3, 4, 6, 8, 10]);
+    expect(elbow.basis).toMatch(/Not a measurement and not a rating/);
+    const noise = value<{ nc: number; target: { verdict: string }; dBAAtMost: number }>("Unit noise in Office A");
+    expect(noise).toMatchObject({ nc: 41, target: { verdict: "over" } });
+    const talk = value<{ difference: Record<string, number | string>; speechBands: number; issues: string[] }>("Office A to Office B");
+    expect(talk.difference["250 Hz"]).toBe("withheld");
+    expect(talk.issues.join("\n")).toMatch(/not an STC/);
+    expect(talk.issues.join("\n")).toMatch(/they are not what carries sound between these rooms/);
+    expect(ofKind(r.model, "run_fitting")).toHaveLength(2);
   }, 120_000);
 
   it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {

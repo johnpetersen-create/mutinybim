@@ -54,6 +54,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
   it("S-601 and the campus report no structural member clash and no short or missing seat", () => {
     const found = structure();
     expect(found.filter((f) => !elsewhere(f)).map((f) => f.message)).toEqual([]);
+    expect(model.elements[SHOWCASE_PRECAST_BAY_IDS.edge]).toMatchObject({ kind: "beam", placement: { startOffsetMm: 0, endOffsetMm: -305 } });
     expect(found.filter(inBay)).toEqual([]);
     expect(found.filter((f) => f.rule === "struct.member_clash")).toEqual([]);
   });
@@ -92,7 +93,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
     expect(sheetProof(metric, id, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
   });
 
-  it("the existing wall EW-1 demolished in New Construction never clashes with the tees; kept, it clashes with both", () => {
+  it("keeping EW-1 through New Construction clashes with both tees and the sloped edge beam at midspan", () => {
     const wall = model.elements[SHOWCASE_PRECAST_BAY_IDS.existingWall];
     expect(wall).toMatchObject({ kind: "wall", phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
     // struct.member_clash is what checks.clashes runs for types ["structure"] and ["hard"].
@@ -109,6 +110,7 @@ describe("Showcase S-601: precast bearing and member coordination (#1226)", () =
     expect(clashes).toEqual([
       expect.stringMatching(/^DT-1 and EW-1 overlap .*not a joint$/),
       expect.stringMatching(/^DT-2 and EW-1 overlap .*not a joint$/),
+      'E-1 and EW-1 overlap 8", away from either one\'s end: not a joint',
     ]);
   });
 

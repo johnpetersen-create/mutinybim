@@ -84,10 +84,12 @@ export interface EditorCoordinationPort {
  * `{ error }` where the person (or the host) can't save.
  */
 export interface EditorFirmLibraryPort {
-  /** Body: `{ scopes, capabilities }`. */
-  scopes(): Promise<EditorDataAnswer>
+  /** Body: `{ scopes, capabilities }`. `projectId`: the project open, so its own library scope is included when the host keeps one. */
+  scopes(input?: { readonly projectId?: string }): Promise<EditorDataAnswer>
   /** One item type in one scope. Body: `{ items: [...] }`. */
   listOfType(input: { readonly scope: string; readonly type: string }): Promise<EditorDataAnswer>
+  /** One whole item (its content, not a summary), from the first scope that holds it. Body: `{ item }` (a stored library item, with its scope). Optional: a host without it lists details by name only. */
+  get?(input: { readonly id: string; readonly revision?: number; readonly projectId?: string }): Promise<EditorDataAnswer>
   /** A search across one scope. Body: `{ items: [...] }`. */
   search(query: { readonly scope: string; readonly type?: string; readonly text?: string; readonly includeDeprecated?: boolean }): Promise<EditorDataAnswer>
   /** Save one item revision (`baseRevision` 0 for a new one). Body: a publish result, or `{ error }` / `{ message }`; 409 when someone changed it first. */

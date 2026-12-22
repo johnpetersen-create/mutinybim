@@ -1069,6 +1069,8 @@ export type SpaceRegionLayoutReport =
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 
 export interface SpaceEditSpec {
+  /** With a complete read, recover the boundary of an unsplit room using its saved seed. */
+  readonly retrace?: true;
   readonly number?: string;
   readonly name?: string;
   readonly level?: string;
@@ -3745,6 +3747,7 @@ export const building = {
     const command: EditSpace = {
       type: "edit_space",
       spaceId,
+      ...(changes.retrace ? { retrace: true } : {}),
       ...(changes.number !== undefined ? { number: changes.number } : {}),
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.level !== undefined ? { levelId: levelOf(ctx, changes.level) } : {}),

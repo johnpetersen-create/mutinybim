@@ -42,7 +42,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, printPdfsApart, readKeptScript, renderViewsApart, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
@@ -966,12 +966,19 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       renderImages: async (_extra, args, model, requests, context) => {
         const id = model.modelId;
         const read = context?.pinnedSheet || args.model_id === id ? planSource(id, context?.pinnedSheet) : undefined;
-        const allowed = context?.pinnedSheet?.verify ?? (async () => !!await accessTo(id) && await db.assistantGrantExists(grant.grantId));
-        const images = await renderScriptRequests(model, requests, {
+        const branch = context?.linkedSources?.length && parseBranchModelId(id);
+        // A proposal can lose access to Main's linked geometry while its own model stays readable.
+        const allowed = context?.pinnedSheet?.verify ?? (branch
+          ? () => canReadProposalLinks(id, branch.baseModelId)
+          : async () => !!await accessTo(id) && await db.assistantGrantExists(grant.grantId));
+        // In a process of its own: a heavy view must never hold up everyone else on this server.
+        const images = await renderViewsApart(model, requests, {
+          ...(context?.signal ? { signal: context.signal } : {}),
+          ...(context?.onNote ? { onNote: context.onNote } : {}),
           ...(context?.linkedSources ? { linked3d: context.linkedSources } : {}),
-          ...(read ? { loadBackgrounds: views => scriptPlans(model, views, read, allowed) } : {}),
+          ...(read ? { loadBackgrounds: (views, signal) => scriptPlans(model, views, read, async () => !signal?.aborted && await allowed()) } : {}),
         });
-        if (read && !await allowed()) throw new Error("The model is no longer available.");
+        if (!await allowed()) throw new Error("The model is no longer available.");
         return images;
       },
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
@@ -997,15 +1004,18 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
               const verifySource = context?.pinnedSheet?.verify ?? nativeSheetGuard(modelId);
               const allowed = verifySource ?? (async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId));
               return exportScriptRequests(model, requests, {
+                // In a process of its own, as pictures are: a long sheet set must never hold up everyone else on this server.
+                pdfPrinter: printPdfsApart,
+                ...(context?.signal ? { signal: context.signal } : {}),
                 ...(requests.some(r => r.target === "pdf") ? { project: { id: modelId, name: modelName } } : {}),
                 ...(options.renderer ? { renderer: options.renderer } : {}),
-                async loadBackgrounds(views) {
+                async loadBackgrounds(views, signal) {
                   if (!options.ifcPlans) return {};
                   if (!read) {
                     if (await verifySource?.()) return {};
                     throw new Error("Use a web assistant on Main or pin reads.linkedRevisions on an open proposal.");
                   }
-                  return scriptPlans(model, views, read, allowed);
+                  return scriptPlans(model, views, read, async () => !signal?.aborted && await allowed());
                 },
                 async persist(artifact) {
                   await authorizeDownload();
