@@ -30,6 +30,7 @@ const Y0 = 380_000;
 const at = (x: number, y: number) => ({ x: Math.round(X0 + x * FT), y: Math.round(Y0 + y * FT) });
 
 export const ANCHORAGE_GROUP = "group-s521-anchorage";
+export const EXCLUDE_ANCHORAGE = { path: "group_id", op: "not_equals", value: ANCHORAGE_GROUP } as const;
 export const ANCHORAGE_SHEET = "sheet-s521";
 export const ANCHORAGE_PLAN_VIEW = "view-s521-plan";
 export const ANCHORAGE_SECTION_VIEW = "view-s521-section";

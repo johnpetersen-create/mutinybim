@@ -14,6 +14,11 @@
  * with outdoor air: the latent load and outdoor-air flow are read from
  * EnergyPlus, and each zone draws the governing ventilation rate written for it.
  *
+ * The rtu-real-performance example's rooftop unit runs from its published
+ * capacity tables: the coil load EnergyPlus reports is compared with the table
+ * at the same entering air, with two stages, short of capacity, and with the
+ * reheat coil holding a humidity setpoint.
+ *
  * Needs the EnergyPlus binary: `MUTINYBIM_ENERGYPLUS_BIN`, else `energyplus`
  * on the PATH; skipped otherwise. CI's EnergyPlus job installs 26.1.0 and sets
  * MUTINYBIM_ENERGYPLUS=required, so there a missing binary fails instead of
@@ -25,7 +30,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { compileModelToEpJson, parseEnergyPlusSummaryOutput, planThermalLoadWriteback, sumThermalSpaceLoads } from "@permitzip/bim-pack-thermal";
+import type { ModelState } from "@permitzip/bim-kernel";
+import { compileModelToEpJson, coolingCapacityAt, parseEnergyPlusSummaryOutput, planThermalLoadWriteback, sumThermalSpaceLoads, type HvacSystemResult } from "@permitzip/bim-pack-thermal";
+import { convert } from "@permitzip/bim-units";
 import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
@@ -91,6 +98,100 @@ describe("energyplus-smoke", () => {
       expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
       expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
     }, 600_000);
+
+    describe("a rooftop unit with published capacity tables", () => {
+      let example: ModelState;
+      beforeAll(async () => {
+        example = (await runExample(KIT_EXAMPLE_SOURCES["rtu-real-performance"] ?? "", { repoRoot: REPO_ROOT, modelId: "rtu-real-performance", ...(runner ? { runner } : {}) })).model;
+      }, 600_000);
+
+      type Curves = Record<string, { values?: number[] }>;
+      /** The example with its unit's capacity tables or placed values changed. */
+      const variant = (curves: (c: Curves) => Curves, values: Record<string, unknown> = {}): ModelState => ({
+        ...example,
+        elements: Object.fromEntries(
+          Object.entries(example.elements).map(([id, el]) => {
+            if (el.kind === "part_type" && el.definition.curves) return [id, { ...el, definition: { ...el.definition, curves: curves(structuredClone(el.definition.curves) as Curves) } }];
+            if (el.kind === "part" && el.mark === "RTU-C1") return [id, { ...el, values: { ...el.values, ...values } }];
+            return [id, el];
+          }),
+        ) as ModelState["elements"],
+      });
+      const coolingOnly = (c: Curves): Curves => Object.fromEntries(Object.entries(c).filter(([k]) => k.startsWith("cooling_")));
+      const simulate = (name: string, model: ModelState): { system: HvacSystemResult; compiled: ReturnType<typeof compileModelToEpJson> } => {
+        const compiled = compileModelToEpJson(model, { hvacMode: "auto" });
+        const input = join(dir, `${name}.epJSON`);
+        writeFileSync(input, compiled.jsonText);
+        const out = join(dir, `${name}-out`);
+        const run = spawnSync(BIN, ["--design-day", "-d", out, input], { encoding: "utf8", timeout: 300_000 });
+        const err = readFileSync(join(out, "eplusout.err"), "utf8");
+        expect({ status: run.status, severe: err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l)) }).toEqual({ status: 0, severe: [] });
+        expect(err).not.toMatch(/Coil control failed|Maximum iterations/);
+        const parsed = parseEnergyPlusSummaryOutput(compiled, undefined, readFileSync(join(out, "eplustbl.csv"), "utf8"), readFileSync(join(out, "eplusout.eso"), "utf8"));
+        expect(parsed.hvacSystems).toHaveLength(1);
+        return { system: parsed.hvacSystems![0]!, compiled };
+      };
+      const table = (compiled: ReturnType<typeof compileModelToEpJson>) => compiled.hvacReport[0]!.coolingTables!.stages[1]!;
+
+      it("runs both stages, and a short unit flat out at its published capacity", () => {
+        const { system, compiled } = simulate("rtu-stages", variant(coolingOnly));
+        expect(Object.keys((compiled.epJson as Record<string, object>)["Coil:Cooling:DX:CurveFit:Speed"]!)).toHaveLength(2);
+        expect(system.dehumidification).toBeNull();
+        expect(system.unavailable).toEqual([]);
+        expect(system.cooling!.loadFraction!).toBeLessThan(1);
+        // 250 cfm of outdoor air is delivered.
+        expect(convert(system.cooling!.states.outdoorAir!.airflowM3PerS, "m3/s", "cfm")).toBeCloseTo(250, 0);
+
+        // 0.55 of the capacity can't hold the rooms: stage 2 runs all hour, so its load is its capacity.
+        const short = simulate("rtu-short", variant((c) => Object.fromEntries(Object.entries(coolingOnly(c)).map(([k, v]) => [k, v.values ? { ...v, values: v.values.map((x) => x * 0.55) } : v]))));
+        const cooling = short.system.cooling!;
+        expect(cooling).toMatchObject({ stage: 2, stageFraction: 1, runtimeFraction: 1 });
+        expect(short.system.zones.some((z) => z.coolingUnmetHours! > 0)).toBe(true);
+        const fit = short.compiled.hvacTopology!.equipment.find((e) => e.equipmentMark === "RTU-C1")!.coolingTable!.stages.find((f) => f.stage === 2)!;
+        if (cooling.available) {
+          expect(Math.abs(cooling.loadFraction! - 1) * 100).toBeLessThan(fit.residual.totalMaxPct + 1);
+          expect(Math.abs(cooling.coilSensibleW / cooling.available.grossSensibleW - 1) * 100).toBeLessThan(fit.residual.sensibleMaxPct + 1);
+        } else throw new Error(JSON.stringify(short.system.unavailable));
+      }, 600_000);
+
+      it("dries the rooms with the reheat coil, by the humidity setpoint it is given", () => {
+        const at = (rh: number) => simulate(`rtu-reheat-${rh}`, variant((c) => c, { dehumidification_setpoint_rh_pct: rh }));
+        const loose = at(70);
+        const tight = at(55);
+        const reheatHours = (s: HvacSystemResult) => (s.dehumidification!.hours.subcooling ?? 0) + (s.dehumidification!.hours.hot_gas_reheat ?? 0);
+        expect(reheatHours(tight.system)).toBeGreaterThan(reheatHours(loose.system));
+        expect(Math.max(...tight.system.zones.map((z) => z.maxRelativeHumidityPct!))).toBeLessThan(Math.max(...loose.system.zones.map((z) => z.maxRelativeHumidityPct!)));
+        // One summer design day: no more than 24 compressor hours, though EnergyPlus leaves the runtime set after the coil stops.
+        expect(Object.values(tight.system.dehumidification!.hours).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(24);
+
+        // At the peak the coil is the published normal and reheat capacity in the share EnergyPlus reports.
+        const { cooling, dehumidification } = tight.system;
+        const { mode, share } = dehumidification!.atPeak!;
+        expect(mode).not.toBe("cooling");
+        const on = cooling!.states.coilEntering!;
+        const entering = { airflowCfm: 2000, edbF: convert(on.dryBulbC, "degC", "degF"), ewbF: convert(on.wetBulbC, "degC", "degF"), odbF: convert(cooling!.outdoorDryBulbC!, "degC", "degF") };
+        const stage = table(tight.compiled);
+        const normal = coolingCapacityAt(stage, entering);
+        const dry = coolingCapacityAt(stage.modes[mode as "subcooling" | "hot_gas_reheat"]!, entering);
+        if (!normal.ok || !dry.ok) throw new Error(JSON.stringify([normal, dry]));
+        const blendedW = convert(normal.grossTotalBtuh * (1 - share) + dry.grossTotalBtuh * share, "Btu/h", "W");
+        expect(Math.abs(cooling!.coilTotalW / (blendedW * cooling!.runtimeFraction) - 1)).toBeLessThan(0.03);
+        expect(Math.abs(cooling!.available!.grossTotalW / blendedW - 1)).toBeLessThan(0.001);
+        // What the simulation leaves out is in the summary.
+        const limits = tight.compiled.hvacTopology!.equipment.find((e) => e.equipmentMark === "RTU-C1")!.coolingTable!.dehumidification!.limits.join(" ");
+        expect(limits).toMatch(/runs at stage 2 only/);
+        expect(limits).toMatch(/only while the control zone calls for cooling/);
+      }, 600_000);
+
+      it("leaves the reheat modes out when no humidity setpoint is stated, and says so", () => {
+        const model = variant((c) => c, { dehumidification_setpoint_rh_pct: undefined });
+        const compiled = compileModelToEpJson(model, { hvacMode: "auto" });
+        expect((compiled.epJson as Record<string, unknown>)["ZoneControl:Humidistat"]).toBeUndefined();
+        expect(compiled.warnings.join(" ")).toMatch(/RTU-C1: subcooling reheat and hot gas reheat left out of the simulation because no humidity setpoint is stated/);
+        const stated = compileModelToEpJson(model, { hvacMode: "auto", indoorRelativeHumidity: 0.6 });
+        expect(stated.hvacReport[0]!.dehumidification).toEqual({ setpointRhPct: 60, modes: ["subcooling", "hot_gas_reheat"] });
+      });
+    });
 
     it("returns coil loads with outdoor air and a solved latent load for a design-day ideal-loads run", () => {
       const model = createShowcaseDemoModel("energyplus-smoke-coil-loads");

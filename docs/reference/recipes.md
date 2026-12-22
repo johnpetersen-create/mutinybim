@@ -227,6 +227,7 @@ Read a kernel refusal from bim_run_script or catch it inside the script.
 4. A refusal during full-model preflight appears as has_issues with the same fields. When bim_check_output returns a refused batch, that batch also includes kernel_code and element_ids. For a creation ID left out of the reads, already_exists suggests reads.ids or the read for the kind the script requested. It does not print the existing element's kind.
 5. Inside a script, call scriptRefusalOf(err) in a catch. A refused edit leaves the script's model unchanged, so the script can recover and continue.
 6. For a known refusal, scriptRefusalOf(err, { repairHint: true }).repair_hint gives one fixed next step and the saved revision the run started from. It does not confirm whether an omitted record exists or grant access to it. Nothing retries for you.
+7. The next convention: a finding, warning or refusal from bim_check_output, bim_run_script, bim_apply_output or the kit that one call or argument fixes carries next, the exact kit call, argument or bim_script_reference lookup to send (repair_hint.next inside a script). The same refusal always names the same step. An answer without next has no single fixed step: read its message. Example follow-next-step.
 
 Uses: `scriptRefusalOf`, `ctx.edit`, `ctx.id`
 

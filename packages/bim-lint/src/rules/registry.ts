@@ -8,7 +8,8 @@ import type { BodyRecord, IndexState, Surface } from "../index-state";
  * Rules are data plus a small pure function. A new rule is one file (or a
  * few lines in its pack), one line in RULES, and a golden test that fires
  * and one near miss that doesn't. Rules never edit the model and never
- * rank: they report what a deterministic test found.
+ * rank: they report what a deterministic test found. A rule that catches an
+ * error says so with `emitNotChecked`: finding nothing reads as a pass.
  */
 
 export type RuleScope =
@@ -88,6 +89,8 @@ export interface RuleContext {
 }
 
 export interface AvailabilityContext {
+  /** A before/after comparison with explicit pair subjects, rather than a catalog or full scan. */
+  readonly scopedEdit?: boolean;
   readonly model: ModelState;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
@@ -113,6 +116,8 @@ export interface RuleDef {
   readonly title: string;
   readonly scope: RuleScope;
   readonly kinds?: readonly LintElementKind[];
+  /** Narrow a document kind before dispatch, so coverage counts only documents this rule can check. */
+  documentTarget?(model: ModelState, element: BimElement): boolean;
   /**
    * Other kinds the rule reads (a column rule that reads the footing under
    * it). When an edit changes one, the rule re-runs on every element it

@@ -24,7 +24,7 @@ import type { ComponentDraft, ComponentFormDef, ComponentLabel, ComponentOptionD
  */
 
 const IN = 25.4;
-const r3 = (n: number): number => Math.round(n * 1e4) / 1e4;
+export const r3 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
 // ── Published nominal sizes ──────────────────────────────────────────────────
 
@@ -87,7 +87,7 @@ const ROD_IN: Readonly<Record<string, number>> = { "5/8": 0.625, "3/4": 0.75, "7
 type Pen = "thin" | "medium" | "wide" | "heavy";
 type Pattern = "solid" | "dashed" | "hidden" | "center" | "phantom" | "dotted";
 
-class Sketch {
+export class Sketch {
   readonly prims: SymbolPrim[] = [];
   readonly labels: ComponentLabel[] = [];
   constructor(

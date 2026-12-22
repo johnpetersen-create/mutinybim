@@ -34,8 +34,8 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `architecture.stair_arrival` | warning | 1 | `default`, `coordination`, `issue` | none | Check the stair exit against its named upper slab |
-| `architecture.door_clearance` | warning | 1 | `default`, `coordination`, `issue` | [`code_basis`](#architecturedoor_clearance), [`landing_depth_in`](#architecturedoor_clearance), [`width_allowance_in`](#architecturedoor_clearance); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5) |
-| `architecture.exterior_door_landing` | error | 1 | `default`, `coordination`, `issue` | [`code_basis`](#architectureexterior_door_landing), [`landing_depth_in`](#architectureexterior_door_landing), [`width_allowance_in`](#architectureexterior_door_landing); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.door_clearance` | warning | 2 | `default`, `coordination`, `issue` | [`code_basis`](#architecturedoor_clearance), [`landing_depth_in`](#architecturedoor_clearance), [`width_allowance_in`](#architecturedoor_clearance); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5) |
+| `architecture.exterior_door_landing` | error | 2 | `default`, `coordination`, `issue` | [`code_basis`](#architectureexterior_door_landing), [`landing_depth_in`](#architectureexterior_door_landing), [`width_allowance_in`](#architectureexterior_door_landing); limits: Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Rule parameters code_basis, landing_depth_in and width_allowance_in, the same on architecture.door_clearance and architecture.exterior_door_landing (checks.rules lists them; checks.doorClearance sets both; checks.clashes takes ruleParams by rule id). | Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5) |
 | `architecture.stair_riser_tread` | error | 1 | `default`, `issue` | [`riser_min_in`](#architecturestair_riser_tread), [`riser_max_in`](#architecturestair_riser_tread), [`tread_min_in`](#architecturestair_riser_tread), [`uniformity_in`](#architecturestair_riser_tread); limits: Parameters default to IBC 2021 1011.5.2, 1011.5.4; a project sets its own with checks.configureRules. | Stair riser height, tread depth and their uniformity in a flight, the floor slabs included (IBC 2021 1011.5.2, 1011.5.4) |
 | `architecture.stair_width` | error | 1 | `default`, `issue` | [`min_width_in`](#architecturestair_width), [`reduced_min_width_in`](#architecturestair_width), [`reduced_below_occupants`](#architecturestair_width), [`occupant_load`](#architecturestair_width); limits: Parameters default to IBC 2021 1011.2; a project sets its own with checks.configureRules. | Stair narrower than the minimum width (IBC 2021 1011.2) |
 | `architecture.stair_landing` | error | 1 | `default`, `issue` | [`straight_run_cap_in`](#architecturestair_landing); limits: Parameters default to IBC 2021 1011.6; a project sets its own with checks.configureRules. | Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6) |
@@ -127,10 +127,10 @@ Built in.
 | --- | --- | --- | --- | --- | --- |
 | `level-name-mismatch` | warning | 1 | `default`, `documents`, `issue` | none | A plan's level matches no level in a linked model it shows |
 | `view-shows-nothing` | warning | 1 | `default`, `documents`, `issue` | none | A plan whose crop holds no model or linked content |
-| `empty-schedule-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A schedule placed on a sheet with no rows |
-| `title-field-not-printing` | warning | 1 | `default`, `documents`, `issue` | none | A sheet field is set but the title block doesn't print it, or it prints the model id |
+| `empty-schedule-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A schedule placed on a sheet with no rows, or one that couldn't be checked |
+| `title-field-not-printing` | warning | 1 | `default`, `documents`, `issue` | none | A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked |
 | `viewport-off-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
-| `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other |
+| `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
 | `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true |
@@ -189,8 +189,8 @@ From an add-on.
 | --- | --- | --- | --- | --- | --- |
 | `struct.footing_unsupported` | error | 3 | `default`, `issue` | limits: A column standing on a beam is reported by struct.column_on_beam, not here: run both to see every column the load path stops at. | Column with no footing, column or beam below it |
 | `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
-| `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length) | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
-| `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends. | Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever) |
+| `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length); limits: The ACI criterion is for precast seats. A short overlap on a steel member calls for connection review. The threshold does not establish steel connection capacity. | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
+| `struct.beam_end_unsupported` | warning | 1 | `default`, `coordination`, `issue` | [`candidate_part_ids`](#structbeam_end_unsupported); limits: What counts as a seat or a framed end is set on struct.bearing_length (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Include part and part_type in script reads to identify structural parts or selected generic instances near the underside. Proximity does not establish bearing or capacity. | Beam end with no verified support. Check the seat, framing connection or cantilever |
 | `struct.column_on_beam` | warning | 2 | `default`, `issue` | limits: Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to struct.bearing_length's seat_gap_in, or below its top by up to the check's clash tolerance. | Column standing on a beam: the gravity load path does not yet carry its load into that beam |
 | `struct.column_head_contact` | warning | 1 | `default`, `coordination`, `issue` | none | A column head misses its intended underside |
 | `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
@@ -273,7 +273,7 @@ The parameters each rule declares, with the value it uses when nobody has set on
 
 ### architecture.door_clearance
 
-Pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, warning.
+Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, warning.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
@@ -283,7 +283,7 @@ Pipe, duct, part or floor-standing component in a door's leaf swing or landing (
 
 ### architecture.exterior_door_landing
 
-Pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, error.
+Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5). Pack `architecture`, error.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
@@ -416,11 +416,19 @@ Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear spa
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |
-| `min_bearing_in` | number | `3` | in | 0 to 24 | Least seat length along the member. 3 in. for beams and stemmed members (double tees); set 2 in. for solid or hollow-core slab members. |
-| `span_ratio` | number | `180` | ratio | 0 to 1000 | The seat must also be at least the clear span divided by this. 0 turns the span test off. |
+| `min_bearing_in` | number | `3` | in | 0 to 24 | Minimum precast seat length along the member. Use 3 in. for beams and stemmed members (double tees), 2 in. for solid or hollow-core slabs. For steel, a short overlap triggers connection review (subject steel_connection:start or steel_connection:end). |
+| `span_ratio` | number | `180` | ratio | 0 to 1000 | Divide clear span by this ratio and use the larger of that length and the fixed minimum. For steel this only screens for review. It does not establish capacity. Set 0 to turn off the span test. |
 | `seat_gap_in` | number | `1` | in | 0 to 6 | A support this far below the member's bottom face still counts as its seat (a bearing pad between them). |
 | `end_zone_in` | number | `1` | in | 0 to 12 | A seat must reach within this distance of the member's end to bear that end. |
 | `check_steel` | boolean | `false` |  |  | Also measure rolled steel beams (a catalogue section), which normally frame into their supports with connections rather than sit on seats. |
+
+### struct.beam_end_unsupported
+
+Beam end with no verified support. Check the seat, framing connection or cantilever. Pack `struct`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `candidate_part_ids` | string list | none |  |  | Also review these generic part instance IDs at unresolved beam ends. No change to classes, clash roles, support or capacity. |
 
 ### equipment-requirements-drift
 

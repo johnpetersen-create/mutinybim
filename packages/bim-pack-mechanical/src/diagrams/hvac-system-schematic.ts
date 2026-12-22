@@ -36,7 +36,7 @@ import {
   type RunSegment,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import type { DiagramBuildContext } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext, UnitSystem } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import {
   coilConnectorGpm,
@@ -48,6 +48,7 @@ import {
   isSchematicCategory,
   mechanicalLogicalLinks,
 } from "../connections/couplings";
+import { airflowText, isReturnAirStream } from "../connections/air-link-flow";
 import { drawnRunSelects } from "./air-schematic";
 import {
   EDGE_LABEL_CHAR_MM,
@@ -149,16 +150,8 @@ function streamCode(systemKind: string): string {
   return STREAM_CODE[systemKind] ?? systemKind.toUpperCase().slice(0, 4);
 }
 
-function cfmText(cfm: number): string {
-  return `${Math.round(cfm).toLocaleString("en-US")} CFM`;
-}
-
 function gpmText(gpm: number): string {
   return `${Math.round(gpm * 10) / 10} GPM`;
-}
-
-function isReturnAirStream(kind: string): boolean {
-  return kind === "return_air" || kind === "exhaust_air" || kind === "relief_air";
 }
 
 function partDefOf(elements: Elements, part: PartInstance): PartTypeDefinition | null {
@@ -226,7 +219,7 @@ function isPartHvacRelevant(elements: Elements, part: PartInstance): boolean {
   );
 }
 
-function buildHvacEquipmentLines(elements: Elements, part: PartInstance, liveCfm: number, liveGpm: number): OneLineTextLine[] {
+function buildHvacEquipmentLines(elements: Elements, part: PartInstance, liveCfm: number, liveGpm: number, units: UnitSystem): OneLineTextLine[] {
   const name = partLabelOf(elements, part);
   const def = partDefOf(elements, part);
   const lines: OneLineTextLine[] = [{ text: name, bold: true }];
@@ -240,14 +233,14 @@ function buildHvacEquipmentLines(elements: Elements, part: PartInstance, liveCfm
     paramValue(def, part.values, "max_cfm");
   const ratedCfm = typeof ratedCfmRaw === "number" && Number.isFinite(ratedCfmRaw) && ratedCfmRaw > 0 ? ratedCfmRaw : 0;
   if (liveCfm > 0 && ratedCfm > 0 && Math.abs(liveCfm - ratedCfm) >= 1) {
-    metrics.push(`${cfmText(liveCfm)} / ${cfmText(ratedCfm)}`);
+    metrics.push(`${airflowText(liveCfm, units)} / ${airflowText(ratedCfm, units)}`);
   } else if (liveCfm > 0 || ratedCfm > 0) {
-    metrics.push(cfmText(liveCfm > 0 ? liveCfm : ratedCfm));
+    metrics.push(airflowText(liveCfm > 0 ? liveCfm : ratedCfm, units));
   }
 
   const oaCfm = paramValue(def, part.values, "outdoor_cfm");
   if (typeof oaCfm === "number" && Number.isFinite(oaCfm) && oaCfm > 0) {
-    metrics.push(`OA ${cfmText(oaCfm)}`);
+    metrics.push(`OA ${airflowText(oaCfm, units)}`);
   }
 
   let gpm = liveGpm;
@@ -538,7 +531,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
   // Read logical links up front so a routed system whose service is already logically linked
   // on the schematic does not emit a redundant "! NO UNIT" elbow placeholder alongside the live loop.
-  const logical = mechanicalLogicalLinks(elements);
+  const logical = mechanicalLogicalLinks(elements, context.units);
   const logicalServices = new Set<string>();
   for (const entry of logical) {
     if (hidden.has(entry.sourceId) || hidden.has(entry.targetId)) continue;
@@ -601,8 +594,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
       }
       const firstSeg = re.segments[0];
       const lastSeg = re.segments[re.segments.length - 1];
-      // Air edges carry stream + flow only: their sizes already print on the air schematic and the
-      // plans, and diagrams have no unit system yet, so a metric model would print them in inches.
+      // Air edges carry stream + flow only: their sizes already print on the air schematic and the plans.
       // Hydronic edges keep the nominal pipe size, which reads the same in both unit systems.
       const sizeStr =
         !isAir && firstSeg && lastSeg
@@ -612,7 +604,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
           : "";
       const code = streamCode(sys.systemKind);
       const label = sizeStr ? `${code} ${sizeStr}` : code;
-      const load = re.flow > 0 ? (isAir ? cfmText(re.flow) : gpmText(re.flow)) : undefined;
+      const load = re.flow > 0 ? (isAir ? airflowText(re.flow, context.units) : gpmText(re.flow)) : undefined;
       const isReturn = isHydronicReturnKind(sys.systemKind) || isReturnAirStream(sys.systemKind);
       const isDashed = isReturn || sys.systemKind === "outside_air";
       const selects = drawnRunSelects(re.segments);
@@ -695,17 +687,18 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
     partIds.add(entry.sourceId);
     partIds.add(entry.targetId);
 
-    const dupKey = `${entry.sourceId}#${entry.sourcePort}->${entry.targetId}#${entry.targetPort}:${entry.service}`;
+    const { from, to } = entry.flow;
+    const dupKey = `${from.id}#${from.port ?? ""}->${to.id}#${to.port ?? ""}:${entry.service}`;
     if (!isCtrl && routedKeySet.has(dupKey)) return;
 
     const code = isCtrl ? "CTL" : streamCode(entry.service);
     const label = entry.label ? (isCtrl ? entry.label : `${code} ${entry.label}`) : code;
     rawEdges.push({
       id: `edge:link:${entry.link.id}:${idx}`,
-      fromNodeId: entry.sourceId,
-      fromPortId: entry.sourcePort,
-      toNodeId: entry.targetId,
-      toPortId: entry.targetPort,
+      fromNodeId: from.id,
+      ...(from.port !== undefined ? { fromPortId: from.port } : {}),
+      toNodeId: to.id,
+      ...(to.port !== undefined ? { toPortId: to.port } : {}),
       service: entry.service,
       kind: entry.kind,
       label,
@@ -807,6 +800,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
         part,
         liveCfmByPart.get(part.id) ?? 0,
         liveGpmByPart.get(part.id) ?? 0,
+        context.units,
       ),
       levelId: part.levelId,
       service: primaryService,
@@ -1170,10 +1164,12 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   const obstacles: ObstacleBox[] = [];
   // Cross-band risers run in their own lanes left of every box AND every left-side port tag,
   // so a riser never strikes through a box or a port label like "Natural gas" / "Return intake".
+  const visualBounds = new Map<string, ReturnType<typeof oneLineItemsExtent>>();
   let leftmostVisualX = Number.POSITIVE_INFINITY;
   for (const [id, c] of composedById.entries()) {
     obstacles.push({ id, minX: c.bounds.min.x, maxX: c.bounds.max.x, minY: c.bounds.min.y, maxY: c.bounds.max.y });
     const ext = oneLineItemsExtent(c.items);
+    visualBounds.set(id, ext);
     leftmostVisualX = Math.min(leftmostVisualX, c.bounds.min.x, ext.min.x);
   }
   if (!Number.isFinite(leftmostVisualX)) leftmostVisualX = 0;
@@ -1184,6 +1180,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   let supplyLane = 0;
   let awayLane = 0;
   const awayLaneByTarget = new Map<string, number>();
+  const dropsBySide = new Map<string, Map<number, number>>();
   let returnLane = 0;
   let controlLane = 0;
   let riserLane = 0;
@@ -1279,7 +1276,19 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
           : r2(leftmostVisualX - 10 - awayLane * 4.5);
         awayLane += 1;
         const jogX = findClearVerticalX(prefX, startPt.y, aboveY, obstacles, ignore, fromRight ? 1 : -1, 4);
-        polyPoints = [startPt, pt(jogX, startPt.y), pt(jogX, aboveY), pt(endPt.x, aboveY), endPt];
+        // Distinct inlets on the same face must not share a vertical line: an
+        // ERV's outdoor intake and room exhaust would look physically joined.
+        // The first port uses its stub. Route later drops beyond the port tags.
+        const sideKey = `${edge.toNodeId}:${endPortSide}`;
+        const drops = dropsBySide.get(sideKey) ?? new Map<number, number>();
+        dropsBySide.set(sideKey, drops);
+        const lane = drops.get(endPt.y) ?? drops.size;
+        drops.set(endPt.y, lane);
+        const ext = visualBounds.get(edge.toNodeId) ?? toComp.bounds;
+        const dropX = lane === 0 ? endPt.x : r2(fromRight ? ext.min.x - lane * 4 : ext.max.x + lane * 4);
+        polyPoints = [startPt, pt(jogX, startPt.y), pt(jogX, aboveY), pt(dropX, aboveY)];
+        if (dropX !== endPt.x) polyPoints.push(pt(dropX, endPt.y));
+        polyPoints.push(endPt);
         const segMinX = Math.min(jogX, startPt.x);
         const segLen = Math.abs(startPt.x - jogX);
         labelX = r2(segMinX + Math.max(4, segLen * 0.45));

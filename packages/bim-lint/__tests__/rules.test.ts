@@ -185,6 +185,16 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "buried-equipment")).toEqual([]);
   });
 
+  it("flags only the diffuser outside the linked ceiling", () => {
+    const m = new Model();
+    m.placeDiffuser("inside", { x: 5 * FT, y: 5 * FT });
+    m.placeDiffuser("outside", { x: 20 * FT, y: 5 * FT });
+    const link = linkedBuilding();
+    const ceiling = { ...link.elements[0]!, kind: "covering" as const, ifcClass: "IFCCOVERING", box: [0, 0, 9 * FT, 10 * FT, 10 * FT, 10 * FT] as const };
+    const hits = engineFor(m.head, [{ ...link, elements: [ceiling] }]).check({ config: config() });
+    expect(hits.filter((f) => f.rule === "no-host").map((f) => f.elementIds)).toEqual([["outside"]]);
+  });
+
   it("stays quiet with no building to compare with (no linked model, no slabs or rooms)", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 70 * FT, y: 20 * FT });

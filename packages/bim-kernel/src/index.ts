@@ -82,7 +82,7 @@ export * from "./project-publication";
 export * from "./construction/calendar-review";
 export * from "./annotation/keynotes";
 export * from "./drawing/insulation";
-export { FaceIndex, cellFor, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
+export { FaceIndex, planeOf, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
 export * from "./reference-contact";
@@ -157,6 +157,10 @@ export * from "./annotation/detail-modify";
 export * from "./annotation/detail-curves";
 export * from "./annotation/detail-lines";
 export * from "./annotation/detail-assemblies";
+export * from "./annotation/detail-assembly-capture";
+export * from "./annotation/detail-assembly-preview";
+export * from "./annotation/detail-source";
+export * from "./annotation/detail-source-state";
 export * from "./annotation/drafting-migrations";
 export * from "./schema-version";
 export * from "./annotation/detail-snaps";
@@ -164,6 +168,7 @@ export * from "./drawing/detail-check";
 export * from "./drawing/detail-staleness";
 export { NOTE_FONT_FACES, NOTE_FONT_FILES } from "./annotation/font-metrics.generated";
 export * from "./organization/model";
+export { explicitGroupMemberIds } from "./organization/members";
 export * from "./organization/rules";
 export * from "./organization/existing-conditions";
 export { laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
@@ -191,6 +196,7 @@ export * from "./part-model/clearance";
 export * from "./spatial";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";
+export * from "./annotation/grid-heads";
 export * from "./drawing/polygon-clip";
 export * from "./annotation/figures";
 export * from "./organization/typicals";
@@ -282,7 +288,7 @@ export { createCommandSchemas, CREATE_COMMAND_TYPES, isCreateCommand, type Creat
 export { wallEndAttachmentContact, lineJoinsOf, joinsChangeNothing, joinLinesNear, JOIN_TOLERANCE_MM, type LineJoins, type WallEndAttachmentContact } from "./joins/solve";
 export { WALL_JOIN_ROW, JOIN_PRIORITY_KEY } from "./joins/rows";
 export { lineJoinPlanGraphics } from "./joins/plan";
-export { hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
+export { openingBottomOffsetMm, hostVoidsOf, voidAreaM2, hostSolidBlocks, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock } from "./hosting/voids";
 export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
 export { hostedIds } from "./qto/hosted";
@@ -290,7 +296,7 @@ export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
-export { planGraphicsOf, planGraphicsContext, graphicSegments } from "./drawing/plan-graphics";
+export { planGraphicsOf, planGraphicsContext, graphicSegments, rectCorners } from "./drawing/plan-graphics";
 // Contract 1.13.0 (round 15 wave 0): connect into a run, the solid program (part model schema 2),
 // sheet sets, schedule edit steps, library views and the round's peer feature ids.
 export * from "./routing/connect-into";

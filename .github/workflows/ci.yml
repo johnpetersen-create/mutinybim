@@ -63,15 +63,15 @@ jobs:
           cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      - name: Check that ESLint suppressions only decrease
+      - name: Check that lint suppressions only decrease
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           # Main can advance after the PR event. Compare to the base actually merged.
           BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
-        run: $REPORT --kind lines --name "ESLint suppressions" -- node eslint/check-suppressions.mjs "$BASE_SHA"
+        run: $REPORT --kind lines --name "Lint suppressions" -- node eslint/check-suppressions.mjs "$BASE_SHA"
       - name: ESLint (types, hooks, boundaries and layers) and package license check
         run: $REPORT --kind eslint --name "ESLint and package license check" -- npm run lint
-      # Fast tier about 2 s, mutation tests about 1 min. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
+      # Fast tier about 5 s, mutation tests about 20 s. Any non-zero exit fails, including 2: a known gap now passes, so update answers.json in this PR.
       - name: Station 9 benchmark, fast tier
         run: $REPORT --kind lines --name "Station 9 benchmark, fast tier" -- node node_modules/tsx/dist/cli.mjs benchmarks/station-9/run.mts --ci
       - name: Station 9 benchmark, the runner's mutation tests
@@ -79,6 +79,9 @@ jobs:
       - name: Install the model server's own dependencies (their licenses are checked too)
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install the model server" -- bash -c "$INSTALL"
+      # Needs the model server's own dependencies: an import without types is `any`.
+      - name: Type-aware lint
+        run: $REPORT --kind eslint --name "Type-aware lint" -- npm run lint:types
       # Runtime: Apache-2.0, MIT, BSD-2/3, ISC, 0BSD, CC0, Unlicense, Zlib, MPL-2.0 (unmodified).
       # GPL, AGPL, LGPL, SSPL, BUSL and unknown licenses fail. Reviewed exceptions are listed in the script.
       - name: Dependency license check
@@ -110,10 +113,11 @@ jobs:
           cache: npm
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      - name: Typecheck the web app
-        run: $REPORT --kind tsc --name "Web typecheck" -- npm run typecheck:web
-      - name: Typecheck the packages
-        run: $REPORT --kind tsc --name "Typecheck the packages" -- npm run typecheck
+      - name: Install the model server's own dependencies (the typecheck covers it too)
+        working-directory: services/bim-authority
+        run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install the model server" -- bash -c "$INSTALL"
+      - name: Typecheck the packages, web app, thermal worker and model server
+        run: $REPORT --kind tsc --name "Typecheck" -- npm run typecheck
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7

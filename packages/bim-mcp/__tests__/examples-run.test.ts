@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { renderLoadReportTable } from "@permitzip/bim-pack-mechanical";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, units, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -108,6 +109,44 @@ describe("examples: every showcase script runs through the core tools", () => {
     for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
+  it("apply-consequences: the script's ctx.consequences() and the preview's consequences agree, and a delete is flagged", async () => {
+    const drawn = await run("apply-consequences");
+    expect(ofKind(drawn.model, "wall")).toHaveLength(2);
+    expect(drawn.report?.[0]?.value).toMatchObject({ changed: 0, deleted: 0, deletes: false, exportsFiles: false, bulk: false });
+    expect((drawn.report?.[0]?.value as { families: { family: string }[] }).families.map((f) => f.family)).toEqual(["create"]);
+    const rework = await runScriptThroughCoreTools(drawn.model, KIT_EXAMPLE_SOURCES["apply-consequences"] ?? "", { repoRoot: REPO_ROOT, apply: false, values: { rework: true } });
+    // The tool sees what the script's own reading can't yet: the run's work note, recorded as a determination when the output is built.
+    expect(rework.preview).toMatchObject({
+      status: "previewed",
+      consequences: { added: 1, changed: 1, deleted: 1, deletes: true, exportsFiles: false, families: { delete: 1, geometry: 1, create: 1 } },
+    });
+    const lines = (rework.preview?.consequences as { lines: string[] }).lines;
+    expect(lines[0]).toBe("DELETES 1 element (delete_elements)");
+    expect(lines).toContain("Moves, reshapes or resizes: 1 element (move_elements)");
+    expect(lines.find((l) => l.startsWith("  - wall ") && l.includes("start {\"x\":0,\"y\":0} → {\"x\":0,\"y\":609.6}"))).toBeDefined();
+    expect(lines).toContain("Creates: 1 element (record_determination)");
+    const report = (rework.preview?.report as { value: unknown }[] | undefined)?.[0]?.value;
+    expect(report).toMatchObject({ added: 0, changed: 1, deleted: 1, deletes: true, families: [{ family: "delete", elements: 1 }, { family: "geometry", elements: 1 }] });
+  }, 120_000);
+
+  it("apply-consequences with showcase: an understated label on the print room still shows the move and the delete, and nothing lands", async () => {
+    const start = freshShowcase();
+    const run = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["apply-consequences"] ?? "", { repoRoot: REPO_ROOT, apply: false, values: { showcase: true } });
+    expect(run.preview).toMatchObject({ status: "previewed", label: "Tidy the print room", consequences: { deletes: true, exportsFiles: false } });
+    const preview = run.preview?.consequences as { deleted: number; changed: number; families: Record<string, number>; lines: string[] };
+    // The label names a tidy-up; the approval says a wall and its door go.
+    expect(preview.deleted).toBeGreaterThanOrEqual(2);
+    expect(preview.families.geometry).toBeGreaterThanOrEqual(1);
+    expect(preview.lines[0]).toMatch(/^DELETES \d+ elements? \(delete_elements\)$/);
+    expect(preview.lines).toContain("  - wall w-l1-print-s");
+    expect(preview.lines.some((l) => l.startsWith("  - opening d-106"))).toBe(true);
+    expect(preview.lines.some((l) => l.startsWith("  - wall w-l1-print-w") && l.includes("→"))).toBe(true);
+    // Previewed only: the Showcase keeps both walls where they were.
+    expect(run.model.elements["w-l1-print-s"]).toEqual(start.elements["w-l1-print-s"]);
+    expect(run.model.elements["w-l1-print-w"]).toEqual(start.elements["w-l1-print-w"]);
+    expect(run.model.elements["d-106"]).toEqual(start.elements["d-106"]);
+  }, 120_000);
+
   it("aav-trap-arm refuses to overwrite an existing project library type", async () => {
     const typeId = "example.aav.valve";
     const existing = builtinPartType("builtin:lavatory-wall@1");
@@ -161,6 +200,30 @@ describe("examples: every showcase script runs through the core tools", () => {
         },
       },
     }]);
+  }, 120_000);
+
+  it("follow-next-step reports the next step each refused edit names on the native Showcase without applying edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["follow-next-step"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Next steps", value: {
+      level: "L1",
+      steps: [
+        { refused: "A level ID already in use", kernel_code: "already_exists", next: 'ctx.id("<prefix>") as the id of a new element' },
+        { refused: "A level that isn't there", kernel_code: "element_not_found", next: expect.stringMatching(/^(reads: \{ ids: \["level-not-in-showcase"\] \}|ctx\.model\.find\("level-not-in-showcase"\))$/) },
+      ],
+      freshId: expect.any(String),
+    } }]);
+  }, 120_000);
+
+  it("exit-width credits the verified stair and leaves the other stair unknown", async () => {
+    const result = await run("exit-width");
+    expect(ofKind(result.model, "architecture.stair")).toHaveLength(2);
+    expect(result.report?.[0]?.value).toMatchObject({
+      scenarios: [
+        { name: "Day", status: "unknown", rows: [{ factor: "qualifying stair", status: "met" }, { factor: "unknown", credited: null }] },
+        { name: "Event", status: "shortfall", rows: [{ status: "shortfall" }, { credited: null }] },
+      ],
+    });
   }, 120_000);
 
   it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
@@ -707,6 +770,52 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report).toMatchObject([{ label: "Zone air balance", value: {
       ok: true, run: { detail: { zones: [{ zoneId: "zone-thermal-rtu1" }], building: null, heat: [] } },
     } }]);
+  }, 120_000);
+
+  it("load-calculation-report puts the same numbers on its sheet as in its report, with what to confirm", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["load-calculation-report"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const value = (label: string) => (result.report as readonly { label: string; value: unknown }[]).find((r) => r.label === label)?.value;
+    const building = value("Building") as { rooms: number; heatingBtuh: number };
+    const units = value("Units at their own peak hour") as { unit: string; note: string }[];
+    expect(units.map((u) => u.unit)).toContain("RTU-1");
+    for (const unit of units) expect(unit.note).not.toBe("");
+    expect((value("Confirm before use") as unknown[]).length).toBeGreaterThan(0);
+    const blocks = Object.values(result.model.elements).flatMap((e) => (e.kind === "drawing_item" && e.block?.table?.kind === "mech.load_report_table" && !e.id.startsWith("blk-m310") ? [e.block.table] : []));
+    expect(blocks.map((t) => t.section).sort()).toEqual(["assumptions", "rooms", "summary"]);
+    const summary = renderLoadReportTable(result.model, { section: "summary" }).text;
+    expect(summary).toContain(`Rooms | ${building.rooms} |`);
+    expect(summary).toContain(`Heating | ${building.heatingBtuh.toLocaleString("en-US")} | Btu/h`);
+  }, 120_000);
+
+  it("room-airflow sizes the M-301 rooms from their own loads at two supply air temperatures without saving", async () => {
+    const start = freshShowcase();
+    const result = await runExample(KIT_EXAMPLE_SOURCES["room-airflow"] ?? "", { repoRoot: REPO_ROOT, start });
+    const [rooms, system, unit] = result.report as readonly { label: string; value: unknown }[];
+    const rows = rooms?.value as { room: string; sensibleWithRawOutdoorAirBtuh: number; roomSensibleBtuh: number; outdoorAirCfm: number; setBy: string; cfmAssumed: number; cfmSelected: number }[];
+    expect(rows).toHaveLength(7);
+    const conference = rows.find((r) => r.room === "201 CONFERENCE");
+    if (!conference) throw new Error("no 201 Conference");
+    expect(conference.setBy).toBe("cooling");
+    // The room load excludes the raw outdoor air allowance, and 60 °F supply air needs a third more air than 55 °F.
+    expect(conference.roomSensibleBtuh).toBeLessThan(conference.sensibleWithRawOutdoorAirBtuh);
+    expect(conference.cfmAssumed).toBeCloseTo(conference.roomSensibleBtuh / (1.05 * 20), -1);
+    expect(conference.cfmSelected / conference.cfmAssumed).toBeCloseTo(4 / 3, 1);
+    // The saved loads of M-301 are the same calculation.
+    const saved = Object.values(start.elements).find((e) => e.id === "lp-thermal-sp-201");
+    expect(saved?.kind === "load_point" ? Math.round(saved.values.cfm ?? 0) : null).toBe(conference.cfmAssumed);
+    expect(system?.label).toMatch(/one zone per ventilated room/);
+    const { assumed, selected } = system?.value as Record<"assumed" | "selected", { supplyCfm: number; ev: number; outdoorAirIntakeCfm: number }>;
+    expect(selected.supplyCfm).toBeGreaterThan(assumed.supplyCfm);
+    expect(assumed.ev).toBeGreaterThan(0.5);
+    // The return connector alone does not establish an outdoor air path through the coil.
+    expect(unit?.label).toBe("RTU-1 equipment check incomplete");
+    expect(unit?.value).toMatchObject({ reason: expect.stringMatching(/outdoor air/i), roomPeak: { conditionId: expect.any(String), hour: expect.any(Number) } });
+    const peak = (unit?.value as { roomPeak: { totalBtuh: number; sensibleBtuh: number; latentBtuh: number } }).roomPeak;
+    expect(peak.totalBtuh).toBeGreaterThan(0);
+    expect(peak.totalBtuh).toBeCloseTo(peak.sensibleBtuh + peak.latentBtuh, -1);
+    expect(unit?.value).not.toHaveProperty("ratedBtuh");
+    expect(unit?.value).not.toHaveProperty("totalBtuh");
+    expect(result.model.elements).toEqual(start.elements);
   }, 120_000);
 
   it("school-ventilation draws the M-306 school rooms clear of the Showcase and brings the art room within its recirculation limit", async () => {
@@ -1703,8 +1812,47 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
   }, 120_000);
 
+  it("zone-ceiling-evidence: reads exact native hosts and leaves the saved zone unchanged", async () => {
+    const { model } = await run("zone-ceiling-evidence");
+    const reviewed = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["zone-ceiling-evidence"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { review: true },
+    });
+    expect(reviewed.preview).toMatchObject({ status: "reported", report: [{ value: {
+      status: "reviewed", snapshot: { modelId: model.modelId, revision: model.revision }, zone: { id: "sample-ceiling-zone" },
+      rooms: [{ status: "read_at_seed", roomId: "zone-alpha", ceiling: { id: "alpha-ceiling" }, material: { source: { id: "example-ceiling-type" } } },
+        { status: "read_at_seed", roomId: "zone-beta", ceiling: { id: "beta-ceiling" } }, { status: "missing", roomId: "zone-gamma" }],
+      heightAboveLevel: { status: "partial", groups: [{ value: { value: 2.7 }, roomIds: ["zone-alpha", "zone-beta"] }], notReadRoomIds: ["zone-gamma"] },
+    } }] });
+    expect(reviewed.preview).not.toHaveProperty("apply_with");
+    expect(reviewed.model).toEqual(model);
+  }, 120_000);
+
+  it("zone-ceiling-evidence: reads the Studio 104 finish without treating the slab or detached ceiling as its finish", async () => {
+    const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
+    const model = createShowcaseDemoModel("room-assembly-showcase");
+    expect(model.elements["sheet-a101"]).toMatchObject({ number: "A-101" });
+    expect(model.elements["note-a101-studio-finish"]).toMatchObject({ ownerId: "sheet-a101" });
+    const checked = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["zone-ceiling-evidence"]!, {
+      repoRoot: REPO_ROOT, apply: false, values: { showcase: true },
+    });
+    expect(checked.preview).toMatchObject({ status: "reported", report: [{ label: "Studio 104 finish at the probe", value: {
+      status: "read_at_point", spaceId: "sp-104",
+      floorSlab: { status: "measured", material: { value: "architecture.terrazzo" },
+        layerSet: { value: "architecture.floor_terrazzo_on_concrete" }, layers: { status: "registered", layerSetId: "architecture.floor_terrazzo_on_concrete" } },
+      ceiling: { status: "detached" }, roomFinish: { status: "placed_at_point", sourceId: "studio-finish-sample", origin: { kind: "native" },
+        layers: { status: "matched_supplied_catalogue", layerSetId: "showcase:studio-vinyl", layers: [
+          { thickness: { value: 0.003 } }, { thickness: { value: 0.025 } },
+        ] } },
+    } }] });
+    expect(checked.preview).not.toHaveProperty("apply_with");
+    expect(checked.model).toEqual(model);
+  }, 120_000);
+
   it("room-rejoin-review: saves the setup, then reviews without a new approval or revision", async () => {
     const { model } = await run("room-rejoin-review");
+    const room = model.elements["demo-room-rejoin"];
+    if (room?.kind !== "space" || room.bounds.kind !== "bounded") throw Error("Expected an enclosed office");
+    expect(Math.min(...room.bounds.outline.map(p => p.x))).toBe(100);
     const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
       repoRoot: REPO_ROOT, apply: false, values: { review: true },
     });
@@ -2037,7 +2185,10 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     type Out = { findings?: { severity: string; elements: string[]; message: string }[]; ibc?: string[]; landing60in?: string[]; linkedDoors?: number; parameters?: { name: string; value: unknown }[] };
     const r = await run("door-clearance-mep");
     const out = (r.report?.find((x) => x.label === "Door clearance")?.value ?? {}) as Out;
-    expect(r.label).toMatch(/^Door DC-1: [1-9]\d* clearance finding\(s\) on the drain stack; overhead pipe and sink clear$/);
+    expect(r.label).toMatch(/^Door DC-1: [1-9]\d* clearance finding\(s\) on the drain stack and one on the low beam\. Overhead pipe and sink clear$/);
+    const beam = ofKind(r.model, "beam").find((b) => b.kind === "beam" && b.values?.mark === "DC-B1");
+    expect(beam).toBeDefined();
+    expect(out.findings?.some(f => f.elements.includes(beam!.id))).toBe(true);
     const door = ofKind(r.model, "opening").find((o) => field<string>(o, "mark") === "DC-1");
     expect(door).toBeDefined();
     expect(out.findings?.length).toBeGreaterThan(0);
@@ -2315,6 +2466,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const byMark = (mark: string) => ofKind(r.model, "part").find((p) => field<string>(p, "mark") === mark);
     expect(field<Record<string, unknown>>(byMark("VD-1"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.05, "mechanical.pressure_drop_airflow": 1000 });
     expect(field<Record<string, unknown>>(byMark("S-101"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.08 });
+  }, 120_000);
+
+  it("lined-return-elbow-sound: each elbow's attenuation, the unit noise in the office and the speech between offices, read from the ducts drawn", async () => {
+    const r = await run("lined-return-elbow-sound");
+    const value = <T>(label: string) => r.report?.find((x) => x.label.startsWith(label))?.value as T;
+    // 1.5 ft of riser and 4 ft of level leg, 18x18 clear: 5.5 x (3.45 + 0.1) + 4 dB of elbow at 1000 Hz; nothing published for lined duct at 8000 Hz.
+    const elbow = value<{ basis: string; attenuation: Record<string, number | string>; pieces: { dB: (number | null)[] }[] }>("One lined return elbow");
+    expect(elbow.attenuation["1000 Hz"]).toBeCloseTo(23.5, 1);
+    expect(elbow.attenuation["8000 Hz"]).toBe("withheld");
+    expect(elbow.pieces).toHaveLength(3);
+    expect(elbow.pieces[1]?.dB).toEqual([0, 1, 2, 3, 4, 6, 8, 10]);
+    expect(elbow.basis).toMatch(/Not a measurement and not a rating/);
+    const noise = value<{ nc: number; target: { verdict: string }; dBAAtMost: number }>("Unit noise in Office A");
+    expect(noise).toMatchObject({ nc: 41, target: { verdict: "over" } });
+    const talk = value<{ difference: Record<string, number | string>; speechBands: number; issues: string[] }>("Office A to Office B");
+    expect(talk.difference["250 Hz"]).toBe("withheld");
+    expect(talk.issues.join("\n")).toMatch(/not an STC/);
+    expect(talk.issues.join("\n")).toMatch(/they are not what carries sound between these rooms/);
+    expect(ofKind(r.model, "run_fitting")).toHaveLength(2);
   }, 120_000);
 
   it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {

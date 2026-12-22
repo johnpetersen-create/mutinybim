@@ -6,13 +6,13 @@
  * live, and the lint engine reports the one plate wider than its footing as a
  * warning (never an error), and a rod moved off its plate as an error.
  */
-import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, scheduleV2Paper, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
-import { ANCHORAGE_PLATE_IDS, ANCHORAGE_PLATE_SCHEDULE_VIEW, ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHORAGE_SHEET } from "../src/seed/showcase-anchorage";
+import { ANCHORAGE_PLATE_IDS, ANCHORAGE_PLATE_SCHEDULE_VIEW, ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHORAGE_SHEET, ANCHORAGE_SUPPORT_IDS } from "../src/seed/showcase-anchorage";
 
 const IN = 25.4;
 const model: ModelState = createShowcaseDemoModel("showcase-s521");
@@ -41,6 +41,19 @@ it("reads both schedules live from the same elements", () => {
   }
   const page = sceneToSvg(buildSheetSceneFor(model, ANCHORAGE_SHEET, { projectName: "Showcase" }));
   for (const text of ["ANCHOR ROD SCHEDULE", "BASE PLATE SCHEDULE", "BP1", "BP2", "BP3", "AR1"]) expect(page).toContain(text);
+});
+
+it("keeps the S-521 assemblies and their supports out of campus quantities and handoff", () => {
+  const study = new Set<string>([...ANCHORAGE_PLATE_IDS, ...ANCHORAGE_SUPPORT_IDS]);
+  for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff"]) {
+    const view = model.elements[id];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing takeoff " + id);
+    const paper = scheduleV2Paper(model, view.props.scheduleV2);
+    if (paper.kind !== "list") throw new Error("Missing takeoff rows");
+    const ids = paper.table.evaluated.elementIds.flat();
+    expect(ids).toContain("col-l1-1");
+    expect(ids.filter(member => study.has(member))).toEqual([]);
+  }
 });
 
 it("draws every assembly on the sheet and keeps its labels clear", () => {

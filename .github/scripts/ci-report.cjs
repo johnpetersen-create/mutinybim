@@ -383,6 +383,10 @@ function summary(opts) {
     md.push(`## CI summary: all ${results.length} jobs passed\n`);
   } else {
     md.push(`## CI summary: ${bad.length} of ${results.length} jobs did not pass\n`);
+    if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+      const open = encodeURIComponent('is:issue is:open author:app/github-actions in:title "main is failing"');
+      md.push(`**Not your change?** [Check whether \`main\` is failing the same way](${runUrl.split("/actions/")[0]}/issues?q=${open}). An empty list means no known failure on \`main\`.\n`);
+    }
     const first = reports[0];
     if (first) {
       md.push(`**First failure:** ${first.job} → step **${first.step}** (${first.errors.length || "no recognised"} problem${first.errors.length === 1 ? "" : "s"}, at ${first.failedAt.slice(11, 19)} UTC).\n`);

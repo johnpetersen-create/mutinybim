@@ -42,11 +42,11 @@ export function revitSystemOf(own: readonly Property[], inherited: readonly Prop
   const stated = read("System Classification");
   // An older export has no classification: its "System Type" is the classification.
   const classification = stated === undefined ? read("System Type") : stated;
-  if (named === null || classification === null) return "conflict";
+  // Revit also lists multiple systems in one property. Even a list with no classification is
+  // positive evidence against assigning a single neighbour's system or a catch-all.
+  if (named === null || classification === null || named?.includes(",") || classification?.includes(",")) return "conflict";
   if (classification === undefined || NO_SYSTEM.test(classification)) return null;
   const name = named && !NO_SYSTEM.test(named) ? named : classification;
-  // Equipment in several systems lists them all, joined by commas: no one system to put it in.
-  if (name.includes(",") || classification.includes(",")) return null;
   return { name, classification };
 }
 
