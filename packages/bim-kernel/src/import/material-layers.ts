@@ -73,11 +73,20 @@ function isOneBody(product: ImportProduct, own: BimElement): boolean {
 /** Where a material shown only for display is indexed by name: apart, so a lookup by name for any other use passes it by. */
 const SHOWN = "\u0001";
 
+// The flag says where the colour came from. A designer may since have specified
+// measured or rendering properties on the same material. Only a bare colour can
+// safely stand for an unrelated plain body on a subsequent import.
+const PLAIN = "\u0002";
+const PLAIN_FIELDS = new Set(["id", "name", "color", "opacity", "displayColorOnly"]);
+
 function indexMaterial(index: Map<string, string>, name: string, m: MaterialDef): void {
   const at = m.displayColorOnly ? SHOWN : "";
   if (!index.has(at + name)) index.set(at + name, m.id);
-  const look = at + namedLookKey(name, m);
-  if (!index.has(look)) index.set(look, m.id);
+  const look = namedLookKey(name, m);
+  if (!index.has(at + look)) index.set(at + look, m.id);
+  if (m.displayColorOnly && !index.has(PLAIN + look) && Object.keys(m).every((key) => PLAIN_FIELDS.has(key))) {
+    index.set(PLAIN + look, m.id);
+  }
 }
 
 function withMaterial(own: BimElement, id: string): BimElement {
@@ -349,7 +358,7 @@ export class ImportLayerPlanner {
     if (known) return known;
     const look = importedLook(m);
     const name = (m.material ?? UNNAMED_MATERIAL).slice(0, 120);
-    let id = m.material === null ? undefined : this.projectMaterialsByName().get(SHOWN + namedLookKey(m.material.toLowerCase(), look));
+    let id = m.material === null ? undefined : this.projectMaterialsByName().get(PLAIN + namedLookKey(m.material.toLowerCase(), look));
     if (m.sharedName && m.material !== null) this.lookNotes.add("shared", m.material);
     if (!id) {
       id = this.freeId(slug(name, "imported_material"), "material");
