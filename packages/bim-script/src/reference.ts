@@ -2953,7 +2953,10 @@ export interface ProposerRequest { readonly typeId: string; readonly roomIds: re
 export interface ProposerAnswer { readonly ghosts: readonly GhostPlacement[]; readonly summary: string; readonly passes: boolean; readonly notes: readonly string[] }
 /** A schedule column beyond a plain field path: a formula, an aggregate over a relationship, a part parameter. */
 export interface ScheduleColumn { readonly id: string; readonly kind: "field" | "parameter" | "formula" | "aggregate"; readonly path?: string; readonly expression?: string; readonly unit?: string; readonly fn?: string; readonly relationship?: string; readonly heading?: string; readonly total?: boolean }
-export interface ScheduleFilter { readonly path: string; readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent"; readonly value?: string }
+/** One condition on a row. in and not_in take a list of 1 to 100 values; the others take one, and present / absent none. A blank field passes not_in, as it does not_equals. */
+export type ScheduleFilter =
+  | { readonly path: string; readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent"; readonly value?: string }
+  | { readonly path: string; readonly op: "in" | "not_in"; readonly value: readonly string[] };
 /** One schedule row: cells by column id (SI by default, or display-unit numbers when units: "display"), and display formatted strings in the schedule's display units. */
 export interface ScheduleRow { readonly key: string; readonly element: string; readonly elements?: readonly string[]; readonly cells: Readonly<Record<string, number | string | boolean | null>>; readonly display: Readonly<Record<string, string>> }
 export interface ScheduleRowsOptions { readonly offset?: number; readonly limit?: number; readonly units?: "si" | "display" }
@@ -5429,6 +5432,14 @@ export type IndirectWasteReview = {
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
 
+export interface MarkOpenEndSpec {
+  readonly segment: string; readonly end: "start" | "end";
+  /** Why it stays open. At most 200 characters. */
+  readonly reason?: string;
+  /** Take the mark off again. */
+  readonly clear?: boolean;
+}
+
 export interface ProposeCleanoutsSpec {
   readonly segments?: readonly string[]; readonly system?: string; readonly spacing?: Measure | number;
   readonly apply?: boolean; readonly idPrefix?: string;
@@ -6602,18 +6613,39 @@ export interface CivilGroundcoverSpec {
   readonly level?: string; readonly points: readonly PlanPoint[]; readonly holes?: readonly (readonly PlanPoint[])[];
   readonly depth?: Measure; readonly top?: Measure; readonly species?: string; readonly mark?: string; readonly id?: string;
 }
-/** Only the supplied vehicle or project limits are checked on the selected surface. */
-export interface CivilSweptPathTerrain {
-  readonly surfaceId: string;
+/** Only supplied vehicle or project limits are checked. */
+export interface CivilSweptPathLimits {
   readonly groundClearanceMm?: number;
   readonly approachAngleDeg?: number;
   readonly departureAngleDeg?: number;
   readonly maxGradePct?: number;
   readonly maxCrossSlopePct?: number;
 }
+export interface CivilSweptPathTerrain extends CivilSweptPathLimits {
+  readonly surfaceId: string;
+}
+/** Custom read-time vehicle dimensions in feet, steering angle in degrees.
+ * Width and wheelbase: 0.1–100 ft. Overhangs: 0–100 ft. Steer: 3–80° inclusive.
+ * Trailer kingpin offset is signed (positive forward), ±100 ft. */
+export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
+  readonly id: string;
+  readonly name: string;
+  readonly widthFt: number;
+  readonly wheelbaseFt: number;
+  readonly frontOverhangFt: number;
+  readonly rearOverhangFt: number;
+  readonly maxSteerAngleDeg: number;
+  readonly trailer?: {
+    readonly kingpinOffsetFt: number;
+    readonly wheelbaseFt: number;
+    readonly frontOverhangFt: number;
+    readonly rearOverhangFt: number;
+    readonly widthFt: number;
+  };
+}
 export interface CivilSweptPathSpec {
   readonly terrain?: CivilSweptPathTerrain;
-  readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
+  readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67" | CivilDesignVehicleSpec;
   readonly featureLineId?: string; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
   readonly clearanceBufferFt?: number; readonly stepFt?: number;
 }

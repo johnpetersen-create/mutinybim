@@ -93,6 +93,7 @@ Contract version: **1.15.0**
 | `kernel.service` | 1 | Services |
 | `kernel.service_branch` | 1 | Services that branch off other services |
 | `kernel.service_line_code` | 1 | Service inline codes |
+| `kernel.service_open_end` | 1 | Services that allow intentional open ends |
 | `kernel.stage_set` | 1 | Stage lists |
 | `kernel.starter_connection_type` | 1 | Starter connection types |
 | `kernel.starter_element_type` | 1 | Starter element types |
@@ -792,6 +793,7 @@ Contract version: **1.15.0**
 - `type ServesRuleDef`
 - `SERVICE_BRANCH_POINT`
 - `SERVICE_LINE_CODE_POINT`
+- `SERVICE_OPEN_END_POINT`
 - `SERVICE_POINT`
 - `type ServiceBranchDef`
 - `type ServiceDef`
@@ -800,6 +802,7 @@ Contract version: **1.15.0**
 - `type ServiceLineCodeDef`
 - `serviceNetworkTotals`
 - `type ServiceNetworkTotals`
+- `type ServiceOpenEndDef`
 - `type ServiceRole`
 - `type ServiceRow`
 - `type Severity`

@@ -279,6 +279,7 @@ import { FLAT_REDUCER_SYSTEM, showcaseFlatReducerRuns, showcaseFlatReducerSheet,
 import { SHORT_LEG_OA_SYSTEM, SHORT_LEG_SA_SYSTEM, showcaseShortLegRuns, showcaseShortLegSheet } from "./showcase-short-leg-elbows";
 import { SMALL_AIR_TERMINALS_GROUP, SMALL_AIR_TERMINALS_PART_IDS, SMALL_AIR_TERMINALS_SYSTEMS, showcaseSmallAirTerminals, showcaseSmallAirTerminalsSheet, showcaseSmallAirTerminalsTags } from "./showcase-small-air-terminals";
 import { DWV_MATERIAL_SYSTEM, DWV_RULES_SYSTEM, showcaseDwvFittingRuleRuns, showcaseDwvFittingRuleSheet } from "./showcase-dwv-fitting-rules";
+import { showcaseIndirectOpenEndRuns, showcaseIndirectOpenEndSheet } from "./showcase-indirect-open-end";
 import { AAV_SYSTEMS, showcaseAavTrapArmRuns, showcaseAavTrapArmSheet } from "./showcase-aav-trap-arm";
 import { DOUBLE_FITTINGS_SYSTEM, showcaseDoubleFittingRuns, showcaseDoubleFittingSheet } from "./showcase-double-fittings";
 import { CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, showcaseClosetBendRuns, showcaseClosetBendSheet, showcaseClosetBendVents } from "./showcase-closet-bend";
@@ -3871,16 +3872,22 @@ function buildShowcase(modelId: string): ModelState {
           ...FOOTING_SCHEDULE,
           filters: [
             ...FOOTING_SCHEDULE.filters,
-            { path: "group_id", op: "not_equals", value: SHOWCASE_PRECAST_GROUP },
-            EXCLUDE_FOOTING_BODIES,
-            { path: "group_id", op: "not_equals", value: POST_ON_BEAM_GROUP },
-            EXCLUDE_STRUCTURAL_ANNOTATION,
-            { path: "group_id", op: "not_equals", value: DOUBLE_TEE_TROUGH_GROUP },
-            EXCLUDE_FOUNDATION_ANCHORS,
-            EXCLUDE_ANCHORAGE,
-            EXCLUDE_SECONDARY_GIRDER,
-            { path: "group_id", op: "not_equals", value: FOUNDATION_TYPES_GROUP },
-            { path: "group_id", op: "not_equals", value: MEMBER_MOVE_GROUP },
+            {
+              path: "group_id",
+              op: "not_in",
+              value: [
+                SHOWCASE_PRECAST_GROUP,
+                EXCLUDE_FOOTING_BODIES.value,
+                POST_ON_BEAM_GROUP,
+                EXCLUDE_STRUCTURAL_ANNOTATION.value,
+                DOUBLE_TEE_TROUGH_GROUP,
+                EXCLUDE_FOUNDATION_ANCHORS.value,
+                EXCLUDE_ANCHORAGE.value,
+                EXCLUDE_SECONDARY_GIRDER.value,
+                FOUNDATION_TYPES_GROUP,
+                MEMBER_MOVE_GROUP,
+              ],
+            },
           ],
         },
       },
@@ -4104,18 +4111,24 @@ function buildShowcase(modelId: string): ModelState {
           // terminal may use the same product or mark as one on a detail sheet.
           filters: [
             ...AIR_DEVICE_SCHEDULE.filters,
-            { path: "group_id", op: "not_equals", value: TYPICAL_FLOOR_GROUP },
-            { path: "group_id", op: "not_equals", value: REJOIN_GROUP },
-            { path: "group_id", op: "not_equals", value: CHANGE_HEIGHT_GROUP },
-            { path: "group_id", op: "not_equals", value: AIR_SCHEMATIC_FIT_GROUP },
-            { path: "group_id", op: "not_equals", value: AIRFLOW_GROUP },
-            { path: "group_id", op: "not_equals", value: DUCT_PRESSURE_GROUP },
-            { path: "group_id", op: "not_equals", value: LINED_RETURN_GROUP },
-            { path: "group_id", op: "not_equals", value: NECK_SWAP_GROUP },
-            { path: "group_id", op: "not_equals", value: REGISTER_DETAIL_GROUP },
-            { path: "group_id", op: "not_equals", value: SMALL_AIR_TERMINALS_GROUP },
-            { path: "group_id", op: "not_equals", value: FAN_OVER_SHAFT_GROUP },
-            EXCLUDE_PART_LEVEL_STUDY,
+            {
+              path: "group_id",
+              op: "not_in",
+              value: [
+                TYPICAL_FLOOR_GROUP,
+                REJOIN_GROUP,
+                CHANGE_HEIGHT_GROUP,
+                AIR_SCHEMATIC_FIT_GROUP,
+                AIRFLOW_GROUP,
+                DUCT_PRESSURE_GROUP,
+                LINED_RETURN_GROUP,
+                NECK_SWAP_GROUP,
+                REGISTER_DETAIL_GROUP,
+                SMALL_AIR_TERMINALS_GROUP,
+                FAN_OVER_SHAFT_GROUP,
+                PART_LEVEL_GROUP,
+              ],
+            },
           ],
           itemize: false,
           groups: [],
@@ -8301,6 +8314,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSmallAirTerminalsTags(m));
   m = runCmds(m, showcaseDwvFittingRuleRuns());
   m = runCmds(m, showcaseDwvFittingRuleSheet(m));
+  m = runCmds(m, showcaseIndirectOpenEndRuns());
+  m = runCmds(m, showcaseIndirectOpenEndSheet());
   m = runCmds(m, showcaseAavTrapArmRuns());
   m = runCmds(m, showcaseAavTrapArmSheet(m, ["sys-vent", VENT_DEAD_LEG_SYSTEM, CLOSET_BEND_VENT_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SYSTEM, CLEANOUT_VENT_SYSTEM]));
   m = runCmds(m, showcaseDoubleFittingRuns());

@@ -5761,6 +5761,65 @@ export default defineScript({
 });
 ```
 
+## Schedule of picked values
+
+Two schedules from one filter each: the stacks whose number is in a list, and the stacks whose number is not in it. The same `in` and `not_in` conditions work on any schedule field, in place of a formula, several schedules or a stack of not_equals filters.
+
+Run it: `npm run example -- schedule-pick-values`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-pick-values.ts`](../../packages/bim-script/examples/schedule-pick-values.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A schedule of a few named things, and one of everything but them (#1296).
+ *
+ * `in` keeps the rows whose field is any value in a list; `not_in` keeps the
+ * rows whose field is none of them. One filter does what took a formula or
+ * several schedules (`in`), or a stack of `not_equals` filters (`not_in`).
+ *
+ * - `value` is a list of 1 to 100 texts. Each one matches as `equals` does:
+ *   any letter case, and a number against numbers in the field's own unit.
+ * - A blank field is never `in` a list, so `not_in` keeps it, as `not_equals`
+ *   does. Add `{ path, op: "present" }` to leave blanks out.
+ *
+ * On Showcase it lists stacks 1 and 3 of sheet P-111, the two that vent
+ * through the header, then the rest; on a new model both are empty.
+ * Run it: `npm run example -- schedule-pick-values --showcase`.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+const PICKED = ["1", "3"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Add a schedule of the picked stacks, and one of the other stacks." });
+    const stacks = {
+      classes: ["mep.pipe"],
+      columns: ["stack.number", "stack.name", "stack.size", "stack.level_range", "stack.dfu"],
+      sort: ["stack.number"],
+      // One row per stack, however many pieces it is drawn in.
+      groups: [{ path: "stack.number", header: false, footer: false }],
+      itemize: false,
+      totals: true,
+    };
+    const picked = documents.schedule(ctx, {
+      ...stacks, id: "sched-picked-stacks", name: "Picked Stacks",
+      filters: [{ path: "stack.number", op: "in", value: PICKED }],
+    });
+    const others = documents.schedule(ctx, {
+      ...stacks, id: "sched-other-stacks", name: "Other Stacks",
+      filters: [{ path: "stack.number", op: "present" }, { path: "stack.number", op: "not_in", value: PICKED }],
+    });
+    const numbers = (schedule: string) => documents.scheduleRows(ctx, schedule).rows.map((r) => r.cells.stack_number);
+    ctx.report("Picked stacks", numbers(picked));
+    ctx.report("Other stacks", numbers(others));
+    ctx.label("Schedules of the picked stacks and of the others");
+  },
+});
+```
+
 ## Pipe square to a turned unit
 
 Places a synthetic fan coil unit on a 7 ft stand, turned 6° off the model's axes, reads its condensate connector with parts.connectorAt (plan x and y, z above the level, elevation, facing and heading, size and the unit's base height) and routes the drain out along the facing and 90° square to the unit with points from ahead(), every leg on the unit's own frame.
@@ -14001,7 +14060,7 @@ export default defineScript({
 
 ## Truck terrain on C-107 and C-108
 
-Reads six SU-30 paths and reports the first conflict and worst sampled margins for grade, cross slope, crest clearance and overhangs.
+Reads six SU-30 paths and checks a custom yard truck on ramp B, without saving a vehicle to the feature line. Reports first conflicts for grade, cross slope, crest and overhangs.
 
 Run it: `npm run example -- civil-swept-terrain --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/civil-swept-terrain.ts`](../../packages/bim-script/examples/civil-swept-terrain.ts).
 
@@ -14019,7 +14078,7 @@ export default defineScript({
   },
   parameters: {},
   run(ctx) {
-    ctx.label("Check SU-30 terrain on C-107 and C-108");
+    ctx.label("Check preset and custom vehicle terrain on C-107 and C-108");
     const ramp = { surfaceId: "gs-c107-ramp", maxGradePct: 10 };
     const routes = [
       ["fl-c107-a", ramp],
@@ -14039,6 +14098,25 @@ export default defineScript({
       const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
       ctx.report(featureLineId, {
         ...terrain, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
+        firstConflictMm: value("terrain_first_conflict_mm"),
+        findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
+
+    // One read-time custom vehicle on the same 12% ramp (C-107 route B).
+    // This does not change the saved line or assign an engineering design limit.
+    if (ctx.model.find("fl-c107-b")) {
+      const vehicle = {
+        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, wheelbaseFt: 18,
+        frontOverhangFt: 5, rearOverhangFt: 5, maxSteerAngleDeg: 33,
+      };
+      const result = civil.sweptPath(ctx, { vehicle, featureLineId: "fl-c107-b", terrain: ramp });
+      if (!result.ok) throw new Error(result.reason);
+      const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+      // Identify the supplied vehicle here. The public CalcRun exposes values and issues.
+      ctx.report("C-107 route B · custom yard truck", {
+        vehicleId: vehicle.id, vehicleSource: "custom", surfaceId: ramp.surfaceId,
+        maxGradePct: ramp.maxGradePct, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
       });
@@ -15437,6 +15515,48 @@ export default defineScript({
       ...outlet, outsideDiameter: units.mm(33.4),
     }));
     ctx.label("Review indirect waste and condensate outlets over floor sinks");
+  },
+});
+```
+
+## Mark an indirect discharge end open on purpose
+
+An ice machine's indirect waste line stops above a floor sink. One end is marked open as designed with its reason, so the open-run-end check lists only the end left open by accident; the review still measures the air gap.
+
+Run it: `npm run example -- indirect-waste-open-end`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/indirect-waste-open-end.ts`](../../packages/bim-script/examples/indirect-waste-open-end.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// An indirect waste line stops 100 mm above a floor sink on purpose. Marking that
+// end open as designed takes it off the open-run-end list. The mark is not a
+// verdict: the review below still measures the air gap and the opening, and an
+// end that is open by accident stays listed. The dimensions are study inputs.
+import { building, checks, defineScript, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "mep_system", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Mark the discharge end that is meant to stay open, then check what is still open and what the air gap measures." });
+    const inch = units.in;
+    const level = building.level(ctx, { name: "Discharge study", elevation: inch(0) });
+    const at = (x: number) => ({ x: inch(x), y: inch(0) });
+    const sink = equipment.place(ctx, { level, mark: "FS-1", type: "builtin:plumbing-floor-sink@1", at: at(0), height: inch(-8) }).id;
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"),
+      system: { id: "study-iw", name: "Indirect waste", kind: "indirect_waste" },
+      height: inch(36), points: [at(0), { ...at(0), height: inch(6) }],
+    });
+    // The pipe's top end is a stub left open by accident; its lower end is the air gap.
+    plumbing.markOpenEnd(ctx, { segment: pipe.segment(1), end: "end", reason: "Air gap over FS-1" });
+    ctx.report("Still open", checks.openEnds(ctx, { domains: ["pipe"] }));
+    ctx.report("Open on purpose", checks.openEnds(ctx, { domains: ["pipe"], includeIntentional: true }));
+    ctx.report("Air gap", plumbing.reviewIndirectWaste(ctx, {
+      segment: pipe.segment(1), end: "end", receptor: sink,
+      opening: { width: inch(10), depth: inch(10), rimOffset: inch(8) }, minimumGap: inch(3), maximumGap: inch(9),
+    }));
+    ctx.label("Mark an indirect discharge end open on purpose");
   },
 });
 ```

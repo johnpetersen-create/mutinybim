@@ -1,3 +1,4 @@
+import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
@@ -399,6 +400,8 @@ function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, 
     }
     return null;
   }
+  const openEnd = openEndValueRefusal(el, incoming, elements);
+  if (openEnd) return openEnd;
   return kindRowOf(el.kind)?.validateValues?.(el, incoming, elements) ?? null;
 }
 

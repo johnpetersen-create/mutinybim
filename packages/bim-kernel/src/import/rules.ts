@@ -55,7 +55,7 @@ import { solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
-import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
+import { cutBody, cutFoot, cutTop, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -333,7 +333,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   const body = cutBody(length, prism.bottom, prism.top, top, foot);
   if (typeof body === "string") return fail(body);
   if (footCuts) {
-    const conflict = footConflict(axis, body, ctx.openingsIn?.(p) ?? []);
+    const conflict = footConflict(axis, body, ctx.openingsIn?.(p) ?? [], ctx);
     if (conflict) return fail(conflict);
   }
   const record = straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined);
@@ -577,7 +577,7 @@ export const FOOT_STEPS_AT_OPENING = "its foot steps up or slopes under a door o
  * A raised stretch under an opening might already be the opening cut into the body.
  * Keep that wall linked. Even a uniformly raised foot must not lift a door or window.
  */
-function footConflict(axis: { readonly start: Vec2; readonly end: Vec2 }, body: CutBody, openings: readonly ImportProduct[]): string | null {
+function footConflict(axis: PlanAxis, body: CutBody, openings: readonly ImportProduct[], ctx: ImportRuleContext): string | null {
   if (openings.length === 0) return null;
   const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
   const ux = (axis.end.x - axis.start.x) / length;
@@ -592,10 +592,20 @@ function footConflict(axis: { readonly start: Vec2; readonly end: Vec2 }, body: 
     const to = Math.min(length, Math.max(span.to, offset + width / 2));
     // A door wholly outside the remaining wall is refused when the opening is placed.
     if (!(to > from)) continue;
-    if (to - from > 2 * GAP_FILL_MM && highestFoot(body, from + GAP_FILL_MM, to - GAP_FILL_MM) > body.bottom + GAP_FILL_MM) {
-      return FOOT_STEPS_AT_OPENING;
+    const foot = footSpan(body, from, to);
+    if (foot.highest > body.bottom + GAP_FILL_MM && to - from > 2 * GAP_FILL_MM &&
+      footSpan(body, from + GAP_FILL_MM, to - GAP_FILL_MM).highest > body.bottom + GAP_FILL_MM) {
+      // A continuous slope is distinct from a notch cut into the wall itself. Require a
+      // separate rectangular through-hole matching the native opening, with the entire
+      // sill clear of the foot. Never infer that cut from the leaf's bounds alone.
+      const hole = opening.filledOpening && holeInFile(opening, ctx, axis, offset);
+      const height = opening.overall.height ?? span.top - bottom;
+      if (foot.stepped || foot.highest - foot.lowest <= GAP_FILL_MM || !hole ||
+        hole.from < 0 || hole.to > length || foot.highest > Math.min(bottom, hole.lo) ||
+        round(hole.from) !== round(offset - width / 2) || round(hole.to) !== round(offset + width / 2) ||
+        round(hole.lo) !== round(bottom) || round(hole.hi) !== round(bottom + height)) return FOOT_STEPS_AT_OPENING;
     }
-    if (highestFoot(body, from, to) > bottom + GAP_FILL_MM) return FOOT_CUT_OVER_OPENING;
+    if (foot.highest > bottom + GAP_FILL_MM) return FOOT_CUT_OVER_OPENING;
   }
   return null;
 }
@@ -1235,7 +1245,7 @@ function intoHole(hole: FileHole, offset: number, width: number, bottom: number,
  * the opening element it fills, when that is a box square to the wall; else, in a wall the file draws as pieces with a gap for each door, the gap it is in
  * (full height, as the pieces stand). Null: the file draws neither.
  */
-function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: Wall, offset: number): FileHole | null {
+function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: PlanAxis, offset: number): FileHole | null {
   const dx = host.end.x - host.start.x;
   const dy = host.end.y - host.start.y;
   const length = Math.hypot(dx, dy);

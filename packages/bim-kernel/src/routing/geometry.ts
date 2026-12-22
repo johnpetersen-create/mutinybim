@@ -1,3 +1,4 @@
+import { withoutOpenEndMark } from "../connections/open-end-keys";
 import { partToWorld, resolveConnectors, type ResolvedConnector } from "../parts";
 import { mountPoint } from "../part-mount";
 import type { BimElement, ElementId, PartInstance, PartTypeElement } from "../types";
@@ -213,7 +214,7 @@ export function withLink(el: BimElement, port: string, link: PortRef | null): Bi
       const links = { ...el.links };
       if (link) links[port] = link;
       else delete links[port];
-      return { ...el, links };
+      return { ...withoutOpenEndMark(el, port), links };
     }
     case "run_fitting": {
       if (!el.ports.some((p) => p.id === port)) return null;

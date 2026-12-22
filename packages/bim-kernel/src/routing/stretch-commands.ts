@@ -1,3 +1,4 @@
+import { withoutOpenEndMark } from "../connections/open-end-keys";
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
@@ -186,7 +187,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
   }
   const tailId = newId(ctx, "s");
   const tail: RunSegment = {
-    ...seg,
+    ...withoutOpenEndMark(seg, "start"),
     id: tailId,
     version: 0,
     authoredRev: {},
@@ -194,7 +195,7 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
     links: { start: { elementId: seg.id, port: "end" }, ...(seg.links.end ? { end: seg.links.end } : {}) },
     branches: moving.map((b) => b.id),
   };
-  const head: RunSegment = { ...seg, end: P, links: { ...seg.links, end: { elementId: tailId, port: "start" } }, branches: staying };
+  const head: RunSegment = { ...withoutOpenEndMark(seg, "end"), end: P, links: { ...seg.links, end: { elementId: tailId, port: "start" } }, branches: staying };
   put(ctx, head);
   put(ctx, tail);
   if (seg.links.end) {

@@ -392,7 +392,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(section.findings?.every(f => f.elementIds.includes("cad-arch-sec-ew"))).toBe(true);
   }, 120_000);
 
-  it("civil-swept-terrain replays grades and all four clearance cases without an edit", async () => {
+  it("civil-swept-terrain replays preset and custom grades plus four clearance cases without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["civil-swept-terrain"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });
@@ -404,6 +404,10 @@ describe("examples: every showcase script runs through the core tools", () => {
         label: "fl-c108-" + ["cross", "crest", "front", "rear"][i],
         value: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining(kind)] },
       })),
+      { label: "C-107 route B · custom yard truck", value: {
+        vehicleId: "yard-18", vehicleSource: "custom", surfaceId: "gs-c107-ramp", maxGradePct: 10,
+        status: "CONFLICT", peakGradePct: expect.closeTo(12, 6), firstConflictMm: 7800,
+      } },
     ]);
   }, 120_000);
 
@@ -590,8 +594,13 @@ describe("examples: every showcase script runs through the core tools", () => {
     const view = model.elements["view-sched-footings"];
     if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing footing schedule");
     const schedule = view.props.scheduleV2;
-    const filters = schedule.filters.filter((f) => !(f.path === "group_id" && f.value === "group-s505-footings"));
-    expect(filters).toHaveLength(schedule.filters.length - 1);
+    const group = "group-s505-footings";
+    const excluded = schedule.filters.find((f) => f.path === "group_id" && f.op === "not_in");
+    if (excluded?.op !== "not_in") throw new Error("Missing footing study exclusions");
+    const remaining = excluded.value.filter((id) => id !== group);
+    expect(remaining).toHaveLength(excluded.value.length - 1);
+    expect(remaining).toContain("group-s601-precast-bay");
+    const filters = schedule.filters.map((f) => f === excluded ? { ...excluded, value: remaining } : f);
     const metric: ModelState = {
       ...model, settings: { ...model.settings, unitSystem: "metric" },
       elements: {
@@ -2133,6 +2142,16 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.find((x) => x.label === "DFU total, each stack once")?.value).toBe("19.0 DFU");
     expect(r.report?.find((x) => x.label === "Datum levels (not floors)")?.value).toEqual(["L1 Ceiling", "Roof"]);
     expect(r.model.elements["sched-stack-dfu"]).toMatchObject({ kind: "view", viewType: "schedule" });
+  }, 120_000);
+
+  it("schedule-pick-values on Showcase: in keeps the picked stacks, not_in the others (#1296)", async () => {
+    const r = await runExample(KIT_EXAMPLE_SOURCES["schedule-pick-values"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(r.report?.find((x) => x.label === "Picked stacks")?.value).toEqual(["1", "3"]);
+    const others = r.report?.find((x) => x.label === "Other stacks")?.value as string[];
+    expect(others).toContain("2");
+    expect(others.filter((n) => n === "1" || n === "3" || !n)).toEqual([]);
+    const saved = r.model.elements["sched-picked-stacks"];
+    expect(saved?.kind === "view" ? saved.props?.scheduleV2?.filters : null).toEqual([{ path: "stack.number", op: "in", value: ["1", "3"] }]);
   }, 120_000);
 
   it("riser-trap-arm: a side branch off a vertical riser with no height takes the waste's height and falls to its tee (#1243)", async () => {

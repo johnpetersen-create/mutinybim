@@ -4,6 +4,7 @@ import {
   elementCount,
   elementKindTable,
   elementValues,
+  isListFilter,
   isServerOnlyCommand,
   KINDS_ADDON_OWNED_FEATURE,
   lowerForOlderPeer,
@@ -469,11 +470,11 @@ export class SyncHub {
         return;
       }
       const why = reply.type === "state_at_result"
-        ? this.unreadablePartType(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
+        ? this.unreadableRecords(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
         : reply.type === "undo_history_result"
           ? this.unreadableHistory(conn.id, reply.changesets)
           : reply.type === "branch_base_result"
-            ? this.unreadablePartType(conn.id, Object.values(reply.base.elements).filter((el) => el !== null)) // full-scan-ok: bounded to the ids asked for
+            ? this.unreadableRecords(conn.id, Object.values(reply.base.elements).filter((el) => el !== null)) // full-scan-ok: bounded to the ids asked for
             : null;
       this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
       return;
@@ -660,7 +661,7 @@ export class SyncHub {
           return;
         }
         const slice = this.lowerModelFor(conn.id, sliceModel(head, added));
-        const unreadable = this.unreadablePartType(conn.id, elementValues(slice.elements));
+        const unreadable = this.unreadableRecords(conn.id, elementValues(slice.elements));
         if (unreadable) return this.revoke(conn.id, unreadable);
         this.sendTo(conn, {
           type: "area",
@@ -711,16 +712,16 @@ export class SyncHub {
     }
   }
 
-  /**
-   * Why this connection can't be sent these records, or null: a part type is
-   * stored with something its page doesn't read (`partTypeProtocolFeatures`),
-   * and the page would take it by type and show the part wrong. Said plainly
-   * instead, and the connection is no longer served.
-   */
-  private unreadablePartType(connectionId: string, elements: Iterable<BimElement>, definitions: Iterable<PartTypeDefinition> = []): string | null {
+  /** Check only records visible to this peer. Older pages cannot render a
+   * list-valued schedule filter or an unsupported part definition. */
+  private unreadableRecords(connectionId: string, elements: Iterable<BimElement>, definitions: Iterable<PartTypeDefinition> = []): string | null {
     const peer = this.peers.get(connectionId);
     const unread = (def: PartTypeDefinition): string | null => (partTypeProtocolFeatures(def).some((f) => !peerHas(peer, f)) ? `This model has a part type (${def.typeName}) that this version of the app can't read. Reload the page to update the app, then open the model again` : null);
+    const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     for (const el of elements) {
+      if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
+        return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
+      }
       const why = el.kind === "part_type" ? unread(el.definition) : null;
       if (why) return why;
     }
@@ -798,7 +799,7 @@ export class SyncHub {
     this.modelId = head.modelId;
     this.wirePacks = modelStatePackSet(head);
     const model = this.lowerModelFor(conn.id, sliceModel(head, interest));
-    const unreadable = this.unreadablePartType(conn.id, elementValues(model.elements));
+    const unreadable = this.unreadableRecords(conn.id, elementValues(model.elements));
     if (unreadable) return this.revoke(conn.id, unreadable);
     const serializeStarted = performance.now();
     const durableRevision = Math.min(this.sequencer.durableRevision(head.revision), head.revision);
@@ -1016,7 +1017,7 @@ export class SyncHub {
     if (!out) return null;
     const definitions = commandPartDefinitions(out.command);
     if (definitions === null) return "This change carries an unreadable part definition. Reload the page to open the current model.";
-    return this.unreadablePartType(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+    return this.unreadableRecords(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
   }
 
   /** Main at this branch's start for a discard's ids, or nothing (on Main, or when it can't be read: the kernel then refuses in words). */
@@ -1035,7 +1036,7 @@ export class SyncHub {
     for (const cs of changesets) {
       const definitions = commandPartDefinitions(cs.command);
       if (definitions === null) return "This history carries an unreadable part definition. Reload the page to open the current model.";
-      const why = this.unreadablePartType(connectionId, [...cs.elements, ...Object.values(cs.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+      const why = this.unreadableRecords(connectionId, [...cs.elements, ...Object.values(cs.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
       if (why) return why;
     }
     return null;

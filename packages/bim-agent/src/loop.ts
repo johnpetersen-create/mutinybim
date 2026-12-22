@@ -622,6 +622,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         }
         try {
           answer = await tools.call(tc.name, args, meta);
+          // The MCP script machine returns runner failures as normal JSON. Normalize
+          // once so receipts, redaction, retry limits and progress agree. A refused
+          // script step still carries repair advice and can be corrected.
+          if (tc.name === AGENT_TOOLS.run && answer.body.status === "stopped" && answer.body.code === "runner_error") {
+            answer = { ...answer, isError: true };
+          }
         } catch (err) {
           answer = { body: { message: `The tool call failed: ${err instanceof Error ? err.message : String(err)}` }, text: "", isError: true };
         } finally {
