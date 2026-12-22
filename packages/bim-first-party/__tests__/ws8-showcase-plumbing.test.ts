@@ -98,6 +98,17 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     expect(pipeToStructHardClashes).toEqual([]);
   });
 
+  it("coordinates the RTU supply, return and gas runs with plumbing, structure, wall openings and lighting access", () => {
+    const branch = /^(?:sa-|ra-|rg-[1-4]$|sd-[1-9]$|rtu-1$|gas-7in-hdr-)/;
+    const issues = findings.filter(f => f.elementIds.some(id => branch.test(id)) && /clash|clearance|floating-equipment|buried-equipment|open-part-connector/.test(f.rule));
+    expect(issues).toEqual([]);
+    // Both insulated trunks cross the partition through coordinated openings above the door.
+    for (const id of ["sa-main-s5", "ra-main-s5", "gas-7in-hdr-s4"]) {
+      const crossings = findings.filter(f => f.elementIds.includes(id) && f.elementIds.includes("w-l1-studio-div"));
+      expect(crossings.map(f => f.rule)).toEqual(["penetration"]);
+    }
+  });
+
   it("clears all WS-2 plumbing code-lint rules and all P-001..P-501 sheet viewport layout checks", () => {
     const plumbingRuleIds = new Set([
       "closed-water-expansion-tank",
@@ -176,10 +187,10 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
 
     const gn = gasNetwork(model, "sys-gas");
     expect(gn).not.toBeNull();
-    // The 48FCDA06 low-gas unit draws 67 MBH to deliver 54 MBH. Size the line on input.
-    expect(gn?.appliances.find(a => a.elementId === "rtu-1")?.mbh).toBe(67);
+    // The design RTU draws 120 MBH to deliver 97.2 MBH. Size the line on input.
+    expect(gn?.appliances.find(a => a.elementId === "rtu-1")?.mbh).toBe(120);
     expect(gn?.appliances.find(a => a.elementId === "wh-2")?.mbh).toBe(199);
-    expect(gn?.totalMbh).toBe(67 + 199);
+    expect(gn?.totalMbh).toBe(120 + 199);
     expect(gn?.zones).toHaveLength(2);
     expect(gn?.zones[0]?.inletInWc).toBeCloseTo(55.4, 1);
     expect(gn?.zones[1]?.inletInWc).toBeCloseTo(7, 1);

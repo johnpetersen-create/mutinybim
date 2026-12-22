@@ -1,3 +1,4 @@
+import { moistAirInputKJPerKg } from "./moist-air-input";
 import { sectionalDoorCommands, sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
@@ -6,6 +7,7 @@ import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAUL
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
 import { assignFoundationType as assignFoundationTypeImpl, duplicateFoundationType as duplicateFoundationTypeImpl, foundationType as foundationTypeImpl, previewFoundationTypes as previewFoundationTypesImpl, renameFoundationType as renameFoundationTypeImpl, type FoundationTypeSpec } from "./kit-foundation-types";
+import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
@@ -146,7 +148,7 @@ import {
   DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, newCasedOpeningValues, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
+import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -532,6 +534,8 @@ export interface ChainSpec {
   readonly topOffset?: Measure;
   /** Optional registered material id (from `building.materials()`), stored as `values["material.id"]`. */
   readonly material?: string;
+  /** A class the kind can take, such as `struct.wall` for a structural concrete wall; absent: recognized from the kind and values (an architectural wall). */
+  readonly classId?: string;
   readonly values?: Values;
   readonly label?: string;
   /** Ids start with this: `<id>-1`, `<id>-2`…, each at most 200 characters whole, so leave room for the last `-<n>`; absent: a fresh id from the run's seed. */
@@ -657,6 +661,7 @@ function chain(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle {
     points: spec.points.map((p, i) => planMm(p, `Point ${i + 1}`)),
     ...(spec.closed ? { closed: true } : {}),
     ...(spec.typeId ? { typeId: spec.typeId } : {}),
+    ...(spec.classId ? { classId: spec.classId } : {}),
     ...(size ? { size } : {}),
     ...boundsOf(ctx, spec),
     ...(mergedValues ? { values: mergedValues } : {}),
@@ -670,6 +675,21 @@ function chain(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle {
 export interface WallSpec extends Omit<ChainSpec, "points" | "closed"> {
   readonly from: PlanPoint;
   readonly to: PlanPoint;
+}
+
+/**
+ * One structural concrete wall (`struct.wall`) or stem wall (`struct.stem_wall`) drawn by its two ends, the same wall as
+ * `building.wall` with a structural class and the values the engineer types. Standing it on a footing is
+ * `building.stemWall` (placed over the footing) or `building.setWallSupport` (records one afterward).
+ */
+export interface StructuralWallSpec extends Omit<WallSpec, "classId"> {
+  /** `wall` (default): a structural concrete wall. `stem`: a concrete stem wall. */
+  readonly kind?: "wall" | "stem";
+  readonly mark?: string;
+  /** The engineer's concrete strength, a stress such as units.of("stress", 4000, "psi"). Stored as given; nothing is checked against it. */
+  readonly fc?: Measure;
+  /** The engineer's own reinforcement note, as typed. Never filled in for you. */
+  readonly reinforcementNotes?: string;
 }
 
 /** IFC4 door operation enums plus friendly lowercase aliases accepted by `building.door`. */
@@ -1363,8 +1383,9 @@ const TRIM_PROFILE_OPTIONS = knownOptionKeys<{ readonly projection?: Measure; re
 /** Compile-time checked option allow-lists so misspelled keys in variable/spread specs fail loudly. */
 const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
 const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, id: true });
-const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
-const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
+const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
+const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
+const STRUCTURAL_WALL_OPTIONS = knownOptionKeys<StructuralWallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true, kind: true, mark: true, fc: true, reinforcementNotes: true });
 const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   level: true, from: true, to: true, width: true, topLevel: true, arrivalSlabId: true, risers: true,
   flightRisers: true, flight1Risers: true, form: true, turn: true,
@@ -1932,6 +1953,49 @@ export const building = {
     assertKnownOptions(spec, WALL_OPTIONS, "wall");
     const { from, to, ...rest } = spec;
     return chain(ctx, "wall", { ...rest, points: [from, to] }).element(1);
+  },
+  /** A structural concrete wall or stem wall from `from` to `to`: `building.wall` with a structural class, concrete material and the mark, f'c and reinforcement note you type. Returns its id. */
+  structuralWall(ctx: ScriptContext, spec: StructuralWallSpec): string {
+    assertKnownOptions(spec, STRUCTURAL_WALL_OPTIONS, "structuralWall");
+    const { kind, mark, fc, reinforcementNotes, values, material, ...rest } = spec;
+    let fcPsi: number | undefined;
+    if (fc !== undefined) {
+      if (fc.kind !== "stress") throw new Error(`fc is a stress (units.of("stress", 4000, "psi")); the value given is a ${fc.kind}.`);
+      fcPsi = Math.round(measureIn(fc, "psi") * 100) / 100;
+      if (!(fcPsi > 0)) throw new Error("fc must be greater than zero.");
+    }
+    const structural: Record<string, string | number | boolean> = {
+      ...(mark !== undefined && mark.trim() !== "" ? { [WALL_MARK_KEY]: mark.trim() } : {}),
+      ...(fcPsi !== undefined ? { [WALL_FC_KEY]: fcPsi } : {}),
+      ...(reinforcementNotes !== undefined && reinforcementNotes.trim() !== "" ? { [WALL_REINF_NOTES_KEY]: reinforcementNotes.trim() } : {}),
+    };
+    return building.wall(ctx, { ...rest, material: material ?? WALL_MATERIAL_ID, classId: kind === "stem" ? STRUCT_STEM_WALL_CLASS : STRUCT_WALL_CLASS, values: { ...(values ?? {}), ...structural } });
+  },
+  /**
+   * A concrete stem wall over a continuous footing: it runs along the footing, its base at the footing's top, `thickness`
+   * and `height` (or `topElevation`) as you give them, `align` center, left or right across the footing. Associative by
+   * default (the base follows the footing's top); `associative: false` keeps the wall's own elevation and records the
+   * footing. Never moves or resizes the footing. A pad, polygon or square footing is refused with the way out (give `from`
+   * and `to`). `kind: "structural"` makes a structural concrete wall instead of a stem wall. Returns the wall's id.
+   */
+  stemWall(ctx: ScriptContext, spec: StemWallSpec): string {
+    return stemWallImpl(ctx, spec);
+  },
+  /** A connected run of stem walls over consecutive footings (`closed` for a perimeter): neighbours end where their centerlines cross, so corners are one joined corner. Returns the wall ids in order. */
+  stemWallRun(ctx: ScriptContext, spec: StemWallRunSpec): readonly string[] {
+    return stemWallRunImpl(ctx, spec);
+  },
+  /** Stand a structural wall on a footing (associative or fixed), or free it with `footing: null` (it stays exactly where it is). Returns its support status. */
+  setWallSupport(ctx: ScriptContext, spec: SetWallSupportSpec): SupportStatus {
+    return setWallSupportImpl(ctx, spec);
+  },
+  /** Move a structural wall across its footing: `align` center/left/right, or `offset` any distance from the footing's centerline that keeps it over the footing. Length and base are kept. Returns its support status. */
+  alignWall(ctx: ScriptContext, spec: AlignWallSpec): SupportStatus {
+    return alignWallImpl(ctx, spec);
+  },
+  /** How a structural wall stands against its footing: ok, moved, stale, off_footing, broken (footing deleted), incompatible or unlinked, with the reason. */
+  wallSupport(ctx: ScriptContext, wallId: string): SupportStatus {
+    return wallSupportImpl(ctx, wallId);
   },
   /** Append a through-hole to a slab, preserving all previous voids and its identity. */
   floorOpening(ctx: ScriptContext, spec: FloorOpeningSpec): string {
@@ -4051,16 +4115,6 @@ export const building = {
               ...(spec.location.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: spec.location.timeZoneOffsetHours } : {}),
               ...(spec.location.label !== undefined ? { label: spec.location.label } : {}),
             };
-    const enthalpyKJPerKg = (v: Measure | number, what: string): number => {
-      if (typeof v === "number") {
-        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
-        return v;
-      }
-      if (v.kind !== "specific_enthalpy") throw new ScriptRunError(`${what} must be a specific_enthalpy measure, got ${v.kind}.`);
-      // ASHRAE IP moist-air enthalpy uses a 0 °F dry-air datum (~7.686 Btu/lb offset from 0 °C SI datum).
-      // Convert Btu/lb directly via measureIn("kJ/kg") when authored in SI; note Btu/lb offset if using IP enthalpy tables.
-      return measureIn(v, "kJ/kg");
-    };
     const designConditions =
       spec.designConditions === undefined
         ? undefined
@@ -4074,7 +4128,7 @@ export const building = {
               dryBulbC: tempC(d.dryBulb, `Design condition "${d.id}" dryBulb`),
               ...(d.wetBulb !== undefined ? { wetBulbC: tempC(d.wetBulb, `Design condition "${d.id}" wetBulb`) } : {}),
               ...(d.dewPoint !== undefined ? { dewPointC: tempC(d.dewPoint, `Design condition "${d.id}" dewPoint`) } : {}),
-              ...(d.enthalpy !== undefined ? { enthalpyKJPerKg: enthalpyKJPerKg(d.enthalpy, `Design condition "${d.id}" enthalpy`) } : {}),
+              ...(d.enthalpy !== undefined || d.enthalpyBtuLb !== undefined ? { enthalpyKJPerKg: moistAirInputKJPerKg(d.enthalpy, d.enthalpyBtuLb, `Design condition "${d.id}" enthalpy`) } : {}),
               ...(d.relativeHumidity !== undefined ? { relativeHumidity: d.relativeHumidity } : {}),
               ...(d.dailyRange !== undefined ? { dailyRangeC: deltaC(d.dailyRange, `Design condition "${d.id}" dailyRange`) } : {}),
               ...(d.month !== undefined ? { month: d.month } : {}),
@@ -4611,6 +4665,8 @@ export interface SiteDesignConditionSpec {
   readonly dewPoint?: Measure | number;
   /** Peak or coincident moist-air specific enthalpy (`units.of("specific_enthalpy", 88, "kJ/kg")` or kJ/kg number, 0 °C datum). */
   readonly enthalpy?: Measure | number;
+  /** ASHRAE chart value in Btu/lb of dry air (0 °F datum). Omit enthalpy when using this. */
+  readonly enthalpyBtuLb?: number;
   /** Coincident relative humidity fraction in [0, 1]. */
   readonly relativeHumidity?: number;
   /** Daily dry-bulb range (`units.of("temperature_delta", 20, "delta_degF")` or K/°C number). */
@@ -4652,6 +4708,7 @@ export interface PlacedPart {
  * Local `+Y` faces out of the wall into the room so wall-anchored symbols (receptacles,
  * switches, panels) touch the wall line cleanly without cutting into the wall thickness,
  * and follow automatically whenever the wall moves, stretches, or changes thickness.
+ * A type's wall_recess_offset moves its pocket vertically without moving the part.
  */
 export interface WallMountSpec {
   /** Wall element id to mount on. */

@@ -10,7 +10,7 @@ import type { TrackedReader } from "../model";
 import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
-import { surfaceFaceRow } from "../surfaces/faces";
+import { bindingFaceRow } from "../surfaces/faces";
 import { MIN_TIED_HEIGHT_MM, tiedHeightMm, topTieRow } from "../placement/top-tie";
 import { areaOf } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
@@ -98,7 +98,7 @@ export function checkSurfaceBindings(reader: TrackedReader, kind: string, name: 
     if (b?.elementId === undefined) continue;
     const found = reader.find(b.elementId);
     if (!found) refuse("element_not_found", `${b.elementId} isn't in this model, so ${name} can't run to it`, [id]);
-    if (!surfaceFaceRow(found.kind)) refuse("invalid_value", `${b.elementId} is a ${found.kind.replace(/_/g, " ")}; it has no top or underside to run to (floors, ceilings and roofs do)`, [id, found.id]);
+    if (!bindingFaceRow(found.kind)) refuse("invalid_value", `${b.elementId} is a ${found.kind.replace(/_/g, " ")}; it has no top or underside to run to (floors, ceilings and roofs do)`, [id, found.id]);
   }
 }
 

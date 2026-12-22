@@ -50,6 +50,9 @@
   "packages/bim-lint/__tests__/open-run-ends.test.ts": [
     "orphaned-fitting"
   ],
+  "packages/bim-lint/__tests__/parallel-supply.test.ts": [
+    "parallel-supply-flow"
+  ],
   "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
     "dedicated-space-intrusion"
   ],
@@ -195,6 +198,9 @@
     "control-point-no-device",
     "control-terminal-used-twice"
   ],
+  "packages/bim-pack-mechanical/__tests__/energy-code.test.ts": [
+    "energy-code-option-missing"
+  ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
     "makeup-air-tempering-unknown",
@@ -207,6 +213,14 @@
   ],
   "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
     "duct-opposed-takeoffs"
+  ],
+  "packages/bim-pack-mechanical/__tests__/sequence-of-operation.test.ts": [
+    "sequence-alarm-no-value",
+    "sequence-energy-humidity",
+    "sequence-energy-economizer",
+    "sequence-exhaust-over-outdoor",
+    "sequence-step-no-value",
+    "sequence-step-reference-gone"
   ],
   "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
     "duct-tap-overhang"
@@ -279,6 +293,9 @@
   "packages/bim-pack-structural/__tests__/piles-and-pile-caps.test.ts": [
     "struct.pile_length_required"
   ],
+  "packages/bim-pack-structural/__tests__/structural-walls.test.ts": [
+    "struct.stem_wall_support"
+  ],
   "packages/bim-script/__tests__/civil-landxml-script.test.ts": [
     "civil.swept_path_terrain",
     "civil.terrain_wall_contact"
@@ -312,7 +329,13 @@
   "packages/bim-script/__tests__/stair-arrival-binding.test.ts": [
     "architecture.stair_arrival"
   ],
+  "packages/bim-script/__tests__/steel-connectivity.test.ts": [
+    "struct.steel_connectivity"
+  ],
   "packages/bim-script/__tests__/structural-member-checks-1226.test.ts": [
     "struct.bearing_length"
+  ],
+  "packages/bim-script/__tests__/wall-rating-metadata.test.ts": [
+    "architecture.wall_rating_metadata"
   ]
 }

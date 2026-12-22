@@ -9,6 +9,7 @@ const KIND_WORDS = [
   [/transfer switch|\bats\b/i, "ats"],
   [/generator|genset/i, "generator"],
   [/fire pump controller|jockey pump controller|controller/i, "equipment"],
+  [/non[- ]?fused/i, "disconnect"],
   [/fused/i, "fused_disconnect"],
   [/disconnect|safety switch/i, "disconnect"],
   [/variable frequency|\bvfd\b/i, "vfd"],
@@ -22,6 +23,10 @@ const KIND_WORDS = [
 export function equipmentRole(part: PartInstance, type: PartTypeElement, info?: DistributionInfo | null) {
   const words = `${type.definition.familyName} ${type.definition.typeName}`;
   const named = KIND_WORDS.find(([re]) => re.test(words))?.[1];
+  if (info?.kind === "disconnect" && (named === "disconnect" || named === "fused_disconnect")) {
+    if (info.fused) return "fused_disconnect";
+    return info.ocpdRole === "integral_ocpd" ? "breaker_disconnect" : "disconnect";
+  }
   if (named) return named;
   const kind = info?.kind ?? distributionKindOf(type, part);
   return kind === "transformer" ? kind : undefined;

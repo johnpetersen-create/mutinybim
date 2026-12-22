@@ -287,10 +287,9 @@ export class ImportService {
           if (p.branch) void this.deps.runs.update(live.run.id, { branchModelId: p.branch.modelId, total: p.total, landed: p.landed }).catch((err: unknown) => console.error("[bim-authority/import] saving progress failed", { runId: live.run.id, err }));
         },
       });
-      if (denied) {
-        live.branch = null;
-        return finish({ status: "failed", error: lostAccess });
-      }
+      // A cancelled landing closes its branch, including when access ends mid-import.
+      if (result.status === "cancelled") live.branch = null;
+      if (denied) return finish({ status: "failed", error: lostAccess });
       if (result.status === "nothing") return finish({ status: "failed", report: result.report, error: "Nothing in this linked model could be converted, so no branch was made. The report says why for each kind of item." });
       if (result.status === "cancelled") return finish({ status: "cancelled", report: result.report, error: "Stopped. The half-made branch was closed; Main didn't change." });
       live.branch = result.branch;
@@ -310,7 +309,9 @@ export class ImportService {
     const row = await this.deps.runs.get(runId);
     if (!row || row.baseModelId !== modelId || row.createdBy !== login.userId) return null;
     const stale = row.status === "converting" || row.status === "landing";
-    const branch = row.branchModelId ? branchRefOf(row) : null;
+    // Progress persists the branch id before the first write. A refused or cancelled
+    // landing closes that branch. Only interrupted jobs can have a partial branch.
+    const branch = row.branchModelId && (stale || row.status === "done") ? branchRefOf(row) : null;
     return { runId, status: stale ? "failed" : row.status, total: row.total, landed: row.landed, branch, report: publicReport(row.report), error: stale ? STOPPED_ON_RESTART : row.error, feature: BRANCHES_IMPORT_FEATURE };
   }
 

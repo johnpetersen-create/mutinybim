@@ -3,7 +3,7 @@ import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type 
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { measuredRunPiece } from "../routing/fittings/geometry";
 import { segmentLength3 } from "../routing/geometry";
-import type { MepSystem } from "../routing/types";
+import { AIR_RUN_DOMAIN, type MepSystem } from "../routing/types";
 import { runAirway, runOuterSize, insulationLabel, linerSurface, thicknessLabel } from "../routing/run-insulation";
 import { pipeDims, specOfSize } from "../routing/pipe/specs";
 import { activePackSet } from "../packs/scope";
@@ -331,7 +331,7 @@ export function legacyScheduleRecord(
   else if (el.kind === "run_segment") {
     reads.push(el.levelId, el.systemId);
     // A takeoff edit can change straight material without moving either end.
-    if (el.domain === "duct") {
+    if (el.domain === AIR_RUN_DOMAIN) {
       for (const link of [el.links.start, el.links.end]) if (link) reads.push(link.elementId);
     }
   }

@@ -19,6 +19,7 @@ import {
   PACK_READ_POINT,
   PARAMETER_SET_POINT,
   SECTION_PARAMETER_POINT,
+  SURFACE_FACE_POINT,
   SERVICE_POINT,
   SPACE_USE_POINT,
   SPACE_USE_RATE_POINT,
@@ -72,7 +73,7 @@ import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, 
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
 import { STRUCTURAL_READS } from "./reads";
-import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule } from "./member-checks";
+import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule, steelConnectivityRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
@@ -80,6 +81,7 @@ import { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 import { TRIBUTARY_PURPOSE, TRIBUTARY_RULE } from "./tributary-zone";
 import { STRUCTURAL_CATALOG_ENTRY_ROWS } from "./catalog/entry-rows";
 import { STRUCTURAL_LOAD_CRITERIA_READ } from "./load-criteria-read";
+import { FOOTING_SURFACE_FACE_ROW, stemWallSupportRule } from "./stem-wall-rules";
 
 export const STRUCT_PACK_ID = STRUCTURAL_MANIFEST.id;
 export const STRUCT_PACK_VERSION = STRUCTURAL_MANIFEST.version;
@@ -237,6 +239,11 @@ export const BEARING_LENGTH_RULE: RuleDef = bearingLengthRule(STRUCT_PACK_ID);
 /** A beam end bearing on nothing: a warning under its own id, since it may be a cantilever (#1226). */
 export const BEAM_END_UNSUPPORTED_RULE: RuleDef = beamEndUnsupportedRule(STRUCT_PACK_ID);
 
+/** A concrete wall whose footing is gone, wrong or no longer under it (warning). */
+export const STEM_WALL_SUPPORT_RULE: RuleDef = stemWallSupportRule(STRUCT_PACK_ID);
+/** A steel beam end against its support on analytical centerlines, not as a seat. */
+export const STEEL_CONNECTIVITY_RULE: RuleDef = steelConnectivityRule(STRUCT_PACK_ID);
+
 /** Base plate and anchor rod assemblies: geometry that cannot be built (errors). */
 export const ANCHOR_GEOMETRY_RULE: RuleDef = anchorGeometryRule(STRUCT_PACK_ID);
 /** The same assemblies' reviewable states, such as a plate wider than its pedestal (warnings, under their own id). */
@@ -267,7 +274,8 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW, PAD_CALC_RECORD_ROW]),
   contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND, SAVE_PAD_CALC_COMMAND, DELETE_PAD_CALC_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE]),
+  contribute(SURFACE_FACE_POINT, [FOOTING_SURFACE_FACE_ROW]),
+  contribute(LINT_RULE_POINT, [STEM_WALL_SUPPORT_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, STEEL_CONNECTIVITY_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),

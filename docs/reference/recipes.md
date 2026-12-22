@@ -13,6 +13,7 @@ Check what bim_apply_output saved using an independent read of the same model an
 1. Check and preview the verify-saved-edit example on Showcase. Expect two new records, a draft note on G-025 and its Storybook entry.
 2. After approval, use apply_with.args unchanged. Compare verification.evidence.read_revision and saved_revision. A verification_note means the save could not be verified.
 3. Review different_values, missing or additional IDs and introduced findings. If anything differs, inspect the saved model before reporting success.
+4. On a fresh disposable Showcase, ask mutiny agent to run the same example with largeEdit set to true. Preview 60 numbered notes. After approval, compare the agent's partial read with notes 01 through 60 on the reopened G-025.
 
 Uses: `ctx.edit`, `ctx.report`, `documents.sheet`
 
@@ -94,12 +95,13 @@ Task: electrical
 
 A panelboard, receptacles by code spacing, circuits from a room template, and the panel's loads per phase, in one script.
 
-1. equipment.place a starter panelboard (parts.starterTypes(ctx, "panelboard") lists them).
-2. ctx.propose("electrical.receptacles") on the rooms, then ctx.acceptGhosts.
-3. Save a room template (save_catalog_entry, type circuit_template); ctx.read("electrical.circuit_template_plan") plans the circuits for whole rooms and ctx.editSteps sends them.
-4. One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: "create_service_link", sourceId: panel.id, positions: [1], members: [{ elementId, connector: "power" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: "create_service_link" }) lists its fields).
-5. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). Without a verified NEC basis, totals default to connected loads. A reasoned panel profile appears as an advisory comparison. A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
-6. electrical.feeder_proposal refuses a board with incomplete loads or no load (0 VA) instead of proposing the smallest feeder. For a fed board it returns `installed` (link, breakerA, conductors, feederType) and `comparison: { installedBreakerA, proposedBreakerA, smallerThanInstalled }`; a proposal smaller than the installed breaker leads `issues` with a warning. Never replace an installed feeder from the proposal alone.
+1. Read supplyFrom?.text on electrical.loads to identify the source and its protective device. For an enclosed breaker disconnect, set mains to e.g. 225A MCB. Use fuse_rating for a fused disconnect. The disconnect-protection example shows the difference between bus and breaker ratings. A static documents.oneLine diagram uses the breaker_disconnect kind for an enclosed breaker.
+2. equipment.place a starter panelboard (parts.starterTypes(ctx, "panelboard") lists them).
+3. ctx.propose("electrical.receptacles") on the rooms, then ctx.acceptGhosts.
+4. Save a room template (save_catalog_entry, type circuit_template); ctx.read("electrical.circuit_template_plan") plans the circuits for whole rooms and ctx.editSteps sends them.
+5. One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: "create_service_link", sourceId: panel.id, positions: [1], members: [{ elementId, connector: "power" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: "create_service_link" }) lists its fields).
+6. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). Without a verified NEC basis, totals default to connected loads. A reasoned panel profile appears as an advisory comparison. A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
+7. electrical.feeder_proposal refuses a board with incomplete loads or no load (0 VA) instead of proposing the smallest feeder. For a fed board it returns `installed` (link, breakerA, conductors, feederType) and `comparison: { installedBreakerA, proposedBreakerA, smallerThanInstalled }`; a proposal smaller than the installed breaker leads `issues` with a warning. Never replace an installed feeder from the proposal alone.
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 

@@ -35,6 +35,12 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
 - [`building.annotateBeam`](#buildingannotatebeam): Enters what a steel beam's compact framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `24 ST`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value.
 - [`building.annotateColumn`](#buildingannotatecolumn): Enters what a steel column's compact annotation prints: `basePlate` (a mark such as `BP1`), `basePlateSize` (typed, e.g. `PL 14"X14"X1"`), `note` (a foundation note under the top of footing), `gradeNote` (typed, printed after the section) and `footing` (the id of the footing it stands on, needed only when the column is over none or two).
+- [`building.stemWall`](#buildingstemwall): A concrete stem wall along one continuous footing; returns its id.
+- [`building.stemWallRun`](#buildingstemwallrun): Stem walls around several continuous footings in order, one wall per footing; returns their ids.
+- [`building.structuralWall`](#buildingstructuralwall): A structural concrete wall (class `struct.wall`; `kind: "stem"` makes it a stem wall) not tied to a footing.
+- [`building.alignWall`](#buildingalignwall): Moves an existing structural wall across its footing: `align` center, left or right (that face flush with the footing's edge), or `offset`, any distance from the footing's centerline (positive to the left of the footing's direction, negative to the right) that keeps the whole wall over the footing.
+- [`building.setWallSupport`](#buildingsetwallsupport): Stands an existing wall on a footing, or frees it. `footing` is the footing's id, or `null` to free the wall: it stays exactly where it is and records no footing. `associative` (default true) sets the base to the footing's top and keeps following it; `false` keeps the wall's elevation and only records the footing.
+- [`building.wallSupport`](#buildingwallsupport): Reads where a structural wall stands: `state` is one of unlinked, ok, moved (a fixed wall whose footing top is no longer at its base), stale, off_footing, broken (the footing is no longer in the model) or incompatible, with `footingId`, `mode` and a plain-words `message`.
 - [`building.setBeamBlockouts`](#buildingsetbeamblockouts): Replace a precast beam's blockouts, or clear them with `[]` or null.
 - [`building.beamBlockouts`](#buildingbeamblockouts): Read a precast beam's blockouts as `building.setBeamBlockouts` takes them, `[]` when it has none.
 - [`building.setSection`](#buildingsetsection): Re-section existing columns or beams in place (`PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section name) and keeps its id, mark, placement, phase and construction stage — no delete and redraw.
@@ -1400,6 +1406,172 @@ export default defineScript({
   run(ctx) {
     const col = building.column(ctx, { level: "L1", at: { x: units.ft(0), y: units.ft(0) }, section: "W8X31", mark: "C-1" });
     building.annotateColumn(ctx, col, { basePlate: "BP1", basePlateSize: 'PL 14"X14"X1"' });
+  },
+});
+```
+
+</details>
+
+## building.stemWall
+
+A concrete stem wall along one continuous footing; returns its id. The base sits at the footing's top and follows it (`associative: false` fixes it where it is, with the footing recorded). `thickness` is yours and may be narrower than the footing, never wider. `height`, or `topElevation`, is required: nothing is assumed. `align` is `center` (default), `left` or `right` (that face flush with the footing's edge, looking along the wall); `offset` instead places the centerline any distance from the footing's centerline (positive to the left of the footing's direction, negative to the right, e.g. units.in(2)) as long as the whole wall stays over the footing. `from`/`to` cover part of the footing. `mark`, `fc` (a stress such as units.of("stress", 4000, "psi")) and `reinforcementNotes` are the engineer's, stored as given; none is invented. The footing is read, never moved or resized. A footing that is not a clear straight rectangle is refused in words.
+
+```ts
+stemWall(ctx: ScriptContext, spec: StemWallSpec): string
+```
+
+Topics: stem wall, concrete wall, wall footing, continuous footing, footing top, foundation wall, struct.stem_wall, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const south = building.footing(ctx, { id: "cf-s", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, width: units.ft(26), depth: units.in(24), thickness: units.in(12), baseOffset: units.in(-8), classId: "struct.footing", mark: "CF1" });
+    building.stemWall(ctx, { id: "sw1", footing: south, thickness: units.in(10), height: units.ft(3), mark: "SW1" });
+  },
+});
+```
+
+</details>
+
+## building.stemWallRun
+
+Stem walls around several continuous footings in order, one wall per footing; returns their ids. Neighbouring walls meet at the intersection of their centerlines, so corners join and concrete is counted once. `closed: true` joins the last footing back to the first. Same `thickness`, `height`, `mark`, `fc`, `reinforcementNotes`, `associative` and `align` as building.stemWall.
+
+```ts
+stemWallRun(ctx: ScriptContext, spec: StemWallRunSpec): readonly string[]
+```
+
+Topics: stem wall run, perimeter wall, corner, continuous footing, concrete wall, struct.stem_wall, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component"] },
+  parameters: {},
+  run(ctx) {
+    const south = building.footing(ctx, { id: "cf-s", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, width: units.ft(26), depth: units.in(24), thickness: units.in(12), baseOffset: units.in(-8), classId: "struct.footing", mark: "CF1" });
+    const east = building.footing(ctx, { id: "cf-e", level: "L1", at: { x: units.ft(24), y: units.ft(8) }, width: units.ft(18), depth: units.in(24), thickness: units.in(12), rotationDeg: 90, baseOffset: units.in(-8), classId: "struct.footing", mark: "CF2" });
+    building.buttFooting(ctx, { strip: east, to: [south] });
+    building.stemWallRun(ctx, { id: "sw", footings: [south, east], thickness: units.in(10), height: units.ft(3) });
+  },
+});
+```
+
+</details>
+
+## building.structuralWall
+
+A structural concrete wall (class `struct.wall`; `kind: "stem"` makes it a stem wall) not tied to a footing. It is `building.wall` with the structural class, concrete material and the engineer's `mark`, `fc` and `reinforcementNotes`. `building.wall` itself also takes `classId`. Returns the wall's id.
+
+```ts
+structuralWall(ctx: ScriptContext, spec: StructuralWallSpec): string
+```
+
+Topics: structural wall, concrete wall, shear wall, struct.wall, IfcWall, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.structuralWall(ctx, { id: "w1", level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(12), height: units.ft(10), mark: "W1" });
+  },
+});
+```
+
+</details>
+
+## building.alignWall
+
+Moves an existing structural wall across its footing: `align` center, left or right (that face flush with the footing's edge), or `offset`, any distance from the footing's centerline (positive to the left of the footing's direction, negative to the right) that keeps the whole wall over the footing. Refused in words if it would overhang. The wall's length along the footing and its base are kept; the footing is never moved. Neighbouring walls are not moved, so a corner moved this way stops being one shared point. Returns the wall's support status.
+
+```ts
+alignWall(ctx: ScriptContext, spec: AlignWallSpec): SupportStatus
+```
+
+Topics: align wall, offset wall, off-center, off center, eccentric, stem wall, footing, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const south = building.footing(ctx, { id: "cf-s", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, width: units.ft(26), depth: units.in(24), thickness: units.in(12), baseOffset: units.in(-8), classId: "struct.footing", mark: "CF1" });
+    const wall = building.stemWall(ctx, { id: "sw1", footing: south, thickness: units.in(10), height: units.ft(3) });
+    building.alignWall(ctx, { wall, offset: units.in(-3) });
+  },
+});
+```
+
+</details>
+
+## building.setWallSupport
+
+Stands an existing wall on a footing, or frees it. `footing` is the footing's id, or `null` to free the wall: it stays exactly where it is and records no footing. `associative` (default true) sets the base to the footing's top and keeps following it; `false` keeps the wall's elevation and only records the footing. Refuses in words when the footing is not a clear straight rectangle. Never moves or resizes the footing. Returns the wall's status.
+
+```ts
+setWallSupport(ctx: ScriptContext, spec: SetWallSupportSpec): SupportStatus
+```
+
+Topics: wall support, footing, associate, disassociate, fixed, associative, stem wall, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const south = building.footing(ctx, { id: "cf-s", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, width: units.ft(26), depth: units.in(24), thickness: units.in(12), baseOffset: units.in(-8), classId: "struct.footing", mark: "CF1" });
+    const wall = building.structuralWall(ctx, { id: "w", level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(24), y: units.ft(0) }, thickness: units.in(10), height: units.ft(3), kind: "stem" });
+    building.setWallSupport(ctx, { wall, footing: south });
+  },
+});
+```
+
+</details>
+
+## building.wallSupport
+
+Reads where a structural wall stands: `state` is one of unlinked, ok, moved (a fixed wall whose footing top is no longer at its base), stale, off_footing, broken (the footing is no longer in the model) or incompatible, with `footingId`, `mode` and a plain-words `message`. A broken or moved wall is reported and left where it is, never silently moved.
+
+```ts
+wallSupport(ctx: ScriptContext, wallId: string): SupportStatus
+```
+
+Topics: wall support, footing, broken relationship, moved, stem wall, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const south = building.footing(ctx, { id: "cf-s", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, width: units.ft(26), depth: units.in(24), thickness: units.in(12), baseOffset: units.in(-8), classId: "struct.footing", mark: "CF1" });
+    const wall = building.stemWall(ctx, { id: "sw1", footing: south, thickness: units.in(10), height: units.ft(3) });
+    ctx.report("Support", { state: building.wallSupport(ctx, wall).state });
   },
 });
 ```
@@ -4743,7 +4915,7 @@ export default defineScript({
 
 ## building.setSiteLocation
 
-Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`). Accepts typed `@permitzip/bim-units` measures for elevation, temperatures, and wind speed.
+Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`). Accepts typed `@permitzip/bim-units` measures for elevation, temperatures, and wind speed. Supply `enthalpy` on the SI 0 °C datum (kJ/kg) or `enthalpyBtuLb` on the ASHRAE IP 0 °F datum, never both.
 
 ```ts
 setSiteLocation(ctx: ScriptContext, spec: SetSiteLocationSpec): void

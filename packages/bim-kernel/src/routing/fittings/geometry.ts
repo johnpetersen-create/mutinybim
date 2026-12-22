@@ -1,7 +1,7 @@
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, sub3, unit3, worldConnector } from "../geometry";
 import { isBranchTakeoff } from "../topology";
-import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
+import { AIR_RUN_DOMAIN, TAP_FITTING, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
@@ -968,13 +968,13 @@ const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
 /** A measured takeoff is superseded by an explicit choice of fitting. */
 export function measuredTapDepth(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): number | null {
   const d = f.tapDepthMm;
-  return !f.family && f.fittingType === "tap" && d !== undefined && Number.isFinite(d) && d > 0 ? d : null;
+  return !f.family && f.fittingType === TAP_FITTING && d !== undefined && Number.isFinite(d) && d > 0 ? d : null;
 }
 
 /** Straight material only at measured tap ends. Other ends keep their existing
- * full-axis convention in duct schedules and IFC, including unauthored defaults. */
+ * full-axis convention in schedules and IFC, including unauthored defaults. */
 export function measuredRunPiece(elements: Elements, seg: RunSegment): Pick<RunSegment, "start" | "end"> {
-  if (seg.domain !== "duct" || seg.flex) return seg;
+  if (seg.domain !== AIR_RUN_DOMAIN || seg.flex) return seg;
   const measured = (link: PortRef | undefined) => {
     const f = link && elements[link.elementId];
     return f?.kind === "run_fitting" && measuredTapDepth(f) !== null ? link : undefined;

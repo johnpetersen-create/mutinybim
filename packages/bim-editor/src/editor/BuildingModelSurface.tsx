@@ -4362,6 +4362,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             levelId: spacesLevelId,
             levelName: spacesLevelName,
+            selectedIds,
             onSelectSpace: selectSpace,
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),

@@ -1,10 +1,10 @@
 import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
-import { faultCurrentAt } from "../calc/fault-current";
+import { faultCurrentAt, faultCurrentKA } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, elementsOfKind, evaluateDiagram, lengthText, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, elementsOfKind, evaluateDiagram, lengthText, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -242,7 +242,7 @@ const faultCurrentRules: readonly RuleDef[] = [
         severity: "error",
         elementIds: [el.id],
         at: atOf(ctx, el.id),
-        message: clip(`${node.name}: ${Math.round(node.ratingA / 100) / 10} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
+        message: clip(`${node.name}: ${faultCurrentKA(node.ratingA)} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
         fix: { tool: "bim_set_parameters", hint: clip(`raise ${node.name}'s interrupting rating (aic) to at least ${Math.ceil(node.availableA / 1000)} kA, or add impedance upstream`, 120) },
       });
     },
@@ -254,7 +254,7 @@ const IN_SIGHT_LIMIT_MM = 50 * 304.8; // NEC 440.14 / 430.102(B): "within sight"
 const disconnectRules: readonly RuleDef[] = [
   {
     id: "equipment-missing-disconnect",
-    version: 1,
+    version: 2,
     pack: "electrical",
     severity: "warning",
     title: "Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102)",
@@ -276,7 +276,7 @@ const disconnectRules: readonly RuleDef[] = [
         el.values.local_disconnect === "not_required"
       ) return;
       const link = elementsOfKind(ctx.model.elements, "service_link").find(
-        (cand) => cand.members.some((m) => m.elementId === el.id),
+        (cand) => linkAdapterId(cand) === "electrical" && cand.members.some((m) => m.elementId === el.id),
       );
       if (!link || link.kind !== "service_link") return;
       const sourceId = typeof link.source === "string" ? link.source : "elementId" in link.source ? link.source.elementId : null;

@@ -22,7 +22,7 @@ import {
   type ServiceLink,
   type Zone,
 } from "@permitzip/bim-kernel";
-import { buildCoolingCapacityTables, compileModelToEpJson, validateEpJsonDocument } from "../src";
+import { buildCoolingCapacityTables, compileModelToEpJson, readEnergyCodeUnitData, validateEpJsonDocument } from "../src";
 import { readHvacProductData } from "../src/epjson/hvac-product-data";
 import { sectionEconomizer, sectionFanPosition, unitSections } from "../src/epjson/unit-sections";
 import { partTypeWith, syntheticSpec } from "./synthetic-unit-table";
@@ -373,6 +373,17 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     const ahuSummary = resA.summary.airLoops.find((a) => a.kind === "vav_ahu");
     expect(doasSummary?.hasEnergyRecovery).toBe(true);
     expect(ahuSummary?.cascadeFromAirLoop).toBe(doasSummary?.name);
+    // A central air loop and outside ventilation are not evidence of an installed economizer.
+    const controlTypes = (objects: typeof resA.objects) => Object.values(objects["Controller:OutdoorAir"] ?? {}).map((c) => c.economizer_control_type).sort();
+    expect(controlTypes(resA.objects)).toEqual(["NoEconomizer", "NoEconomizer"]);
+    const withRating = (economizer?: boolean) => withAddedElements(model, [{
+      ...ahuType,
+      definition: { ...ahuType.definition, typeValues: { ...ahuType.definition.typeValues, economizer_high_limit_f: 70, ...(economizer === undefined ? {} : { economizer }) } },
+    }]);
+    expect(controlTypes(compileHvacTopologyToEpJson(withRating(), zones).objects)).toEqual(["NoEconomizer", "NoEconomizer"]);
+    const rated = compileHvacTopologyToEpJson(withRating(true), zones);
+    expect(controlTypes(rated.objects)).toEqual(["DifferentialDryBulb", "NoEconomizer"]);
+    expect(Object.values(rated.objects["Controller:OutdoorAir"] ?? {})).toContainEqual(expect.objectContaining({ economizer_maximum_limit_dry_bulb_temperature: 21.111 }));
     expect(ahuSummary?.coolingCoilType).toBe("Coil:Cooling:Water");
     expect(ahuSummary?.heatingCoilType).toBe("Coil:Heating:Water");
     expect(ahuSummary?.fanType).toBe("Fan:VariableVolume");
@@ -1217,6 +1228,7 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
     const [, hx] = one(objects, "HeatExchanger:AirToAir:SensibleAndLatent");
     expect(hx).toMatchObject({ sensible_effectiveness_at_100_heating_air_flow: 0.7, latent_effectiveness_at_100_heating_air_flow: 0.6 });
     // The ERV is folded into the RTU's outdoor-air system, not a second air loop.
+    expect(res.summary.airLoops).toMatchObject([{ equipmentId: "eq-rtu-1", hasEnergyRecovery: true }]);
     const row = res.summary.equipment.find((e) => e.equipmentMark === "RTU-1");
     expect(row).toMatchObject({ kind: "rtu", heating: { type: "gas" }, outdoorAir: expect.stringContaining("HeatExchanger:AirToAir:SensibleAndLatent from ERV-1") });
     expect(res.summary.equipment.find((e) => e.equipmentMark === "ERV-1")?.zoneNames.length).toBeGreaterThan(0);
@@ -1238,15 +1250,64 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
       expect(declared({ economizer: true })).toBe(true);
     });
 
+    it("reads the energy-code values: an air economizer runs, a water one or a claimed exception doesn't", () => {
+      expect(declared({ economizer: "air" })).toBe(true);
+      expect(declared({ economizer: "water" })).toBe(false);
+      expect(declared({ economizer: "water" }, "Unit with economizer")).toBe(false);
+      expect(declared({ economizer: "none" })).toBe(false);
+      expect(declared({ economizer: "none" }, "Unit with economizer")).toBe(false);
+      expect(declared({ energy_code_exceptions: "economizer:heat_recovery" })).toBeUndefined();
+    });
+
+    it("reads the same effective economizer in the study and simulation for each instance", () => {
+      const { definition } = makePartType("pt-choice", {
+        familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment",
+        instanceParams: [{ name: "economizer", label: "Economizer", kind: "choice", choices: ["air", "water", "none"], default: "water" }],
+      });
+      const def = { ...definition, description: "Unit with economizer" };
+      const cases: [Record<string, string>, string][] = [
+        [{}, "water"], [{ economizer: "none" }, "none"], [{ economizer: "water" }, "water"], [{ economizer: "air" }, "air"],
+      ];
+      for (const [values, expected] of cases) {
+        const input = { def, sections: [], values };
+        expect(readEnergyCodeUnitData(input).economizer?.value).toBe(expected);
+        expect(readHvacProductData(input).economizer?.value).toBe(expected === "air");
+      }
+      expect(readHvacProductData({ def: definition, values: { economizer: "air" }, sections: [] }).economizer?.value).toBe(true);
+    });
+
     it("rejects commercial, optional, unrelated and negative text including conflicting fields", () => {
       for (const text of [
-        "Economizer price $400", "Economizer available as an option", "Optional factory economizer",
-        "No economizer", "Unit without economizer", "Economizer not installed", "Economizer bypass",
-        "Bypassed factory economizer", "Economizer disabled", "Economizer access clearance", "Water-side economizer",
-      ]) expect(declared({ custom_package: text })).toBeUndefined();
+        "Economizer price $400", "Economizer available as an option", "Optional factory economizer", "Economizer, optional",
+        "Economizer access clearance", "Water-side economizer", "Check economizer trim",
+      ]) expect([text, declared({ custom_package: text })]).toEqual([text, undefined]);
       expect(declared({ price: "Factory economizer" })).toBeUndefined();
-      expect(declared({ economizer: false }, "Unit with economizer")).toBeUndefined();
-      expect(declared({ controls: "Economizer disabled" }, "Unit with economizer")).toBeUndefined();
+      for (const text of [
+        "No economizer", "Unit without economizer", "Economizer not installed", "Economizer bypass", "Bypassed factory economizer",
+        "Economizer disabled", "Gas heat, economizer, not installed", "Gas heat, no economizer",
+      ]) expect([text, declared({ custom_package: text })]).toEqual([text, false]);
+      expect(declared({ economizer: false }, "Unit with economizer")).toBe(false);
+      expect(declared({ controls: "Economizer disabled" }, "Unit with economizer")).toBe(false);
+    });
+
+    it("keeps an installation qualifier after a comma with the right accessory", () => {
+      for (const text of ["Economizer, not fitted", "R-454B, economiser, not selected, controls", "Economizer, not supplied"]) {
+        expect([text, declared({}, text)]).toEqual([text, false]);
+      }
+      for (const text of ["Economizer, by others", "Economizer, available as an option", "Economizer, future option",
+        "Economizer, N/A", "Economizer, optional factory kit", "Economizer, $700"]) {
+        expect([text, declared({ package: text })]).toEqual([text, undefined]);
+      }
+      expect(declared({}, "Cooling only, economizer, no heat")).toBe(true);
+      expect(declared({}, "Factory economizer, optional hail guards")).toBe(true);
+      expect(declared({ economizer: true }, "Economizer, by others")).toBe(true);
+    });
+
+    it("reads an economizer in a list of features, whatever the list says about the other features", () => {
+      for (const text of [
+        "Medium staged gas heat, R-454B, economizer and controls. Require a project selection for humidity control.",
+        "Two-stage unit; economizer, hail guards", "Cooling only, no gas heat, economizer, no powered outlet",
+      ]) expect([text, declared({}, text)]).toEqual([text, true]);
     });
   });
 
@@ -1255,17 +1316,19 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
     const flowLinks = (ids: readonly string[]): PartTypeDefinition["sectionLinks"] =>
       ids.slice(1).map((id, i) => ({ id: `l${i}`, from: { kind: "section" as const, sectionId: ids[i]! }, to: { kind: "section" as const, sectionId: id }, kind: "flow" as const }));
     /** The unit's sections in airflow order. Their names say nothing about what they do. */
-    const unit = (order: readonly string[], heating: Record<string, number | string>, damperControl?: string, description?: string): EpObjects => {
+    const compiled = (order: readonly string[], heating: Record<string, number | string | boolean>, damper: Readonly<Record<string, string | number | boolean>> = {}, description?: string) => {
       const base = freshShowcase("hvac-unitary-sections");
       const { zones, levelId } = zoneInputsFromShowcase(base, 2);
-      const sections = order.map((role, i) => ({ id: `s_${role}`, name: `Section ${i + 1}`, role, order: i, ...(role === "damper" && damperControl ? { params: { control: damperControl } } : {}) }));
+      const sections = order.map((role, i) => ({ id: `s_${role}`, name: `Section ${i + 1}`, role, order: i, ...(role === "damper" ? { params: { ...damper } } : {}) }));
       const type = makePartType("pt-rtu", {
         familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment", connectors: [...supplyAir, ...oa], sections, sectionLinks: flowLinks(sections.map((x) => x.id)),
         typeValues: { cooling_capacity_btuh: 60000, supply_airflow_cfm: 2000, outdoor_cfm: 400, eer2: 11, ...heating, ...(description ? { description } : {}) },
       });
       const model = withAddedElements(withoutExistingHvac(base), [type, makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }), makeZone("zone-rtu", "RTU-1 zones", zones.map((z) => z.spaceId), "eq-rtu-1")]);
-      return compileHvacTopologyToEpJson(model, zones).objects as EpObjects;
+      return compileHvacTopologyToEpJson(model, zones);
     };
+    const unit = (order: readonly string[], heating: Record<string, number | string | boolean>, damperControl?: string, description?: string): EpObjects =>
+      compiled(order, heating, damperControl ? { control: damperControl } : {}, description).objects as EpObjects;
     const blowThrough = ["intake", "damper", "mixing_box", "filter", "fan", "cooling_coil", "heating_coil"];
     const drawThrough = ["intake", "damper", "mixing_box", "filter", "cooling_coil", "heating_coil", "fan"];
 
@@ -1291,6 +1354,52 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
         const [, fan] = one(objects, "Fan:OnOff");
         expect(one(objects, "SetpointManager:MixedAir")[1]).toMatchObject({ fan_inlet_node_name: fan.air_inlet_node_name, fan_outlet_node_name: fan.air_outlet_node_name });
       }
+    });
+
+    it("closes the economizer above the unit's stated high limit, and says so when none is stated", () => {
+      const heating = { heating_type: "gas", heating_mbh: 54, input_mbh: 67 };
+      const run = (limits: Record<string, number>, part: Record<string, number> = {}) => {
+        const { objects, summary, warnings } = compiled(blowThrough, { ...heating, ...part }, { control: "modulating", economizer: true, ...limits });
+        const noLimit = warnings.filter((w) => /no economizer high limit is stated/.test(w));
+        return { controller: one(objects as EpObjects, "Controller:OutdoorAir")[1], noLimit, says: summary.equipment.find((e) => e.equipmentMark === "RTU-1")?.outdoorAir };
+      };
+      for (const invalid of [true, "unverified", 0, -1, 101]) {
+        const rejected = compiled(blowThrough, { ...heating, economizer_high_limit_f: 72 }, { economizer: true, economizer_high_limit_f: invalid });
+        expect(one(rejected.objects as EpObjects, "Controller:OutdoorAir")[1].economizer_control_type).toBe("NoEconomizer");
+        expect(rejected.warnings.join(" ")).toContain("invalid economizer_high_limit_f");
+      }
+      expect(run({ economizer_high_limit_btu_lb: 61 }).controller.economizer_control_type).toBe("NoEconomizer");
+      const dryBulb = run({ economizer_high_limit_f: 70 });
+      expect(dryBulb.controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb", economizer_maximum_limit_dry_bulb_temperature: 21.111 });
+      expect(dryBulb.controller).not.toHaveProperty("economizer_maximum_limit_enthalpy");
+      expect(dryBulb.says).toContain("closed to minimum above 70 °F outdoors");
+      const both = run({ economizer_high_limit_f: 75, economizer_high_limit_btu_lb: 28 });
+      expect(both.controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb", economizer_maximum_limit_dry_bulb_temperature: 23.889 });
+      // 28 Btu/lb is 47 kJ/kg: the two scales start from different zeros.
+      expect(both.controller.economizer_maximum_limit_enthalpy as number).toBeCloseTo(47_264, -2);
+      expect(run({ economizer_high_limit_btu_lb: 28 }).controller).toMatchObject({ economizer_control_type: "DifferentialDryBulb" });
+      // The damper section wins over the part type.
+      expect(run({ economizer_high_limit_f: 65 }, { economizer_high_limit_f: 75 }).controller.economizer_maximum_limit_dry_bulb_temperature).toBeCloseTo(18.333, 3);
+      expect(run({}, { economizer_high_limit_f: 75 }).controller.economizer_maximum_limit_dry_bulb_temperature).toBeCloseTo(23.889, 3);
+      expect([dryBulb, both].flatMap((r) => r.noLimit)).toEqual([]);
+
+      const none = run({});
+      expect(none.controller.economizer_control_type).toBe("DifferentialDryBulb");
+      expect(none.noLimit).toEqual([expect.stringMatching(/^RTU-1: .*no humidity limit/)]);
+      expect(compiled(blowThrough, heating, { control: "fixed" }).warnings.join(" ")).not.toMatch(/economizer high limit/);
+    });
+
+    it("respects a fixed outdoor damper fed directly by the air connector without an intake section", () => {
+      const layout = unitSections({
+        connectors: oa,
+        sections: [
+          { id: "oa-damper", name: "1", role: "damper", params: { control: "fixed" } },
+          { id: "economizer", name: "2", role: "economizer" },
+        ],
+        sectionLinks: [{ id: "1", from: { kind: "connector", connectorId: "oa" }, to: { kind: "section", sectionId: "oa-damper" } }],
+      });
+      expect(layout.outdoorDamper?.id).toBe("oa-damper");
+      expect(sectionEconomizer(layout)).toBe(false);
     });
 
     it("isolates the return fan and its damper from the supply stream through a shared recovery section", () => {
@@ -1333,6 +1442,16 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
       expect(controller.economizer_control_type).toBe("DifferentialDryBulb");
       expect(controller.maximum_outdoor_air_flow_rate).toBeCloseTo(0.94389, 4); // Up to 2,000 cfm
       expect(one(unit(order, heating, "fixed"), "Controller:OutdoorAir")[1].economizer_control_type).toBe("NoEconomizer");
+    });
+
+    it("names a unit whose damper modulates without saying whether it is an economizer, and only that one", () => {
+      const warned = (over: Record<string, string | boolean>, damper: string, description?: string): readonly string[] =>
+        compiled(blowThrough, { heating_type: "none", ...over }, { control: damper }, description).warnings.filter((w) => /no free cooling/.test(w));
+      expect(warned({}, "modulating")).toEqual([expect.stringMatching(/^RTU-1: .*no free cooling.*"s_damper"/)]);
+      expect(warned({}, "modulating", "Economizer optional")).toHaveLength(1);
+      for (const quiet of [warned({ economizer: true }, "modulating"), warned({ economizer: false }, "modulating"), warned({}, "modulating", "Rooftop unit with economizer"), warned({}, "modulating", "No economizer"), warned({}, "fixed")]) expect(quiet).toEqual([]);
+      const control = (economizer: boolean) => one(unit(blowThrough, { heating_type: "none", economizer }, "modulating", "Rooftop unit with economizer"), "Controller:OutdoorAir")[1].economizer_control_type;
+      expect([control(true), control(false)]).toEqual(["DifferentialDryBulb", "NoEconomizer"]);
     });
 
     it("follows the damper over the description, and the description when the damper doesn't say", () => {

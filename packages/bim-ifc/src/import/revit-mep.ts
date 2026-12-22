@@ -1,4 +1,4 @@
-import { inchesOfDn, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
+import { inchesOfDn, nominalPipeInches, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * What Revit writes on each pipe, duct and fitting in its own property sets, read where the IFC objects for it are
@@ -126,8 +126,8 @@ export function statedRunLengthMm<T extends Pick<Property, "set" | "name">>(
 }
 
 const SIZE_SET = /^(?:PSet_Revit_)?Dimensions$/i;
-/** Revit's DN or inch label. Decimal and fractional inches must agree before a body is matched by OD. */
-const SIZE_LABEL = /^\s*(?:(\d+(?:\.\d+)?)\s*mm|(?:(\d*\.\d+|\d+)|(?:(\d+)\s+)?(\d+)\/(\d+))\s*["″])\s*(?:[øØ⌀]|\\X\\F8|\\X\\D8|\\X2\\(?:00F8|00D8|2300)\\X0\\)?\s*$/;
+/** Revit appends a diameter mark, sometimes escaped in the STEP file. */
+const DIAMETER_SUFFIX = /(?:[øØ⌀]|\\X\\F8|\\X\\D8|\\X2\\(?:00F8|00D8|2300)\\X0\\)$/i;
 
 /**
  * Compare every recognized label before property sets with identical names are collapsed.
@@ -137,12 +137,12 @@ export function revitNominalMm(values: readonly Property[]): number | null | und
   let nominal: number | undefined;
   for (const { set, name, value: label } of values) {
     if (name !== "Size" || !SIZE_SET.test(set)) continue;
-    const m = typeof label === "string" ? SIZE_LABEL.exec(label) : null;
-    if (!m) continue;
-    const inches = m[1] !== undefined ? inchesOfDn(Number(m[1]))
-      : m[2] !== undefined ? Number(m[2])
-      : Number(m[3] ?? 0) + Number(m[4]) / Number(m[5]);
-    if (inches === null || inches <= 0 || !Number.isFinite(inches * 25.4)) continue;
+    if (typeof label !== "string") continue;
+    const size = label.trim().replace(DIAMETER_SUFFIX, "").trim();
+    // Revit's Dimensions.Size also uses "15 mm" for DN15.
+    const metric = /^(\d+(?:\.\d+)?)\s*mm$/i.exec(size);
+    const inches = metric ? inchesOfDn(Number(metric[1])) : nominalPipeInches(size);
+    if (inches === null) continue;
     const mm = Number((inches * 25.4).toPrecision(15));
     if (nominal !== undefined && nominal !== mm) return null;
     nominal = mm;

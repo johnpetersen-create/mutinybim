@@ -2454,8 +2454,10 @@ async function applyAnalysisWritebacks(args: {
     }
 
     const chunks: Command[][] = [];
-    for (let offset = 0; offset < commands.length; offset += MAX_EDIT_BATCH_STEPS) {
-      chunks.push(commands.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
+    // Saved analysis records go in their own batch, last: a model server that doesn't store them yet still takes the loads.
+    const records = commands.filter((c) => c.type === "save_analysis_result");
+    for (const group of [commands.filter((c) => c.type !== "save_analysis_result"), records]) {
+      for (let offset = 0; offset < group.length; offset += MAX_EDIT_BATCH_STEPS) chunks.push(group.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
     }
 
     const parsedBatches: Command[] = [];

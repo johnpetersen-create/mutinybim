@@ -24,7 +24,8 @@ export interface RunPoint {
   readonly z: number;
 }
 
-export const RUN_DOMAINS = ["duct", "pipe", "conduit", "profile"] as const;
+export const AIR_RUN_DOMAIN = "duct";
+export const RUN_DOMAINS = [AIR_RUN_DOMAIN, "pipe", "conduit", "profile"] as const;
 export type RunDomain = (typeof RUN_DOMAINS)[number];
 export const ROUTING_PROFILE_FEATURE = "routing:profile_paths";
 
