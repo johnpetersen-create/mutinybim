@@ -4,8 +4,8 @@
  * A Revit size label can confirm a catalog outside diameter. A label of DN 15 on a 12.7 mm copper body
  * contradicts its listed outside diameter of 15.875 mm. With no label 12.7 mm is the listed OD for ⅜ in.
  */
-import type { RunSegment } from "@permitzip/bim-kernel";
-import { importIfc, scoreIfcImport } from "../src";
+import { keptSetsCurrent, keptSetsOf, landImport, type RunSegment } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc, scoreIfcImport } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { READ, linkedReasons, material, plan, segment, start } from "./revit-mep-fixtures";
 
@@ -13,6 +13,28 @@ const COLD = { "System Classification": "Domestic Cold Water", "System Name": "D
 const nominals = (p: ReturnType<typeof plan>) => p.records.filter((r): r is RunSegment => r.kind === "run_segment").map((r) => (r.size.shape === "pipe" ? r.size.nominalMm : null));
 
 describe("a pipe's Revit size label", () => {
+  it.each([12.7, 15.875])("retains source evidence but exports dimensions only for an unchanged %s mm body", (drawnMm) => {
+    const t = start();
+    const pipe = segment(t, "IFCPIPESEGMENT", "Copper", [0, 0, 3000], [3000, 0, 3000], { r: drawnMm / 2 });
+    material(t, "Copper", [pipe.id]);
+    t.pset("Mechanical", [pipe.id], COLD);
+    t.pset("Dimensions", [pipe.id], { Size: '1/2"' });
+    const q = t.add("IFCQUANTITYLENGTH", `'OriginalOutsideDiameter',$,$,${drawnMm},$`);
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_Manufacturer',$,$,(#${q})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe.id}),#${set}`);
+    const first = plan(t);
+    const group = first.report.pipeSizeReview?.groups[0];
+    const chosen = group ? importIfc(t.text(), { model: hostModel(), ...READ, reviewedPipeSizeGroups: [group.id] }) : first;
+    const { model } = landImport(hostModel(), chosen.records);
+    const run = Object.values(model.elements).find((el) => el.kind === "run_segment");
+    if (!run) throw new Error("Expected the catalog pipe to land");
+    expect(keptSetsOf(run, model.elements).map((s) => s.name)).toContain("Qto_Manufacturer");
+    expect(keptSetsCurrent(run, model.elements)).toBe(drawnMm === 15.875);
+    const out = exportIfc({ model, project: { id: "test", name: "Pipe" }, timeStamp: "2026-12-20T00:00:00" });
+    expect(out.text.includes("OriginalOutsideDiameter")).toBe(drawnMm === 15.875);
+    if (group) expect(out.report.warnings.join(" ")).toContain("1 quantity set kept from imported files left out");
+  });
+
   it("matches DN and inch labels to the listed outside diameter", () => {
     const t = start();
     const labels = ["15 mmø", "15 mm\\X\\F8", '1/2"ø'];
