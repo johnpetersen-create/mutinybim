@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, isLiveElement, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -51,6 +51,8 @@ export interface ScriptChangeReport {
   /** Derived from the checked model transition, independently of the script label. */
   readonly branchApprovalChange?: BranchApprovals;
   readonly resolvedStoreys?: readonly StoryRead[];
+  /** Records about something a step deletes that the script did not read, so its own report couldn't name them. */
+  readonly unreadRecords?: readonly string[];
   readonly summary: ScriptChangeSummary;
   readonly tier: ScriptApprovalTier;
   readonly changedIds: readonly string[];
@@ -108,10 +110,15 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     let model = head;
     const changed = new Set<string>();
     const resolvedStoreys: StoryRead[] = [];
+    const unreadRecords = new Set<string>();
     for (const batch of output.batches) {
+      const deleting = new Set(batch.commands.flatMap((c) => (c.type === "delete_elements" ? c.ids : [])));
       const landing = landingOf(batch, previewCtx, { ...(slice.undo ? { undo: slice.undo } : {}), ...(branchBase ? { branchBase } : {}) });
       const applied = withUpgradePolicy((f) => features.has(f), () => executeCommand(model, landing.command, landing.context));
       if (!applied.ok) return { refused: applied.error.message, kernel_code: applied.error.code, element_ids: [...applied.error.elementIds] };
+      if (deleting.size) for (const el of recordsDescribing(model.elements, new Set(applied.removedIds), deleting)) {
+        if (!slice.elements[el.id]) unreadRecords.add(describedRecordWords(el));
+      }
       if (applied.resolvedStoreys) resolvedStoreys.push(...applied.resolvedStoreys);
       for (const id of applied.changedIds) changed.add(id);
       for (const id of applied.removedIds) changed.add(id);
@@ -141,6 +148,6 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
       operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
     });
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

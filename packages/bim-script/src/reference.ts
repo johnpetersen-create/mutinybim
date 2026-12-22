@@ -8,6 +8,7 @@ import { kitExampleSource } from "./example-source";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
 import { stepRefusal } from "./output";
+import { CONTROL_DECLARATIONS, CONTROL_ENTRIES } from "./reference-controls";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
 
 /**
@@ -245,15 +246,15 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
 const EXTRA_MECHANICAL_ENTRIES: readonly KitEntry[] = [
   {
     name: "mechanical.linkSystems",
-    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or link it from a controller with `design: { kind: \"control\" }`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked.",
+    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or, for a control signal, link it with `design: { kind: \"control\" }` or `controls.link`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked. A control or signal link carries no air, so its members need no duct connector.",
     topics: ["mechanical", "hvac", "link", "service_link", "doas", "ahu", "chiller", "boiler", "bms", "controls", "hydronic", "schematic", "topology", "coupling", "erv", "ventilation", "served by", "wall cap", "intake hood", "no mechanical connector to serve", "link member", "air source"],
     signature: "linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult",
     example: `import { defineScript, equipment, mechanical, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@1", at: { x: units.ft(25), y: units.ft(10) }, mark: "VAV-1" });\n    mechanical.linkSystems(ctx, { sourceId: rtu.id, sourcePort: "supply", members: [{ elementId: vav.id, connector: "inlet" }], description: "Primary air feed", design: { kind: "flow", service: "supply_air", flowCfm: 1200, label: "SA" } });\n  },\n});\n`,
   },
   {
     name: "mechanical.createSchematicView",
-    summary: "Create a live composable mechanical schematic view (`\"hydronic_schematic\"` or `\"hvac_system_schematic\"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints.",
-    topics: ["mechanical", "hvac", "schematic", "diagram", "hydronic_schematic", "hvac_system_schematic", "cutaway", "sections", "controls", "view"],
+    summary: "Create a live composable mechanical schematic view (`\"hydronic_schematic\"` or `\"hvac_system_schematic\"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.",
+    topics: ["mechanical", "hvac", "schematic", "diagram", "hydronic_schematic", "hvac_system_schematic", "cutaway", "sections", "controls", "control point tags", "view"],
     signature: "createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult",
     example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "HVAC System Schematic", showInternalSections: true, showControls: true });\n  },\n});\n`,
   },
@@ -265,6 +266,7 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...EXTRA_STRUCTURAL_ENTRIES,
   ...EXTRA_BUILDING_ENTRIES,
   ...EXTRA_MECHANICAL_ENTRIES,
+  ...CONTROL_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
 ];
 
@@ -7479,13 +7481,14 @@ export interface LinkMechanicalSystemsSpec {
 }
 export interface LinkMechanicalSystemsResult {
   readonly linkId: string;
-  readonly adapter: "mechanical";
+  /** "controls" when an air source sends a control or signal link: such a link carries no air. */
+  readonly adapter: "mechanical" | "controls";
   readonly sourceId: string;
   readonly sourcePort?: string;
   readonly role?: string;
   readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
 }
-export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+${CONTROL_DECLARATIONS}export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
 export interface CreateMechanicalSchematicViewSpec {
   readonly kind: MechanicalSchematicViewKind;
   readonly name?: string;

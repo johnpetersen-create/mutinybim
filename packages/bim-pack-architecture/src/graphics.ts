@@ -1,5 +1,5 @@
-import { hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
-import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { openingFillOffsetMm, hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { FRAME_DEPTH_KEY, DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM, sectionalBackroomMm, SECTIONAL_TRACK_WIDTH_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
@@ -406,7 +406,11 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const f = frameOf(el, ctx.elements);
     if (!f) return null;
     const jamb = Math.min(JAMB_MM, f.width * 0.12);
-    const frameHalf = Math.min(f.face * 0.72, 48);
+    // Keep the mask and reveal on the wall. Only the sash and its frame stand off.
+    const across = el.kind === "opening" ? openingFillOffsetMm(el) : null;
+    const back = mul({ x: f.u.y, y: -f.u.x }, across ?? 0);
+    const depth = across !== null ? valueOf(el, ctx.elements, FRAME_DEPTH_KEY) : undefined;
+    const frameHalf = typeof depth === "number" && depth > 0 ? depth / 2 : Math.min(f.face * 0.72, 48);
     const glassHalf = Math.min(GLAZING_HALF_MM, frameHalf * 0.45);
     const innerA = add(f.a, mul(f.u, jamb));
     const innerB = add(f.b, mul(f.u, -jamb));
@@ -415,15 +419,15 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // White opening mask across wall thickness.
     out.push({
       form: "polyline",
-      points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
+      points: boxPoly(add(f.centre, back), f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face),
       closed: true,
       pen: "none",
       fill: "#ffffff",
     });
 
     // Continuous outer and inner wall-face sill lines.
-    const holeA = add(f.a, mul(f.u, -f.pastA));
-    const holeB = add(f.b, mul(f.u, f.pastB));
+    const holeA = add(add(f.a, back), mul(f.u, -f.pastA));
+    const holeB = add(add(f.b, back), mul(f.u, f.pastB));
     out.push({ form: "line", a: add(holeA, mul(f.n, f.face)), b: add(holeB, mul(f.n, f.face)), pen: "thin" });
     out.push({ form: "line", a: add(holeA, mul(f.n, -f.face)), b: add(holeB, mul(f.n, -f.face)), pen: "thin" });
 

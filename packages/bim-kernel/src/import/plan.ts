@@ -494,6 +494,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     l.linked.set(reason, (l.linked.get(reason) ?? 0) + count);
   };
 
+  const depthFills = new Map<string, ImportProduct[]>();
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
   // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
   const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
@@ -514,6 +515,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (answer.ok) {
       chosen.push({ product, choice: answer.choice });
+      // A host cannot convert as a solid when its displaced fill has no reproducible cut.
+      if (product.hostId && typeof answer.choice.options.fillDepthField === "string") {
+        const fills = depthFills.get(product.hostId);
+        if (fills) fills.push(product);
+        else depthFills.set(product.hostId, [product]);
+      }
       continue;
     }
     const leave = () => {
@@ -686,6 +693,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       note,
       hostFromShape,
       openingsIn,
+      depthFills: depthFills.get(product.sourceId),
     };
     const proposal = proposals.get(product.sourceId);
     let staged;

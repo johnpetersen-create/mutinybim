@@ -171,7 +171,7 @@ export const WINDOW_BODY: ClassSolidsRow = {
     if (!h) return null;
     const out: ClassSolidPart[] = [];
     const sillTop = h.lo + SILL_MM;
-    const sillHalf = h.wallMm / 2 + SILL_PROUD_MM;
+    const sillHalf = h.measuredFill ? h.frameMm / 2 : h.wallMm / 2 + SILL_PROUD_MM;
     out.push(box(h, h.a - h.past.start, h.b + h.past.end, -sillHalf, sillHalf, h.lo, sillTop));
     frame(h, sillTop, out);
     const d = h.frameMm / 2;

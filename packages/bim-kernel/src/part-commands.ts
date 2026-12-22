@@ -7,7 +7,7 @@ import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { MESH_FILE_KIND, meshFileIdsOf } from "./part-model/mesh-file";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
-import { TrackedReader, requireKind } from "./model";
+import { TrackedReader, openingPosition, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
@@ -30,6 +30,7 @@ import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
 import { authoredFieldValue, directTouchedIdsOf, finish, recordDirectTouched, refuse, withReportingSettings, type AuthoredWrite, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
+import { describedRecordList, descriptionIndex, descriptionsOf, recordsDescribing } from "./kinds/describes";
 import { isEmptyStarterLevel } from "./commands/levels";
 import { applyTextReplaces, textReplaceOpsSchema } from "./annotation/text-patch";
 import {
@@ -160,9 +161,9 @@ export const partCommandSchemas = [
     ids: z.array(idSchema).min(1).max(500),
     /**
      * What happens to things that depend on what you delete:
-     * refuse: nothing is deleted and the dependents are listed (zones it serves or that hold it among them);
-     * disconnect: connections are cut and zones stop naming it, other dependents still refuse;
-     * cascade: dependents (tags, hosted parts, a type's parts) are deleted too, connections cut and zones stop naming it.
+     * refuse: nothing is deleted and the dependents are listed (zones it serves or that hold it, and records about it, among them);
+     * disconnect: connections are cut, zones stop naming it and records about it stay and are listed, other dependents still refuse;
+     * cascade: dependents (tags, hosted parts, a type's parts, records about it) are deleted too, connections cut and zones stop naming it.
      */
     policy: z.enum(["refuse", "disconnect", "cascade"]),
   }),
@@ -616,7 +617,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         // On a short wall centre the whole hole if both 50 mm margins cannot fit.
         const margin = Math.min(50, (len - left - right) / 2);
         const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
-        const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
+        const nextPos = roundVec(openingPosition(host, nextOffset, el));
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
         const nextSide: 1 | -1 = flipSide ? (currentSide === -1 ? 1 : -1) : currentSide;
@@ -860,7 +861,7 @@ interface DeletePlan {
   readonly blocking: ElementId[];
 }
 
-function planDelete(reader: TrackedReader, requested: readonly ElementId[], policy: "refuse" | "disconnect" | "cascade"): DeletePlan {
+function planDelete(reader: TrackedReader, requested: readonly ElementId[], policy: "refuse" | "disconnect" | "cascade", descriptions: ReturnType<typeof descriptionIndex>): DeletePlan {
   const model = reader.model;
   const net = networkOf(model);
   const removed = new Set<ElementId>(requested);
@@ -868,6 +869,8 @@ function planDelete(reader: TrackedReader, requested: readonly ElementId[], poli
   const dependentsOf = (id: ElementId): ElementId[] => {
     const el = model.elements[id];
     const out: ElementId[] = [...net.dependents(id)];
+    // A record can itself have dependents. Use the same visited set and frontier for all of them.
+    if (policy === "cascade") for (const record of descriptions.get(id) ?? []) out.push(record.id);
     // Records hosted on it (openings, hosted items with hostId, branch takeoffs) go with it.
     for (const hosted of hostedIds(model.elements, id)) {
       if (model.elements[hosted]) out.push(asElementId(hosted));
@@ -992,7 +995,8 @@ function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
-  const plan = planDelete(reader, ids, command.policy);
+  const descriptions = descriptionIndex(model.elements);
+  const plan = planDelete(reader, ids, command.policy, descriptions);
   // The starter Level 1 is the empty model's only floor: it goes once there is another level to draw on.
   for (const id of plan.removed) {
     const el = model.elements[id];
@@ -1012,7 +1016,9 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   ];
   // Zones that stay but name something going: the unit serving them, or a member space.
   const zoneRefs = zonesNaming(model, plan.removed);
-  if (plan.blocking.length > 0 || (command.policy === "refuse" && (cutsOutside.length > 0 || zoneRefs.length > 0))) {
+  const described = descriptionsOf(descriptions, plan.removed, new Set(ids));
+  const recordRefs = described.filter((el) => !plan.removed.has(el.id));
+  if (plan.blocking.length > 0 || (command.policy === "refuse" && (cutsOutside.length > 0 || zoneRefs.length > 0 || recordRefs.length > 0))) {
     const what: string[] = [];
     if (plan.blocking.length > 0) {
       const names = plan.blocking.slice(0, 5).map((id) => label(reader.get(id)));
@@ -1023,8 +1029,11 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       const names = zoneRefs.slice(0, 5).map((z) => z.name);
       what.push(`${plural(zoneRefs.length, "zone")} that ${zoneRefs.length === 1 ? "names" : "name"} it (${names.join(", ")}${zoneRefs.length > 5 ? ", …" : ""})`);
     }
+    if (command.policy === "refuse" && recordRefs.length > 0) {
+      what.push(`${plural(recordRefs.length, "record")} that ${recordRefs.length === 1 ? "describes" : "describe"} it (${describedRecordList(recordRefs)})`);
+    }
     const options = command.policy === "refuse" ? "Delete them too, or cut the connections and keep the rest" : "Delete them too";
-    const zoneIds = command.policy === "refuse" ? zoneRefs.map((z) => z.id) : [];
+    const zoneIds = command.policy === "refuse" ? [...zoneRefs, ...recordRefs].map((el) => el.id) : [];
     refuse("has_dependents", `Nothing deleted: this would leave ${what.join(" and ")} pointing at nothing. ${options}.`, [...plan.blocking, ...zoneIds, ...ids]);
   }
   const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts);
@@ -1076,10 +1085,13 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   }
   // Parts that stood on a deleted slab stay where they are; their host now names a slab that is gone.
   const stranded = partsHostedOn(model, plan.removed);
+  const recordsGone = described.filter((el) => plan.removed.has(el.id));
   const summary = [
     ...runs.summary,
     ...(prunedFittings.length > 0 ? [`Pruned ${plural(prunedFittings.length, "orphaned fitting")}`] : []),
     ...(unservedZones.length > 0 ? [`${plural(unservedZones.length, "zone")} no longer ${unservedZones.length === 1 ? "names" : "name"} what was deleted`] : []),
+    ...(recordRefs.length > 0 ? [`${plural(recordRefs.length, "record")} still ${recordRefs.length === 1 ? "names" : "name"} what was deleted (${describedRecordList(recordRefs)})`] : []),
+    ...(recordsGone.length > 0 ? [`Deleted ${plural(recordsGone.length, "record")} that described it (${describedRecordList(recordsGone)})`] : []),
     ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : []),
   ];
   const done = finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
@@ -1559,6 +1571,10 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   const organizationHolders = organizationUsers(model, removed);
   if (organizationHolders.length > 0) {
     refuse("undo_refused", `${plural(organizationHolders.length, "element or view", "elements or views")} now use${organizationHolders.length === 1 ? "s" : ""} the group, phase or filter this change added; undo would leave them without it`, organizationHolders.slice(0, 50));
+  }
+  const records = recordsDescribing(working, new Set(removed));
+  if (records.length > 0) {
+    refuse("undo_refused", `${plural(records.length, "record")} added since ${records.length === 1 ? "describes" : "describe"} what this change added (${describedRecordList(records)}); undo or delete ${records.length === 1 ? "it" : "them"} first`, records.slice(0, 50).map((el) => el.id));
   }
   const authored: AuthoredWrite[] = [];
   for (const w of target.authored) {

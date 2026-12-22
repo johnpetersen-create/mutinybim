@@ -3,7 +3,7 @@
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { elementClass, fieldProviderRegistry, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
+import { elementClass, elementKindTable, fieldProviderRegistry, kindNatureOf, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -20,8 +20,8 @@ import type { ModelStore } from './model-store'
 import { MountingPlaneProperties } from './MountingPlaneDialog'
 import { AddonComponent, useContributionsVersion } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
-import { PART_SECTION } from './contributions/slots'
-import type { PartSectionProps } from './contributions/types'
+import { INSPECTOR_SECTION, PART_SECTION } from './contributions/slots'
+import type { InspectorSectionProps, PartSectionProps } from './contributions/types'
 import { PartProperties, type SaveLabel } from './PartProperties'
 import { savedSliderSource } from './inspector/saved-slider-source'
 import type { PartPositionPreview } from './inspector/PartPositionControls'
@@ -269,7 +269,9 @@ export function SelectionPanel({
             <PartSections
               part={el}
               type={definition}
+              model={view}
               canEdit={canEdit}
+              onCommand={(c, label) => session.submitCommand(c, label)}
               onMount={(mount) => session.setPartMount(el.id, mount)}
               onIntake={(connectorId, choice) => session.setPartIntake(el.id, connectorId, choice)}
               flexCandidates={() => session.flexCandidates(el.id)}
@@ -302,11 +304,12 @@ export function SelectionPanel({
           </Item>
         ))}
       </ItemGroup>
+      {view && session && <RecordSections model={view} elementId={el.id} elementKind={el.kind} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />}
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
       {view && session && <StructuralAnnotationControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
-      {view && session && !NON_SURFACE_KINDS.has(el.kind) && (
+      {view && session && !NON_SURFACE_KINDS.has(el.kind) && !isRecordKind(el.kind) && (
         <>
           <Separator />
           <MaterialFinishPanel
@@ -449,6 +452,26 @@ function ResizeForm({
         {!canEdit && <TooltipContent>Live editing isn&apos;t connected, so changes can&apos;t be saved</TooltipContent>}
       </Tooltip>
     </form>
+  )
+}
+
+/** An add-on's record (a control point) has no surface to finish. */
+function isRecordKind(kind: string): boolean {
+  const row = elementKindTable().row(kind)
+  return row !== undefined && kindNatureOf(row) === 'record'
+}
+
+/** The add-on sections that edit an element of this kind (`inspector-section`). */
+function RecordSections({ elementKind, ...props }: InspectorSectionProps & { readonly elementKind: string }) {
+  useContributionsVersion()
+  return (
+    <>
+      {componentContributions(INSPECTOR_SECTION)
+        .filter((c) => c.elementKind === elementKind)
+        .map((c) => (
+          <AddonComponent key={`${c.id}:${props.elementId}`} contribution={c} props={props} />
+        ))}
+    </>
   )
 }
 

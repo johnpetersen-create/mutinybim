@@ -136,7 +136,11 @@ export interface FlexCandidate {
 export interface PartSectionProps {
   readonly part: PartInstance
   readonly type: PartTypeDefinition
+  /** The model as saved and predicted; null until it is read. */
+  readonly model: ModelState | null
   readonly canEdit: boolean
+  /** One undoable edit; what stopped it, or null. */
+  readonly onCommand: (command: Command, label?: string) => string | null
   readonly onMount: (mount: 'as_drawn' | PartMount) => string | null
   readonly onIntake: (connectorId: string, choice: IntakeChoice | null) => string | null
   readonly flexCandidates: () => readonly FlexCandidate[]

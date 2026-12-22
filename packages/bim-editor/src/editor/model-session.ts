@@ -239,7 +239,7 @@ export interface CatalogEntry {
 
 export type DeletePlan =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[] }
+  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it), or left naming what is gone (its control points). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[]; /** True when deleting all of these takes records in `unlinked` too. */ readonly canTakeAll?: boolean }
   | { readonly kind: 'refused'; readonly message: string }
 
 interface UndoEntry {
@@ -5297,12 +5297,14 @@ export class ModelSession {
         return { id, label: el ? describeElement(view, el) : id }
       })
     const cut = kernel.executeCommand(view, { type: 'delete_elements', ids: [...ids], policy: 'disconnect' })
+    const all = cut.ok && dependents.length > 0 ? kernel.executeCommand(view, { type: 'delete_elements', ids: [...ids], policy: 'cascade' }) : null
+    const canTakeAll = all?.ok === true && dependents.every((d) => !all.model.elements[d.id])
     const runLinks = ids.reduce((n, id) => {
       const el = view.elements[id]
       return n + (el ? kernel.linksOf(el).filter(([, link]) => !ids.includes(link.elementId)).length : 0)
     }, 0)
     const connections = runLinks + ids.reduce((n, id) => n + view.connections.filter((c) => c.a.elementId === id || c.b.elementId === id).length, 0)
-    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}) }
+    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}), ...(canTakeAll ? { canTakeAll } : {}) }
   }
 
   deleteElements(ids: readonly string[], policy: 'refuse' | 'disconnect' | 'cascade'): string | null {

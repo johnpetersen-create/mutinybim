@@ -54,8 +54,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Draws four synthetic grids 18 inches apart on a plan at 1/8 inch scale. The plan jogs their overlapping bubbles apart in the drawing only, and documents.gridHeads places the K head by hand so automatic layout leaves it alone. Grid positions, names and ids never change.",
     topics: ["grid", "grid head", "grid bubble", "jog", "jogged grid", "overlapping bubbles", "documents.gridHeads", "ViewProps.gridHeads", "plan annotation", "drafting"] },
   { name: "slab-types", title: "Slab types, legend and top of structural concrete notes",
-    builds: "Defines slab type S1 (thickness, bar size, spacing, direction, layer) as an element type, draws two S1 slabs at different elevations, and creates the one tag style that prints either the model-linked slab note or the type key. The legend reads the same type data; a slab concrete schedule can add the type column beside its quantities.",
-    topics: ["slab type", "slab legend", "slab note", "TOSC", "top of structural concrete", "struct.slab_mark", "slab reinforcement", "slab quantities", "create_element_type", "tag style", "struct.slab_tag_note"] },
+    builds: "Defines slab type S1 (thickness, bar size, spacing, direction, layer) as an element type, draws two S1 slabs at different elevations, and creates the one tag style that prints either the model-linked slab note or the type key. A Structural schedule template totals the two slabs by type, scoped to this example.",
+    topics: ["slab type", "slab legend", "slab note", "TOSC", "top of structural concrete", "struct.slab_mark", "slab reinforcement", "slab quantities", "concrete takeoff", "schedule template", "create_element_type", "tag style", "struct.slab_tag_note"] },
   { name: "structural-plan-symbols", title: "Structural deck and reinforcement plan symbols",
     builds: "Places a bare metal roof deck note, a composite deck note whose TOSC line states a slab's own elevation (linked), a hand-written composite note (manual) and a negative-moment note with two tapered leaders. Drafting notes only: nothing is modeled or designed, and a missing figure is left out.",
     topics: ["plan symbol", "deck symbol", "metal deck", "composite deck", "TOSC", "negative moment", "reinforcement note", "tapered leader", "boxed note", "drafting.structuralSymbol", "drafting.structuralSymbolLinks", "drafting.refreshStructuralSymbol", "structural.deck_bare", "structural.deck_composite", "structural.negative_moment_note"] },
@@ -1669,6 +1669,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee. Needs licensed review.",
     topics: ["structural", "precast", "prestressed", "pretensioned", "double tee", "12DT34", "inverted tee", "parking garage", "strand", "camber", "transfer stress", "ACI 318", "PCI", "flexural strength", "phi Mn", "calc block", "struct.prestressed_member"],
+  },
+  {
+    name: "control-points",
+    title: "Control points: tags on the schematic and a points list, from the same records",
+    builds: "Two rooftop units with their own controllers, a relay panel, a shared exhaust fan that starts on either supply fan's proof and a toilet fan started by a ceiling occupancy sensor. Each unit gets starter points from the sections it has (controls.starterPoints, controls.addPoints), the devices are wired with controls.link, and sheet M-701 shows the tagged HVAC system schematic beside the live points list (controls.pointsList).",
+    topics: ["controls", "control points", "points list", "point schedule", "BAS", "BMS", "DDC", "sequence of operations", "economizer", "CO2 sensor", "demand control ventilation", "exhaust interlock", "occupancy sensor", "relay panel", "rooftop unit", "controls schematic", "signal lines"],
   },
   {
     name: "path-of-travel",

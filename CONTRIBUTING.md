@@ -102,12 +102,26 @@ npm run demo:enlarged    # enlarged plans, sections & elevations callout showcas
 npm run demo:mechanical  # legacy mechanical duct fixture (f-a-demo)
 ```
 
-`npm ci` installs exactly what `package-lock.json` lists. Use `npm install`
-only when you change dependencies, and commit the updated lockfile.
+`npm ci` installs exactly what `package-lock.json` lists. To add, update or
+remove a package, see [Change a dependency](#change-a-dependency).
 
 The demo keeps the model in memory. It needs no database, no Docker and no
 accounts or keys. To work against the real model server and its Postgres
 store, run `docker compose up --build` instead (see the README).
+
+### Change a dependency
+
+1. Edit the `package.json` that uses it. Pin an exact version, such as `1.2.3`.
+2. Run `npx npm@11 install --package-lock-only --ignore-scripts` to update
+   `package-lock.json`. The npm that comes with Node 22 would also remove
+   `libc` entries from it.
+3. Run `npm ci` to install the result.
+4. Commit `package.json` and `package-lock.json` together.
+
+The model server and the docs site have their own lockfiles. For those, add
+`--prefix services/bim-authority` or `--prefix tools/docs-site` to both
+commands. CI fails if a lockfile doesn't match its `package.json` files. To
+check that yourself, run `node scripts/check-lockfiles.mjs`.
 
 ## Test
 
@@ -116,6 +130,7 @@ npm test               # unit tests (Jest)
 npm run typecheck      # TypeScript for everything
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
 npm run lint:types     # Unsafe uses of `any` and unhandled promises
+npm run check:guards   # Layers, trade words, lengths and full-model scans (seconds)
 ```
 
 For a short feedback loop, fetch `origin/main` and run `npm run check:changed`.
@@ -125,7 +140,12 @@ that Git does not ignore. It checks the contents on disk. Use
 `npm run check:changed -- --base HEAD` for local edits only, or add
 `--dry-run` after `--` to list the selected suites without running checks.
 
-Jest first counts changed tests and suites related by imports. For up to
+It always runs `npm run check:guards` first when anything but skipped Markdown
+changed. These tests read the source as text, so imports rarely lead to them.
+The list is in `scripts/check-guards.mjs`. The command fails if a test that only
+reads files is missing from it.
+
+Jest then counts changed tests and suites related by imports. For up to
 100 suites, the command lints the changed JS and TS files, runs
 `npm run typecheck`, then runs only the listed suites (two workers,
 1 GB idle memory limit per worker). Zero suites skips test execution.

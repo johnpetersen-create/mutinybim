@@ -84,6 +84,9 @@ function main() {
     }
   }
 
+  // Imports rarely lead to these, and they take seconds, so they run even when the rest is refused.
+  if (code.length || broad.length) run(process.env.npm_execpath, "run", "check:guards");
+
   if (broad.length) {
     console.error("Cannot safely scope these changes:", ...broad);
     throw new Error(fullChecks);

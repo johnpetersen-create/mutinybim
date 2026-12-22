@@ -84,7 +84,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 40 |
+| Lint rules | 41 |
 | Load sections | 3 |
 | Materials | 17 |
 | Measure rules | 1 |
@@ -114,12 +114,12 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 5 |
+| Add-on library rows | 6 |
 | Block tables | 7 |
 | Built-in part types | 41 |
 | Calculations | 18 |
 | Clearance purposes | 1 |
-| Commands | 6 |
+| Commands | 7 |
 | Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
@@ -127,20 +127,21 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Diagram graphs | 3 |
 | Diagram layouts | 3 |
 | Disciplines | 1 |
-| Element kinds | 5 |
-| Field providers | 2 |
+| Element classes | 1 |
+| Element kinds | 6 |
+| Field providers | 3 |
 | Fitting families | 20 |
 | Linked model categories in plans | 5 |
 | Linked model elements as reference geometry | 4 |
-| Lint rules | 8 |
+| Lint rules | 14 |
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 3 |
-| Parameter sets | 3 |
+| Pack reads | 6 |
+| Parameter sets | 4 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
 | Schematic role glyphs | 32 |
@@ -201,7 +202,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 14 |
+| Add-on library rows | 15 |
 | Block dependencies | 1 |
 | Bodies by class | 10 |
 | Calculation sheets | 2 |

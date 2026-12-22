@@ -183,6 +183,14 @@
     "conduit-bend-radius",
     "conduit-size-unlisted"
   ],
+  "packages/bim-pack-mechanical/__tests__/control-points.test.ts": [
+    "control-device-no-point",
+    "control-interlock-source-missing",
+    "control-object-used-twice",
+    "control-point-no-controller",
+    "control-point-no-device",
+    "control-terminal-used-twice"
+  ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
     "makeup-air-tempering-unknown",
@@ -240,6 +248,9 @@
   ],
   "packages/bim-pack-plumbing/__tests__/sewer-walk-branches.test.ts": [
     "sewer-walk"
+  ],
+  "packages/bim-pack-plumbing/__tests__/vent-roof-terminal.test.ts": [
+    "vent-roof-terminal"
   ],
   "packages/bim-pack-plumbing/__tests__/ws2-plumbing-lint-rules.test.ts": [
     "backflow-protection-insufficient",

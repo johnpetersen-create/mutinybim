@@ -3815,6 +3815,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             checks: checkLines(got.check),
             ...(got.change.resolvedStoreys ? { resolved_storeys: capped(got.change.resolvedStoreys, MAX_FINDINGS).shown } : {}),
             ...(previewNativeWarnings.length > 0 ? { warnings: previewNativeWarnings } : {}),
+            ...(got.change.unreadRecords ? { unread_records_about_deleted: capped(got.change.unreadRecords, MAX_FINDINGS).shown } : {}),
             ...(got.clashes ? { clashes: got.clashes } : {}),
             ...(got.duplicates ? { duplicates: got.duplicates } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),

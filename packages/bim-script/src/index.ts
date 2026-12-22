@@ -80,6 +80,7 @@ export * from "./kit-plumbing";
 export * from "./kit-structural";
 export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
+export * from "./kit-controls";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";

@@ -1,18 +1,4 @@
 {
-  "apps/mutinybim-web/client/merges.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
   "apps/mutinybim-web/client/upload.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 3

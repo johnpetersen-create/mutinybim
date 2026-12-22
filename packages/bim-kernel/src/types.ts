@@ -448,7 +448,7 @@ export interface Opening extends ModelElementBase, ElementCore {
   readonly offset: number;
   readonly width: number;
   readonly height: number;
-  /** Derived: world position of the centre on the host wall. */
+  /** Derived: world position of the fill centre, or the cut centre when unfilled. */
   readonly position: Vec2;
 }
 
