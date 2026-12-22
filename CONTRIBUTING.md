@@ -76,6 +76,7 @@ You need Node 22 or newer and Git.
 git clone https://github.com/permitzip/mutinybim.git
 cd mutinybim
 npm install
+npm ci --prefix services/bim-authority  # the model server's own packages, for its type check and tests
 npm run demo             # default Arch + MEP showcase editor at http://localhost:3095
 npm run demo:arch        # architecture-only 2-story pavilion showcase
 npm run demo:electrical  # commercial electrical power, lighting, controls & one-line showcase
@@ -91,23 +92,24 @@ store, run `docker compose up --build` instead (see the README).
 
 ```bash
 npm test               # unit tests (Jest)
-npm run typecheck      # TypeScript for packages
-npm run typecheck:web  # Web server, client and tests
-npm run typecheck:fast # Packages, web and model server with TypeScript 7
+npm run typecheck      # TypeScript for everything
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
 ```
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
 Fetch `origin/main` first. Local checks compare with the common ancestor of
 your branch and `origin/main`. CI uses the base of the PR or merge group.
-Run `npm run typecheck:authority` separately for the model server.
 
-While you work, run `npm run typecheck:fast`. It checks all three projects with
-TypeScript 7, much faster than the TypeScript 5.9 checks, and stops at the
-first project with errors. Run `npm ci` in `services/bim-authority` once first,
-or that project reports missing modules. CI runs the fast check too.
-TypeScript 5.9 remains the authoritative check, so run the commands above
-before you open a pull request.
+`npm run typecheck` checks the packages, web app, thermal worker and model
+server in turn, and stops at the first one with errors. To check one, run
+`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
+`typecheck:authority`.
+
+TypeScript 7 (`@typescript/native` in `package.json`) does all the type
+checking. The package named `typescript` is version 6, installed only because
+ESLint's TypeScript parser needs the older compiler library. Don't use it for
+anything else. When typescript-eslint has stable TypeScript 7 support, remove
+version 6 and rename `@typescript/native` to `typescript`.
 
 Mark class members that override a base member with `override`. In product
 TypeScript, use `unknown` for untyped inputs and narrow them before use.
@@ -275,7 +277,7 @@ engineering reports, never to code, models or pull requests (see
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm run typecheck:web`, `npm test`, `npm run lint`);
+   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.

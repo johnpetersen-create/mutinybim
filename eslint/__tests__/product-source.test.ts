@@ -1,8 +1,16 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
 import { Linter } from "eslint";
-import ts from "typescript";
+import { API } from "@typescript/native/sync";
 import config from "../../eslint.config.mjs";
+
+const typescript = new API();
+afterAll(() => typescript.close());
+const compilerOptions = (project: string) => {
+  const { options, errors } = typescript.parseConfigFile(project);
+  expect(errors).toEqual([]);
+  return options;
+};
 
 const linter = new Linter();
 const lint = (filename: string, source: string) =>
@@ -46,10 +54,7 @@ it("leaves test doubles outside product lint", () => {
 
 it.each(["packages/tsconfig.bim.json", "apps/mutinybim-web/tsconfig.json", "services/bim-authority/tsconfig.json"])(
   "requires explicit overrides in %s", (file) => {
-    const project = ts.getParsedCommandLineOfConfigFile(file, {}, {
-      ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw Error(String(diagnostic.messageText)); },
-    });
-    expect(project?.options.noImplicitOverride).toBe(true);
+    expect(compilerOptions(file).noImplicitOverride).toBe(true);
   },
 );
 
@@ -77,14 +82,11 @@ it("checks plumbing fixtures but excludes test data", () => {
 });
 
 it("checks side-effect imports and resolves the viewer's stylesheets by name", () => {
-  const project = ts.getParsedCommandLineOfConfigFile("packages/tsconfig.bim.json", {}, {
-    ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw Error(String(diagnostic.messageText)); },
-  });
-  if (!project) throw Error("Missing packages project");
-  expect(project.options.noUncheckedSideEffectImports).toBe(true);
-  expect(project.options.allowArbitraryExtensions).toBe(true);
-  const viewer = "packages/bim-viewer/src/schedules-demo.ts";
-  const resolve = (name: string) => ts.resolveModuleName(name, viewer, project.options, ts.sys).resolvedModule;
+  const options = compilerOptions("packages/tsconfig.bim.json");
+  expect(options.noUncheckedSideEffectImports).toBe(true);
+  expect(options.allowArbitraryExtensions).toBe(true);
+  const resolver = typescript.createModuleResolver(options);
+  const resolve = (name: string) => resolver.resolveModuleName(name, "packages/bim-viewer/src").resolvedModule;
   expect(resolve("@permitzip/bim-grid/grid.css")).toBeDefined();
   expect(resolve("@permitzip/bim-schedules-ui/schedules.css")).toBeDefined();
   expect(resolve("@permitzip/bim-grid/gird.css")).toBeUndefined();

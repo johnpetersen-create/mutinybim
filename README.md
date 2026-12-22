@@ -227,7 +227,7 @@ Other root commands:
 
 ```bash
 npm test           # unit tests (Jest)
-npm run typecheck  # TypeScript across the packages
+npm run typecheck  # TypeScript for everything (first run: npm ci --prefix services/bim-authority)
 npm run lint       # ESLint, including the boundary and license rules
 npm run example -- rooftop-unit   # run an example script against a fresh model (packages/bim-script/examples)
 npm run mutinybim-script -- run script.json --slice slice.json   # run a script against a model slice
