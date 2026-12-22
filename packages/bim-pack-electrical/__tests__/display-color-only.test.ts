@@ -15,10 +15,12 @@ installFirstPartyAddOns();
 const OUTLINE = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
 
 /** A room of four walls and a floor slab, all of one dark material saved with `extra`. */
-function room(extra: Record<string, unknown>): ModelState {
+function room(extra: Record<string, unknown>, slabFirst = false): ModelState {
+  const slab = { type: "create_element", elementId: "s1", kind: "slab", levelId: "L1", placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } } as unknown as Command;
   const commands: Command[] = [
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     { type: "save_catalog_entry", entry: { type: "material", id: "project.dark_board", name: "Dark board", color: "#4d4d4d", ...extra } } as unknown as Command,
+    ...(slabFirst ? [slab] : []),
     {
       type: "add_architecture",
       levelId: "L1",
@@ -27,7 +29,7 @@ function room(extra: Record<string, unknown>): ModelState {
       openings: [],
       casework: [],
     } as unknown as Command,
-    { type: "create_element", elementId: "s1", kind: "slab", levelId: "L1", placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } } as unknown as Command,
+    ...(slabFirst ? [] : [slab]),
     { type: "set_element_values", elementIds: ["w0", "w1", "w2", "w3", "s1"], values: { "material.id": "project.dark_board" } },
   ];
   return withUpgradePolicy(() => true, () => {
@@ -57,12 +59,24 @@ describe("a room whose walls and floor have a display colour only", () => {
     expect(reflectances(room({ displayColorOnly: true, reflectance: 0.3 }))).toMatchObject({ wall: 0.3, floor: 0.3, source: "materials" });
   });
 
-  it("the Radiance export gives it a neutral grey, not the display colour", () => {
-    const rad = (m: ModelState) => exportRadianceScene(m).materialsRad.split("\n\n").find((block) => block.includes("project.dark_board")) ?? "";
-    const rgb = (block: string) => block.trim().split("\n").at(-1)?.split(" ").slice(1, 4);
-    const [r, g, b] = rgb(rad(room({ displayColorOnly: true }))) ?? [];
-    expect(r).toBeDefined();
-    expect(new Set([r, g, b]).size).toBe(1);
+  /** The five numbers of each `void plastic` material the Radiance export writes, by its name. */
+  const plastics = (m: ModelState) =>
+    Object.fromEntries(exportRadianceScene(m).materialsRad.split("\n\n").flatMap((block) => {
+      const lines = block.trim().split("\n");
+      const head = lines[0]?.split(" ");
+      return head?.[1] === "plastic" ? [[head[2]!, lines.at(-1)!.split(" ").slice(1, 4).map(Number)]] : [];
+    }));
+
+  it("the Radiance export gives each kind its own default surface, as with no material, in either order", () => {
+    for (const slabFirst of [false, true]) {
+      const shown = plastics(room({ displayColorOnly: true }, slabFirst));
+      expect(shown["default_wall"]).toEqual([0.5, 0.5, 0.5]);
+      expect(shown["default_slab"]).toEqual([0.35, 0.35, 0.35]);
+      expect(shown["project.dark_board"]).toBeUndefined();
+    }
+    // A stated reflectance still wins: the material goes out as itself.
+    const stated = plastics(room({ displayColorOnly: true, reflectance: 0.3 }));
+    expect(stated["project.dark_board"]?.map((v) => Math.round(v * 100) / 100)).toEqual([0.3, 0.3, 0.3]);
   });
 });
 

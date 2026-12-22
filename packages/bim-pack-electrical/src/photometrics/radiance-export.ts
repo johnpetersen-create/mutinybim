@@ -170,7 +170,9 @@ export function exportRadianceScene(
 
   // Material registry collector
   const emittedMaterials = new Map<string, string>();
-  const registerMaterial = (mat: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+  const registerMaterial = (given: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+    // An opaque colour shown only for display is no surface: the element's own default surface stands, as with none.
+    const mat = given && forceGlazingTVis === undefined && !isGlazingMaterial(given) && !materialStatesSurface(given) ? null : given;
     const id = sanitizeId(mat?.id ?? fallbackId);
     if (emittedMaterials.has(id)) return id;
 
