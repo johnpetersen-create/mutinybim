@@ -85,9 +85,8 @@ git fetch upstream
 git switch --no-track -c my-change upstream/main
 ```
 
-The checks below compare with `origin/main`, which is your fork's copy. If it
-is behind, select **Sync fork** on your fork's GitHub page, then run
-`git fetch origin`.
+The checks below find this repository's `main` through that remote, so your
+fork's own `main` can be behind.
 
 Install the packages and start the demo:
 
@@ -133,9 +132,9 @@ npm run lint:types     # Unsafe uses of `any` and unhandled promises
 npm run check:guards   # Layers, trade words, lengths and full-model scans (seconds)
 ```
 
-For a short feedback loop, fetch `origin/main` and run `npm run check:changed`.
-It compares the working tree with the common ancestor of HEAD and
-`origin/main`, including committed, staged, unstaged and untracked files
+For a short feedback loop, run `npm run check:changed`.
+It compares the working tree with the commit where your branch left this
+repository's `main`, including committed, staged, unstaged and untracked files
 that Git does not ignore. It checks the contents on disk. Use
 `npm run check:changed -- --base HEAD` for local edits only, or add
 `--dry-run` after `--` to list the selected suites without running checks.
@@ -161,8 +160,9 @@ more than 100 suites, it exits unsuccessfully with full-check instructions.
 Keep running the full checks and `npm test` before review. CI is unchanged.
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
-Fetch `origin/main` first. Local checks compare with the common ancestor of
-your branch and `origin/main`. CI uses the base of the PR or merge group.
+CI compares with the base of the PR or merge group. Local checks use the commit
+where your branch left `main`, and print it. They never fetch. If your copy
+of `main` is missing or older than your branch, they stop with the command to run.
 
 `npm run typecheck` checks the packages, web app, thermal worker and model
 server in turn, and stops at the first one with errors. To check one, run
@@ -261,7 +261,8 @@ Use `npm run --silent reference:budget -- --json` for machine-readable output.
 The report only reads the current checkout. The cap tests enforce the limits.
 
 Changes that fit separately can overflow together. From a clean working tree,
-run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`.
+run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`
+(in a fork, use `upstream` for `origin` in both).
 Run the report again on the combined result. If a merge is in progress, run
 `git merge --abort` to return to your branch.
 

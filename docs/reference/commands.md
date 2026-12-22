@@ -244,6 +244,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`split_space`](#split_space) | kernel |
 | [`stretch_to_side`](#stretch_to_side) | kernel |
 | [`struct.create_column_head_contact`](#structcreate_column_head_contact) | add-on |
+| [`struct.delete_pad_calc`](#structdelete_pad_calc) | add-on |
+| [`struct.save_pad_calc`](#structsave_pad_calc) | add-on |
 | [`supersede_determination`](#supersede_determination) | kernel |
 | [`swap_fitting`](#swap_fitting) | kernel |
 | [`sync_levels`](#sync_levels) | kernel |
@@ -2056,6 +2058,35 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - columnId: string
 - targetId: string
 - clearanceMm?: number
+
+## struct.delete_pad_calc
+
+- id: string
+
+## struct.save_pad_calc
+
+- id: string
+- footingId: string
+- columnId?: string
+- anchorAssemblyId?: string
+- calcId: string
+- calcVersion: string
+- methodology: string
+- input: object
+- inputFingerprint: string
+- resultFingerprint: string
+- geometryDigest: string | null
+- status: string
+- governing: string | null
+- checks: { key: string; label: string; group: string; set: string | null; demand: number|null; capacity: number|null; unit: string; utilisation: number|null; status: string; methods: string[] }[]
+- failures: string[]
+- missing: string[]
+- unsupported: string[]
+- unverified: string[]
+- design: object
+- savedAt: string
+- revision: string
+- modelRevision: string | null
 
 ## supersede_determination
 

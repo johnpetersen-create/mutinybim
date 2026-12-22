@@ -5,7 +5,7 @@
  * contradicts its listed outside diameter of 15.875 mm. With no label 12.7 mm is the listed OD for ⅜ in.
  */
 import { keptSetsCurrent, keptSetsOf, landImport, type RunSegment } from "@permitzip/bim-kernel";
-import { exportIfc, importIfc, scoreIfcImport } from "../src";
+import { exportIfc, importIfc, readIfcSource, scoreIfcImport } from "../src";
 import { hostModel } from "./i9-fixtures";
 import { READ, linkedReasons, material, plan, segment, start } from "./revit-mep-fixtures";
 
@@ -19,6 +19,9 @@ describe("a pipe's Revit size label", () => {
     material(t, "Copper", [pipe.id]);
     t.pset("Mechanical", [pipe.id], COLD);
     t.pset("Dimensions", [pipe.id], { Size: '1/2"' });
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$,3000.,$");
+    const lengths = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_PipeSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe.id}),#${lengths}`);
     const q = t.add("IFCQUANTITYLENGTH", `'OriginalOutsideDiameter',$,$,${drawnMm},$`);
     const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_Manufacturer',$,$,(#${q})`);
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe.id}),#${set}`);
@@ -32,6 +35,10 @@ describe("a pipe's Revit size label", () => {
     expect(keptSetsCurrent(run, model.elements)).toBe(drawnMm === 15.875);
     const out = exportIfc({ model, project: { id: "test", name: "Pipe" }, timeStamp: "2026-12-20T00:00:00" });
     expect(out.text.includes("OriginalOutsideDiameter")).toBe(drawnMm === 15.875);
+    const source = readIfcSource(out.text, READ);
+    const exported = source.products.find((item) => item.entity === "IfcPipeSegment");
+    expect(exported?.runLength).toBe(3000);
+    expect(exported?.geometry.extrusions[0]?.circle?.radius).toBeCloseTo(15.875 / 2, 6);
     if (group) expect(out.report.warnings.join(" ")).toContain("1 quantity set kept from imported files left out");
   });
 

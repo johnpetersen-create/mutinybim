@@ -496,6 +496,8 @@ export interface Column extends ModelElementBase, ElementCore {
    * while `size` matches its box (`memberSectionOutline`). Absent: a rectangle of `size`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Step 1 stores and measures it only; no consumer draws it yet. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
 
 /** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
@@ -518,6 +520,8 @@ export interface Beam extends ModelElementBase, ElementCore {
    * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Step 1 stores and measures it only; no consumer draws it yet. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */

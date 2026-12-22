@@ -14,6 +14,12 @@ export const dot3 = (a: RunPoint, b: RunPoint): number => a.x * b.x + a.y * b.y 
 export const len3 = (a: RunPoint): number => Math.hypot(a.x, a.y, a.z);
 export const dist3 = (a: RunPoint, b: RunPoint): number => len3(sub3(a, b));
 
+/** A flat oval is the sweep of a circle along the longer section axis.
+ * Both the preview and a fitting ring may present the long axis upright. */
+export function flatOvalSection(halfWidth: number, halfHeight: number) {
+  return { wide: halfWidth >= halfHeight, radius: Math.min(halfWidth, halfHeight), halfStraight: Math.abs(halfWidth - halfHeight) };
+}
+
 export function unit3(a: RunPoint): RunPoint {
   const l = len3(a);
   return l === 0 ? p3(0, 0, 0) : scale3(a, 1 / l);

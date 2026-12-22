@@ -28,12 +28,13 @@ beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), "check-changed-"));
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
+  git("config", "user.email", "noreply@github.com");
+  git("remote", "add", "origin", "https://github.com/permitzip/mutinybim.git");
   mkdirSync(join(cwd, "packages"));
   write("packages/old.ts");
   writeFileSync(join(cwd, ".gitignore"), "node_modules/\nignored.ts\n");
   git("add", ".");
-  git("commit", "-qm", "base");
+  git("commit", "-qm", "base (#1)");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
 });
 

@@ -2,10 +2,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { branchBase } from "./branch-base.mjs";
 
 const { values: { base, "dry-run": dryRun } } = parseArgs({
   options: {
-    base: { type: "string", default: "origin/main" },
+    base: { type: "string" },
     "dry-run": { type: "boolean" },
   },
 });
@@ -23,11 +24,10 @@ function git(...args) {
 function changedFiles() {
   let ancestor;
   try {
-    ancestor = git("merge-base", "--", base, "HEAD").trim();
-  } catch {
-    throw new Error(`Cannot compare HEAD with ${base}. Fetch the base and its history or pass --base <ref>.`);
+    ancestor = branchBase(base);
+  } catch (error) {
+    throw new Error(`${error.message}\nOr pass a base: npm run check:changed -- --base <ref>`);
   }
-  console.log(`Comparing working tree with ${base} at merge base ${ancestor}.`);
   // Compare the final on-disk contents. Expose the old side of renames as
   // a deletion because Jest can only trace imports in the current tree.
   const tracked = git("diff", "--name-only", "--no-renames", "-z", ancestor, "--");

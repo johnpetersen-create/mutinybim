@@ -5566,12 +5566,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {problem && status !== 'read_only' && status !== 'live' && !showDrawing && (
             <div className="absolute bottom-3 left-3 max-w-md" data-testid="building-model-connection-problem">
-              <Alert variant={problem.kind === 'no_model' ? 'default' : 'destructive'}>
+              <Alert variant={problem.kind === 'no_model' || problem.kind === 'loading' ? 'default' : 'destructive'}>
                 <Wind />
                 <AlertTitle>{problem.title}</AlertTitle>
                 <AlertDescription>
                   <p>{problem.message}</p>
-                  {problem.kind !== 'no_model' && (
+                  {problem.kind !== 'no_model' && problem.kind !== 'loading' && (
                     <Button size="sm" variant="outline" className="mt-2" onClick={() => sessionRef.current?.retry()}>
                       <RefreshCw data-icon="inline-start" />
                       Try again

@@ -67,6 +67,34 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
     signature: "simpleBeamFromCriteria(ctx: ScriptContext, input: { readonly beamId: string; readonly criterion: StructuralLoadCriterionKey; readonly tributaryWidth: Measure; readonly supportCondition: \"simply_supported\"; readonly elasticModulus?: Measure; readonly momentOfInertia?: Measure }): StructuralSimpleBeamFromCriteriaResult",
     example: kitExampleSource("structural-load-criteria-simple-beam"),
   },
+  {
+    name: "structural.padFootingAssembly",
+    summary: "Design or check an isolated pad, base plate and four cast-in rods under a centred steel W or rectangular/square HSS column (round HSS and pipe are UNSUPPORTED). Supply service and strength reactions, soil, materials and imperial or SI units. Runs struct.pad_footing_assembly for bearing, stability, shear, flexure, reinforcement, plate, weld and anchor checks. Auto mode sizes unlocked inputs. Check mode uses supplied sizes. Review detail for limits, failures and missing data. The erection check covers the plate and rods only. The weld and foundation still need review, so the result remains UNVERIFIED even if individual checks pass. Read only.",
+    topics: ["structural", "foundation", "pad footing", "spread footing", "isolated footing", "base plate", "anchor rods", "anchor bolts", "ACI 318", "ACI 318-19 chapter 17", "AISC 360", "AISC Design Guide 1", "DG1", "J8", "bearing", "punching", "one-way shear", "flexure", "reinforcement", "sliding", "uplift", "overturning", "surcharge", "auto design", "check", "recheck", "override", "Tekla", "SI", "imperial"],
+    signature: "padFootingAssembly(ctx: ScriptContext, input: PadFootingAssemblyInputSpec): PadFootingAssemblyResult",
+    example: kitExampleSource("pad-footing-assembly"),
+  },
+  {
+    name: "structural.padFootingAssemblyFromModel",
+    summary: "Build a structural.padFootingAssembly input from a centred column, rectangular footing and optional anchor assembly. Check mode reads plan size, type or instance thickness, bars, plate and rods. Supply reactions, soil and materials in base. Include the element ids and referenced types in reads.ids, or include element_type in reads.kinds with the required elements. Read only.",
+    topics: ["structural", "pad footing", "base plate", "anchor rods", "model", "recheck", "from model", "input"],
+    signature: "padFootingAssemblyFromModel(ctx: ScriptContext, spec: PadFootingFromModelSpec): PadFootingFromModelResult",
+    example: kitExampleSource("pad-footing-assembly"),
+  },
+  {
+    name: "structural.applyPadFootingAssembly",
+    summary: "Write a calculated pad, bottom-bar note, linked base plate and rods. Omit footing to create one. An existing pad must support that column alone, with matching orientation and elevation. Include referenced types in the read. A scheduled foundation needs a matching pad type first. Check the calculated bars against the schedule. Set allowFootingResize to false to prevent resizing. The stored calculation keeps the original status and survives reopening unless storeRecord is false.",
+    topics: ["structural", "pad footing", "base plate", "anchor rods", "apply", "write", "model", "editable results", "calc record", "save", "reopen", "persist", "resize in place", "editor dialog", "Design pad footing"],
+    signature: "applyPadFootingAssembly(ctx: ScriptContext, spec: PadFootingApplySpec): PadFootingApplyResult",
+    example: kitExampleSource("pad-footing-assembly"),
+  },
+  {
+    name: "structural.padFootingAssemblyStale",
+    summary: "Compare the stored design with the footing, column and assembly. Include the footing type in the read. Supply input to check the saved inputs too. If stale, rebuild the input with padFootingAssemblyFromModel and recheck with padFootingAssembly. Read only.",
+    topics: ["structural", "pad footing", "stale", "recheck", "fingerprint", "revision", "manual edit"],
+    signature: "padFootingAssemblyStale(ctx: ScriptContext, spec: { readonly footing: string; readonly column?: string; readonly input?: PadFootingAssemblyInputSpec }): PadFootingStaleResult",
+    example: kitExampleSource("pad-footing-assembly"),
+  },
 ];
 
 const EXTRA_BUILDING_ENTRIES: readonly KitEntry[] = [
@@ -1856,6 +1884,52 @@ export interface StructuralSimpleBeamFromCriteriaResult {
   };
   readonly calculation: RunResult;
 }
+/** One labelled set of simultaneous base reactions. Units per \`units\`: kip and kip·ft, or kN and kN·m. */
+export interface PadReactionSetSpec { readonly id: string; readonly label?: string; readonly level: "service" | "strength"; readonly compression?: number; readonly uplift?: number; readonly vx?: number; readonly vy?: number; readonly mx?: number; readonly my?: number; readonly torsion?: number }
+/** The \`struct.pad_footing_assembly\` input. imperial: plan sizes and depths in ft, other lengths in., forces kip, moments kip·ft, soil psf, f'c and fy psi, steel ksi, unit weights pcf. si: m, mm, kN, kN·m, kPa, MPa, kN/m³. In auto mode a value given is a lock. */
+export interface PadFootingAssemblyInputSpec {
+  readonly units: "imperial" | "si"; readonly mode?: "auto" | "check"; readonly design_id?: string; readonly revision?: string; readonly project?: string;
+  readonly source?: { readonly kind: "manual" | "model"; readonly column_id?: string; readonly footing_id?: string; readonly anchor_assembly_id?: string; readonly model_revision?: string; readonly note?: string };
+  readonly reactions: readonly PadReactionSetSpec[];
+  readonly soil?: { readonly allowable_bearing?: number; readonly bearing_basis?: "gross" | "net"; readonly friction_coefficient?: number; readonly unit_weight?: number; readonly embedment_depth?: number; readonly groundwater?: "none" | { readonly depth: number }; readonly dead_surcharge?: number; readonly live_surcharge?: number; readonly passive?: { readonly elect: boolean; readonly resistance: number }; readonly sliding_fs?: number; readonly uplift_fs?: number; readonly overturning_fs?: number };
+  readonly materials?: { readonly fc?: number; readonly fy?: number; readonly concrete_unit_weight?: number; readonly lambda?: number; readonly aggregate?: number; readonly plate_grade?: "A36" | "A572-50"; readonly plate_fy?: number; readonly rod_grade?: "F1554-36" | "F1554-55" | "F1554-105"; readonly weld_fexx?: number; readonly concrete_cracked?: boolean };
+  readonly column?: { readonly section?: string; readonly d?: number; readonly bf?: number; readonly tf?: number; readonly tw?: number; readonly t?: number; readonly orientation_deg?: number; readonly offset_x?: number; readonly offset_y?: number; readonly shape?: string };
+  readonly footing?: { readonly width_x?: number; readonly width_y?: number; readonly thickness?: number; readonly cover?: number; readonly bars_x?: { readonly size: string; readonly count: number }; readonly bars_y?: { readonly size: string; readonly count: number }; readonly bar_sizes?: readonly string[]; readonly keep_square?: boolean; readonly plan_increment?: number; readonly thickness_increment?: number; readonly min_thickness?: number; readonly max_width?: number; readonly max_thickness?: number; readonly lower_layer?: "x" | "y" };
+  readonly plate?: { readonly n?: number; readonly b?: number; readonly thickness?: number; readonly grout_thickness?: number; readonly min_thickness?: number; readonly thickness_increment?: number; readonly plan_increment?: number; readonly weld_size?: number; readonly edge_distance?: number };
+  readonly anchors?: { readonly diameter?: number; readonly embedment?: number; readonly count?: number; readonly pattern?: string; readonly spacing_n?: number; readonly spacing_b?: number; readonly hole_diameter?: number; readonly washers_welded?: boolean; readonly torqued?: boolean; readonly shear_transfer?: "friction" | "anchor_rods" | "shear_lug"; readonly plate_friction_coefficient?: number; readonly rod_to_column_clearance?: number };
+  readonly max_iterations?: number;
+}
+export type PadFootingStatus = "PASS" | "FAIL" | "INCOMPLETE INPUTS" | "UNSUPPORTED" | "UNVERIFIED";
+export interface PadFootingCheckRow { readonly key: string; readonly group: string; readonly label: string; readonly set: string | null; readonly demand: number; readonly capacity: number; readonly unit: string; readonly utilisation: number; readonly status: "pass" | "fail"; readonly methods: readonly { readonly id: string; readonly reference: string; readonly evidence: "primary" | "secondary" | "repository" | "derivation" | "unconfirmed" }[]; readonly words: string; readonly wordsMetric: string }
+/** Lengths in the input's units (footing plan in ft or m, the rest in in. or mm). */
+export interface PadFootingDesign {
+  readonly footing: { readonly widthX: number; readonly widthY: number; readonly thickness: number; readonly barsX: { readonly size: string; readonly count: number }; readonly barsY: { readonly size: string; readonly count: number }; readonly cover: number };
+  readonly plate: { readonly n: number; readonly b: number; readonly thickness: number; readonly grout: number; readonly weld: number; readonly grade: string };
+  readonly anchors: { readonly diameter: number; readonly label: string; readonly grade: string; readonly embedment: number | null; readonly spacingN: number; readonly spacingB: number; readonly hole: number; readonly washer: number; readonly washerThickness: number; readonly count: number; readonly shearTransfer: string | null };
+  readonly rodCoordinates: readonly { readonly x: number; readonly y: number }[];
+  readonly locked: readonly string[];
+}
+export interface PadFootingAssemblyDetail {
+  readonly status: PadFootingStatus; readonly statusReasons: readonly string[]; readonly mode: "auto" | "check"; readonly designId: string; readonly revision: string; readonly project: string | null; readonly units: "imperial" | "si";
+  readonly source: { readonly kind: "manual" | "model"; readonly column_id?: string; readonly footing_id?: string; readonly anchor_assembly_id?: string; readonly model_revision?: string; readonly note?: string };
+  readonly fingerprint: string; readonly calcVersion: string; readonly design: PadFootingDesign | null; readonly checks: readonly PadFootingCheckRow[];
+  readonly governing: { readonly key: string; readonly label: string; readonly set: string | null; readonly utilisation: number } | null;
+  readonly failures: readonly string[]; readonly missing: readonly string[]; readonly unsupported: readonly string[];
+  readonly unverified: readonly { readonly method: string; readonly reference: string; readonly toConfirm: string }[]; readonly unverifiedInputs: readonly string[];
+  readonly governingStrengthSet: string | null; readonly iterations: number; readonly designLog: readonly string[]; readonly notes: readonly string[];
+  readonly reactions: readonly { readonly id: string; readonly label: string; readonly level: string; readonly compression: number; readonly uplift: number; readonly vx: number; readonly vy: number; readonly mx: number; readonly my: number; readonly torsion: number }[];
+  readonly input: PadFootingAssemblyInputSpec;
+}
+export interface PadFootingAssemblyResult { readonly calc: "struct.pad_footing_assembly"; readonly status: PadFootingStatus; readonly detail: PadFootingAssemblyDetail; readonly calculation: RunResult }
+export interface PadFootingFromModelSpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly base: PadFootingAssemblyInputSpec; readonly mode?: "auto" | "check" }
+export interface PadFootingFromModelResult { readonly input: PadFootingAssemblyInputSpec; readonly read: readonly string[]; readonly notes: readonly string[] }
+export interface PadFootingApplySpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly result: PadFootingAssemblyResult; readonly allowFootingResize?: boolean; readonly storeRecord?: boolean; readonly savedAt?: string; readonly mark?: string }
+export interface PadFootingApplyResult { readonly footing: string; readonly anchorAssembly: string; readonly geometryDigest: string; readonly written: readonly string[] }
+export interface PadFootingStaleResult {
+  readonly footing: string; readonly designed: boolean; readonly stale: boolean; readonly reasons: readonly string[];
+  readonly stored: { readonly designId: string | null; readonly revision: string | null; readonly status: string | null; readonly fingerprint: string | null; readonly calcVersion: string | null; readonly geometryDigest: string | null };
+  readonly currentGeometryDigest: string | null;
+}
 export interface IssueVariantViewSelection { readonly viewportId: string; readonly title: string; readonly wallIds: readonly string[] }
 export interface IssueVariantSheetSelection {
   readonly sheetId: string; readonly title: string; readonly number: string;
@@ -3492,6 +3566,7 @@ export interface OpeningHole { readonly reach: { readonly start: number; readonl
 export interface CasedOpeningSpec extends OpeningSpec { width: Measure; height: Measure }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
+export interface WideFlangeSpec { readonly name: string; readonly depth: Measure; readonly flangeWidth: Measure; readonly webThickness: Measure; readonly flangeThickness: Measure; readonly weight: Measure; readonly area?: Measure; readonly ix?: Measure; readonly sx?: Measure; readonly source: string }
 export interface BeamBlockout { readonly along: Measure; readonly side: "left" | "right"; readonly length: Measure; readonly depth: Measure }
 export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; pocket?: boolean; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
 export interface SectionalDoorSpec extends OpeningSpec { newTypeId?: string; trackRadiusIn: 12 | 15; liftType: "standard" | "high_lift"; highLift?: Measure; sections?: number; operator?: "trolley" | "jackshaft"; operatorSide?: "left" | "right" }
@@ -3695,6 +3770,10 @@ export type DaylightSkyModel = "cie_overcast" | "cie_clear" | "cie_intermediate"
 export interface DaylightSpec {
   enabled?: boolean; skyModel?: DaylightSkyModel; outdoorHorizontalFc?: number;
   sunAzimuthDeg?: number; sunElevationDeg?: number; directSunNormalFc?: number; includeElectric?: boolean;
+}
+export type FireAlarmCircuitTypeId = "SLC" | "NAC" | "IDC";
+export interface FireAlarmCircuitSpec {
+  readonly type: FireAlarmCircuitTypeId; readonly panel: string; readonly devices?: readonly string[]; readonly name?: string;
 }
 export type DemandProfileData = { readonly id: string; readonly inventoryOnly?: boolean } & Readonly<Record<string, unknown>>;
 export interface DemandProfileSaveSpec {

@@ -48,6 +48,8 @@ export const PROTOCOL_FEATURES = {
   /** Served only by an authority that lets a reader check an earlier save without executing a command. */
   saveReceipts: "model:save_receipts",
   savedSnapshotReceipts: "model:saved_snapshot_receipts",
+  /** The client reads a large welcome in parts, so it can tell a slow download from a dead line. */
+  welcomeParts: "model:welcome_parts",
   /** The authority checks a reviewed batch's expected head at commit time. */
   scriptExactReview: "script:exact_action_review",
   /** Unknown or unreadable messages are answered with an `error` carrying `code` (never dropped). */
@@ -373,6 +375,7 @@ export function peerHas(protocol: Protocol | undefined, feature: string): boolea
 
 /** Features a client of this release reads. */
 export const CLIENT_FEATURES: readonly string[] = [
+  PROTOCOL_FEATURES.welcomeParts,
   PROTOCOL_FEATURES.savedSnapshotReceipts,
   PROTOCOL_FEATURES.modelWriteAccess,
   PROTOCOL_FEATURES.unknownMessageAck,

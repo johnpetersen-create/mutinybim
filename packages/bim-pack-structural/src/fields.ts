@@ -4,9 +4,8 @@ import { to, type Quantity } from "@permitzip/bim-units";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
-import { STRUCT_KEYS, frameSupportsOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
-import { memberSectionById } from "./sections";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
 
@@ -114,7 +113,7 @@ const forceField = (path: string, label: string, classes: readonly string[], rea
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);
   if (!name) return null;
-  return memberSectionById(name)?.label ?? name;
+  return memberSectionOf(elements, el)?.label ?? name;
 }
 
 function columnTopLevelName(elements: Elements, el: BimElement): string | null {
@@ -204,8 +203,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       (el, els) => {
         if (el.kind !== "beam") return null;
         if (memberSectionOutline(el)) return el.depthMm ?? null;
-        const name = sectionNameOf(els, el);
-        const sec = name ? memberSectionById(name) : null;
+        const sec = memberSectionOf(els, el);
         return sec ? to(sec.depth, "mm") : null;
       },
       locked("Set struct.section on the beam or its type."),

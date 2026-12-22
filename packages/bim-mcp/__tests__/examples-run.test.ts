@@ -24,6 +24,7 @@ import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWit
 import { starterModel } from "../src/cli";
 import { withSuiteRunner } from "../testing/local-runner";
 import { decodePng, readZip } from "../testing/render-files";
+import { requireCurrentExamples } from "./example-sources";
 
 const freshShowcase = withShowcaseFixture();
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -93,8 +94,8 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
+    requireCurrentExamples(DIR, files, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES.map((x) => x.name));
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
-    // examples.generated.ts is stale: run `node packages/bim-script/scripts/write-examples.mjs`.
     // LF line endings: a Windows checkout (core.autocrlf) has CRLF on disk.
     for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
@@ -105,6 +106,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     const optIn = resolve(DIR, "opt-in");
     const files = readdirSync(optIn).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(files.length).toBeGreaterThan(0);
+    requireCurrentExamples(optIn, files, OPT_IN_EXAMPLE_SOURCES);
     expect(Object.keys(OPT_IN_EXAMPLE_SOURCES).sort()).toEqual(files);
     for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
@@ -614,6 +616,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.preview).toMatchObject({
       status: "reported",
       report: [{ value: {
+        status: expect.stringMatching(/^PRELIMINARY: not a verified design/),
         mark: "F2B",
         largestDemandOverCapacity: 0.842,
         footingsWithoutReactions: expect.arrayContaining(["FB-P1", "FB-S1", "FB-T1"]),
@@ -1094,7 +1097,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     await expect(runExample(source, { repoRoot: REPO_ROOT })).rejects.toThrow(/outline does not match W12X26/);
   }, 120_000);
 
-  it("steel-section-outline runs on the Showcase beside S-506 and lists only its own members", async () => {
+  it("steel-section-outline runs on the Showcase beside S-533 and lists only its own members", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["steel-section-outline"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     const [report] = result.report as unknown as [{ value: { rows: { mark: string }[] } }];
     expect(report.value.rows.map((r) => r.mark)).toEqual(["OS-B1", "OS-C1", "OS-L1"]);
@@ -1369,6 +1372,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     const c2 = Object.values(model.elements).filter((el) => el.kind === "column" && (el.values as Record<string, unknown> | undefined)?.["mark"] === "C2");
     expect(c2).toHaveLength(1);
     expect(c2[0]).toMatchObject({ size: { x: 609.6, y: 914.4 } });
+  }, 120_000);
+
+  it("own-wide-flange-section draws, weighs and re-sections members from sections given with their own dimensions", async () => {
+    const { model, report } = await run("own-wide-flange-section");
+    const value = report?.[0]?.value as { columns: { id: string; section: string; sizeIn: number[] }[]; beam: { id: string; section: string; sizeIn: number[] }; weightLb: number; deflection: number | null; missing: string[]; refused: string };
+    expect(value.columns.map((c) => [c.section, c.sizeIn])).toEqual([["DW13X58", [10, 13]], ["DW13X58", [10, 13]]]);
+    expect(value.beam).toMatchObject({ section: "DW15X39", sizeIn: [7, 15] });
+    // Two 9 ft 9 in. columns at 58 lb/ft and a 20 ft beam at 39 lb/ft.
+    expect(value.weightLb).toBe(Math.round(2 * 9.75 * 58 + 20 * 39));
+    expect(value.deflection).toBeNull();
+    expect(value.missing).toEqual([expect.stringContaining('deflection omitted: section "DW15X39" was given without its moment of inertia')]);
+    expect(value.refused).toContain("check the dimensions, the weight and their units");
+    expect((model.elements[value.columns[1]!.id] as { values?: Record<string, unknown> }).values?.["struct.section_definition"]).toEqual(expect.stringContaining("Made-up demonstration section"));
   }, 120_000);
 
   it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {

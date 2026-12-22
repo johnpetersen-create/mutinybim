@@ -13,7 +13,7 @@ import { readLintConfig, type Finding, type Severity } from "./types";
  * the branch changed, on the branch head:
  *
  * - **clash**: the coordination lint (the engine `checks.clashes` and the
- *   Coordination panel run), around changed elements and instances of changed types, keeping the
+ *   Coordination panel run), around changed elements, hosts of removed openings and instances of changed types, keeping the
  *   findings that name one of them or depend on one;
  * - **validation**: the model invariants and routing-zone rules
  *   (`bim_validation_issues`) that name a changed element;
@@ -112,6 +112,8 @@ export interface MergeProposalChecks {
 export interface MergeProposalCheckOptions {
   /** Revision pins from the preview. The check input remains the source model. */
   readonly comparison?: { readonly baseRevision: number; readonly mainHead: number };
+  /** From the comparison's base. Only live hosts enter the clash budget. */
+  readonly removedOpeningHostIds?: readonly string[] | undefined;
   /** Work kept from earlier checks of this model and its branches. The answer is the same without it. */
   readonly reuse?: ProposalCheckReuse;
   /** How many findings `top` lists (default 10, at most 50). */
@@ -296,6 +298,8 @@ export function changedSheets(model: ModelState, changedIds: readonly string[]):
   const owners = new Set<string>();
   for (const id of changedIds) {
     const el = live(model, id);
+    // Moving a viewport changes only the placement, whose owner is sheetId.
+    if (el?.kind === "viewport") owners.add(el.sheetId);
     const owner = el && "ownerId" in el ? (el as { readonly ownerId?: unknown }).ownerId : undefined;
     if (typeof owner === "string") owners.add(owner);
   }
@@ -325,12 +329,13 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, MergeCheckSummary>>, checked: number, sheets: number): string {
+function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, MergeCheckSummary>>, checked: number, sheets: number, hosts: number): string {
   const notRun = MERGE_CHECK_KINDS.filter((k) => !by[k].ran);
   const limited = MERGE_CHECK_KINDS.flatMap((k) => by[k].ran && by[k].note ? [by[k].note] : []);
   const tail = (notRun.length > 0 ? ` The ${notRun.join(" and ")} check${notRun.length === 1 ? "" : "s"} couldn't run.` : "") +
     (limited.length ? ` ${limited.join(" ")}` : "");
-  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${plural(checked, "changed element")}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
+  const subjects = [checked || !hosts ? plural(checked, "changed element") : "", hosts ? plural(hosts, "host of a removed opening", "hosts of removed openings") : ""].filter(Boolean).join(" and ");
+  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${subjects}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
   const total = counts.error + counts.warning + counts.info;
   if (total === 0) return tail ? `${scope}.${tail}` : `${scope}: no findings.`;
   const sev = [counts.error ? plural(counts.error, "error") : "", counts.warning ? plural(counts.warning, "warning") : "", counts.info ? plural(counts.info, "note") : ""].filter(Boolean).join(", ");
@@ -402,6 +407,12 @@ function* sourceBatches(model: ModelState, changedIds: readonly string[] | null,
   const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
+  const removed = unique.length - present.length;
+  // Hosts are check dependencies, not changed records. Keep the removal
+  // count and warning, and include these inputs in the reuse key via options.
+  const hosts = removed && options.removedOpeningHostIds
+    ? [...new Set(options.removedOpeningHostIds)].filter(id => !changed.has(id) && live(model, id))
+    : [];
   const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000) || 1);
   const topN = Math.max(1, Math.min(50, Math.round(options.top ?? 10)));
 
@@ -425,7 +436,7 @@ function* sourceBatches(model: ModelState, changedIds: readonly string[] | null,
     summary[kind] = { ...prior, ran: false, note: `Couldn't run: ${why(err)}` };
   };
   try {
-    const { findings, note } = yield* clashFindings(model, present, maxClash, options.reuse ?? new ProposalCheckReuse());
+    const { findings, note } = yield* clashFindings(model, hosts.length ? [...present, ...hosts] : present, maxClash, options.reuse ?? new ProposalCheckReuse());
     collect("clash", findings, note);
   } catch (err) {
     // not skipped: the report says these checks couldn't run
@@ -463,11 +474,10 @@ function* sourceBatches(model: ModelState, changedIds: readonly string[] | null,
     counts.warning += summary[kind].warning;
     counts.info += summary[kind].info;
   }
-  const removed = unique.length - present.length;
-  let words = wordsFor(counts, summary, present.length, numbers.length);
+  let words = wordsFor(counts, summary, present.length, numbers.length, hosts.length);
   if (removed > 0) {
     const note = mergeCheckRemovalWords(removed);
-    words = present.length ? `${words} ${note}` : note;
+    words = present.length || hosts.length ? `${words} ${note}` : note;
   }
   return {
     version: MERGE_CHECKS_VERSION,

@@ -1186,17 +1186,6 @@
       "count": 1
     }
   },
-  "packages/bim-viewer-3d/src/viewer.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 6
-    }
-  },
   "packages/bim-viewer-3d/src/visual-assets.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 7

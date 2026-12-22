@@ -1737,7 +1737,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         ...(axisWidth !== undefined ? { widthMm: fromSI(axisWidth, "mm") } : {}),
         ...(axisDepth !== undefined ? { depthMm: fromSI(axisDepth, "mm") } : {}),
       } : null } : {}),
-      ...(sets[PLACEMENT_SET]?.SectionSource === "Catalogue" ? { catalogueProfile: true } : {}),
+      ...(["Catalogue", "Stated"].includes(String(sets[PLACEMENT_SET]?.SectionSource)) ? { catalogueProfile: true } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,

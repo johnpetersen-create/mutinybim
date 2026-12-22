@@ -77,7 +77,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "record_determination": "create", "record_divergence": "create", "record_reference_measurement": "create",
   "save_catalog_entry": "create", "save_connection_type": "create", "save_part_types": "create",
   "split_load": "create", "split_load_point": "create", "split_space": "create",
-  "struct.create_column_head_contact": "create", "supersede_determination": "create",
+  "struct.create_column_head_contact": "create", "struct.save_pad_calc": "create", "supersede_determination": "create",
   "upsert_operating_schedule": "create", "upsert_performance_curve": "create",
   // delete
   "clear_sheet_markups": "delete", "delete_catalog_entry": "delete", "delete_ceilings": "delete",
@@ -88,7 +88,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "delete_stacks": "delete", "delete_tag_style": "delete", "delete_text_note": "delete",
   "delete_text_style": "delete", "delete_underlays": "delete", "delete_view": "delete",
   "delete_view_template": "delete", "delete_zones": "delete", "demolish_elements": "delete",
-  "remove_viewport": "delete", "unplace_part": "delete",
+  "remove_viewport": "delete", "struct.delete_pad_calc": "delete", "unplace_part": "delete",
   // geometry
   "align_elements": "geometry", "attach_run_face": "geometry", "auto_connect_runs": "geometry",
   "calibrate_underlay": "geometry", "change_elevation": "geometry", "connect_into": "geometry",

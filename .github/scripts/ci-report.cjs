@@ -233,7 +233,8 @@ function annotation(e, stepName) {
   return `::error ${props.join(",")}::${escData(e.message)}`;
 }
 
-const cell = (s, max = 400) => {
+// Room for what went wrong, how to fix it and the line, which source checks print in that order.
+const cell = (s, max = 800) => {
   const one = String(s).replace(/\r?\n/g, " · ").replace(/\|/g, "\\|").replace(/</g, "&lt;");
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 };

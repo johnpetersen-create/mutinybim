@@ -169,6 +169,9 @@
   "packages/bim-pack-electrical/__tests__/feeder-raceways.test.ts": [
     "feeder-raceway"
   ],
+  "packages/bim-pack-electrical/__tests__/fire-alarm-connectivity.test.ts": [
+    "fire-alarm-connectivity"
+  ],
   "packages/bim-pack-electrical/__tests__/huddle-nov24-electrical.test.ts": [
     "equipment-missing-disconnect"
   ],

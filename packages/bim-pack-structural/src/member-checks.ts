@@ -1,10 +1,10 @@
 import { clipPolygonToConvex, convexHullCcw, fineLengthText, assignedMaterialId, isAnalyticalStandIn, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement } from "@permitzip/bim-kernel/types";
 import { deepestOverlap, distance, effectiveRuleParams, engagedInterval, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { sectionNameOf, type FrameSupportColumn } from "./frame";
+import { memberSectionOf, steelSectionOf, type FrameSupportColumn } from "./frame";
 import { beamEndColumn, BEARING_SLACK_MM } from "./load-path";
 import { STRUCTURAL_MATERIAL } from "./materials";
-import { isPrecastSection, memberSectionById, sectionById } from "./sections";
+import { isPrecastSection } from "./sections";
 
 /**
  * Structure against structure (#1226): the coordination check's clash rules
@@ -289,9 +289,8 @@ function openingMiss(ctx: RuleContext, missed: MissedWallOpening, memberId: stri
 }
 
 /** A rolled steel beam frames into its supports with a connection; its end is not a bearing seat. */
-function isRolledSteel(el: Extract<BimElement, { kind: "beam" }>): boolean {
-  const section = typeof el.values?.["struct.section"] === "string" ? (el.values["struct.section"] as string) : el.sectionName;
-  return el.classId === "struct.beam_steel" || sectionById(section) !== null;
+function isRolledSteel(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>): boolean {
+  return el.classId === "struct.beam_steel" || steelSectionOf(ctx.model.elements, el) !== null;
 }
 
 /** Review basis for a short seat. A material is no evidence of a framed end. Keep measuring
@@ -301,10 +300,10 @@ function seatReview(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>)
   const elements = ctx.model.elements;
   // A partial script read can omit the type that supplies the section or material.
   if (el.typeId && !elements[el.typeId]) return "type";
-  const section = memberSectionById(sectionNameOf(elements, el) ?? "");
+  const section = memberSectionOf(elements, el);
   if (isPrecastSection(section)) return null;
   const material = assignedMaterialId(elements, el);
-  if (section || isRolledSteel(el) || material === "steel" || material === "architecture.steel" ||
+  if (section || isRolledSteel(ctx, el) || material === "steel" || material === "architecture.steel" ||
       material === STRUCTURAL_MATERIAL.steelA992 || material === STRUCTURAL_MATERIAL.steelPrimer) return "steel";
   return null;
 }
@@ -445,7 +444,7 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
   const me = memberOf(ctx, el.id);
   const f = me?.frame;
   if (!me || !f) return null;
-  const measureSeats = s.checkSteel || !isRolledSteel(el);
+  const measureSeats = s.checkSteel || !isRolledSteel(ctx, el);
   const supports: Member[] = [];
   const frameParts: BodyRecord[] = [];
   // This measurement can be requested by either rule first. Use the same

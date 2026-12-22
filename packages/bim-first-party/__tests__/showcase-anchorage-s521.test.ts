@@ -13,6 +13,7 @@ import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { ANCHOR_GEOMETRY_RULE_ID, ANCHOR_REVIEW_RULE_ID, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
 import { ANCHORAGE_PLATE_IDS, ANCHORAGE_PLATE_SCHEDULE_VIEW, ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHORAGE_SHEET, ANCHORAGE_SUPPORT_IDS } from "../src/seed/showcase-anchorage";
+import { PAD_DESIGN_GROUP, PAD_HSS_GROUP } from "../src/seed/showcase-pad-footing";
 
 const IN = 25.4;
 const model: ModelState = createShowcaseDemoModel("showcase-s521");
@@ -34,7 +35,15 @@ it("gives each assembly a 3D body from its bearing surface up to the rod tops", 
 
 it("reads both schedules live from the same elements", () => {
   const ctx = (viewId: string) => ({ viewId, revision: model.revision, registry: fieldProviderRegistry() });
-  for (const [viewId, def] of [[ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHOR_ROD_SCHEDULE], [ANCHORAGE_PLATE_SCHEDULE_VIEW, BASE_PLATE_SCHEDULE]] as const) {
+  for (const [viewId, packDef] of [[ANCHORAGE_ROD_SCHEDULE_VIEW, ANCHOR_ROD_SCHEDULE], [ANCHORAGE_PLATE_SCHEDULE_VIEW, BASE_PLATE_SCHEDULE]] as const) {
+    // The pack's schedule lists every base plate in the model, S-528's designed plate too.
+    const all = evaluateScheduleV2(buildRowSet(model, packDef, ctx(viewId)), packDef).elementIds.flat();
+    expect(all).toEqual(expect.arrayContaining([...ANCHORAGE_PLATE_IDS]));
+    // The schedule S-521 draws keeps S-528's study off it, as S-101 does with each study's footings.
+    const view = model.elements[viewId];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error(`Missing schedule ${viewId}`);
+    const def = view.props.scheduleV2;
+    expect(def.filters).toEqual([...(packDef.filters ?? []), { path: "group_id", op: "not_equals", value: PAD_DESIGN_GROUP }, { path: "group_id", op: "not_equals", value: PAD_HSS_GROUP }]);
     expect(validateScheduleDefinition(model, def, ctx(viewId))).toEqual([]);
     const rows = buildRowSet(model, def, ctx(viewId));
     expect(evaluateScheduleV2(rows, def).elementIds.flat().sort()).toEqual([...ANCHORAGE_PLATE_IDS].sort());
