@@ -4,7 +4,7 @@
  * `@permitzip/bim-pack`, `@permitzip/bim-units`, zod and the kernel's
  * published subpaths.
  */
-export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, COLUMN_ON_BEAM_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
+export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, COLUMN_ON_BEAM_RULE, BEAM_SECTION_UNRESOLVED_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
 export { ADDON_UI } from "./ui";
 export { MEMBER_CLASH_RULE_ID, BEARING_LENGTH_RULE_ID, BEAM_END_UNSUPPORTED_RULE_ID } from "./member-checks";
 export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
@@ -122,7 +122,7 @@ export {
   type MemberSupport,
 } from "./load-path";
 export { STRUCTURAL_READS, LOAD_PATH_READ_ID } from "./reads";
-export { footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
+export { beamSectionUnresolved, BEAM_SECTION_UNRESOLVED_RULE_ID, footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
 export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";
 export { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_COMPONENTS, STRUCTURAL_DETAIL_SYMBOLS, BAR_SIZES, barDiameterMm, standardHook, hookCenterline, hatchBox, type StandardHook } from "./detail-components";
 export * from "./annotation-public";
@@ -142,3 +142,9 @@ export { PAD_CALC_RECORD, SAVE_PAD_CALC, DELETE_PAD_CALC, PAD_CALC_RECORD_MAX_BY
 export { PAD_DESIGN_KEYS, PAD_SIZE_TYPE_PREFIX, PLATE_SIZE_TYPE_PREFIX, PadModelError, padApplyPlan, padGeometryDigest, padInputFromModel, padOrientationOf, padStaleOf, type FindElement, type PadApplyPlan, type PadApplyPlanSpec, type PadFromModelResult, type PadFromModelSpec, type PadPlannedCommand, type PadStaleResult } from "./pad-model";
 
 export * from "./foundation-types";
+export {
+  CONTINUOUS_ASPECT, STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_ALIGNMENT_KEY, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_OFFSET_KEY, WALL_REINF_NOTES_KEY, WALL_SUPPORT_KEY, WALL_SUPPORT_MODE_KEY,
+  footingFacts, footingRun, isStructuralWall, isWallFooting, overFooting, planStemWall, planStemWallPerimeter, planWallAlignment, planWallSupport, wallSupportStatus,
+  type FootingRun, type PerimeterInput, type Plan, type PlannedWall, type StemWallInput, type StructuralWallKind, type SupportState, type SupportStatus, type WallAlignment, type WallSupportMode,
+} from "./stem-walls";
+export { FOOTING_SURFACE_FACE_ROW, STEM_WALL_SUPPORT_RULE_ID, stemWallSupportRule } from "./stem-wall-rules";

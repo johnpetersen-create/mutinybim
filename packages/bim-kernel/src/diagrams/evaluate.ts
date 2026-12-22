@@ -727,8 +727,8 @@ export function applyTextOffsets(
 function drawBoxes(items: OneLineItem[]): void {
   const labels = items.filter((i): i is Extract<OneLineItem, { shape: "text" }> => i.shape === "text" && i.role === "equipment");
   for (const t of labels) {
-    const w = oneLineTextWidth(t.lines, t.widthMm) + 3;
-    const h = oneLineTextHeight(t.lines, t.widthMm) + 1;
+    const w = oneLineTextWidth(t.lines, t.widthMm, t.textSizeMm) + 3;
+    const h = oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) + 1;
     const min = round({ x: t.at.x - 1.5, y: t.at.y - h });
     const max = round({ x: t.at.x - 1.5 + w, y: t.at.y + 1 });
     const d = { x: DEPTH, y: DEPTH };
@@ -748,7 +748,7 @@ function drawWarnings(items: OneLineItem[], warnings: readonly DiagramWarning[])
     if (!t) continue;
     const k = count.get(w.elementId) ?? 0;
     count.set(w.elementId, k + 1);
-    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm) - 2 - k * 5;
+    const top = t.at.y - oneLineTextHeight(t.lines, t.widthMm, t.textSizeMm) - 2 - k * 5;
     const a = round({ x: t.at.x, y: top - 3.2 });
     items.push({ shape: "polyline", points: [a, { x: a.x + 3.6, y: a.y }, { x: a.x + 1.8, y: a.y + 3.2 }, a].map(round), weight: "medium", nodeId: `warning:${w.elementId}` });
     // Inside the width the layout gave the text block, so it wraps instead of running over the next line.
@@ -849,9 +849,9 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
       }
       case "text": {
         if (item.mask) {
-          const h = oneLineTextHeight(item.lines, item.widthMm);
+          const h = oneLineTextHeight(item.lines, item.widthMm, item.textSizeMm);
           const maxChars = item.lines.reduce((m, l) => Math.max(m, l.text.length), 0);
-          const tightW = Math.min(item.widthMm, Math.max(4, maxChars * ONE_LINE_TEXT_MM * 0.62));
+          const tightW = Math.min(item.widthMm, Math.max(4, maxChars * (item.textSizeMm ?? ONE_LINE_TEXT_MM) * 0.62));
           const pad = 0.6;
           const x0 = item.align === "center" ? item.at.x + (item.widthMm - tightW) / 2 - pad : item.at.x - pad;
           const x1 = x0 + tightW + pad * 2;
@@ -864,7 +864,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
             fill: { pattern: "solid", masking: true },
           });
         }
-        out.push(note(n++, item.at, item.widthMm, ONE_LINE_TEXT_MM, item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}), ...(tone ? { color: HALFTONE_TEXT_COLOR } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) }))));
+        out.push(note(n++, item.at, item.widthMm, item.textSizeMm ?? ONE_LINE_TEXT_MM, item.lines.map((l) => ({ runs: [{ text: l.text, ...(l.bold ? { bold: true } : {}), ...(tone ? { color: HALFTONE_TEXT_COLOR } : {}) }], ...(item.align === "center" ? { align: "center" as const } : {}) }))));
         break;
       }
     }

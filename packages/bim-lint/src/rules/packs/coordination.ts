@@ -82,11 +82,21 @@ interface PairResult {
 /** Numerical contact epsilon (mm) so flush tangent faces never false-positive as service hard clashes. */
 export const SERVICE_OVERLAP_EPS_MM = 0.1;
 
+/** The same physical fit must not cross a positive tolerance just because
+ * the model moved. Two projected world coordinates can lose a few ulps
+ * when subtracted. Keep a requested zero tolerance strict. */
+function exceedsTolerance(depthMm: number, toleranceMm: number, box: Aabb): boolean {
+  if (depthMm <= toleranceMm || toleranceMm === 0) return depthMm > toleranceMm;
+  const { min, max } = box;
+  const scale = Math.max(1, Math.abs(min.x), Math.abs(min.y), Math.abs(min.z), Math.abs(max.x), Math.abs(max.y), Math.abs(max.z));
+  return depthMm - toleranceMm > 8 * Number.EPSILON * scale;
+}
+
 function isHardOverlap(p: PairResult, tolMm: number): boolean {
   if (p.measure.kind !== "overlap") return false;
   // Two MEP services physically overlapping is always a hard/self clash;
   // tolerance_in applies only against architecture/structure.
-  return p.isStructure && !p.clipsHole ? p.measure.depthMm > tolMm : p.measure.depthMm > SERVICE_OVERLAP_EPS_MM;
+  return p.isStructure && !p.clipsHole ? exceedsTolerance(p.measure.depthMm, tolMm, p.other.box) : p.measure.depthMm > SERVICE_OVERLAP_EPS_MM;
 }
 
 const cache = new WeakMap<RuleContext, Map<string, PairResult[]>>();
@@ -247,7 +257,7 @@ function fitsWallRecess(ctx: RuleContext, pieces: readonly Convex[], wall: Extra
   const { side, stationMm } = part.host;
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
-  const centre = levelElevation(model.elements, part.levelId) + part.offsetMm;
+  const centre = levelElevation(model.elements, part.levelId) + part.offsetMm + recess.offsetMm;
   const x0 = stationMm - recess.widthMm / 2, x1 = stationMm + recess.widthMm / 2;
   const z0 = centre - recess.heightMm / 2, z1 = centre + recess.heightMm / 2;
   if (!len || x0 < 0 || x1 > len || z0 < box.min.z || z1 > box.max.z) return false;
@@ -485,7 +495,7 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
       : matchRun(ctx.model, el, obstacle, other.box.min.z);
     if (inOpening && "fit" in inOpening) continue;
     // Mounted on a face of this wall: it meets the wall by design, so touching it or standing into it within the tolerance is no clash.
-    if (obstacle && wallMountStation(el, obstacle) !== undefined && !(measure.kind === "overlap" && measure.depthMm > ctx.config.tolerance_in * MM_PER_IN)) continue;
+    if (obstacle && wallMountStation(el, obstacle) !== undefined && !(measure.kind === "overlap" && exceedsTolerance(measure.depthMm, ctx.config.tolerance_in * MM_PER_IN, other.box))) continue;
     if (obstacle?.kind === "wall" && isPart && fitsWallRecess(ctx, body.pieces(), obstacle, other.box, el)) continue;
     // Placed free outside the footprint and bearing on this wall's outside face (an eave bracket row, a pergola's ledger): the same,
     // unless it stands in one of the wall's openings and misses it (that is the opening's clash).

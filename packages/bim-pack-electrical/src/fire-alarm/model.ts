@@ -34,6 +34,14 @@ export const FIRE_ALARM_STANDBY_A_PARAM = "fire_alarm_standby_a";
 export const FIRE_ALARM_ALARM_A_PARAM = "fire_alarm_alarm_a";
 export const FIRE_ALARM_MIN_VOLTAGE_V_PARAM = "fire_alarm_min_voltage_v";
 export const FIRE_ALARM_BATTERY_AH_PARAM = "fire_alarm_battery_ah";
+/**
+ * What a notification appliance declares it puts out, kept apart because a visual and an audible
+ * appliance answer different questions. The candela figure is the product's visual output rating.
+ * The dBA figure is the product's sound output, at the reference distance its data sheet gives.
+ * Neither is ever compared with a requirement here.
+ */
+export const FIRE_ALARM_VISUAL_CD_PARAM = "fire_alarm_visual_cd";
+export const FIRE_ALARM_AUDIBLE_DBA_PARAM = "fire_alarm_audible_dba";
 
 /** The connector id a fire-alarm device is served on: a logical link's default member connector. */
 export const FIRE_ALARM_MEMBER_CONNECTOR = "in";

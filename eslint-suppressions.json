@@ -1379,10 +1379,7 @@
   },
   "packages/bim-kernel/src/drawing/views.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 63
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 61
     }
   },
   "packages/bim-kernel/src/edit-distance.ts": {
@@ -1663,11 +1660,6 @@
     }
   },
   "packages/bim-kernel/src/part-model/travel-contact.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    }
-  },
-  "packages/bim-kernel/src/part-model/travel-obstacles.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
     }
@@ -2280,7 +2272,7 @@
   },
   "packages/bim-pack-civil/src/earthwork.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 31
+      "count": 27
     }
   },
   "packages/bim-pack-civil/src/esc.ts": {
@@ -2629,7 +2621,7 @@
   },
   "packages/bim-pack-mechanical/src/diagrams/hvac-system-schematic.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 14
+      "count": 12
     }
   },
   "packages/bim-pack-mechanical/src/diagrams/hydronic-schematic.ts": {

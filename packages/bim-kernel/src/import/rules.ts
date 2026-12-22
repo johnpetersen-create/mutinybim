@@ -31,7 +31,7 @@ import { catalogueSectionOf } from "../elements/member-catalogue";
 import { classSolidsOf } from "../kinds/class-solids-point";
 import { rolledBeamLoft } from "../elements/beam-prism";
 import { MESH_SEVERAL_PIECES, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
-import { elementSolid } from "../drawing/solids";
+import { elementSolid, meshAabbCorners } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_FILL_OFFSET_KEY, openingPosition } from "../model";
 import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, PLAIN_OPENING_TYPES, type OpeningCutSide } from "../hosting/rows";
@@ -995,10 +995,10 @@ function rolledRectangle(p: ImportProduct, ctx: ImportRuleContext, level: Level)
     placement: { kind: "line", levelId: level.id, start, end, startOffsetMm, endOffsetMm,
       lateral: roll.lateral, vertical: p.lineFace, rollDeg: roll.degrees },
   };
-  const landed = landBeam(p, ctx, level, depthMm, record);
-  if (!landed.ok) return landed;
-  const beam = landed.records[0];
-  if (beam?.kind !== "beam" || catalogueSectionOf(beam)) return fail(mismatch);
+  // Roll changes the vertical bounds without changing section depth.
+  // Verify all eight corners below rather than comparing those bounds to depthMm.
+  const beam = beamWithFileClass(p, ctx, record);
+  if (catalogueSectionOf(beam)) return fail(mismatch);
   const context = { elements: { [level.id]: level, [beam.id]: beam }, floorMm: level.elevationMm };
   if (classSolidsOf(beam, context, activeClassRegistry(), "check")) return fail(mismatch);
   const loft = rolledBeamLoft(beam, context);
@@ -1008,7 +1008,7 @@ function rolledRectangle(p: ImportProduct, ctx: ImportRuleContext, level: Level)
     const a = loft.r0[i], b = loft.r1[i];
     return a && b && dist3(q, a) <= 0.1 && dist3({ x: q.x + along.x, y: q.y + along.y, z: q.z + along.z }, b) <= 0.1;
   })) return fail(mismatch);
-  return landed;
+  return { ok: true, records: [beam] };
 }
 
 const beam: ImportRuleDef = {
@@ -1062,7 +1062,7 @@ const beam: ImportRuleDef = {
         placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: offset, endOffsetMm: offset, lateral: "center", vertical: face },
       };
       if (p.catalogueProfile && !matchesCatalogueOutline(record, own.outline)) return fail(CATALOGUE_MISMATCH);
-      return landBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(record));
+      return landLevelBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(record));
     }
     if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
     if (!sweep) return fail("it isn't one straight piece with a constant section");
@@ -1093,33 +1093,44 @@ const beam: ImportRuleDef = {
         vertical: face,
       },
     };
-    return landBeam(p, ctx, level, depth, plain);
+    return landLevelBeam(p, ctx, level, depth, plain);
   },
 };
 
-/** A beam record as it lands: with the class the file says it is, when it says one, and only when drawn as deep as the file has it. */
-function landBeam(p: ImportProduct, ctx: ImportRuleContext, level: Level, depth: number, plain: Beam): ImportRuleResult {
+/** Resolve the stated class before verifying the section in its own orientation. */
+function beamWithFileClass(p: ImportProduct, ctx: ImportRuleContext, plain: Beam): Beam {
   // A beam is only recognised as its kind's own class: a class an add-on gives it (one whose body comes from a
   // section it names) is written on it, or it lands as a plain beam. Such a class can share the plain beam's IFC
   // entity and predefined type, which other tools write for every beam, so it is written only when the file says
   // the beam is one (it names the class, or the beam carries a value only that class has, its section).
   const recognised = plain.classId === undefined ? elementClass({}, plain) : null;
   const says = (cls: string | null) => (ctx.saysClass ? ctx.saysClass(p, cls) : p.statedClassId === ctx.cls.id);
-  const record: Beam = plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
-  // Its body here comes from its class and values (a section it names), not from the file: one that wouldn't be as
-  // deep as the file's stays linked rather than landing a different shape. One with its own outline is drawn from it.
+  return plain.classId === undefined && recognised !== ctx.cls.id && says(recognised) ? { ...plain, classId: ctx.cls.id } : plain;
+}
+
+/** An upright level beam has vertical bounds equal to the file's section depth. */
+function landLevelBeam(p: ImportProduct, ctx: ImportRuleContext, level: Level, depth: number, plain: Beam): ImportRuleResult {
+  const record = beamWithFileClass(p, ctx, plain);
+  // A display placeholder cannot independently verify the depth of an imported beam.
   const drawn = drawnDepth(record, level);
-  if (drawn !== null && Math.abs(drawn - depth) > 1) return fail(`its section isn't one this model's library knows, so it would come in ${lengthText(drawn)} deep instead of ${lengthText(depth)}`);
+  if (drawn === null) return fail("this model cannot verify its section depth");
+  if (Math.abs(drawn - depth) > 1) return fail(`its section would be ${lengthText(drawn)} deep here instead of ${lengthText(depth)}`);
   return { ok: true, records: [record] };
 }
 
-/** How deep a record's body is as the model draws it on its level, or null when it draws none. */
+/** Depth on the record's level, or null when the model has no body for comparison. */
 function drawnDepth(el: BimElement, level: Level): number | null {
   const model = { modelId: "import", revision: asRevision(0), elements: { [level.id]: level, [el.id]: el }, connections: [], settings: DEFAULT_SETTINGS };
-  const solid = elementSolid(model, el, level.elevationMm);
+  const solid = elementSolid(model, el, level.elevationMm, "check");
   let min = Infinity;
   let max = -Infinity;
   for (const piece of solid?.pieces ?? []) for (const q of [...piece.r0, ...piece.r1]) {
+    min = Math.min(min, q.z);
+    max = Math.max(max, q.z);
+  }
+  // Catalogue profiles may supply a mesh instead of lofted rings. Compare
+  // its vertical extent for these level beams, as the model views do.
+  if (solid?.mesh) for (const q of meshAabbCorners(solid.mesh.positions)) {
     min = Math.min(min, q.z);
     max = Math.max(max, q.z);
   }

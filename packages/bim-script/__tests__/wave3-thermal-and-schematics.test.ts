@@ -605,7 +605,7 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect(org.operatingScheduleByKey.has("occ_showcase_office")).toBe(true);
     expect(org.performanceCurveByKey.has("chiller_eir_fplr_showcase")).toBe(true);
 
-    const rtuType = showcase.elements["showcase:rtu-carrier-50fc06@1"];
+    const rtuType = showcase.elements["showcase:rtu-design-6t@1"];
     expect(rtuType?.kind).toBe("part_type");
     if (rtuType?.kind === "part_type") {
       expect(rtuType.definition.sections?.length).toBeGreaterThanOrEqual(6);
@@ -640,7 +640,7 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
       reads: { all: true },
       parameters: {},
       run(ctx) {
-        rtuCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:rtu-carrier-50fc06@1");
+        rtuCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:rtu-design-6t@1");
         chillerCheck = thermal.verifyEquipmentCutSheet(ctx, "showcase:dc-chiller-air@1");
         ctx.report("Cut-sheet check", { rtuOk: rtuCheck.ok, chillerOk: chillerCheck.ok });
       },

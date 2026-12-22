@@ -41,6 +41,18 @@ function withFloorAbove(): Log {
 }
 
 describe("arch wall top and base bound to surfaces", () => {
+  it("keeps the stated height and fractional base when only the base is bound to a flat floor", () => {
+    const m = withFloorAbove();
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L2", placement: LINE, size: { heightMm: 914.4 },
+      baseSurface: { to: "floor", elementId: "f2", face: "top", offsetMm: 3.3 } });
+    const w = wall(m, "w");
+    expect(w.height).toBeCloseTo(914.4, 8);
+    if (w.placement?.kind !== "line") throw new Error("Missing wall line");
+    expect(w.placement.startOffsetMm).toBeCloseTo(3.3, 8);
+    expect(w.placement.endOffsetMm).toBeCloseTo(3.3, 8);
+    expect(w.bodyProfile).toBeUndefined();
+  });
+
   it("a wall run to the structure above stops at Level 2 less the floor's thickness, and follows when the thickness changes", () => {
     const m = withFloorAbove();
     m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topSurface: { to: "structure" } });

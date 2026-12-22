@@ -827,6 +827,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             const { pin, targetName, parts, conflicts, checks, refreshes } = await store.merges.planForAgent(store.login, branch.branchId);
             return {
               status: "planned",
+              // Expose the same bounded projection as pullRequests.get, without the full list of proofed sheets.
+              checkResults: scriptPullRequestSchema.shape.checks.parse(checks),
               plan: {
                 branchId: pin.branchId, branchName: pin.branchName, targetName, targetId: pin.targetId, baseRevision: pin.baseRevision,
                 branchHead: pin.branchHead, targetHead: pin.mainHead, conflicts, checksWords: checks.words,

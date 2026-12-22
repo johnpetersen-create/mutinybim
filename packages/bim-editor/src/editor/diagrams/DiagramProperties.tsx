@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, EyeOff, RotateCcw, TriangleAlert } from 'lucide-react'
-import { diagramKindLabel, elementsOfKind, evaluateDiagram, unitSystemOf, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { diagramGraphDef, diagramKindLabel, elementsOfKind, evaluateDiagram, unitSystemOf, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -73,6 +73,27 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
   }
 
   const emptyMessage = diagramEmptyMessage(def.kind)
+
+  const resetPositions = (
+    <>
+      <Button variant="outline" size="sm" className="self-start" disabled={!canEdit || pins === 0} title={pins === 0 ? 'Nothing has been moved on this diagram' : (disabledReason ?? undefined)} onClick={() => set({ pins: undefined, textOffsets: undefined }, `reset positions on ${view.name}`)} data-testid="diagram-reset-pins">
+        <RotateCcw data-icon="inline-start" />
+        Reset positions{pins > 0 ? ` (${pins} moved)` : ''}
+      </Button>
+      {error && <FieldDescription className="text-danger-600">{error}</FieldDescription>}
+    </>
+  )
+  const instructions = diagramGraphDef(def.kind)?.ui?.drawingSetInstructions
+  if (instructions) return (
+    <section className="flex flex-col gap-3" aria-label="Diagram" data-testid="diagram-properties">
+      <Separator />
+      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{diagramKindLabel(def.kind)}</span>
+      <p className="text-xs text-muted-foreground" data-testid="diagram-summary">
+        {evaluation.equipment.length ? instructions : emptyMessage}
+      </p>
+      {resetPositions}
+    </section>
+  )
 
   const currentScope = hints.systemScope?.trim() ?? ''
   const matchedPreset = scopePresets.find((p) => (p.scope ?? '') === currentScope)
@@ -442,11 +463,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
         </Field>
       )}
 
-      <Button variant="outline" size="sm" className="self-start" disabled={!canEdit || pins === 0} title={pins === 0 ? 'Nothing has been moved on this diagram' : (disabledReason ?? undefined)} onClick={() => set({ pins: undefined, textOffsets: undefined }, `reset positions on ${view.name}`)} data-testid="diagram-reset-pins">
-        <RotateCcw data-icon="inline-start" />
-        Reset positions{pins > 0 ? ` (${pins} moved)` : ''}
-      </Button>
-      {error && <FieldDescription className="text-danger-600">{error}</FieldDescription>}
+      {resetPositions}
     </section>
   )
 }

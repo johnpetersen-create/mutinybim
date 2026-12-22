@@ -5,6 +5,7 @@ import {
   evaluateSchedule,
   linkedDetailStaleness,
   normalizeLevelName,
+  planHasModelLinework,
   scheduleEmptyRow,
   sheetPaper,
   sheetProof,
@@ -85,7 +86,7 @@ export const documentRules: readonly RuleDef[] = [
   },
   {
     id: "view-shows-nothing",
-    version: 1,
+    version: 2,
     pack: "documents",
     severity: "warning",
     title: "A plan whose crop holds no model or linked content",
@@ -108,7 +109,8 @@ export const documentRules: readonly RuleDef[] = [
         }
         return ctx.config.include_linked;
       });
-      if (any) return;
+      // Keep the spatial query as the fast path. Members without clash bodies can still print.
+      if (any || planHasModelLinework(ctx.model, el, (e) => !ctx.body(e.id))) return;
       ctx.emit({
         rule: "view-shows-nothing",
         severity: "warning",

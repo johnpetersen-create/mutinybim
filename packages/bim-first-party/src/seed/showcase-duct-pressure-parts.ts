@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { SEQUENCE_PART_IDS } from "./showcase-sequence";
 import { PA_PER_IN_WC, systemPressure } from "@permitzip/bim-pack-mechanical";
 import { builtinPartType, insertPartOnRun, type Command, type ModelState, type PartTypeDefinition, type RunSegment } from "@permitzip/bim-kernel";
 
@@ -235,7 +236,7 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
       viewId: DUCT_PRESSURE_SCHEMATIC,
       name: "Air schematic: SF-1 required ESP",
       viewType: "detail",
-      props: { discipline: "mechanical", diagram: { kind: "air_schematic", hints: { highlightCriticalPath: true, hidden: otherSystems } } },
+      props: { discipline: "mechanical", diagram: { kind: "air_schematic", hints: { highlightCriticalPath: true, hidden: [...otherSystems, ...SEQUENCE_PART_IDS] } } },
     },
     {
       type: "create_text_note",

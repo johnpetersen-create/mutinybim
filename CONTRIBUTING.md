@@ -125,39 +125,41 @@ check that yourself, run `node scripts/check-lockfiles.mjs`.
 ## Test
 
 ```bash
-npm test               # unit tests (Jest)
-npm run typecheck      # TypeScript for everything
-npm run lint           # TypeScript, React Hooks, boundaries and licenses
-npm run lint:types     # Unsafe uses of `any` and unhandled promises
-npm run check:guards   # Layers, trade words, lengths and full-model scans (seconds)
+npm run check:changed  # Start here: quick checks and some related tests (1 to 2 minutes)
+npm run typecheck      # TypeScript for everything (20 seconds)
+npm run lint           # TypeScript, React Hooks, boundaries and licenses (35 seconds)
+npm run lint:types     # Unsafe uses of `any` and unhandled promises (15 seconds)
+npm run check:guards   # Layers, trade words, lengths and full-model scans (10 seconds)
+npm test               # Every unit test (over an hour, so leave it to CI)
 ```
 
-For a short feedback loop, run `npm run check:changed`.
-It compares the working tree with the commit where your branch left this
-repository's `main`, including committed, staged, unstaged and untracked files
-that Git does not ignore. It checks the contents on disk. Use
-`npm run check:changed -- --base HEAD` for local edits only, or add
-`--dry-run` after `--` to list the selected suites without running checks.
+Run `npm run check:changed` before you open or update a pull request, and say
+there what you ran and what it left to CI. It compares your files on disk,
+committed or not, with the commit where your branch left this repository's
+`main`. Add `-- --base HEAD` for uncommitted edits only, or `-- --dry-run` to
+see what it would run.
 
-It always runs `npm run check:guards` first when anything but skipped Markdown
-changed. These tests read the source as text, so imports rarely lead to them.
-The list is in `scripts/check-guards.mjs`. The command fails if a test that only
-reads files is missing from it.
+It takes about a minute for the source guards, generated docs, lockfiles,
+licenses, lint and types, then runs changed script examples and the tests that
+import or name your files. If that is more than 100 test files, it runs only the
+quick ones you changed and tests that load changed opt-in examples directly.
+It leaves very slow ones to CI too. Some changes, such
+as a new dependency or Jest setup, can affect every test. It ends with a list
+of what ran and what it left to CI.
 
-Jest then counts changed tests and suites related by imports. For up to
-100 suites, the command lints the changed JS and TS files, runs
-`npm run typecheck`, then runs only the listed suites (two workers,
-1 GB idle memory limit per worker). Zero suites skips test execution.
-Types cover the packages, web, thermal worker and model server projects. Files outside
-their TypeScript configurations, such as standalone scripts, can go unchecked.
+The exit code is 1 if something failed and 0 if not, even when checks are left
+to CI. For scripts, `-- --strict` makes that 2.
 
-Jest can miss runtime file reads, subprocesses and dynamic imports.
-Script examples,
-Markdown under `packages/`, `docs/reference/` and `docs/SCRIPTING-COVERAGE.md`
-require full checks. The command names other Markdown files it skips.
-For broad inputs, deletions, renames, manifests, shared configuration or
-more than 100 suites, it exits unsuccessfully with full-check instructions.
-Keep running the full checks and `npm test` before review. CI is unchanged.
+Tests that find files at run time can still be missed. CI always runs every
+test, and also checks sign-offs, builds and speed. `scripts/check-guards.mjs`
+lists the source guards, and fails if a test that only reads files is missing
+from it.
+
+`packages/bim-mcp/__tests__/examples-run.test.ts` takes many minutes, so
+`npm test` and CI run it as four parts, several at once. Add tests to that
+file as usual, and each gets a part by itself. To run it by hand, name the
+file, with `-t "<test name>"` for one test.
+[tools/jest/parts.cjs](tools/jest/parts.cjs) explains how it works.
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
 CI compares with the base of the PR or merge group. Local checks use the commit
@@ -207,15 +209,6 @@ type-aware rule, fix what it finds, put it in `.oxlintrc.json` and add a line it
 rejects to `eslint/typed-lint-canary/canary.ts`. Rules apply to all production
 files, so the config takes no `overrides`, and CI rejects removing a rule.
 
-For a new model check, add a test that runs the lint engine on a model with
-the problem. Assert the finding names the right elements and check a nearby
-case that should pass. Add the rule ID under the suite's path in
-`tools/jest/rule-examples.json`. Each suite must produce its listed findings
-when run in full. A check that could not finish does not count.
-
-For a local ESLint rule, add an input that triggers it to the local rule
-test in `eslint/__tests__/product-source.test.ts`.
-
 Run one package's tests while you work, for example:
 
 ```bash
@@ -232,6 +225,11 @@ it would land. Because the squash folds a pull request into one commit, a
 change that touches both the kernel and a proof pack's code lands the kernel
 change in its own pull request first.
 
+The unit tests run on ARM machines for pull requests, because they finish
+sooner there, and on x64 machines after each merge to `main`. A test that
+passes on one and fails on the other usually compares exact decimals or
+depends on timing.
+
 When CI fails on `main`, an issue titled "main is failing" lists the failing
 jobs, file locations and possible merges. Open a job to read its errors.
 The issue closes when CI on `main` passes. Check it first if a test you
@@ -239,6 +237,17 @@ didn't touch fails on your pull request.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
+
+### Add a check
+
+For a new model check, add a test that runs the lint engine on a model with
+the problem. Assert the finding names the right elements and check a nearby
+case that should pass. Add the rule ID under the suite's path in
+`tools/jest/rule-examples.json`. Each suite must produce its listed findings
+when run in full. A check that could not finish does not count.
+
+For a local ESLint rule, add an input that triggers it to the local rule
+test in `eslint/__tests__/product-source.test.ts`.
 
 ### Check the script reference and tool budgets
 
@@ -290,7 +299,8 @@ these rules.
   Never raise a budget to get a green build.
 - **Ratchets only go down.** Some tests keep counts: trade words in the
   kernel, import cycles, layer violations. A count may fall. It may never
-  rise. When yours falls, lower the baseline in the same pull request.
+  rise. When yours falls, lower the baseline in the same pull request. Most
+  of these checks fail until you do, and print the command or edit to make.
 - **Open value lists.** Stored ids stay open strings: readers keep values they
   do not know, writers are strict. A newer server must never break an older
   browser.
@@ -317,14 +327,21 @@ these rules.
 
 ## One look: the shared theme and components
 
-Every screen, in the editor and in every app under `apps/`, is drawn with the
-components and theme in `packages/bim-ui`: `Button`, `Card`, `Input`,
-`Badge`, `Alert` and the rest, colored only by the `--mutiny-*` theme
-variables (light, dark and the computer's setting). No hand-rolled controls,
-no hex colors or inline color styles, no stylesheet with its own palette. If
-a screen needs a primitive bim-ui lacks, add it to bim-ui in the same pull
-request. Check light and dark before review. Printed sheets stay black on
-white. Details for coding agents: [AGENTS.md](AGENTS.md).
+Every screen, in the editor and in every app under `apps/`, uses the
+components and theme in `packages/bim-ui`.
+
+- Draw controls with its components: `Button`, `Card`, `Input`, `Badge`,
+  `Alert` and the rest that `@permitzip/bim-ui` exports. Never hand-roll one.
+- Take every color, font and radius from a `--mutiny-*` variable. No hex
+  colors, inline color styles or stylesheets with their own palette. Layout
+  utilities (flex, grid, gap, width) are fine.
+- React screens get the variables from `MutinyThemeProvider`, and
+  server-rendered pages from `themeStyleSheet()`. Both cover light, dark and
+  the computer's setting. Check light and dark before review.
+- If bim-ui lacks a primitive, add it to `packages/bim-ui/src/ui/` in the same
+  pull request, colored only by `--mutiny-*`. Never style a local copy.
+- Printed sheets and issued PDFs never read the theme. Paper stays black on
+  white.
 
 ## Engineering calculations get a courtesy licensed review
 
@@ -343,7 +360,7 @@ review:
 
 Sealing applies only to issued record drawings, formal calculations and
 engineering reports, never to code, models or pull requests (see
-[AGENTS.md](AGENTS.md)). Every calculation must:
+[Cryptography](docs/CRYPTOGRAPHY.md)). Every calculation must:
 
 - name the method or code clause it rests on;
 - carry units on every input and output;
@@ -373,7 +390,7 @@ engineering reports, never to code, models or pull requests (see
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`, `npm run lint:types`);
+   - `npm run check:changed` passes (see [Test](#test));
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
