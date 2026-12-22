@@ -126,7 +126,7 @@ export * from "./routing/route-angles";
 export * from "./routing/pipe/turn-angles";
 export * from "./routing/fitting-follow";
 export * from "./routing/pipe/specs";
-export { inchesOfDn, nominalDn, nominalDnText } from "./routing/pipe/nominal-size";
+export { inchesOfDn, nominalDn, nominalDnText, nominalPipeInches } from "./routing/pipe/nominal-size";
 export { BUILTIN_PIPE_MATERIAL_CODES, pipeMaterialOf, pipeMaterialShortCode } from "./routing/pipe/material-rows";
 export * from "./routing/pipe/design";
 export * from "./routing/pipe/sizing-core";
