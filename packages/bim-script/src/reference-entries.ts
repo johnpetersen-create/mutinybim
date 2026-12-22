@@ -3849,6 +3849,13 @@ export default defineScript({
     topics: ["connector disposition", "connectorDispositions", "open_as_designed", "future port", "free connector", "unconnected port"],
   },
   {
+    name: "checks.exitWidth",
+    summary: "Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap. Include architecture.stair in reads.kinds. Give each stair its native id and supply verified rise, run and clear width with sources. A verified width below the physical minimum gets zero credit. Otherwise missing evidence leaves credited width unknown. A proven shortfall still counts, including assignments above the permitted share. Factors are lengths per person. Supply the criteria source and maxCreditShare as a fraction of total demand. Needs licensed review.",
+    signature: "exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport",
+    example: kitExampleSource("exit-width"),
+    topics: ["exit width", "egress width", "stair factors", "occupant scenarios", "per exit cap", "credited width", "verified rise and run"],
+  },
+  {
     name: "checks.floorFinishCoverage",
     summary: "Find gaps in a floor finish before staging edits. Give target { roomId } for a saved room or closed space, or { zone: { levelId, outline, offset? } } for an open plan. List only known finish pieces from one phase in finishIds. Supports flat arch.slab finish slabs and floor_finish components with a saved top area on the same level and plane. The zone offset defaults to zero above its level. No slab selection, phase filtering or box fallback. Supply implicitly closed PlanPoint rings for the zone and optional exclusions such as a stair opening. The check preserves saved holes, counts overlaps once, and reports disjoint uncovered polygons and areas. Pass if total uncovered area is within tolerance (default 1 mm² for numerical noise), fail otherwise. The area tolerance never changes the floor plane. Missing reads, slopes, hosted cuts or invalid geometry return not_verified with a reason. Read the IDs, all levels and registered cutter kinds. Limit 64 finish IDs, 64 exclusions, 512 corners in total, 2048 sweep lines and 128 gap pieces.",
     signature: "floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageSpec): FloorFinishCoverage",

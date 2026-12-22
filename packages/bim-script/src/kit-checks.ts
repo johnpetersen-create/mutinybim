@@ -1,5 +1,7 @@
 import { readSprinklered } from "./sprinklered";
 import type { SprinkleredReport } from "@permitzip/bim-pack-architecture";
+export type { ExitMeasurement, ExitWidthSpec, ExitWidthRow, ExitWidthReport } from "@permitzip/bim-pack-architecture";
+import { evaluateExitWidth, type ExitWidthReport, type ExitWidthSpec } from "@permitzip/bim-pack-architecture";
 import {
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
@@ -1136,6 +1138,19 @@ export const checks = {
   /** Attach the current sprinkler evidence tag to every dependent code note. */
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
     return readSprinklered(ctx, notes);
+  },
+  /** Check supplied measurements and occupant allocations. Native stair geometry is nominal only. */
+  exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport {
+    return onWorking(ctx, "checks.exitWidth", (model) => {
+      const exits = spec.exits.map((exit) => {
+        if (exit.kind !== "stair") return exit;
+        const el = model.elements[exit.id];
+        if (el && asStair(el)) return exit;
+        // A missing stair cannot inherit measurements for a different or unavailable object.
+        return { id: exit.id, kind: exit.kind, minimum: exit.minimum };
+      });
+      return evaluateExitWidth({ ...spec, exits });
+    });
   },
   /** Test supplied faces against a 3D region without inferring a material thickness. */
   surfaceContacts({ min, max, triangles }: SurfaceContactsSpec): SurfaceContactsResult {

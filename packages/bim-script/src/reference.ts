@@ -3918,6 +3918,58 @@ export interface WhichChangedReport<T> {
   readonly summary: string;
 }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export interface ExitMeasurement {
+  readonly value: Measure;
+  readonly verified: boolean;
+  readonly source: string;
+}
+export interface ExitWidthSpec {
+  readonly criteria: {
+    readonly source: string;
+    readonly maxCreditShare: number;
+    readonly maxRise: Measure;
+    readonly minRun: Measure;
+    readonly qualifyingStairPerPerson: Measure;
+    readonly otherStairPerPerson: Measure;
+    readonly levelPerPerson: Measure;
+  };
+  readonly exits: readonly {
+    readonly id: string;
+    readonly kind: "stair" | "level";
+    readonly minimum: Measure;
+    readonly rise?: ExitMeasurement;
+    readonly run?: ExitMeasurement;
+    readonly clearWidth?: ExitMeasurement;
+  }[];
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly assigned: Readonly<Record<string, number>>;
+  }[];
+}
+export interface ExitWidthRow {
+  readonly id: string;
+  readonly assigned: number;
+  readonly factor: "qualifying stair" | "other stair" | "level" | "unknown";
+  readonly perPerson: Measure | null;
+  readonly minimum: Measure;
+  readonly demand: Measure | null;
+  readonly required: Measure | null;
+  readonly cap: Measure | null;
+  readonly credited: Measure | null;
+  readonly status: "unknown" | "shortfall" | "met";
+  readonly message: string;
+}
+export interface ExitWidthReport {
+  readonly source: string;
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly rows: readonly ExitWidthRow[];
+    readonly status: "unknown" | "shortfall" | "met";
+  }[];
+  readonly review: string;
+}
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 /** checks.blockingInputs: one missing input and the results it holds back (firstIds: at most 10, in run order). */
 export interface BlockingInput { readonly input: string; readonly blocks: number; readonly blocksAll: boolean; readonly firstIds: readonly string[]; }

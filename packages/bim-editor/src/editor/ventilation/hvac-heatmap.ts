@@ -30,6 +30,7 @@ import {
 } from '@permitzip/bim-kernel'
 import {
   ductPerformance,
+  LOAD_DENSITY_BASIS_NOTE,
   netCfm,
   PRESSURIZATION_DEFAULT_TOLERANCE_CFM,
   PRESSURIZATION_ZONE_PURPOSES,
@@ -305,11 +306,12 @@ function buildLoadDensityHeatmap(
     unit: 'Btu/h·ft²',
     min: minVal,
     max: maxVal,
-    ...(nonConvexSpaces > 0
-      ? {
-          note: `${nonConvexSpaces} non-convex space${nonConvexSpaces === 1 ? '' : 's'} detected in scope`,
-        }
-      : {}),
+    note: [
+      LOAD_DENSITY_BASIS_NOTE,
+      ...(nonConvexSpaces > 0
+        ? [`${nonConvexSpaces} non-convex space${nonConvexSpaces === 1 ? '' : 's'} detected in scope`]
+        : []),
+    ].join('. '),
   }
 
   const overlay: ScalarHeatmapOverlay = {
@@ -333,8 +335,8 @@ function buildLoadDensityHeatmap(
       : `${fmtInt(totalBtuh)} Btu/h`
 
   const summary =
-    `${label}: ${loadedSpaces} space${loadedSpaces === 1 ? '' : 's'} — ${totalText}, ` +
-    `avg ${avgDensity.toFixed(1)} / peak ${peakDensity.toFixed(1)} Btu/h·ft² (${peakSpace})${nonConvexSuffix}.`
+    `${label}: ${loadedSpaces} space${loadedSpaces === 1 ? '' : 's'}, room peaks add to ${totalText}, ` +
+    `avg ${avgDensity.toFixed(1)} / peak ${peakDensity.toFixed(1)} Btu/h·ft² (${peakSpace})${nonConvexSuffix}. ${LOAD_DENSITY_BASIS_NOTE}.`
 
   const stats: Record<string, number | string> = {
     spaceCount: loadedSpaces,

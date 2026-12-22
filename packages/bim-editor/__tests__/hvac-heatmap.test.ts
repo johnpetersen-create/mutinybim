@@ -65,18 +65,31 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toMatch(/tons/i)
     expect(all.summary).toMatch(/Btu\/h/i)
 
-    // Realistic commercial cooling load intensities (10..60 Btu/h·ft²)
-    for (const cell of all.overlay!.cells) {
+    // Realistic commercial cooling load intensities (10..60 Btu/h·ft²), but for one full conference room.
+    // 201 Conference by hand, 5.486 m × 6.401 m = 35.1 m² (378 ft²), 18.9 people at the use's 50 per 1,000 ft²:
+    //   people 18.9 × (73 + 59) W = 2,495; sun 1,250; lights and plug 15.1 W/m² = 530; envelope and glass 469;
+    //   infiltration 385: 5,129 W in the room, 46.3 Btu/h·ft².
+    //   Outdoor air 18.9 × 5 + 378 × 0.06 = 117 cfm: 1,971 W at the coil, 17.8 Btu/h·ft² more. 64.1 in all.
+    const cells = all.overlay!.cells
+    const peak = Math.max(...cells.map((c) => c.value))
+    expect(peak).toBeCloseTo(64.1, 1)
+    expect(all.stats.peakSpace).toBe('201 CONFERENCE')
+    for (const cell of cells) {
       expect(cell.value).toBeGreaterThanOrEqual(10)
-      expect(cell.value).toBeLessThanOrEqual(60)
+      if (cell.value !== peak) expect(cell.value).toBeLessThanOrEqual(60)
       expect(cell.fail).toBe(false)
     }
+    // The density counts the outdoor air, so the key and the summary say so.
+    expect(all.legend!.note).toContain('calculated loads include outdoor air')
+    expect(all.summary).toContain('room peaks add to')
+    expect(all.summary).toContain('calculated loads include outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    expect(Number(all.stats.totalTons)).toBeGreaterThan(3.5)
-    expect(Number(all.stats.totalTons)).toBeLessThan(6.0)
+    // The seven rooms' own peaks: 810 + 2,706 + 6,452 + 593 + 7,100 + 624 + 3,445 = 21,730 W.
+    expect(Number(all.stats.totalTons)).toBeCloseTo(6.18, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
-    expect(Number(all.stats.peakBtuhPerFt2)).toBeLessThanOrEqual(60)
+    expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
+    expect(Number(all.stats.peakBtuhPerFt2)).toBe(peak)
 
     // Level filtering (L1 only)
     const l1 = buildHvacHeatmap(showcase, 'cooling_density', asElementId('L1'))

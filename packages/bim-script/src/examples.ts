@@ -289,6 +289,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sprinklered", "sprinkler evidence", "code notes", "Station 0", "specified", "fire protection"],
   },
   {
+    name: "exit-width",
+    title: "Station 0 exit width and conditional stair factors",
+    builds: "Two stairs with a day and event occupant scenario. One stair has an unverified riser, so its credited width stays unknown.",
+    topics: ["exit width", "stair factors", "credited width", "exit capacity", "unverified riser", "egress"],
+  },
+  {
     name: "native-space-region-options",
     title: "Generate options while keeping selected rooms",
     builds: "Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.",

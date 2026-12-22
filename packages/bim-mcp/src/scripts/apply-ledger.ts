@@ -148,15 +148,42 @@ export interface ApplyLedger {
 
 const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: stringifyToolJson(value) }] });
 
-function statusOf(result: ToolResult): string | undefined {
+/** A refused retry cannot undo earlier work or promise that pending work will stop. */
+export function refusedReplay(state: "pending" | "ended" | "unknown"): ToolResult {
+  return json({
+    status: "refused",
+    message: "Cannot verify access to the original result. Check the model and your permissions.",
+    ...(state === "pending" ? { apply_pending: true } : state === "ended" ? { nothing_changed: true } : {}),
+  });
+}
+
+interface Receipt { readonly status?: unknown; readonly kind?: unknown; readonly exported_files?: unknown }
+
+function receiptOf(result: ToolResult): Receipt {
   const first = result.content[0];
-  if (result.isError || !first || first.type !== "text") return undefined;
+  if (result.isError || !first || first.type !== "text") return {};
   try {
-    const parsed = JSON.parse(first.text) as { status?: unknown };
-    return typeof parsed.status === "string" ? parsed.status : undefined;
+    const parsed: unknown = JSON.parse(first.text);
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
   } catch {
-    return undefined;
+    return {};
   }
+}
+
+function statusOf(result: ToolResult): string | undefined {
+  const { status } = receiptOf(result);
+  return typeof status === "string" ? status : undefined;
+}
+
+/**
+ * A saved model edit pins the revision it was previewed on, so the same call
+ * again can only be a retry. A branch action (rebase, propose a merge,
+ * comment, close, checkout) can be asked for again with the same arguments
+ * after other work: it must run, not read the last one's "saved".
+ */
+function onlyARetry(result: ToolResult): boolean {
+  const { status, kind } = receiptOf(result);
+  return status === "saved" && kind !== "branch_action";
 }
 
 const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script. After a restart, sign-in change or long delay, check the model before retrying.";
@@ -250,8 +277,9 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
   const now = options.now ?? Date.now;
   const running = new Map<string, Running>();
   /**
-   * Results the caller may not have read: every apply that answered pending, and every saved one. A client that
-   * gave up while the server was busy never saw a pending answer; its retry reads the save instead of running again.
+   * Results the caller may not have read: every apply that answered pending, and every saved model edit. A client
+   * that gave up while the server was busy never saw a pending answer; its retry reads the save instead of running
+   * again. An edit that wrote files is kept only when it answered pending, as its files have their own list.
    */
   const ended = new Map<string, { readonly answeredPending: boolean; readonly access: ApplyAccess | undefined; readonly callerId: string; readonly result: ToolResult; readonly at: number; readonly applyId: string }>();
 
@@ -265,14 +293,8 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     }
   };
 
-  const refused = (pending = false) => json({
-    status: "refused",
-    message: "Cannot verify access to the original result. Check the model and your permissions.",
-    // Refusing to disclose the link does not cancel the original apply.
-    ...(pending ? { apply_pending: true } : {}),
-  });
-
   async function shown(call: ApplyCall, access: ApplyAccess | undefined, result: ToolResult, applyId?: string, budgetMs = APPLY_ANSWER_MS): Promise<ToolResult> {
+    const kept = ended.get(call.key);
     let allowed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -287,7 +309,11 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (!allowed) return refused(statusOf(result) === "pending");
+    if (!allowed) return refusedReplay(statusOf(result) === "pending" ? "pending" : "ended");
+    // A waiting poll and a later retry must both pass the read check before
+    // consuming a one-shot result, even when the action itself ended refused.
+    // A second reader may already have consumed it and started new work.
+    if (kept?.result === result && !onlyARetry(result) && ended.get(call.key) === kept) ended.delete(call.key);
     return applyId ? withCallId(result, words.idField, applyId) : result;
   }
 
@@ -305,12 +331,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     }
     try {
       const first = await Promise.race([entry.done, late]);
-      if (first !== "late") {
-        // This call read the ending itself: only a saved result stays to be read again.
-        const kept = ended.get(call.key);
-        if (kept?.applyId === entry.id && statusOf(first) !== "saved") ended.delete(call.key);
-        return first;
-      }
+      if (first !== "late") return first;
       entry.answeredPending = true;
       const result = pendingBody(entry, call.modelId, now(), tool);
       // Check the same snapshot that produced the link, before a later
@@ -329,18 +350,13 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     async answer(call) {
       forget();
       const before = ended.get(call.key);
-      if (before && before.callerId === call.callerId) {
-        // A saved result stays readable; any other ending is read once, so the same call can then try again.
-        if (statusOf(before.result) !== "saved") ended.delete(call.key);
-        // Only a caller that was told an apply_id sees one: any other reads the first answer word for word.
-        const again = await shown(call, before.access, before.result, before.answeredPending ? before.applyId : undefined);
-        // Nobody was told to call again for this one. When it can't be shown (the active branch changed since,
-        // say), the call is a new apply and makes its own checks.
-        if (before.answeredPending || statusOf(again) === "saved") return again;
+      if (before) {
+        if (before.callerId !== call.callerId) return refusedReplay("unknown");
+        return shown(call, before.access, before.result, before.answeredPending ? before.applyId : undefined);
       }
       const joined = running.get(call.key);
       if (joined) {
-        if (joined.callerId !== call.callerId) return refused();
+        if (joined.callerId !== call.callerId) return refusedReplay("unknown");
         // Concurrent callers share the initial wait. Only shorten polls once
         // a pending answer has actually been sent, or an ordinary concurrent
         // save would enter the pending cache after just one second.
@@ -378,7 +394,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
       void entry.done.then(async (result) => {
         running.delete(call.key);
         const { answeredPending } = entry;
-        if (!answeredPending && (tool !== "bim_apply_output" || statusOf(result) !== "saved")) return;
+        if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result) || receiptOf(result).exported_files !== undefined)) return;
         ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id });
         forget();
         if (!answeredPending) return;

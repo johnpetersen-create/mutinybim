@@ -133,7 +133,11 @@ describe("room names on the Showcase plans", () => {
   it("prints both the load density and the nearby flex size on M-302", () => {
     const { primitives } = buildSheetSceneFor(model, "sheet-m302", { projectName: "Showcase" });
     const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "53.3 Btu/h·ft²"]));
+    // 105 Print / Plotter by hand: 592.5 W × 3.412 = 2,022 Btu/h over 2.743 m × 2.286 m = 67.5 ft² is 30.0 Btu/h·ft².
+    // The 592.5 W is its calculated design-day load at the coil: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
+    // people 44, envelope and sun 166, infiltration 42, outdoor air 127.
+    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "30.0 Btu/h·ft²"]));
+    expect(labels).toContain("At the coil: calculated loads include outdoor air");
     // The PDF and SVG knockout extends above the cap. A clean Print Proof
     // alone did not catch that white margin cutting off room number 105.
     const text = primitives.filter((p): p is Of<"text"> => p.kind === "text");
