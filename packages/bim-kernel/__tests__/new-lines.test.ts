@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { hitsIn, newHits, whereNew } from "./new-lines";
+import { hitsIn, newHits, tooHigh, whereNew } from "./new-lines";
 
 const OLD = "bad one\nfine\nbad two\n";
 const NEW = "bad one\nbad three\nfine\nbad two\n";
@@ -61,4 +61,11 @@ it("lists every match, with the counts, when Git can't tell which is new", () =>
 it("keeps line numbers across CRLF, blank lines, multiline matches and a fresh pattern", () => {
   const hits = hitsIn("x", "one\r\n\ntwo\nthree\n", [/two\nthree|three/g, /one|three/g, /$/g]);
   expect(hits.map(({ line, text }) => [line, text])).toEqual([[3, "two"], [1, "one"], [4, "three"], [5, ""]]);
+});
+
+it("asks for a lower baseline when one allows more than the code has, even if the file is gone", () => {
+  const text = tooHigh({ "a.ts": 3, "gone.ts": 1, "same.ts": 2, "over.ts": 1 }, { "a.ts": 2, "same.ts": 2, "over.ts": 5 }, "Run `npm run lower`.");
+  expect(text?.split("\n").slice(1)).toEqual(["  a.ts: allows 3, the code has 2", "  gone.ts: allows 1, the code has 0"]);
+  expect(text).toContain("Run `npm run lower`.");
+  expect(tooHigh({ "same.ts": 2, "over.ts": 1 }, { "same.ts": 2, "over.ts": 5 }, "")).toBeNull();
 });

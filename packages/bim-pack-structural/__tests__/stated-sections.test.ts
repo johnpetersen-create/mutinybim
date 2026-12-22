@@ -17,6 +17,7 @@ import { catalogueSectionOf, measureElement, sectionOutlineBox, type Beam, type 
 import { qty, to } from "@permitzip/bim-units";
 import { element, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { frameOf, memberSectionNamed, readSectionDefinition, sectionDefinitionText, sectionProblem, STEEL_BEAM_BODY, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, structuralLoadPath, STRUCTURAL_FIELD_PROVIDER, type WideFlangeDefinition } from "../src";
+import { beamSectionUnresolved } from "../src/lint";
 import { BEAM_TYPE, twoBayFrame } from "./two-bay-frame";
 
 const inch = (n: number) => qty("length", n, "in");
@@ -127,6 +128,10 @@ describe("a member with a section of its own", () => {
     expect(frameOf(m.head).beams[0]?.section?.id).toBe("DW13X58");
     const parts = STEEL_BEAM_BODY.solids(b, { elements: m.head.elements, floorMm: 0 });
     expect(parts?.length).toBeGreaterThan(0);
+    expect(beamSectionUnresolved(m.head, b)).toBeNull();
+    const damaged = { ...b, values: { ...b.values, "struct.section_definition": "invalid" } };
+    expect(beamSectionUnresolved(m.head, damaged)?.rule).toBe("struct.beam_section_unresolved");
+    expect(STEEL_BEAM_BODY.solids(damaged, { elements: m.head.elements, floorMm: 0 })).toEqual([]);
     const ctx = { elements: m.head.elements, scale: 48, levelId: "L2", detail: "fine", drawing: "sheet", lookingUp: false, discipline: "structure", connectedTo: () => null } as const;
     expect(JSON.stringify(STEEL_BEAM_PLAN_GRAPHICS.planGraphics(b, ctx))).toContain("DW13×58");
     // The column's cut in plan is the I, 330.2 mm across its depth.

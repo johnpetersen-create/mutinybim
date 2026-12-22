@@ -116,7 +116,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -1732,11 +1732,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // In the column's own turned frame. An instance outline takes precedence over the nominal profile.
       const catalogue = el.sectionOutline ? null : catalogueSectionOf(el, els);
       const own = memberSectionOutline(el) ?? catalogue?.outline;
+      const hole = own && memberSectionHoleOutline(el);
       if (catalogue) recordCatalogue(bag, catalogue);
       const body = !(span.heightMm > 0)
         ? null
         : own
-          ? geo.prism(own, 0, span.heightMm, catalogue?.holes)
+          ? geo.prism(own, 0, span.heightMm, hole ? [hole] : catalogue?.holes)
           : el.size.x > 0 && el.size.y > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? catalogue?.name ?? (typeof el.values?.["struct.section"] === "string" ? el.values["struct.section"] : null) ?? el.material;
@@ -1782,8 +1783,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const catalogue = meshBody ? null : profile;
       const stored = memberSectionOutline(el) ?? catalogue?.outline;
       // Top at the beam's line, as the beam is drawn (beamSectionMesh), and the justification taken from the outline's own depth.
-      const own = stored ? beamSectionFromTop(stored) : undefined;
-      if (stored) depth = sectionOutlineBox(stored).depth;
+      const box = stored && sectionOutlineBox(stored);
+      const own = stored && box ? beamSectionFromTop(stored, box.maxY) : undefined;
+      // The void moves with the outline, so the section's top stays on the beam's line.
+      const hole = stored && memberSectionHoleOutline(el);
+      const ownHole = hole && box ? beamSectionFromTop(hole, box.maxY) : undefined;
+      if (box) depth = box.depth;
       if (catalogue) recordCatalogue(bag, catalogue);
       const startOff = p?.startOffsetMm ?? 0;
       const endOff = p?.endOffsetMm ?? 0;
@@ -1793,7 +1798,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const field = elementTypeValue(els, el, "struct.section");
       const sectionName = catalogue?.name ?? (field === undefined || typeof field === "string" ? field?.trim() || el.sectionName.trim() : "");
       const ownBody = own && len > 1e-3
-        ? geo.sweepOutline({ x: el.start.x, y: el.start.y, z: startOff + zShift }, { x: el.end.x, y: el.end.y, z: endOff + zShift }, own, sectionName || undefined)
+        ? geo.sweepOutline({ x: el.start.x, y: el.start.y, z: startOff + zShift }, { x: el.end.x, y: el.end.y, z: endOff + zShift }, own, sectionName || undefined, ownHole)
         : null;
       const stated = beamSizeComponents(els, el);
       const axisOnly = !ownBody && !meshBody && !classParts?.length && (stated.widthMm === undefined || stated.depthMm === undefined);

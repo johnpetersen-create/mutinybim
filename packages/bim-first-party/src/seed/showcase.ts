@@ -69,7 +69,7 @@ import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
-import { EXCLUDE_WALL_DEVICE_TRIAL, isShowcaseStudyGroup, showcaseTakeoffSchedule, WALL_DEVICE_TRIAL_GROUP } from "./showcase-takeoff";
+import { EXCLUDE_SHOWCASE_STUDIES, isShowcaseStudyGroup, showcaseTakeoffSchedule, WALL_DEVICE_TRIAL_GROUP } from "./showcase-takeoff";
 import { sectionalDoorCommands, DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE, evaluateExitWidth, sprinkleredDecision, sprinkleredEvidence } from "@permitzip/bim-pack-architecture";
 import {
   BUILD_GRADING_SURFACE,
@@ -3659,8 +3659,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WINDOW_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
       ...WALL_TYPES_SCHEDULE,
-      // The G-058 demonstration wall is a device host, outside the building inventory.
-      filters: [...WALL_TYPES_SCHEDULE.filters, EXCLUDE_WALL_DEVICE_TRIAL],
+      // Use the same building inventory as the campus quantity schedules.
+      filters: [...WALL_TYPES_SCHEDULE.filters, ...EXCLUDE_SHOWCASE_STUDIES],
     } } },
 
     { type: "create_sheet", sheetId: "sheet-a101", number: "A-101", name: "LEVEL 1 ARCHITECTURAL FLOOR PLAN", discipline: "architecture", group: "Architectural", sortOrder: 101 },

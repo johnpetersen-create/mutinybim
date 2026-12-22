@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 20 |
+| Pack reads | 21 |
 | Parameter sets | 5 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -216,7 +216,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Field resolvers | 3 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 11 |
+| Lint rules | 12 |
 | Materials | 6 |
 | Measure rules | 8 |
 | Network adapters | 1 |

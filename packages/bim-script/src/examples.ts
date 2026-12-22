@@ -740,7 +740,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "merge-proposal-checks",
     title: "Automated checks on a merge proposal",
-    builds: "Reports source branch checks and the base and target revisions when available. Rebase and refresh to include target changes. Lists branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. The target branch can require complete checks with no errors on the latest revision.",
+    builds: "Reports source branch checks and the base and target revisions when available. Rebase and refresh to include target changes. Lists branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" previews current branch checks in proposal.check_results before submission on hosted MutinyBIM. The target branch can require complete checks with no errors on the latest revision.",
     topics: ["merge proposal", "pull request", "ci", "checks", "proposal checks", "source branch checks", "target changes", "merge check scope", "check revisions", "rebase and refresh", "propose merge", "clashes", "validation", "print proof", "review", "branch", "branches"],
   },
   {
@@ -849,6 +849,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fire-alarm panel, devices and circuits",
     builds: "Places a panel and devices, connects two logical circuits and leaves detector SD-3 for review. No capacity, coverage or code checks.",
     topics: ["fire alarm", "fire-alarm circuit", "SLC", "NAC", "IDC", "control panel", "FACP", "smoke detector", "pull station", "horn strobe", "connectivity", "fireAlarm.addCircuit", "fireAlarm.addDevices"],
+  },
+  {
+    name: "fire-alarm-notification",
+    title: "Fire-alarm notification appliances by space",
+    builds: "Spaces with horn/strobes that declare their own visual (candela) and audible (dBA) outputs, then ctx.read(\"fire_alarm.notification\") for an inventory by space: visual and audible counted apart, appliances with no declared rating named, and coverage always unverified. An inventory only: no requirement, reach or coverage model.",
+    topics: ["fire alarm", "notification appliance", "horn strobe", "visual", "strobe", "candela", "audible", "dBA", "coverage", "unverified", "inventory", "space", "fire_alarm.notification", "add-on read"],
   },
   {
     name: "fire-alarm-power",
@@ -1411,6 +1417,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "Two hidden-line plans of Showcase R-01 with the same wall symbol. Only the second includes the overhead duct in its view range.",
     topics: ["wall symbol", "hidden receptacle", "overhead mask", "paper symbol", "wall-mounted symbol", "wall annotation", "missing outlet", "duct masking", "annotation visibility", "wall symbol under run"],
+  },
+  {
+    name: "rated-wall-elevations",
+    title: "Check rated wall crossings across levels",
+    fixture: "showcase",
+    builds: "Checks the M-204 branch at both wall crossings. The duct crosses the ceiling barrier and passes above the short wall on its own level.",
+    topics: ["duct-rated-crossing", "rated wall", "fire damper", "elevation", "level", "checks.clashes", "M-204"],
   },
   {
     name: "duct-through-wall-opening",

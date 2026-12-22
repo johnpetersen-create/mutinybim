@@ -80,6 +80,7 @@
     "not-fed",
     "open-validation-issue",
     "part-draws-nothing",
+    "struct.beam_section_unresolved",
     "system-without-terminals",
     "title-field-not-printing",
     "unit-sanity",

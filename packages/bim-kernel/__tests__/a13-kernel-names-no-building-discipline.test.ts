@@ -10,14 +10,14 @@
  *
  * Counted: every `.ts` file under packages/bim-kernel/src except tests.
  * Fails when a file's count rises, or when a file the baseline doesn't list
- * uses one. Passes and prints the new numbers when a count falls: lower
- * `a13-kernel-names-no-building-discipline.baseline.json` to them
- * (A13_BUILDING_WRITE=1 rewrites it; only ever commit a baseline that goes
- * down). The coordinator owns the baseline.
+ * uses one. Also fails when a count falls and the baseline doesn't, because
+ * the gap would hide the next one: A13_BUILDING_WRITE=1 rewrites
+ * `a13-kernel-names-no-building-discipline.baseline.json`. Only ever commit
+ * a baseline that goes down. The coordinator owns the baseline.
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { hitsIn, whereNew, type Rise } from "./new-lines";
+import { hitsIn, tooHigh, whereNew, type Rise } from "./new-lines";
 
 const SRC = path.join(__dirname, "..", "src");
 const BASELINE_FILE = path.join(__dirname, "a13-kernel-names-no-building-discipline.baseline.json");
@@ -66,8 +66,8 @@ describe("a13 kernel names no building discipline", () => {
       ))));
     }
     expect(rises).toEqual([]);
-    const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-    if (total(now) < total(baseline)) console.log(`[a13-kernel-names] building-discipline names fell ${total(baseline)} -> ${total(now)}. Run \`A13_BUILDING_WRITE=1 npx jest packages/bim-kernel/__tests__/a13-kernel-names-no-building-discipline.test.ts\` and commit the lower counts in a13-kernel-names-no-building-discipline.baseline.json.`);
+    const high = tooHigh(baseline, now, "Run `A13_BUILDING_WRITE=1 npx jest packages/bim-kernel/__tests__/a13-kernel-names-no-building-discipline.test.ts` and commit a13-kernel-names-no-building-discipline.baseline.json.");
+    if (high !== null) throw new Error(high);
   });
 
   it("a failure names the line and where the code belongs", () => {

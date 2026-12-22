@@ -15,8 +15,8 @@
  * Its section came back as a name only: the importer didn't read the add-ons'
  * parameters (`struct.section` in `MutinyBIM_Structural`), so a steel beam
  * landed with the 400 mm fallback body, up to 90 mm off at the bottom on the
- * showcase. It now reads them, and a beam whose body here wouldn't be as deep
- * as the file's (a section this model's library doesn't know) stays linked.
+ * showcase. It now reads them. A beam with an unknown section or a verified
+ * depth different from the file's stays linked.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
@@ -129,13 +129,33 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(Math.abs(bodyHeights(after, got).bottom - want.bottom)).toBeLessThan(1);
   });
 
-  it("keeps a beam whose section this model's library doesn't know on the linked model, and says why", () => {
-    // Keep the actual W12x26 corners but change the catalogue label to a section no add-on has.
-    const text = exported(model).replace(/IFCLABEL\('W12x26'\)/g, "IFCLABEL('X12x99')");
-    const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
+  it.each(["X12x99", "W16x26"])("keeps a beam whose section is labelled %s on the linked model, and says why", (section) => {
+    // Keep the W12x26 corners. Both unknown and incorrectly named profiles fail before depth comparison.
+    const original = exported(model);
+    const text = original.replace(/IFCLABEL\('W12x26'\)/g, `IFCLABEL('${section}')`);
+    expect(text).not.toBe(original);
+    const { back, after } = landed(model, text);
     const line = back.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
     expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
+    // The other three steel beams and the plain beam still land.
+    expect(Object.values(after.elements).filter((e) => e.kind === "beam")).toHaveLength(4);
+  });
+
+  it.each([
+    ["X12x99", "this model cannot verify its section depth"],
+    ["W16x26", `its section would be 1'-3 11/16" deep here instead of 1'-0 3/16"`],
+  ])("checks the depth of a legacy rectangular steel sweep marked %s", (section, reason) => {
+    const source = readIfcSource(exported(model).replace(/IFCLABEL\('W12x26'\)/g, `IFCLABEL('${section}')`), READ);
+    // Older files carried the name and swept rectangle without an exact catalogue outline.
+    const base = [{ x: 0, y: 7925, z: 3690 }, { x: 0, y: 8075, z: 3690 }, { x: 0, y: 8075, z: 4000 }, { x: 0, y: 7925, z: 4000 }];
+    const products = source.products.map((p): ImportProduct => p.entity === "IfcBeam" && p.tag === "W12"
+      ? { ...p, catalogueProfile: false, geometry: { ...p.geometry, extrusions: [{ base, along: { x: 6000, y: 0, z: 0 } }] } }
+      : p);
+    const plan = planIfcImport({ ...source, products }, { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
+    const line = plan.report.classes.find((c) => c.label === "Steel beams");
+    expect(line?.converted).toBe(3);
+    expect(line?.linked).toEqual([{ reason, count: 1 }]);
   });
 
   it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {
@@ -181,6 +201,10 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
         const want = line3d(showcase, before);
         const actual = line3d(after, got);
         const girder = moved.includes(before) || before.id === "s522-girder";
+        if (before.id === "s522-joist-short") {
+          // At 30° the 305 mm section occupies 340.1 mm vertically.
+          expect(got.placement).toMatchObject({ kind: "line", rollDeg: 30 });
+        }
         expect([got.widthMm, got.depthMm]).toEqual(girder ? [305, 610] : [152, 305]);
         expect(Math.hypot(got.end.x - got.start.x, got.end.y - got.start.y)).toBeCloseTo((before.id === "s522-girder" ? 24 : 20) * 304.8, 1);
         if (moved.includes(before)) expect(actual.start.z).toBeCloseTo(10 * 304.8, 1);

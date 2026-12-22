@@ -47,7 +47,7 @@ function bothUse(name, commit) {
   expect(counts.status).toBe(1);
   const scope = changed();
   expect(scope.stdout).toContain(line);
-  expect(scope.stderr).toContain(`Cannot safely scope these changes: ${COUNTS}\n`);
+  expect(scope.stdout).toContain("Checking 1 changed file.");
 }
 
 // main: old, then current, which adds the counts file and a manifest. The branch starts at current.

@@ -2,6 +2,7 @@
  * Says which lines are new when a source check's count goes up. The baselines
  * keep a count per file, not the lines, so this asks Git what the branch
  * added. Only messages use it: whether a check passes never depends on Git.
+ * Also words the opposite case, a baseline that allows more than the code has.
  */
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -83,4 +84,11 @@ export function whereNew(rise: Rise, root = ROOT): string[] {
   if (added) return show(added);
   if (rise.was === 0) return show(rise.hits);
   return [`  ${rise.file} went from ${rise.was} to ${rise.hits.length}. Look for what you added among:`, ...show(rise.hits)];
+}
+
+/** What to do about a baseline that allows more than the code has, or null when every count matches or is over. `fix` says how to lower it. */
+export function tooHigh(allowed: Readonly<Record<string, number>>, now: Readonly<Record<string, number>>, fix: string): string | null {
+  const rows = Object.entries(allowed).filter(([key, n]) => n > (now[key] ?? 0)).map(([key, n]) => `  ${key}: allows ${n}, the code has ${now[key] ?? 0}`);
+  if (rows.length === 0) return null;
+  return [`These counts went down, but the baseline still has the old ones, so new problems could slip in unnoticed. ${fix}`, ...rows].join("\n");
 }

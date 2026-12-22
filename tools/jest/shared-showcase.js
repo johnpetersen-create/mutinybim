@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { unpack } from "./exact-copy.js";
+import split from "./parts.cjs";
 
 const ROOT = path.resolve(__dirname, "../..");
 const SHOWCASE = "../../packages/bim-first-party/src/seed/showcase";
@@ -33,6 +34,12 @@ export const BUILDS_FOR_REAL = {
 /** Whether a test file changes or watches what a build runs, by its source. */
 export const touchesBuild = (source) => /\bjest\s*\.\s*(?:mock|doMock|setMock|unstable_mockModule|enableAutomock|resetModules|isolateModules|spyOn)|\bsetModelStateBinder\b/.test(source);
 
+/** Whether a test file is about the build, or could tell a copy from it. A part of a slow file (parts.cjs) runs the whole file's tests, so the whole file decides. */
+export function buildsForReal(testPath) {
+  const file = split.wholeOf(testPath);
+  return path.relative(ROOT, file).split(path.sep).join("/") in BUILDS_FOR_REAL || touchesBuild(fs.readFileSync(file, "utf8"));
+}
+
 export function build(file) {
   const { status, signal, stderr, error } = spawnSync(process.execPath, ["--import", "tsx", "tools/jest/build-showcase.ts", file], { cwd: ROOT, encoding: "utf8" });
   if (error) throw error;
@@ -48,8 +55,7 @@ export function sharedShowcase(folder, buildInto = build) {
 
 const { testPath } = expect.getState();
 const folder = process.env.MUTINYBIM_JEST_RUN_FOLDER;
-const name = path.relative(ROOT, testPath).split(path.sep).join("/");
-if (folder && !(name in BUILDS_FOR_REAL) && !touchesBuild(fs.readFileSync(testPath, "utf8"))) {
+if (folder && !buildsForReal(testPath)) {
   // doMock, not mock, which would be hoisted above the constants.
   jest.doMock(SHOWCASE, () => {
     const actual = jest.requireActual(SHOWCASE);

@@ -1,11 +1,16 @@
 import type { LibraryEntry, ParamDef, PartTypeDefinition } from "@permitzip/bim-kernel";
 import {
   FIRE_ALARM_ALARM_A_PARAM,
+  FIRE_ALARM_AUDIBLE_DBA_PARAM,
   FIRE_ALARM_BATTERY_AH_PARAM,
   FIRE_ALARM_CIRCUIT_TYPES_PARAM,
   FIRE_ALARM_MIN_VOLTAGE_V_PARAM,
   FIRE_ALARM_ROLE_PARAM,
-  FIRE_ALARM_STANDBY_A_PARAM, type FireAlarmCircuitType, type FireAlarmDeviceRole } from "./model";
+  FIRE_ALARM_STANDBY_A_PARAM,
+  FIRE_ALARM_VISUAL_CD_PARAM,
+  type FireAlarmCircuitType,
+  type FireAlarmDeviceRole,
+} from "./model";
 
 /**
  * Starter fire-alarm part types: a control panel, a smoke detector, a manual
@@ -23,6 +28,11 @@ const POWER_PARAMS: readonly ParamDef[] = [
   num(FIRE_ALARM_STANDBY_A_PARAM, "Standby current (A)", "a"),
   num(FIRE_ALARM_ALARM_A_PARAM, "Alarm current (A)", "a"),
   num(FIRE_ALARM_MIN_VOLTAGE_V_PARAM, "Minimum operating voltage (V)", "v"),
+];
+/** What a notification appliance states it puts out: visual and audible, separately. Never valued here. */
+const NOTIFICATION_PARAMS: readonly ParamDef[] = [
+  num(FIRE_ALARM_VISUAL_CD_PARAM, "Visual output (cd)", "none"),
+  num(FIRE_ALARM_AUDIBLE_DBA_PARAM, "Audible output (dBA, at the product's stated distance)", "none"),
 ];
 const source = (version: string): PartTypeDefinition["source"] => ({ kind: "builtin", libraryVersion: version });
 
@@ -44,7 +54,7 @@ function device(
       typeParams: [text(FIRE_ALARM_ROLE_PARAM, "Fire-alarm role"), text(FIRE_ALARM_CIRCUIT_TYPES_PARAM, "Accepted circuit types")],
       typeValues: { [FIRE_ALARM_ROLE_PARAM]: role, ...(accepts.length > 0 ? { [FIRE_ALARM_CIRCUIT_TYPES_PARAM]: accepts.join(", ") } : {}) },
       // Each placed device states its own currents: they are properties of the installed product.
-      instanceParams: [...POWER_PARAMS, ...(role === "panel" ? [num(FIRE_ALARM_BATTERY_AH_PARAM, "Battery capacity (Ah)", "none")] : [])],
+      instanceParams: [...POWER_PARAMS, ...(role === "panel" ? [num(FIRE_ALARM_BATTERY_AH_PARAM, "Battery capacity (Ah)", "none")] : []), ...(role === "horn_strobe" ? NOTIFICATION_PARAMS : [])],
       connectors: [],
       geometry: body.geometry,
       symbol: body.symbol,

@@ -2515,10 +2515,12 @@ export const building = {
       readonly columnMaterial?: string;
       readonly material?: string;
       /**
-       * Its own plan section, one closed outline with no holes (an H or a cruciform), in its turned axes around `at`.
+       * Its own plan section, one closed outer ring (an H or a cruciform), in its turned axes around `at`.
        * Its box is its width and depth (leave those out). Drawn, cut, measured and exported as that outline.
        */
       readonly outline?: readonly PlanPoint[];
+      /** One void strictly inside the outline, in the same section coordinates. */
+      readonly sectionHole?: readonly PlanPoint[];
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
@@ -2531,6 +2533,7 @@ export const building = {
     }
     const given = !tube && spec.section !== undefined ? memberSection(ctx, spec.section, "column", spec) : null;
     const sec = given?.section ?? null;
+    if (spec.sectionHole && !spec.outline) throw new ScriptRunError("building.column: a sectionHole requires its outer outline.");
     if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.column: an outline sets the column's width and depth; leave width and depth out.");
     checkPrecastSize(ctx, sec, spec);
     const precast = isPrecastSection(sec) ? sec : null;
@@ -2571,6 +2574,7 @@ export const building = {
       ...(spec.topOffset ? { topOffsetMm: mm(spec.topOffset, "Top offset") } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Base offset") } : {}),
       ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Column outline corner ${i + 1}`)) } : {}),
+      ...(spec.sectionHole ? { sectionHole: spec.sectionHole.map((q, i) => planMm(q, `Column void corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
@@ -2611,17 +2615,20 @@ export const building = {
       readonly classId?: string;
       readonly material?: string;
       /**
-       * Its own section, one closed outline with no holes, across its line: `x` to its left looking from `from` to
+       * Its own section, one closed outer ring, across its line: `x` to its left looking from `from` to
        * `to`, `y` up. Its top is placed on the line, at whatever height it was drawn (top at 0 is usual). Its box is its width and depth (leave those out).
        * Drawn, cut, measured and exported as that outline.
        */
       readonly outline?: readonly PlanPoint[];
+      /** One void strictly inside the outline, in the same section coordinates. */
+      readonly sectionHole?: readonly PlanPoint[];
       /** Its section's name as written (`L4X3X3/8`), shown in its tag and Properties when `section` names no catalogue row. */
       readonly label?: string;
       readonly values?: Readonly<Record<string, number | string | boolean>>;
       readonly id?: string;
     },
   ): string {
+    if (spec.sectionHole && !spec.outline) throw new ScriptRunError("building.beam: a sectionHole requires its outer outline.");
     if (spec.outline && (spec.width !== undefined || spec.depth !== undefined)) throw new ScriptRunError("building.beam: an outline sets the beam's width and depth; leave width and depth out.");
     if (spec.values?.["struct.flange_width"] !== undefined) throw new ScriptRunError("building.beam: set a double tee's flange width with width and section so its dimensions can be checked.");
     if (spec.values?.[BLOCKOUTS_KEY] !== undefined) throw new ScriptRunError("building.beam: give a precast beam's blockouts as blockouts so they can be checked against it.");
@@ -2680,6 +2687,7 @@ export const building = {
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
       ...(size && !spec.outline ? { size } : {}),
       ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Beam outline corner ${i + 1}`)) } : {}),
+      ...(spec.sectionHole ? { sectionHole: spec.sectionHole.map((q, i) => planMm(q, `Beam void corner ${i + 1}`)) } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);

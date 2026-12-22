@@ -38,6 +38,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
 | `fire_alarm.battery` | Battery amp-hours a fire-alarm panel's declared load needs for stated standby and alarm hours and margin |
 | `fire_alarm.loads` | Fire-alarm circuit and panel loads from the currents each part declares; incomplete where a part states none |
+| `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |
 | `fire_alarm.voltage_drop` | DC voltage drop to the far end of one fire-alarm circuit, from a stated supply voltage, length and conductor resistance |
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |

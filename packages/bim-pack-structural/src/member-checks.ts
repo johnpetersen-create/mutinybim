@@ -560,6 +560,16 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
   }
 }
 
+/** Missing type data must never revive a stale section from the beam itself. */
+export function beamTypeReadIssue(rule: string): NonNullable<RuleDef["partialReadIssue"]> {
+  return (model, subject, scope) => {
+    if (subject.kind === "beam" && subject.typeId && !model.elements[subject.typeId] && !scope.holdsAll("element_type")) {
+      return `To run ${rule}, include beam type "${subject.typeId}" in reads.ids or add element_type to reads.kinds.`;
+    }
+    return null;
+  };
+}
+
 /**
  * Only the beam's top face can carry the post here. Keep each solid separate:
  * an inverted tee's ledges are wider than its web but far below the web top.
@@ -628,9 +638,11 @@ export function beamsUnderPost(ctx: RuleContext, post: FrameSupportColumn): stri
 
 /** A partial script read must hold every member kind a seat or a clash could be with. */
 function membersReadIssue(rule: string): RuleDef["partialReadIssue"] {
-  return (_model, _subject, scope) => {
+  const checkType = beamTypeReadIssue(rule);
+  return (model, subject, scope) => {
     const missing = (["beam", "column", "wall", "slab"] as const).filter((k) => !scope.holdsAll(k));
-    return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
+    if (missing.length) return `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.`;
+    return checkType(model, subject, scope);
   };
 }
 
@@ -677,6 +689,7 @@ export function bearingLengthRule(pack: string): RuleDef {
     title: "Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it",
     scope: "element",
     kinds: ["beam"],
+    reads: ["element_type"],
     params: BEARING_PARAMS,
     limits: "The ACI criterion is for precast seats. A short overlap on a steel member calls for connection review. The threshold does not establish steel connection capacity.",
     partialReadIssue: membersReadIssue(BEARING_LENGTH_RULE_ID),
@@ -697,6 +710,7 @@ export function beamEndUnsupportedRule(pack: string): RuleDef {
     title: "Beam end with no verified support. Check the seat, framing connection or cantilever",
     scope: "element",
     kinds: ["beam"],
+    reads: ["element_type"],
     params: {
       candidate_part_ids: {
         type: "string_list", default: [],

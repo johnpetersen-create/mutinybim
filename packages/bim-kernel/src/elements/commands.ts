@@ -416,7 +416,7 @@ function current(el: CoreElement | ClassifiedElement): CoreElement | ClassifiedE
   return next.schemaVersion === at ? next : { ...next, schemaVersion: at };
 }
 
-type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline";
+type CoreField = "classId" | "typeId" | "values" | "placement" | "locked" | "classSource" | "provenance" | "sectionOutline" | "sectionHole";
 
 function without<T extends CoreElement | ClassifiedElement>(el: T, key: CoreField): T {
   const out: Record<string, unknown> = { ...el };
@@ -673,9 +673,11 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   }
 }
 
-/** A beam or column without its own section outline; anything else as it is. */
+/** A beam or column without its own section outline (and so without its void); anything else as it is. */
 function withoutSectionOutline<T extends CoreElement>(el: T): T {
-  return (el.kind === "beam" || el.kind === "column") && el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+  if (el.kind !== "beam" && el.kind !== "column") return el;
+  const plain = el.sectionOutline !== undefined ? without(el, "sectionOutline") : el;
+  return (plain as Extract<CoreElement, { kind: "beam" | "column" }>).sectionHole !== undefined ? without(plain, "sectionHole") : plain;
 }
 
 /** Catalogue choices affect plain as well as classified members, even on a type. */

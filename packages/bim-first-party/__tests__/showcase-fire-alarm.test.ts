@@ -6,7 +6,7 @@
  * is model integrity only; it implies no spacing, capacity, coverage or code
  * check.
  */
-import { circuitDesign, fireAlarmCircuits, fireAlarmPanelLoads, fireAlarmRules } from "@permitzip/bim-pack-electrical";
+import { circuitDesign, fireAlarmCircuits, fireAlarmPanelLoads, fireAlarmRules, notificationInventory } from "@permitzip/bim-pack-electrical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { localBounds, resolveGeometry, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -51,5 +51,13 @@ describe("Showcase fire-alarm connectivity", () => {
     const [panel] = fireAlarmPanelLoads(model.elements);
     expect([panel?.mark, panel?.standbyA, panel?.alarmA, panel?.complete]).toEqual(["FACP-1", null, null, false]);
     expect(panel?.circuits.map((c) => [c.name, c.standbyA, c.missingStandby.length]).sort()).toEqual([["NAC-1", null, 1], ["SLC-1", null, 3]]);
+  });
+
+  it("lists its horn/strobe as a notification appliance with no declared output, and verifies no coverage", () => {
+    const inv = notificationInventory(model.elements);
+    const found = [...inv.outsideAnySpace, ...inv.spaces.flatMap((sp) => sp.appliances)].filter((a) => a.mark === "FA-HS-1");
+    expect(found).toEqual([expect.objectContaining({ visualCd: null, audibleDba: null })]);
+    expect(inv.withoutRatings).toContain("FA-HS-1");
+    expect(inv.spaces.every((sp) => sp.coverage === "unverified")).toBe(true);
   });
 });

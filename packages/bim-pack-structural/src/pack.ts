@@ -68,11 +68,11 @@ import { PRESTRESSED_MEMBER_CALC } from "./prestressed-calc";
 import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
-import { COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
+import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, beamSectionUnresolved, COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
 import { STRUCTURAL_READS } from "./reads";
-import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
+import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
@@ -202,6 +202,34 @@ export const COLUMN_ON_BEAM_RULE: RuleDef = {
   run: runColumnOnBeam,
 };
 
+const sectionTypeReadIssue = beamTypeReadIssue(BEAM_SECTION_UNRESOLVED_RULE_ID);
+
+export const BEAM_SECTION_UNRESOLVED_RULE: RuleDef = {
+  id: BEAM_SECTION_UNRESOLVED_RULE_ID,
+  version: BEAM_SECTION_UNRESOLVED_RULE_VERSION,
+  pack: STRUCT_PACK_ID,
+  severity: "warning",
+  title: "Beam section isn't in the steel catalogue",
+  scope: "element",
+  kinds: ["beam"],
+  coordinationGroup: "structure",
+  reads: ["element_type", "level"],
+  partialReadIssue(model, subject, scope) {
+    if (subject.kind !== "beam" || subject.classId !== "struct.beam_steel") return null;
+    const typeIssue = sectionTypeReadIssue(model, subject, scope);
+    if (typeIssue) return typeIssue;
+    const levelId = subject.placement?.levelId;
+    if (levelId && !model.elements[levelId] && !scope.holdsAll("level")) {
+      return `To run ${BEAM_SECTION_UNRESOLVED_RULE_ID}, include the beam level "${levelId}" in reads.ids or set reads.levels to true.`;
+    }
+    return null;
+  },
+  run(ctx, el) {
+    const f = beamSectionUnresolved(ctx.model, el);
+    if (f) ctx.emit({ rule: f.rule, severity: f.severity, elementIds: f.elementIds, at: f.at, message: f.message, ...(f.fix ? { fix: f.fix } : {}) });
+  },
+};
+
 /** Structure against structure: members overlapping away from a joint (#1226). */
 export const MEMBER_CLASH_RULE: RuleDef = memberClashRule(STRUCT_PACK_ID);
 /** Each beam end's seat against its minimum bearing, and an end short of its column (#1226). */
@@ -239,7 +267,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(ELEMENT_KIND_POINT, [COLUMN_HEAD_CONTACT_ROW, PAD_CALC_RECORD_ROW]),
   contribute(COMMAND_POINT, [COLUMN_HEAD_CONTACT_COMMAND, SAVE_PAD_CALC_COMMAND, DELETE_PAD_CALC_COMMAND]),
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
-  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE]),
+  contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE]),
   contribute(CALC_POINT, [SIMPLE_BEAM_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC]),
   contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [FOOTING_BLOCK_DEPENDENCY]),

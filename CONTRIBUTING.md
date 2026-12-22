@@ -132,32 +132,32 @@ npm run lint:types     # Unsafe uses of `any` and unhandled promises
 npm run check:guards   # Layers, trade words, lengths and full-model scans (seconds)
 ```
 
-For a short feedback loop, run `npm run check:changed`.
-It compares the working tree with the commit where your branch left this
-repository's `main`, including committed, staged, unstaged and untracked files
-that Git does not ignore. It checks the contents on disk. Use
-`npm run check:changed -- --base HEAD` for local edits only, or add
-`--dry-run` after `--` to list the selected suites without running checks.
+For quick feedback, run `npm run check:changed`. It compares your files on disk,
+committed or not, with the commit where your branch left this repository's
+`main`. Add `-- --base HEAD` for uncommitted edits only, or `-- --dry-run` to
+see what it would run.
 
-It always runs `npm run check:guards` first when anything but skipped Markdown
-changed. These tests read the source as text, so imports rarely lead to them.
-The list is in `scripts/check-guards.mjs`. The command fails if a test that only
-reads files is missing from it.
+It takes about a minute for the source guards, generated docs, lockfiles,
+licenses, lint and types, then runs changed script examples and the tests that
+import or name your files. If that is more than 100 test files, it runs only the
+quick ones you changed and tests that load changed opt-in examples directly.
+It leaves very slow ones to CI too. Some changes, such
+as a new dependency or Jest setup, can affect every test. It ends with a list
+of what ran and what it left to CI.
 
-Jest then counts changed tests and suites related by imports. For up to
-100 suites, the command lints the changed JS and TS files, runs
-`npm run typecheck`, then runs only the listed suites (two workers,
-1 GB idle memory limit per worker). Zero suites skips test execution.
-Types cover the packages, web, thermal worker and model server projects. Files outside
-their TypeScript configurations, such as standalone scripts, can go unchecked.
+The exit code is 1 if something failed and 0 if not, even when checks are left
+to CI. For scripts, `-- --strict` makes that 2.
 
-Jest can miss runtime file reads, subprocesses and dynamic imports.
-Script examples,
-Markdown under `packages/`, `docs/reference/` and `docs/SCRIPTING-COVERAGE.md`
-require full checks. The command names other Markdown files it skips.
-For broad inputs, deletions, renames, manifests, shared configuration or
-more than 100 suites, it exits unsuccessfully with full-check instructions.
-Keep running the full checks and `npm test` before review. CI is unchanged.
+Tests that find files at run time can still be missed. CI always runs every
+test, and also checks sign-offs, builds and speed. `scripts/check-guards.mjs`
+lists the source guards, and fails if a test that only reads files is missing
+from it.
+
+`packages/bim-mcp/__tests__/examples-run.test.ts` takes many minutes, so
+`npm test` and CI run it as four parts, several at once. Add tests to that
+file as usual, and each gets a part by itself. To run it by hand, name the
+file, with `-t "<test name>"` for one test.
+[tools/jest/parts.cjs](tools/jest/parts.cjs) explains how it works.
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
 CI compares with the base of the PR or merge group. Local checks use the commit
@@ -290,7 +290,8 @@ these rules.
   Never raise a budget to get a green build.
 - **Ratchets only go down.** Some tests keep counts: trade words in the
   kernel, import cycles, layer violations. A count may fall. It may never
-  rise. When yours falls, lower the baseline in the same pull request.
+  rise. When yours falls, lower the baseline in the same pull request. Most
+  of these checks fail until you do, and print the command or edit to make.
 - **Open value lists.** Stored ids stay open strings: readers keep values they
   do not know, writers are strict. A newer server must never break an older
   browser.

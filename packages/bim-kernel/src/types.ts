@@ -480,12 +480,12 @@ export interface Column extends ModelElementBase, ElementCore {
   /** Unconnected or level-tied height, mm. Absent on older records (falls back to storey height). */
   readonly height?: number;
   /**
-   * Its own plan section, one closed outline with no holes (an imported I or H), in its turned axes around
+   * Its own plan section, one closed outer ring (an imported I or H), in its turned axes around
    * `position`. `size` stays its outer box, which is what a reader that can't use an outline draws. Counts only
    * while `size` matches its box (`memberSectionOutline`). Absent: a rectangle of `size`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
-  /** A void inside the outline: one closed ring, in the same frame. Step 1 stores and measures it only; no consumer draws it yet. */
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
   readonly sectionHole?: readonly SectionPoint[];
 }
 
@@ -504,12 +504,12 @@ export interface Beam extends ModelElementBase, ElementCore {
   /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
   readonly depthMm?: number;
   /**
-   * Its own cross-section, one closed outline with no holes (an imported I, L or angle), across its line, y up. The
+   * Its own cross-section, one closed outer ring (an imported I, L or angle), across its line, y up. The
    * outline's top is placed at the beam's line, whatever height it was drawn at (`beamSectionFromTop`). `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
    * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
    */
   readonly sectionOutline?: readonly SectionPoint[];
-  /** A void inside the outline: one closed ring, in the same frame. Step 1 stores and measures it only; no consumer draws it yet. */
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
   readonly sectionHole?: readonly SectionPoint[];
 }
 

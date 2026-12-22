@@ -84,10 +84,12 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
     const len = Math.hypot(dx, dy);
     if (len < 1e-3) return null;
     const sec = sectionOf(ctx.elements, el);
-    const depth = sec ? to(sec.depth, "mm") : 400;
-    const bf = sec ? to(sec.flangeWidth, "mm") : 150;
-    const tf = sec ? Math.max(10, to(sec.flangeThickness, "mm")) : 14;
-    const tw = sec ? Math.max(8, to(sec.webThickness, "mm")) : 10;
+    if (!sec) return [];
+    const depth = to(sec.depth, "mm");
+    const bf = to(sec.flangeWidth, "mm");
+    // Display minima cannot change the clearance available inside the section.
+    const tf = to(sec.flangeThickness, "mm");
+    const tw = to(sec.webThickness, "mm");
     const p = el.placement?.kind === "line" ? el.placement : null;
     const startOff = p?.startOffsetMm ?? 0;
     const endOff = p?.endOffsetMm ?? 0;
@@ -112,7 +114,7 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
     const t = tilt ? { tilt0: tilt, tilt1: tilt } : {};
     const parts: ClassSolidPart[] = [
       {
-        ...(sec ? { resolvedSection: true as const } : {}),
+        resolvedSection: true,
         shape: {
           form: "prisms",
           category: "structure",

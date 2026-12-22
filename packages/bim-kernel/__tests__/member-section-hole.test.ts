@@ -134,8 +134,10 @@ describe("a member's void", () => {
     expect(memberSectionHoleOutline(beam({}))).toBeNull();
   });
 
-  it("does not change a solid member: step 1 only stores and measures, so the member's own area stays the outline's", () => {
+  it("measures a member with a valid void by its net area, and one without by its outline", () => {
     expect(memberSectionAreaMm2(beam({}))).toBeCloseTo(20000, 6);
-    expect(memberSectionAreaMm2(beam({ sectionHole: CENTRED }))).toBeCloseTo(20000, 6);
+    expect(memberSectionAreaMm2(beam({ sectionHole: CENTRED }))).toBeCloseTo(10400, 6);
+    // A void that isn't inside the outline is ignored, so the member is the solid it was.
+    expect(memberSectionAreaMm2(beam({ sectionHole: [{ x: 500, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 50 }] }))).toBeCloseTo(20000, 6);
   });
 });

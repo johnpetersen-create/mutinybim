@@ -13,6 +13,8 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, runScript, searchReference, sliceModel, units, type ClashReport, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
+import pocketExample from "../examples/beam-pocket-check";
+import blockoutExample from "../examples/double-tee-column-blockout";
 import rollExample from "../examples/beam-roll";
 import precastExample from "../examples/precast-bearing-check";
 
@@ -69,6 +71,26 @@ async function check(build: (ctx: ScriptContext, l: { l1: string; l2: string; l3
 
 const col = (ctx: ScriptContext, l: { l1: string; l2: string }, mark: string, x: number, y: number, top = l.l2) =>
   building.column(ctx, { level: l.l1, topLevel: top, at: { x: ft(x), y: ft(y) }, width: inch(34), depth: inch(34), columnMaterial: "concrete", mark });
+
+// The structure rules also read nearby members. A blank test model hides a
+// missing element_type read that would stop the same example on the Showcase.
+it.each([
+  ["beam roll", rollExample],
+  ["beam pocket", pocketExample],
+  ["double-tee blockout", blockoutExample],
+  ["precast bearing", precastExample],
+] as const)("runs the %s example alongside a type-defined steel beam", async (_, example) => {
+  const { model } = await exec(empty(), defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) {
+    const level = building.level(ctx, { name: "Existing", elevation: ft(0) });
+    ctx.edit({ type: "create_element_type", typeId: "type-bm-w16x26", name: "Steel Beam — W16×26", forKinds: ["beam"], values: { "struct.section": "W16x26" } });
+    ctx.edit({ type: "create_element", elementId: "existing", levelId: level, kind: "beam", classId: "struct.beam_steel", typeId: "type-bm-w16x26",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  } }));
+  const after = await exec(model, example);
+  expect(after.output.kind).toBe("edits");
+  expect(after.model.elements.existing).toEqual(model.elements.existing);
+  expect(after.output.report?.length).toBeGreaterThan(0);
+});
 
 describe("#1226 structure against structure: the precast bay example", () => {
   it("reports the 1 in. tee seats and the beam through C-5, and nothing for the joints; clean after the fix", async () => {
@@ -219,6 +241,71 @@ describe("#1226 struct.bearing_length", () => {
     building.beam(ctx, { level: l.l2, from: { x: ft(0), y: ft(40) }, to: { x: ft(30), y: ft(40) }, width: inch(24), depth: inch(46), mark: "IT-2" });
     building.beam(ctx, { level: l.l2, from: { x: ft(15), y: ft(1 - seatIn / 12) }, to: { x: ft(15), y: ft(39 + seatIn / 12) }, width: ft(12), depth: inch(34), mark: "DT-1" });
   };
+
+  it("explains an omitted steel beam in the structural coordination report", async () => {
+    const result = await check((ctx, l) => {
+      building.beam(ctx, {
+        id: "missing-section", classId: "struct.beam_steel", level: l.l2,
+        from: { x: ft(0), y: ft(0) }, to: { x: ft(30), y: ft(0) },
+      });
+    });
+    expect(brief(result())).toEqual([expect.stringMatching(/^struct\.beam_section_unresolved: .*missing-section.*clash geometry is omitted/)]);
+  });
+
+  it("requires the beam type for a named section check on a partial script read", async () => {
+    const seeded = (await exec(empty(), defineScript({ kind: "layout", parameters: {}, reads: READS, run(ctx) {
+      const level = building.level(ctx, { name: "Roof", elevation: ft(15) });
+      building.beam(ctx, { id: "steel", level, from: { x: ft(0), y: ft(0) }, to: { x: ft(30), y: ft(0) }, section: "W14X22" });
+    } }))).model;
+    const model = runCmds(seeded, [{
+      type: "create_element_type", typeId: "steel-type", name: "Steel", forKinds: ["beam"], values: { "struct.section": "UNKNOWN" },
+    }]);
+    const beam = model.elements.steel;
+    const type = model.elements["steel-type"];
+    if (beam?.kind !== "beam" || type?.kind !== "element_type") throw new Error("Missing steel beam or type");
+    const typed = { ...model, elements: { ...model.elements, steel: { ...beam, values: {}, typeId: type.id } } };
+    const inspect = (kinds: string[]) => defineScript({ kind: "check", parameters: {}, reads: { levels: true, kinds }, run(ctx) {
+      ctx.report("sections", checks.clashReport(ctx, { onlyRules: ["struct.beam_section_unresolved"], detail: "full" }));
+    } });
+    await expect(exec(typed, inspect(["beam"]))).rejects.toThrow(/steel-type.*element_type/);
+    const { output } = await exec(typed, inspect(["beam", "element_type"]));
+    expect(brief(report<ClashReport>(output, "sections"))).toEqual([expect.stringContaining("UNKNOWN")]);
+
+    // The repair suggested by the warning is an instance change, never a silent type edit.
+    const fixed = await exec(typed, defineScript({ kind: "layout", parameters: {}, reads: { levels: true, kinds: ["beam", "element_type"] }, run(ctx) {
+      building.setSection(ctx, "steel", "W14X22");
+    } }));
+    expect(fixed.model.elements["steel-type"]).toEqual(type);
+    const checked = await exec(fixed.model, inspect(["beam", "element_type"]));
+    expect(brief(report<ClashReport>(checked.output, "sections"))).toEqual([]);
+  });
+
+  it("uses the tee type ahead of a stale steel name for both seats, and requires a partial read to carry that type", async () => {
+    const seeded = (await exec(empty(), defineScript({ kind: "layout", parameters: {}, reads: READS, run(ctx) {
+      const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+      const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+      bay(1)(ctx, { l1, l2 });
+    } }))).model;
+    const typeId = "tee-type";
+    const model = runCmds(seeded, [{
+      type: "create_element_type", typeId, name: "Double tee", forKinds: ["beam"], values: { "struct.section": "12DT34" },
+    }]);
+    const tee = Object.values(model.elements).find(el => el.kind === "beam" && el.values?.mark === "DT-1");
+    if (tee?.kind !== "beam") throw new Error("Missing tee");
+    const type = model.elements[typeId];
+    if (type?.kind !== "element_type") throw new Error("Missing tee type");
+    const legacy = { ...tee, classId: "struct.beam_precast", typeId: type.id, sectionName: "W16X26" };
+    const typed = { ...model, elements: { ...model.elements, [tee.id]: legacy } };
+    const inspect = (kinds: string[]) => defineScript({ kind: "check", parameters: {}, reads: { levels: true, kinds }, run(ctx) {
+      ctx.report("seats", checks.clashReport(ctx, { types: ["structure"], detail: "full" }));
+    } });
+    const { output } = await exec(typed, inspect([...READS.kinds, "element_type"]));
+    expect(brief(report<ClashReport>(output, "seats"))).toEqual([
+      expect.stringMatching(/^struct\.bearing_length: DT-1 bears 1" on IT-1 at its start/),
+      expect.stringMatching(/^struct\.bearing_length: DT-1 bears 1" on IT-2 at its end/),
+    ]);
+    await expect(exec(typed, inspect(READS.kinds))).rejects.toThrow(/tee-type.*element_type/);
+  });
 
   it("a 12DT34 seated 4 in. on each inverted-tee ledge passes; 1 in. is flagged at both ends", async () => {
     expect(brief((await check(bay(4)))())).toEqual([]);
@@ -402,7 +489,11 @@ describe("#1226 struct.bearing_length", () => {
     const type = { "material.id": "struct.steel_a992" };
     const beam = await frame(type);
     expect(await findings(beam)).toMatchObject([{ severity: "error", message: expect.stringMatching(/bears 1" on C-1 at its start.*Review the steel connection\.$/) }]);
-    expect(await findings(beam, false)).toMatchObject([{ severity: "error", subject: "beam_type:start", fix: { hint: expect.stringContaining("element_type") } }]);
+    // Refuse an incomplete script read. A genuinely missing type in a full read still needs a warning.
+    await expect(findings(beam, false)).rejects.toThrow(/member-type.*element_type/);
+    const elements = { ...beam.elements };
+    delete elements["member-type"];
+    expect(await findings({ ...beam, elements })).toMatchObject([{ severity: "error", subject: "beam_type:start", fix: { hint: expect.stringContaining("element_type") } }]);
     for (const model of [
       await frame(type, { "material.id": "concrete" }),
       await frame(type, { material_id: "unregistered_paint" }),
