@@ -1214,11 +1214,6 @@
       "count": 9
     }
   },
-  "packages/bim-kernel/src/documents.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "packages/bim-kernel/src/documents/component-catalog.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2

@@ -99,6 +99,13 @@ A room that runs all night, such as a server room on an office unit, must say
 so: set `Hours of people, lights and equipment` to `always_on` on the room, or
 call `thermal.roomGainSchedule`. Run `npm run example -- room-gain-hours`.
 
+The load assumptions table (Showcase sheet M-303) shows each room's hours on a
+cooling design day. The room can set its own hours, inherit them from a suite or
+follow its serving unit. An unassigned or unusable schedule and a missing
+cooling day rule each mean full gains all day. The table distinguishes these
+defaults from an explicit all-day schedule. Scripts read
+the same from `mechanical.envelopeSchedule` (`npm run example -- load-assumptions --showcase`).
+
 The native coil result gives the local timestep ends in `peakCoolingAt` and
 `peakHeatingAt`. Cooling and heating can peak on different design days.
 Totals add the individual space peaks, which may occur at different times.

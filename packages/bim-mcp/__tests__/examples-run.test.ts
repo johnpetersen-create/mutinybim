@@ -811,6 +811,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     for (const s of sweeps) expect(field<Record<string, unknown>>(s, "values")?.["architecture.sweep_section"]).toBeUndefined();
   }, 120_000);
 
+  it("hss-tube-members draws tubes hollow and reads their net volume: 828 in3 for the tube beam against 4,608 for the bar, 1,012.5 for the column", async () => {
+    const result = await run("hss-tube-members");
+    expect(result.report).toMatchObject([{ label: "Tube volumes", value: {
+      beams: [{ mark: "S-B1", cubicInches: 4608 }, { mark: "T-B1", cubicInches: 828 }], columns: [{ mark: "T-C1", cubicInches: 1012.5 }],
+    } }]);
+    const marked = (kind: string) => ofKind(result.model, kind);
+    const holes = marked("beam").map((e) => field<unknown[]>(e, "sectionHole")?.length ?? 0).sort();
+    expect(holes).toEqual([0, 4]);
+    expect(marked("column").map((e) => field<unknown[]>(e, "sectionHole")?.length)).toEqual([4]);
+  }, 120_000);
+
   it("indirect-waste-review distinguishes listed, missing and supplied outlet diameters", async () => {
     const result = await run("indirect-waste-review");
     expect(result.report).toMatchObject([

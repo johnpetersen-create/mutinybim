@@ -253,6 +253,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "column-cap-torus", title: "Pier mouldings: a torus and an astragal of 96 and 128 corners",
     builds: "Draws a 16 in. square stucco pier 10 ft tall with two round mouldings round it, each one closed sweep mitred at its four corners (building.sweep, closed: true, side: \"outside\"): a torus at its base, a round section 6 in. across of 96 corners, and an astragal 8 ft up, a round bead 3 in. across of 128 corners, the most a section takes. A section that round is longer than 400 characters as text, so it needs a model server with elements:create_long_values. Reports 96 corners 6 x 6 in. and 128 corners 3 x 3 in., each 5.33 ft round.",
     topics: ["sweep", "round section", "torus", "astragal", "bead", "column cap", "column base", "pier", "moulding", "molding", "trim", "many corners", "section corners", "building.sweep"] },
+  { name: "hss-tube-members", title: "Rectangular and square steel tubes as hollow members",
+    builds: "Draws an 8 x 4 in. tube beam with a 1/4 in. wall and a solid 8 x 4 in. bar beside it, 12 ft each, and a 6 x 6 in. tube column with a 3/8 in. wall, 10 ft tall, each from building.hollowRectangle spread into building.beam or building.column. Reads their net volume from schedules: 828 in3 for the tube, 4,608 in3 for the bar, 1,012.5 in3 for the column. Corners are square and the wall is the nominal one drawn; both are engineering choices to confirm.",
+    topics: ["HSS", "tube", "hollow structural section", "square tube", "rectangular tube", "box section", "hollow", "void", "hole", "wall thickness", "tube beam", "tube column", "net area", "net volume", "building.hollowRectangle", "sectionHole"] },
   { name: "railing-pieces", title: "A railing of many pieces keeps each piece's shape",
     builds: "Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.",
     topics: ["railing", "stair railing", "handrail", "guardrail", "balustrade", "baluster", "post", "rail", "sloped rail", "raked", "pieces", "several solids", "many solids", "oriented_extrusion", "parts.pieceAlong", "pushed along", "part type", "equipment.place", "clash", "checks.clashes", "bounding box", "IfcRailing", "IFC railing"] },
@@ -1281,6 +1284,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "On Showcase, rooms on RTU-1 follow the unit's hours on a cooling design day. The script keeps the print room's equipment on all night and gives the conference room an evening schedule (thermal.upsertSchedule, thermal.roomGainSchedule), then reports the hours each room has in the EnergyPlus model.",
     topics: ["internal gains", "people", "lights", "equipment", "server room", "always on", "occupancy schedule", "operating schedule", "design day", "peak cooling load", "EnergyPlus", "thermal.roomGainSchedule"],
+  },
+  {
+    name: "load-assumptions",
+    title: "Load assumptions, room by room",
+    fixture: "showcase",
+    builds: "Read-only. Lists each room's lighting, equipment and people for the load calculation, the hours they run on a cooling design day, and where each came from: the room, its suite or the serving unit. Flags unusable schedules and missing cooling day rules that default to full gains all day (mechanical.envelopeSchedule, spaceAssumptions.gainHours). Showcase sheet M-303 prints the same rows.",
+    topics: ["load assumptions", "internal gains", "people", "lights", "equipment", "occupancy schedule", "operating hours", "design day", "LPD", "plug load", "M-303", "mechanical.envelopeSchedule"],
   },
   {
     name: "split-room-energy-zones",

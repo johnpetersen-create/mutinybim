@@ -24,6 +24,7 @@ import {
   OPENING_CUT_KEYS,
   OPENING_SHAPE_KEY,
   OPENING_SILL_KEY,
+  hollowRectangleSection,
   hostVoidsOf,
   openingCutOf,
   openingSillMm,
@@ -2656,6 +2657,25 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /**
+   * Spread the returned outline and sectionHole into a beam or column. Square
+   * corners model the stated wall without inferring a design thickness or mass.
+   */
+  hollowRectangle(
+    _ctx: ScriptContext,
+    spec: { readonly for: "beam" | "column"; readonly width: Measure; readonly depth: Measure; readonly wall: Measure },
+  ): { readonly outline: readonly PlanPoint[]; readonly sectionHole: readonly PlanPoint[] } {
+    if (spec.for !== "beam" && spec.for !== "column") throw new ScriptRunError("building.hollowRectangle: choose a beam or column.");
+    const profile = hollowRectangleSection({
+      widthMm: mm(spec.width, "Tube width"),
+      depthMm: mm(spec.depth, "Tube depth"),
+      wallMm: mm(spec.wall, "Tube wall"),
+      verticalDatum: spec.for === "beam" ? "top" : "center",
+    });
+    if (!profile) throw new ScriptRunError("building.hollowRectangle: use positive dimensions with a wall less than half the smaller outside dimension.");
+    const point = ({ x, y }: { x: number; y: number }): PlanPoint => ({ x: measure("length", x, "mm"), y: measure("length", y, "mm") });
+    return { outline: profile.outline.map(point), sectionHole: profile.sectionHole.map(point) };
   },
   /** Declare contact over a column's entire head. Neither member is moved or cut. */
   columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string {

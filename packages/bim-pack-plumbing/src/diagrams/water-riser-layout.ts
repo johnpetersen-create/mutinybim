@@ -1938,7 +1938,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             align: "center",
           });
         }
-        const fixLines = primary.lines.slice(0, 2);
+        const fixLines = primary.lines.slice(0, opts.showFixtureLoads === false ? 1 : 2);
         const fixW = tightTextWidth(
           fixLines.map((l) => l.text),
           12,

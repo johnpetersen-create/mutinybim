@@ -5310,6 +5310,87 @@ export default defineScript({
 });
 ```
 
+## Rectangular and square steel tubes as hollow members
+
+Draws an 8 x 4 in. tube beam with a 1/4 in. wall and a solid 8 x 4 in. bar beside it, 12 ft each, and a 6 x 6 in. tube column with a 3/8 in. wall, 10 ft tall, each from building.hollowRectangle spread into building.beam or building.column. Reads their net volume from schedules: 828 in3 for the tube, 4,608 in3 for the bar, 1,012.5 in3 for the column. Corners are square and the wall is the nominal one drawn; both are engineering choices to confirm.
+
+Run it: `npm run example -- hss-tube-members`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/hss-tube-members.ts`](../../packages/bim-script/examples/hss-tube-members.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Square and rectangular steel tubes drawn as hollow members.
+ *
+ * A tube is a beam or a column whose section has a void: its outline, and a
+ * `sectionHole` wholly inside it. `building.hollowRectangle` gives both from the
+ * outside size and the wall. This script draws three members and reads their
+ * volume back from schedules:
+ *
+ * - T-B1: an 8 x 4 in. tube with a 1/4 in. wall (HSS8X4X1/4), 12 ft long.
+ *   Net section 32 - 7.5 x 3.5 = 5.75 in2, so 828 in3.
+ * - S-B1: a solid 8 x 4 in. bar the same length for comparison, 32 in2 and
+ *   4,608 in3. The tube is 18% of it.
+ * - T-C1: a 6 x 6 in. tube column with a 3/8 in. wall, 10 ft tall. Net
+ *   section 36 - 5.25 x 5.25 = 8.4375 in2, so 1,012.5 in3.
+ *
+ * Corners are square: a rolled tube's rounded corners are not drawn, so the
+ * drawn area is a little over a tabulated one. The wall drawn is the nominal
+ * wall. Design thickness and capacity depend on the product standard.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- hss-tube-members`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the other examples.
+const X0 = 1900;
+const Y0 = 1700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const M3_PER_IN3 = 1.6387064e-5;
+const BEAMS = "Tube Beam Volumes";
+const COLUMNS = "Tube Column Volumes";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "view", "element_type", "opening", "room", "organization"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(11) });
+
+    const beamTube = building.hollowRectangle(ctx, { for: "beam", width: inch(4), depth: inch(8), wall: inch(0.25) });
+    const beam = building.beam(ctx, { classId: "struct.beam_steel", level: l2, from: at(0, 0), to: at(12, 0), ...beamTube, label: "HSS8X4X1/4", mark: "T-B1" });
+    const bar = building.beam(ctx, { classId: "struct.beam_steel", level: l2, from: at(0, 10), to: at(12, 10), outline: beamTube.outline, label: "8x4 bar", mark: "S-B1" });
+
+    const post = building.hollowRectangle(ctx, { for: "column", width: inch(6), depth: inch(6), wall: inch(0.375) });
+    const column = building.column(ctx, { classId: "struct.column_steel", columnMaterial: "steel", level: l1, at: at(20, 0), height: ft(10), ...post, mark: "T-C1" });
+
+    const groupId = ctx.id("hss-tube-members");
+    ctx.edit({ type: "create_group", groupId, name: "Example tubes and bar" });
+    ctx.edit({ type: "assign_elements_to_group", groupId, ids: [beam, bar, column] });
+    for (const [name, cls] of [[BEAMS, "struct.beam"], [COLUMNS, "struct.column"]] as const) {
+      documents.schedule(ctx, {
+        name,
+        classes: [cls],
+        columns: [
+          "mark",
+          { id: "qto.volume", kind: "field", path: "qto.volume", heading: "VOLUME", unit: "m3" },
+        ],
+        filters: [{ path: "group_id", op: "equals", value: groupId }],
+        sort: ["mark"],
+      });
+    }
+    const in3 = (m3: unknown) => (typeof m3 === "number" ? Math.round((m3 / M3_PER_IN3) * 100) / 100 : null);
+    const rows = (name: string) => documents.scheduleRows(ctx, name).rows.map((r) => ({ mark: r.cells["mark"], cubicInches: in3(r.cells["qto.volume"]) }));
+    ctx.report("Tube volumes", { beams: rows(BEAMS), columns: rows(COLUMNS) });
+    ctx.note({ publicNote: "Draw rectangular tubes as hollow beams and columns and read their net volume from schedules." });
+    ctx.label("Hollow tubes: a beam, a solid bar for comparison and a column");
+  },
+});
+```
+
 ## A railing of many pieces keeps each piece's shape
 
 Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.
@@ -16503,6 +16584,8 @@ export default defineScript({
     const waterRiser = documents.diagram(ctx, {
       name: uniqueViewName("Domestic Water & DHWR Riser Diagram"),
       kind: "plumbing_riser",
+      // Keep fixture marks and pipe sizes. The pressure report still uses every fixture load.
+      hints: { detail: "schematic", pipeLabels: ["size"] },
     });
     const fixtureSchedule = documents.schedule(ctx, {
       name: uniqueViewName("Plumbing Fixture Schedule"),
@@ -18214,6 +18297,56 @@ export default defineScript({
     const hours = (room: string) => people.find(([name]) => name.endsWith(`_${room}`))?.[1].number_of_people_schedule_name;
     ctx.report("Hours in the EnergyPlus model", { printRoom: hours(PRINT_ROOM), conference: hours(CONFERENCE), officeOnTheUnit: hours(OFFICE), warnings: warnings.length });
     if (hours(PRINT_ROOM) === hours(OFFICE) || hours(CONFERENCE) === hours(OFFICE)) throw new Error("A room still follows the unit's hours.");
+  },
+});
+```
+
+## Load assumptions, room by room
+
+Read-only. Lists each room's lighting, equipment and people for the load calculation, the hours they run on a cooling design day, and where each came from: the room, its suite or the serving unit. Flags unusable schedules and missing cooling day rules that default to full gains all day (mechanical.envelopeSchedule, spaceAssumptions.gainHours). Showcase sheet M-303 prints the same rows.
+
+Run it: `npm run example -- load-assumptions --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/load-assumptions.ts`](../../packages/bim-script/examples/load-assumptions.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read the load assumptions, room by room.
+ *
+ * Each room's lights, equipment and people come with where they came from, and
+ * so do the hours they run on a cooling design day: `room` when the room or
+ * its suite sets the hours, `unit` when it follows the schedule of the unit that serves it,
+ * and `none` when nothing says, which leaves them at full all day.
+ *
+ * It changes nothing. Showcase sheet M-303 prints the same rows.
+ * Run it: `npm run example -- load-assumptions --showcase`.
+ */
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "List each room's load assumptions and the hours they run." },
+  reads: { all: true, calc: ["mech.building_envelope_summary"] },
+  parameters: {},
+  run(ctx) {
+    const { ok, issues, spaceAssumptions } = mechanical.envelopeSchedule(ctx);
+    if (!ok) throw new Error(issues[0]?.message ?? "The load assumptions can't be read.");
+    ctx.report("Load assumptions", {
+      rooms: spaceAssumptions.map(({ spaceNumber, lpdWPerFt2, lightingSource, epdWPerFt2, equipmentSource, occupants, gainHours }) => ({
+        room: spaceNumber,
+        lightsWPerFt2: lpdWPerFt2,
+        lightsFrom: lightingSource,
+        equipmentWPerFt2: epdWPerFt2,
+        equipmentFrom: equipmentSource,
+        people: occupants,
+        hours: gainHours.coolingDay,
+        hoursFrom: gainHours.source,
+        inheritedFromSpaceId: gainHours.inheritedFromSpaceId ?? null,
+        fallback: gainHours.fallback ?? null,
+        schedule: gainHours.scheduleName,
+      })),
+      // Give these a unit schedule or their own hours, unless they really run all day.
+      fullAllDayUnstated: spaceAssumptions.filter((r) => r.gainHours.source === "none" && !r.gainHours.fallback).map((r) => r.spaceNumber),
+    });
   },
 });
 ```

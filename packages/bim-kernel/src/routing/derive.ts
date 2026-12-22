@@ -430,7 +430,7 @@ function localLoadEdits(forest: NonNullable<ReturnType<typeof flowForestOf>>, ba
     const tree = forest.treeOf.get(id);
     if (!tree || tree.coupled || !tree.index.has(b.elementId)) return null;
     let changes = out.get(tree);
-    if (!changes) out.set(tree, (changes = new Map()));
+    if (!changes) out.set(tree, (changes = new Map<string, number>()));
     changes.set(id, loadPointLoad(elements, now));
   }
   return out;
