@@ -17,7 +17,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { floorOffsetNote } from "./floor-offset";
+import { floorOffsetNote, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
@@ -25,7 +25,7 @@ import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvi
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource, ImportStorey } from "./types";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -356,13 +356,15 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     levels.push(level);
     levelsAdded.push(name);
   }
-  /**
-   * The level the model already had for a storey: by the storey it came from, by name, or one at its height that an
-   * earlier import made, since what that import brought in stays on it. A level someone drew at that height isn't one.
-   */
-  const keptLevel = (storey: ImportStorey): Level | undefined => {
-    const level = storeyLevel.get(storey.sourceId);
-    return level && !byId.has(level.id) && (level.source || levelName(level.name) === levelName(storey.name)) ? level : undefined;
+  /** What the model had before this import, for the note on the file's floor heights. */
+  const importedLevels = levels.filter((l) => l.source && !byId.has(l.id));
+  const floorsBefore: FloorsBefore = {
+    kept: (storey) => {
+      const level = storeyLevel.get(storey.sourceId);
+      return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || levelName(level.name) === levelName(storey.name)) ? level : undefined;
+    },
+    onImportedLevel: (mm) => importedLevels.some((l) => Math.abs(l.elevationMm - mm) <= LEVEL_MATCH_MM),
+    imports: importedLevels.length > 0 || Object.values(opts.model.elements).some((e) => "provenance" in e && e.provenance?.ifcGlobalId !== undefined),
   };
   const byElevation = [...levels].sort((a, b) => a.elevationMm - b.elevationMm);
   const levelFor = (p: ImportProduct): Level | null => {
@@ -778,7 +780,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
   const convertedCount = classes.reduce((s, c) => s + c.converted, 0);
   // Floors all one distance from the heights the file states: ahead of every other note, since it is about the whole import. Nothing to say of an import that brought nothing in.
-  const floors = convertedCount > 0 ? floorOffsetNote(source.storeys, keptLevel, levels.filter((l) => l.source && !byId.has(l.id)), units) : null;
+  const floors = convertedCount > 0 ? floorOffsetNote(source.storeys, floorsBefore, units) : null;
   // The move it suggests brings these floors to their levels, so the levels' own heights are right.
   for (const id of floors?.settledByMove ?? []) notes.delete(levelNotes.get(id) ?? "");
   const linkedCount = classes.reduce((s, c) => s + c.linked.reduce((t, r) => t + r.count, 0), 0);

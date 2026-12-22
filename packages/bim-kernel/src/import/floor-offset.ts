@@ -37,21 +37,31 @@ export interface FloorOffset {
   readonly settledByMove: readonly string[];
 }
 
+/** What the project had before this import. */
+export interface FloorsBefore {
+  /** The level it had for a storey whatever its height: by the storey it came from, or by name. */
+  readonly kept: (storey: ImportStorey) => Level | undefined;
+  /** Whether a floor at this height, mm, lands on a level an earlier import made. */
+  readonly onImportedLevel: (elevationMm: number) => boolean;
+  /** Whether an earlier import brought anything in. */
+  readonly imports: boolean;
+}
+
 /**
  * The note, or null when there is nothing to say: no storey states a height,
  * only one of several does, those that do disagree, or the floors are at their
  * stated heights, whether the file puts them there or the linked model was
  * moved to.
  *
- * `kept` gives the level the project already had that a storey belongs to: by
- * the storey it came from, by name, or by height when an earlier import made
- * it. Such a level, and what is on it, stays put when the linked model moves,
- * so unless it is where the move would bring the floor the note doesn't
- * suggest the move. `imported` is every level earlier imports made: when the
- * file's storeys match none of them the two may still be one building, so the
- * note says those levels stay.
+ * A level the project already had for a storey, by the storey it came from or
+ * by name, stays put when the linked model moves, so unless it is where the
+ * move would bring the floor the note doesn't suggest the move. Nor does it
+ * when more of the other floors are on levels earlier imports made now than
+ * would be after the move: the file lines up with those imports as it is.
+ * Whatever else earlier imports brought in may or may not line up with this
+ * file, which can't be told from here, so the note says when not to move.
  */
-export function floorOffsetNote(storeys: readonly ImportStorey[], kept: (storey: ImportStorey) => Level | undefined, imported: readonly Level[], units: UnitSystem): FloorOffset | null {
+export function floorOffsetNote(storeys: readonly ImportStorey[], before: FloorsBefore, units: UnitSystem): FloorOffset | null {
   const stating = storeys.flatMap((storey) => (storey.stated ? [{ storey, stated: storey.stated }] : []));
   // One height among several storeys has nothing to agree with, and is as likely one nobody filled in.
   if (stating.length === 1 && storeys.length > 1) return null;
@@ -69,11 +79,16 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], kept: (storey:
   const inPlace = Math.abs(now - own) <= SAME_HEIGHT_MM;
   const moved = `The linked model has been moved, and what came in is lined up with it, ${side(now)} the stated ${heights}.`;
   // Each storey on a level the project had, and whether the move would bring the floor to that level.
+  const after = (storey: ImportStorey) => storey.stated?.elevationMm ?? storey.elevationMm - now;
   const had = storeys.flatMap((storey) => {
-    const level = kept(storey);
-    return level ? [{ storey, level, settled: Math.abs(level.elevationMm - (storey.stated?.elevationMm ?? storey.elevationMm - now)) <= SAME_HEIGHT_MM }] : [];
+    const level = before.kept(storey);
+    return level ? [{ storey, settled: Math.abs(level.elevationMm - after(storey)) <= SAME_HEIGHT_MM }] : [];
   });
-  const staying = had.filter((h) => !h.settled).length;
+  // The other floors can only match by height: those on an earlier import's levels as the file is, and after the move.
+  const others = storeys.filter((storey) => !before.kept(storey));
+  const matchNow = others.filter((storey) => before.onImportedLevel(storey.elevationMm)).length;
+  const matchAfter = others.filter((storey) => before.onImportedLevel(after(storey))).length;
+  const staying = had.filter((h) => !h.settled).length + (matchNow > matchAfter ? matchNow : 0);
   if (staying > 0) {
     const have = storeys.length === 1 ? "a level for this floor at another height. It stays where it is, so moving the linked model won't make it read the stated height"
       : `levels for ${staying === storeys.length ? "these floors" : "some of these floors"} at other heights. They stay where they are, so moving the linked model won't make them read the stated heights`;
@@ -82,8 +97,10 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], kept: (storey:
   }
   const move = `${now < 0 ? "up" : "down"} ${distance(now)}${units === "metric" ? "" : ` (${metresText(Math.abs(now))})`}`;
   const where = inPlace ? `${storeys.length === 1 ? "It" : "They"} came in lined up with the linked model.` : moved;
-  const note = `${fact}. ${where} To read the stated ${heights} instead, leave this import unmerged, move the linked model ${move}, and import it again from Main. Move any other linked model of the same site by the same amount.`;
-  const settled = new Set(had.map((h) => h.level.id));
-  const left = imported.some((level) => !settled.has(level.id)) ? " Levels an earlier import added stay where they are, with everything on them." : "";
-  return { note: note + left, settledByMove: had.map((h) => h.storey.sourceId) };
+  const note = `${fact}. ${where} To read the stated ${heights} instead, leave this import unmerged, move the linked model ${move}, and import it again from Main.`;
+  // Another linked model may have been moved before it was imported, so with earlier imports there is no one amount to move it by.
+  const rest = before.imports
+    ? `What earlier imports brought in stays where it is. If it already lines up with this file, leave the linked model where it is, or the two will end up ${distance(now)} apart. If you do move it, check that other linked models of the same site still line up with it.`
+    : "Move any other linked model of the same site by the same amount.";
+  return { note: `${note} ${rest}`, settledByMove: had.map((h) => h.storey.sourceId) };
 }

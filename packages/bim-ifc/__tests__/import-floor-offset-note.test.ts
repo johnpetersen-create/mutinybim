@@ -45,9 +45,12 @@ const isFloorNote = (n: string) => /^This file places (its|the) floors?/.test(n)
 const floorNotes = (p: ReturnType<typeof plan>) => p.report.notes.filter(isFloorNote);
 const levelsOf = (records: ReturnType<typeof plan>["records"]) => records.flatMap((r) => (r.kind === "level" ? [[r.name, r.elevationMm]] : []));
 
-const BELOW = "This file places its floors 29 m below the heights it states for them. They came in lined up with the linked model. "
-  + "To read the stated heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. "
-  + "Move any other linked model of the same site by the same amount.";
+const MOVE = "This file places its floors 29 m below the heights it states for them. They came in lined up with the linked model. "
+  + "To read the stated heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. ";
+const BELOW = `${MOVE}Move any other linked model of the same site by the same amount.`;
+/** The same, in a model that already has something from an earlier import. */
+const BELOW_AFTER_IMPORTS = `${MOVE}What earlier imports brought in stays where it is. If it already lines up with this file, leave the linked model where it is, `
+  + "or the two will end up 29 m apart. If you do move it, check that other linked models of the same site still line up with it.";
 
 describe("a file whose floors are all one distance from the heights it states", () => {
   it("says how far below, and to move the linked model up", () => {
@@ -210,7 +213,7 @@ describe("when the project already has levels for these floors", () => {
     const right = landImport(metric(), plan(text, metric(), { dz: 29_000 }).records).model;
     const names = Object.values(right.elements).flatMap((e) => (e.kind === "level" ? [e.name] : []));
     expect(names).toEqual(expect.arrayContaining(["Lower", "Upper"]));
-    expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW]);
+    expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW_AFTER_IMPORTS]);
   });
 
   describe("because another file of the site is merged, matched by height only", () => {
@@ -233,10 +236,41 @@ describe("when the project already has levels for these floors", () => {
       }
     });
 
-    it("says that file's levels stay when no storey matches them, since it may be another building", () => {
-      const [note] = floorNotes(plan(frame([{ name: "Frame bottom", at: -3700 }, { name: "Frame top", at: 3400 }]), merged()));
-      expect(note).toContain("move the linked model up 29 m,");
-      expect(note).toMatch(/Levels an earlier import added stay where they are, with everything on them\.$/);
+    it("suggests the move when it brings more floors onto that file's levels than are on them now", () => {
+      // The architecture is where it states; the frame's lowest floor is put at zero, on the wrong level.
+      const right = landImport(metric(), plan(file([{ name: "Lower", at: -3000 }, { name: "Entry", at: 0 }, { name: "Upper", at: 3000 }]), metric(), undefined, "v0").records).model;
+      const low = file([{ name: "Frame 1", at: -3000 }, { name: "Frame 2", at: 0 }, { name: "Frame 3", at: 3000 }], { site: 3000, ownIds: true });
+      const [note] = floorNotes(plan(low, right));
+      expect(note).toContain("move the linked model down 3 m, and import it again from Main.");
+      expect(note).not.toContain("won't");
+      const after = plan(low, right, { dz: -3000 });
+      expect(levelsOf(after.records)).toEqual([]);
+      expect(after.report.notes).toEqual([]);
+    });
+  });
+
+  describe("because another file of the site is merged, matched by nothing", () => {
+    // Floors 150 mm under the other file's, as a structure's are: more than the height at which levels match.
+    const frame = file([{ name: "Frame bottom", at: -3650 }, { name: "Frame top", at: 3450 }], { site: -29_000, ownIds: true });
+    const land = (model: ModelState, moved?: Moved) => landImport(model, plan(text, model, moved, "v0").records).model;
+
+    it("says when not to move, whether that file was merged low or at its stated heights", () => {
+      for (const moved of [undefined, { dz: 29_000 }]) expect(floorNotes(plan(frame, land(metric(), moved)))).toEqual([BELOW_AFTER_IMPORTS]);
+    });
+
+    it("says it too when that import added no level, only objects", () => {
+      const own = metric(hostModel(FLOORS.map((f, i) => ({ id: `L${i}`, name: f.name, elevationMm: f.at }))));
+      const model = land(own);
+      expect(Object.values(model.elements).filter((e) => e.kind === "level" && e.source)).toEqual([]);
+      expect(floorNotes(plan(frame, model))).toEqual([BELOW_AFTER_IMPORTS]);
+      // Levels nothing was imported onto don't call for it.
+      expect(floorNotes(plan(frame, own))).toEqual([BELOW]);
+    });
+
+    it("gives the distance of the move it suggests, in the project's units", () => {
+      const imperial = land(hostModel());
+      expect(floorNotes(plan(frame, imperial))[0]).toContain("the two will end up 95'-1 3/4\" apart.");
+      expect(floorNotes(plan(frame, land(metric()), { dz: 10_000 }))[0]).toContain("the two will end up 19 m apart.");
     });
   });
 
@@ -269,7 +303,7 @@ describe("when the project already has levels for these floors", () => {
     const model = { ...near, elements } as ModelState;
     const p = plan(text, model);
     expect(levelsOf(p.records).map(([n]) => n)).toEqual(["Lower", "Upper"]);
-    expect(floorNotes(p)).toEqual([BELOW]);
+    expect(floorNotes(p)).toEqual([BELOW_AFTER_IMPORTS]);
     expect(levelsOf(plan(text, model, { dz: 29_000 }).records).map(([, z]) => z)).toEqual(expect.arrayContaining([-3500, 3600]));
   });
 });
