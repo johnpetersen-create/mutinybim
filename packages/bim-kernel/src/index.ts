@@ -168,6 +168,7 @@ export * from "./drawing/detail-check";
 export * from "./drawing/detail-staleness";
 export { NOTE_FONT_FACES, NOTE_FONT_FILES } from "./annotation/font-metrics.generated";
 export * from "./organization/model";
+export { explicitGroupMemberIds } from "./organization/members";
 export * from "./organization/rules";
 export * from "./organization/existing-conditions";
 export { laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
@@ -294,7 +295,7 @@ export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
-export { planGraphicsOf, planGraphicsContext, graphicSegments } from "./drawing/plan-graphics";
+export { planGraphicsOf, planGraphicsContext, graphicSegments, rectCorners } from "./drawing/plan-graphics";
 // Contract 1.13.0 (round 15 wave 0): connect into a run, the solid program (part model schema 2),
 // sheet sets, schedule edit steps, library views and the round's peer feature ids.
 export * from "./routing/connect-into";

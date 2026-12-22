@@ -86,7 +86,8 @@ export const PEDESTAL_SCHEDULE_DEFINITION: ScheduleDefinitionV2 = {
     { id: "footing_below", kind: "field", path: "footing_below", heading: "FOOTING" },
     { id: "qto.volume", kind: "field", path: "qto.volume", heading: "CONCRETE", total: true },
   ],
-  filters: [],
+  // Only this sheet's pedestals: other Showcase sheets draw pedestals of their own.
+  filters: [{ path: "group_id", op: "equals", value: FOOTING_BODIES_GROUP }],
   sort: [{ path: "mark", direction: "asc" }],
   groups: [],
   grandTotals: true,

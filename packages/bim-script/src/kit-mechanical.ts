@@ -1,5 +1,6 @@
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
+  asElementId,
   builtinPartType,
   elementsOfKind,
   insertPartOnRun,
@@ -35,14 +36,14 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { thermalLoadBag } from "@permitzip/bim-pack-thermal";
+import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, thermalLoadBag, thermalLoadTargets } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
 import { airLinkMembers } from "./link-members";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
@@ -606,6 +607,50 @@ export interface DesignDayLoadsSpec {
   readonly apply?: boolean;
 }
 
+/** One unit's cooling load at its own peak hour, from `designDayLoads().units`. */
+export interface UnitPeakLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  /** The design day and the solar hour (0 to 24) of the peak. */
+  readonly conditionId: string;
+  readonly hour: number;
+  readonly roomSensibleBtuh: number;
+  readonly roomLatentBtuh: number;
+  /** The unit's outdoor air at the coil, after any energy recovery. */
+  readonly outdoorAirSensibleBtuh: number;
+  readonly outdoorAirLatentBtuh: number;
+  readonly fanHeatBtuh: number;
+  readonly sensibleBtuh: number;
+  readonly latentBtuh: number;
+  /** Estimated gross coil load including fan heat. Check design-condition capacity separately. */
+  readonly totalBtuh: number;
+  /** Sum of individual room peaks. These may occur at different hours. */
+  readonly sumOfRoomPeaksBtuh: number;
+  readonly supplyCfm: number;
+  readonly outdoorAirCfm: number;
+  /** Nameplate net rating or nominal tons, for reference only. */
+  readonly ratedBtuh: number | null;
+  readonly ratedFrom: "net_rating" | "nominal_tons" | null;
+  /** True when at least one fan input uses a default (600 Pa or 62% efficiency). */
+  readonly fanAssumed: boolean;
+}
+
+export interface IncompleteUnitLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  readonly reason: string;
+  /** Same-hour room demand only. Excludes ventilation and fan heat. */
+  readonly roomPeak: {
+    readonly conditionId: string;
+    readonly hour: number;
+    readonly sensibleBtuh: number;
+    readonly latentBtuh: number;
+    readonly totalBtuh: number;
+  } | null;
+}
+
 export interface DesignDayLoadsResult {
   readonly ok: boolean;
   readonly coolingTotalBtuh: number;
@@ -621,6 +666,9 @@ export interface DesignDayLoadsResult {
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
+  /** Preliminary coil loads for units with verified intake paths. Check equipment data at design conditions. */
+  readonly units: readonly UnitPeakLoad[];
+  readonly incompleteUnits: readonly IncompleteUnitLoad[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: ReturnType<ScriptContext["calc"]>;
@@ -1753,7 +1801,7 @@ export const mechanical = {
   designDayLoads(ctx: ScriptContext, spec: DesignDayLoadsSpec = {}): DesignDayLoadsResult {
     const inputs: Record<string, unknown> = {
       ...(spec.spaceIds ? { space_ids: [...spec.spaceIds] } : {}),
-      ...(spec.unitId ? { unit_id: spec.unitId } : {}),
+      ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
       ...(spec.indoorRhPct !== undefined ? { indoor_rh_pct: spec.indoorRhPct } : {}),
@@ -1777,6 +1825,8 @@ export const mechanical = {
         ft2PerTon: null,
         appliedLoadPoints: 0,
         spaces: [],
+        units: [],
+        incompleteUnits: [],
         issues: [{ severity: "error", message: res.reason }],
         detail: null,
         raw: res,
@@ -1787,21 +1837,15 @@ export const mechanical = {
       return typeof v === "number" ? v : 0;
     };
     const detailRec = asRecord(res.run.detail);
+    const incompleteUnits = Array.isArray(detailRec?.incompleteUnits) ? (detailRec.incompleteUnits as IncompleteUnitLoad[]) : [];
+    const units = Array.isArray(detailRec?.units) ? (detailRec.units as UnitPeakLoad[]) : [];
     const spaceRows = Array.isArray(detailRec?.spaces) ? (detailRec.spaces as Record<string, unknown>[]) : [];
 
     // A completed calculator run can still reject the requested load scope.
     const ok = spaceRows.length > 0 && !res.run.issues.some((i) => i.severity === "error");
     let appliedLoadPoints = 0;
     if (spec.apply && ok) {
-      const existingBySpace = onWorking(ctx, "mechanical.designDayLoads:existing", (m) => {
-        const out = new Map<string, string>();
-        for (const el of Object.values(m.elements)) {
-          if (el.kind === "load_point" && el.anchor?.kind === "space" && el.basis === "calc" && (el.service === "heat_gain" || (el.service === undefined && el.id.startsWith("lp")))) {
-            out.set(el.anchor.id, el.id);
-          }
-        }
-        return out;
-      });
+      const targetFor = onCompleteWorking(ctx, "mechanical.designDayLoads:apply", (m) => thermalLoadTargets(m));
       const toCreate: Array<{
         readonly id: string;
         readonly anchor: { readonly kind: "space"; readonly id: string };
@@ -1829,19 +1873,20 @@ export const mechanical = {
           airflowBasis: {
             roomCoolingSensibleW: watts("roomCoolingSensibleBtuh"),
             roomHeatingW: watts("roomHeatingBtuh"),
-            coolingSupplyDeltaTC: (val("supply_delta_t_f") * 5) / 9,
-            heatingSupplyDeltaTC: (val("heating_supply_delta_t_f") * 5) / 9,
+            coolingSupplyDeltaTC: spec.supplyDeltaTF === undefined ? DEFAULT_COOLING_SUPPLY_DELTA_T_C : (spec.supplyDeltaTF * 5) / 9,
+            heatingSupplyDeltaTC: spec.heatingSupplyDeltaTF === undefined ? DEFAULT_HEATING_SUPPLY_DELTA_T_C : (spec.heatingSupplyDeltaTF * 5) / 9,
           },
         });
         const source = { kind: "calc" as const, ref: "thermal:ashrae_design_day_reference:script" };
         const note = `Design-day HVAC loads (${String(row.peakCoolingConditionId ?? "summer")}): ${Math.round(coolT)} Btu/h cool / ${Math.round(heatT)} Btu/h heat`.slice(0, 200);
-        const existingId = existingBySpace.get(spaceId);
-        if (existingId) {
-          ctx.edit({ type: "edit_load_point", loadId: existingId, basis: "calc", source, values, note } as never);
+        const target = targetFor(asElementId(spaceId));
+        if ("reason" in target) throw new ScriptRunError(target.reason);
+        if (target.existing) {
+          ctx.edit({ type: "edit_load_point", loadId: target.id, basis: "calc", source, values, note } as never);
           appliedLoadPoints += 1;
         } else {
           toCreate.push({
-            id: `lp:thermal:${spaceId}`,
+            id: target.id,
             anchor: { kind: "space", id: spaceId },
             service: "heat_gain",
             basis: "calc",
@@ -1872,6 +1917,8 @@ export const mechanical = {
       ft2PerTon: typeof ft2 === "number" ? ft2 : null,
       appliedLoadPoints,
       spaces: spaceRows,
+      units,
+      incompleteUnits,
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       detail: res.run.detail,
       raw: res,

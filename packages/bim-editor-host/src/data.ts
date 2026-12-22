@@ -147,12 +147,26 @@ export interface EditorCodeAdoptionPort {
 
 /** Export IFC: the model's IFC exports, starting one, and a download link. */
 export interface EditorIfcExportPort {
-  /** Body: `{ exports: [...] }`. */
-  list(input: { readonly projectId: string }): Promise<EditorDataAnswer>
+  /** Body: `{ exports: [...] }`. Browser history requires the exact live model, including its branch. */
+  list(input: { readonly projectId: string; readonly modelId?: string }): Promise<EditorDataAnswer>
   /** Body: the new export. */
   start(input: { readonly projectId: string; readonly modelId: string }): Promise<EditorDataAnswer>
   /** Body: `{ url }`. */
-  download(input: { readonly projectId: string; readonly artifactId: string }): Promise<EditorDataAnswer>
+  download(input: { readonly projectId: string; readonly artifactId: string; readonly modelId?: string }): Promise<EditorDataAnswer>
+  /**
+   * Optional: write the file from the saved model the editor already holds (a kernel `ModelState`), with no
+   * server reading the model, and keep it for this tab only. When a host gives it, the editor calls it in place
+   * of `start`. Body: the new export, as `start` answers, with its optional `review`.
+   */
+  startFromModel?(input: {
+    readonly projectId: string
+    readonly modelId: string
+    readonly model: unknown
+    /** Recheck the snapshot after asynchronously loading the writer. */
+    readonly isCurrent?: () => boolean
+    readonly signal?: AbortSignal
+    readonly project?: { readonly name: string; readonly number?: string }
+  }): Promise<EditorDataAnswer>
 }
 
 /** Propose changes to this model from a linked model's IFC (an agreement, a run, its progress). */

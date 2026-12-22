@@ -82,6 +82,9 @@ describe("#1226 structure against structure: the precast bay example", () => {
     // Each finding names its members and carries a marker point at the joint.
     const seat = before.findings?.find((f: Finding) => f.message.includes("IT-1"));
     expect(seat).toMatchObject({ severity: "error", at: { level: "PC Level 2", x_ft: 622, y_ft: 0.9 } });
+    expect(report<string[][]>(output, "Steel connection review")).toEqual([
+      [expect.stringContaining('HSS-1 bears 1" on C-6'), expect.stringContaining("Verify the steel connection")],
+    ]);
     expect(report<ClashReport>(output, "After: structure against structure").total).toBe(0);
     const rules = report<{ id: string; severity: string; parameters: string[]; limits?: string }[]>(output, "The rules and their settings");
     expect(rules.map((r) => r.id)).toEqual(["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"]);
@@ -324,6 +327,58 @@ describe("#1226 struct.bearing_length", () => {
     expect(report<string[]>((await exec(empty(), raised(2))).output, "found")).toEqual([]);
   });
 
+  it("retains the short seat error but asks for a steel connection check only on explicitly steel beams", async () => {
+    const frame = (material?: string) => (ctx: ScriptContext, l: { l1: string; l2: string }) => {
+      col(ctx, l, "C-1", 0, 0);
+      building.beam(ctx, { level: l.l2, from: { x: inch(16), y: ft(0) }, to: { x: ft(12), y: ft(0) },
+        width: inch(5), depth: inch(8), baseOffset: inch(8), label: "HSS8x5", material, mark: "B-7" });
+    };
+    for (const material of ["steel", "architecture.steel", "struct.steel_a992", "struct.steel_primer"]) {
+      const result = (await check(frame(material)))();
+      expect(result.findings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rule: "struct.bearing_length", severity: "error",
+          message: expect.stringContaining('B-7 bears 1" on C-1 at its start'),
+          fix: expect.objectContaining({ hint: expect.stringMatching(/steel connection/i) }) }),
+        expect.objectContaining({ rule: "struct.beam_end_unsupported", severity: "warning" }),
+      ]));
+      expect(brief(result).join(" ")).toContain('screening threshold 3"');
+      expect(brief(result).join(" ")).not.toMatch(/it needs|ACI/);
+    }
+    // A section label or a finish containing the word steel does not establish material.
+    for (const material of [undefined, "steel_paint", "concrete"]) {
+      expect(brief((await check(frame(material)))()).join(" ")).toContain('it needs 3"');
+    }
+  });
+
+  it("reads a steel type, respects instance overrides and withholds extension advice if the beam type is missing", async () => {
+    const frame = async (type: Record<string, string>, values?: Record<string, string>) => {
+      const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) {
+        const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+        const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+        col(ctx, { l1, l2 }, "C-1", 0, 0);
+        ctx.edit({ type: "create_element_type", typeId: "member-type", name: "Member", forKinds: ["beam"], values: type });
+        building.beam(ctx, { id: "sample", level: l2, typeId: "member-type", from: { x: inch(16), y: ft(0) }, to: { x: ft(12), y: ft(0) },
+          width: inch(5), depth: inch(8), baseOffset: inch(8), label: "HSS8x5", mark: "B".repeat(95), values });
+      } });
+      return (await exec(empty(), script)).model;
+    };
+    const findings = async (model: ModelState, includeType = true) => {
+      const script = defineScript({ kind: "check", parameters: {}, reads: includeType ? { all: true } : READS, run(ctx) {
+        ctx.report("seats", checks.clashes(ctx, { ids: ["sample"], onlyRules: ["struct.bearing_length"] }));
+      } });
+      return report<Finding[]>((await exec(model, script)).output, "seats");
+    };
+    const type = { "material.id": "struct.steel_a992" };
+    const beam = await frame(type);
+    expect(await findings(beam)).toMatchObject([{ severity: "error", message: expect.stringMatching(/bears 1" on C-1 at its start.*Review the steel connection\.$/) }]);
+    expect(await findings(beam, false)).toMatchObject([{ severity: "error", fix: { hint: expect.stringContaining("element_type") } }]);
+    for (const model of [
+      await frame(type, { "material.id": "concrete" }),
+      await frame(type, { material_id: "unregistered_paint" }),
+      await frame({ "struct.section": "12DT30" }, { "material.id": "steel" }),
+    ]) expect(await findings(model)).toMatchObject([{ message: expect.stringContaining('it needs 3"') }]);
+  });
+
   it("a rolled steel filler framed into a girder's web is a connection, not a seat, unless check_steel asks", async () => {
     const steel = (ctx: ScriptContext, l: { l1: string; l2: string }) => {
       col(ctx, l, "C-1", 0, 0); col(ctx, l, "C-2", 30, 0); col(ctx, l, "C-3", 0, 30); col(ctx, l, "C-4", 30, 30);
@@ -344,7 +399,7 @@ describe("#1226 struct.bearing_length", () => {
       },
     });
     const { output } = await exec(empty(), script);
-    expect(report<ClashReport>(output, "steel").findings?.map((f: Finding) => f.message)).toEqual(expect.arrayContaining([expect.stringMatching(/^B-1 bears .* on G-1 at its start/)]));
+    expect(report<ClashReport>(output, "steel").findings?.map((f: Finding) => f.message)).toEqual(expect.arrayContaining([expect.stringMatching(/^B-1 bears .* on G-1 at its start.*steel connection/)]));
   });
 
   it("a partial read without the supports is refused in words that say what to add", async () => {

@@ -1,4 +1,9 @@
 /** Jest for every package and the model server. TypeScript is compiled by esbuild (tools/jest). */
+// Leave the dual-published CommonJS build alone. Transform only the ESM-only package.
+const path = require("node:path");
+const hashesDir = path.dirname(require.resolve("@noble/hashes/sha2.js", { paths: [path.join(__dirname, "packages/bim-kernel")] }));
+const hashesPattern = require(path.join(hashesDir, "package.json")).type === "module" ? "|@noble/hashes" : "";
+
 module.exports = {
   testEnvironment: "jsdom",
   // Avoid repeated VM global lookups in numeric loops while keeping each test realm's own objects.
@@ -7,8 +12,8 @@ module.exports = {
   testMatch: ["**/__tests__/**/*.test.[jt]s?(x)", "**/?(*.)+(spec|test).[jt]s?(x)"],
   testPathIgnorePatterns: ["/node_modules/"],
   transform: { "^.+\\.(c|m)?[jt]sx?$": "<rootDir>/tools/jest/esbuild-transform.cjs" },
-  // three (0.187+), three/examples, Lucide icons, jose, manifold-3d, @node-projects/acad-ts and TypeScript 7 ship ES modules only.
-  transformIgnorePatterns: ["/node_modules/(?!(three|lucide-react/dist/esm|jose|manifold-3d|@node-projects/acad-ts|@typescript/native)/)"],
+  // three (0.187+), three/examples, Lucide icons, jose, manifold-3d, @node-projects/acad-ts, TypeScript 7 and @noble/hashes 2 ship ES modules only.
+  transformIgnorePatterns: [`/node_modules/(?!(three|lucide-react/dist/esm|jose|manifold-3d|@node-projects/acad-ts|@typescript/native${hashesPattern})/)`],
   moduleFileExtensions: ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"],
   moduleNameMapper: {
     "\\.(css|less|scss)$": "<rootDir>/tools/jest/style-stub.cjs",

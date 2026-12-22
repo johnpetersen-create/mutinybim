@@ -143,7 +143,7 @@ describe("the summary", () => {
       profile: null, calls: 1, tokens: { input: 900, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 940 },
       cost: { usd: null, source: "unknown", unpricedCalls: 1 }, verified: true } as const;
     const result: AgentResult = {
-      status: "done", reason: "finished", message: "Added Level 2.", steps: 1, toolCalls: [], receipts: [receipt], agentRun,
+      status: "done", reason: "finished", message: "Added Level 2.", steps: 1, toolCalls: [], receipts: [receipt], agentRun, replans: [],
       applies: [{ step: 1, modelId: "m1", status: "saved", landed: true, revision: 7, message: null, approvedBy: "ask:person", verdict: null, agentRun }],
     };
     const text = agentSummary(result);

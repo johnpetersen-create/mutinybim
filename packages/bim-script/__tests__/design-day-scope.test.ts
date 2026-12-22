@@ -8,7 +8,7 @@ import { building, defineScript, mechanical, runScript, sliceModel, units, type 
 
 beforeAll(() => installFirstPartyAddOns());
 
-async function calculate(scope: "empty" | "missing" | "room", apply: boolean, supply: Pick<DesignDayLoadsSpec, "supplyDeltaTF" | "heatingSupplyDeltaTF"> = {}) {
+async function calculate(scope: "empty" | "missing" | "room" | "none" | "wrongUnit", apply: boolean, supply: Pick<DesignDayLoadsSpec, "supplyDeltaTF" | "heatingSupplyDeltaTF"> = {}) {
   const model: ModelState = { modelId: "load-scope", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   let result: ReturnType<typeof mechanical.designDayLoads> | undefined;
   const script = defineScript({
@@ -24,7 +24,7 @@ async function calculate(scope: "empty" | "missing" | "room", apply: boolean, su
           ceilingHeight: units.mm(3000),
         });
       }
-      result = mechanical.designDayLoads(ctx, { apply, ...supply, ...(scope === "missing" ? { spaceIds: ["unmatched"] } : {}) });
+      result = mechanical.designDayLoads(ctx, { apply, ...supply, ...(scope === "missing" ? { spaceIds: ["unmatched"] } : scope === "none" ? { spaceIds: [] } : scope === "wrongUnit" ? { spaceIds: ["room"], unitId: "unknown" } : {}) });
       ctx.report("Load result", result.ok);
     },
   });
@@ -33,7 +33,7 @@ async function calculate(scope: "empty" | "missing" | "room", apply: boolean, su
   return { ...result, output };
 }
 
-it.each(["empty", "missing"] as const)("rejects %s space scope even when the calculator ran", async (scope) => {
+it.each(["empty", "missing", "none", "wrongUnit"] as const)("rejects %s space scope even when the calculator ran", async (scope) => {
   const res = await calculate(scope, true);
   expect(res.raw.ok).toBe(true);
   expect(res.issues).toContainEqual(expect.objectContaining({ severity: "error", message: expect.stringContaining("No spaces matched") }));
@@ -64,4 +64,13 @@ it("saves each room's airflow with the supply air difference it was sized with",
   const usual = await calculate("room", false);
   expect(res.coolingTotalBtuh).toBe(usual.coolingTotalBtuh);
   expect(res.supplyCfm).toBeGreaterThan(usual.supplyCfm);
+});
+
+
+it("saves the actual default differences before display rounding", async () => {
+  const result = await calculate("room", true);
+  const loads = result.output.kind === "edits" ? result.output.batches.flatMap(b => b.commands).flatMap(c => c.type === "create_load" ? c.loads : []) : [];
+  const saved = loads[0];
+  if (!saved?.values) throw new Error("missing design-day result");
+  expect(savedAirflowBasis({ basis: saved.basis, source: saved.source, values: saved.values })).toMatchObject({ coolingSupplyDeltaTC: 11.1, heatingSupplyDeltaTC: 18.9 });
 });

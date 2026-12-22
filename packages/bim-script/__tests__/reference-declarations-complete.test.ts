@@ -109,6 +109,16 @@ export default defineScript({
 
 /** Each declared type against the runtime type it stands for (kernel G, library L, kit R). */
 const CHECKS: readonly (readonly [string, string])[] = [
+  // The package can return narrower values (fixed octave centres, source and ventilation literals).
+  // Every exported result must still fit the declaration a script author sees.
+  ["ReflectionPointMm", "Same<K.ReflectionPointMm, R.ReflectionPointMm>"],
+  ["ReflectionResult", "R.ReflectionResult extends K.ReflectionResult ? true : false"],
+  ["RoomResponse", "R.RoomResponse extends K.RoomResponse ? true : false"],
+  ["ListeningComparison", "SameUnion<K.ListeningComparison, R.ListeningComparison>"],
+  ["ReadingReview", "R.ReadingReview extends K.ReadingReview ? true : false"],
+  ["DecayDifference", "R.DecayDifference extends K.DecayDifference ? true : false"],
+  ["OctaveDecay", "Same<K.OctaveDecay, R.OctaveDecay>"],
+  ["EarlyTrace", "SameUnion<K.EarlyTrace, R.EarlyTrace>"],
   ["StructuralLoadCriteriaReadResult", "Same<K.StructuralLoadCriteriaReadResult, R.StructuralLoadCriteriaReadResult>"],
   ["StructuralLoadCriterionKey", "SameUnion<K.StructuralLoadCriterionKey, R.StructuralLoadCriterionKey>"],
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],

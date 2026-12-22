@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
+import { resolve } from "node:path";
 import { Linter } from "eslint";
 import { API } from "@typescript/native/sync";
 import config from "../../eslint.config.mjs";
@@ -90,4 +91,15 @@ it("checks side-effect imports and resolves the viewer's stylesheets by name", (
   expect(resolve("@permitzip/bim-grid/grid.css")).toBeDefined();
   expect(resolve("@permitzip/bim-schedules-ui/schedules.css")).toBeDefined();
   expect(resolve("@permitzip/bim-grid/gird.css")).toBeUndefined();
+});
+
+it("keeps host code out of the kernel and closed packages out of add-ons", () => {
+  const kernel = resolve("packages/bim-kernel/src/model.ts");
+  const civil = resolve("packages/bim-pack-civil/src/site.ts");
+  expect(lint(kernel, 'import "./types";')).toEqual([]);
+  expect(lint(civil, 'import "@permitzip/bim-kernel";')).toEqual([]);
+  expect(lint(kernel, 'import "@/lib/code-study";'))
+    .toContainEqual(["permitzip-mutinybim-proprietary/no-proprietary-in-kernel", 2]);
+  expect(lint(civil, 'import "@permitzip/private";'))
+    .toContainEqual(["permitzip-mutinybim-oss/no-closed-or-copyleft-import", 2]);
 });

@@ -34,6 +34,7 @@ export interface FieldType {
   readonly sourceRef?: string;
   /** How an edit gets back into the model (the field's `writer`); absent when locked. */
   readonly target?: FieldWriteTarget;
+  readonly prepareTypeEdit?: FieldDef["prepareTypeEdit"];
 }
 
 /** A field's writer, as the cell-edit planner needs it (`edit.ts`). */
@@ -64,7 +65,7 @@ export interface PathReader {
 function writerOf(field: FieldDef): Pick<FieldType, "writer" | "lockedReason" | "sourceRef" | "target"> {
   const w = field.writer;
   if (w.kind === "parameter") return { writer: { scope: w.scope }, target: { kind: "parameter", scope: w.scope, name: w.name } };
-  if (w.kind === "command") return { writer: { scope: "instance" }, target: w };
+  if (w.kind === "command") return { writer: { scope: w.scope ?? "instance" }, target: w };
   return { writer: null, lockedReason: w.reason, ...(w.sourceRef === undefined ? {} : { sourceRef: w.sourceRef }) };
 }
 
@@ -77,6 +78,7 @@ function registryType(field: FieldDef): FieldType {
     ...(field.choices === undefined ? {} : { choices: field.choices }),
     label: field.label,
     ...writerOf(field),
+    ...(field.prepareTypeEdit ? { prepareTypeEdit: field.prepareTypeEdit } : {}),
   };
 }
 

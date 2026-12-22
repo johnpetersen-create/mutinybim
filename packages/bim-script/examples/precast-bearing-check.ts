@@ -60,6 +60,14 @@ export default defineScript({
     const structure = () => checks.clashReport(ctx, { ids: [...ids, dt2, ...drop], types: ["structure"], detail: "full", maxFindings: 50 });
     ctx.report("Before: structure against structure", structure());
 
+    // Compare a trial steel tube on C-6 with the tee above. The 1 in. overlap
+    // remains an error for connection review. Keep the trial out of the final bay.
+    const trial = building.beam(ctx, { level: l2, from: at(50, 16 / 12), to: at(50, 12),
+      width: inch(5), depth: inch(8), baseOffset: inch(8), material: "steel", label: "HSS8x5", mark: "HSS-1" });
+    ctx.report("Steel connection review", checks.clashes(ctx, { ids: [trial], onlyRules: ["struct.bearing_length"] })
+      .map((f) => [f.message, f.fix?.hint]));
+    ctx.edit({ type: "delete_elements", ids: [trial], policy: "disconnect" });
+
     // Seat DT-2 4 in. on each ledge, and frame the drop beam into C-5 from each side.
     ctx.edit({ type: "delete_elements", ids: [dt2, ...drop], policy: "disconnect" });
     dt2 = tee("DT-2", 22, 4);

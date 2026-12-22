@@ -164,3 +164,29 @@ describe("grid-line chains sit inside the bubbles", () => {
     expect(chain?.dim?.offsetMm).toBeCloseTo(9.525, 3);
   });
 });
+
+it("jogs both heads on one plan without changing a 20 mm bay, the model axes, or sibling plans", () => {
+  const m = twoLevels("pair");
+  for (const [id, x] of [["left", 0], ["right", 20]] as const) {
+    m.ok({ type: "create_element", elementId: id, kind: "grid", levelId: "L1", label: id === "left" ? "1" : "2", placement: { kind: "line", start: { x, y: 0 }, end: { x, y: 12000 } } });
+  }
+  for (const id of ["plan", "other"]) m.ok({ type: "create_view", viewId: id, name: id, viewType: "floor_plan", props: { level: "Level 1", scale: 96 } });
+  const heads = (id: string) => buildViewScene(m.head, id).scene.primitives.flatMap(p => p.kind === "circle" && p.r === 4.2 ? [p.at] : []);
+  const distance = (id: string) => {
+    const h = heads(id);
+    expect(h).toHaveLength(4);
+    return Math.max(...h.map(p => p.x)) - Math.min(...h.map(p => p.x));
+  };
+  const before = m.head.elements.left;
+  m.refused({ type: "set_view_properties", viewId: "plan", props: { gridHeadOffsetsMm: { left: -51 } } });
+  expect(distance("plan")).toBeCloseTo(20 / 96);
+  m.ok({ type: "set_view_properties", viewId: "plan", props: { gridHeadOffsetsMm: { left: -6, right: 6 } } });
+  expect(distance("plan")).toBeCloseTo(12 + 20 / 96);
+  expect(distance("other")).toBeCloseTo(20 / 96);
+  expect(m.head.elements.left).toEqual(before);
+  place(m, ["left", "right"]);
+  const [chain] = items(m.head);
+  expect(dimensionValues(m.head, viewOf(m.head), chain!)[0]).toBeCloseTo(20);
+  m.ok({ type: "set_view_properties", viewId: "plan", props: { gridHeadOffsetsMm: {} } });
+  expect(distance("plan")).toBeCloseTo(20 / 96);
+});

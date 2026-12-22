@@ -398,7 +398,7 @@ describe("writeback of native loads", () => {
     expect(record).toContain("hvac.cooling_latent");
     expect(record).toContain("1372.4");
     expect(record).toContain("2194.9");
-    expect(record).toContain("coil loads with outdoor air");
+    expect(record).toContain("room + outdoor air");
     // Unchanged results write nothing the second time.
     expect(planThermalLoadWriteback(saved, result).commands).toEqual([]);
   });

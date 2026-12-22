@@ -13,8 +13,8 @@ import { convert } from "@permitzip/bim-units";
  * M-301: the design-day loads and airflows of the seven rooms RTU-1 serves,
  * worked at seed time by the engine behind `mechanical.designDayLoads` and
  * saved the way any load run saves them. The basis note works one room's
- * airflow by hand from its own load: the outdoor air is on the coil, not in
- * the room, so it does not add to the room's supply air.
+ * airflow from its own sensible load. Outdoor air sets a minimum flow. The
+ * load calculation does not determine how that air is delivered or treated.
  */
 export const SHOWCASE_LOAD_ROOMS = ["sp-102", "sp-103", "sp-104", "sp-105", "sp-201", "sp-202", "sp-203"].map(asElementId);
 export const SHOWCASE_WORKED_ROOM = asElementId("sp-201");
@@ -50,7 +50,7 @@ export function showcaseDesignDayLoads(model: ModelState): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "HVAC LOAD CALCULATION & VENTILATION DESIGN BASIS  |  DESIGN-DAY REFERENCE CALCULATION AT MODEL CREATION", bold: true }] },
         { runs: [{ text: `1. SITE: ELEVATION ${Math.round((site.location?.elevationMm ?? 0) / 1000)} m, ${(barometricPa / 1000).toFixed(2)} kPa. DESIGN DAYS: ${days}.` }] },
-        { runs: [{ text: `2. LOADS: ROOM PEAKS ADD TO ${btuh(cooling)} BTU/H COOLING (${(convert(cooling, "W", "Btu/h") / 12000).toFixed(2)} TONS) AND ${btuh(totals.heatingTotalW)} BTU/H HEATING, OUTDOOR AIR INCLUDED. RTU-1 IS A 5-TON, 2,000 CFM UNIT: CHECK ITS SIZE AGAINST THE BUILDING PEAK HOUR AND ITS PRODUCT DATA. ${workedAirflow(room, `${roomElement.number} ${roomElement.name}`)}` }] },
+        { runs: [{ text: `2. LOADS: ROOM PEAKS ADD TO ${btuh(cooling)} BTU/H COOLING (${(convert(cooling, "W", "Btu/h") / 12000).toFixed(2)} TONS) AND ${btuh(totals.heatingTotalW)} BTU/H HEATING, OUTDOOR AIR INCLUDED. RTU-1 (5 TONS) IS ILLUSTRATIVE. VERIFY THE OUTDOOR AIR PATH AND COIL PERFORMANCE BEFORE SIZING. ${workedAirflow(room, `${roomElement.number} ${roomElement.name}`)}` }] },
         { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR THE ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
       ],
     },
@@ -67,5 +67,8 @@ function workedAirflow(room: AnalyticalSpaceLoadResult, label: string): string {
   const deltaF = Math.round((DEFAULT_COOLING_SUPPLY_DELTA_T_C * 9) / 5);
   const factor = convert(b.roomCoolingSensibleW, "W", "Btu/h") / (convert(b.coolingM3PerS, "m3/s", "cfm") * deltaF);
   const warmer = (b.coolingM3PerS * deltaF) / (roomF - WARMER_SUPPLY_F);
-  return `${label.toUpperCase()} COOLING AIRFLOW: ROOM SENSIBLE ${btuh(b.roomCoolingSensibleW)} BTU/H ÷ (${factor.toFixed(2)} × ${deltaF}°F) = ${cfm(b.coolingM3PerS)} CFM WITH ${roomF - deltaF}°F SUPPLY AIR, OR ${cfm(warmer)} CFM WITH ${WARMER_SUPPLY_F}°F. ITS ${cfm(b.ventilationM3PerS)} CFM OF OUTDOOR AIR IS COOLED AT THE COIL.`;
+  // Use both contributions at the combined peak hour. The room's sensible
+  // airflow peak can occur at a different time.
+  const outdoorW = room.components.ventilationSensibleW + room.components.ventilationLatentW;
+  return `${label.toUpperCase()} COOLING AIRFLOW: ROOM SENSIBLE ${btuh(b.roomCoolingSensibleW)} BTU/H ÷ (${factor.toFixed(2)} × ${deltaF}°F) = ${cfm(b.coolingM3PerS)} CFM WITH ${roomF - deltaF}°F SUPPLY AIR, OR ${cfm(warmer)} CFM WITH ${WARMER_SUPPLY_F}°F. COMBINED PEAK: ${((room.coolingTotalW - outdoorW) / 1000).toFixed(2)} KW ROOM + ${(outdoorW / 1000).toFixed(2)} KW OUTDOOR AIR (${cfm(b.ventilationM3PerS)} CFM).`;
 }

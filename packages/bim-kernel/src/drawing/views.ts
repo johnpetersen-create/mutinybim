@@ -360,9 +360,9 @@ function circleIn(p: Painter, center: Vec2, radius: number, pen: Pen, tone: Tone
 }
 
 /** Use the same clipped bubble geometry for drawing a grid and reserving its labels. */
-function planGridBubbles(p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
+function planGridBubbles(view: ViewElement, p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
   if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) return null;
-  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper);
+  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper, view.props?.gridHeadOffsetsMm?.[el.id]);
 }
 
 /** The annotation margin can hold a mark, but it must not pull an off-sheet part into the plan. */
@@ -1140,7 +1140,7 @@ function seedPartLabelObstacles(
     if (!nearWindow(p, el) || leftOutOfDisciplineView(view, el)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
-      const geo = planGridBubbles(p, el);
+      const geo = planGridBubbles(view, p, el);
       if (!geo) continue;
       const r = geo.radius * frame.scale;
       for (const bubble of geo.hasBubbleB ? [geo.bubbleA, geo.bubbleB] : [geo.bubbleA]) {
@@ -1643,13 +1643,19 @@ function drawPlan(
       }
       case "grid": {
         // Revit/AIA structural grid: chain-dash line extending past the crop box into the annotation margin with circular white-masked grid bubble.
-        const geo = planGridBubbles(p, el);
+        const geo = planGridBubbles(view, p, el);
         if (!geo) break;
         const pushGrid = (prim: Primitive) => {
           p.prims.push(prim);
           p.unclipped?.add(prim);
         };
-        pushGrid({ kind: "line", a: geo.pA, b: geo.pB, pen: "thin", tone: tone === "ink" ? "halftone" : tone, dash: [6, 1.5, 1, 1.5] });
+        const gridTone = tone === "ink" ? "halftone" : tone;
+        pushGrid({ kind: "line", a: geo.shaft.a, b: geo.shaft.b, pen: "thin", tone: gridTone, dash: [6, 1.5, 1, 1.5] });
+        if (geo.hasJog) {
+          // The opaque ring masks the inner end of each leader.
+          pushGrid({ kind: "line", a: geo.shaft.a, b: geo.bubbleA, pen: "thin", tone: gridTone });
+          if (geo.hasBubbleB) pushGrid({ kind: "line", a: geo.shaft.b, b: geo.bubbleB, pen: "thin", tone: gridTone });
+        }
         const drawBubble = (c: Vec2) => {
           const ring: Vec2[] = [];
           for (let i = 0; i < 24; i++) {

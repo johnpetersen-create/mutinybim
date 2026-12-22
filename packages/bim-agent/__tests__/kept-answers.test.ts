@@ -10,7 +10,7 @@ import path from "node:path";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { LlmError, type LlmMessage } from "@permitzip/bim-ai";
 import {
-  agentAiClient, askPerson, KeptAnswers, mayBeReadRequest, readGate, readKept, READS_USED_UP, readRequestsIn, runAgent, shortenToolResults, startLocalAgent, type AgentTools, type LocalAgent,
+  agentAiClient, askPerson, KeptAnswers, mayBeReadRequest, readGate, readKept, READS_USED_UP, readRequestsIn, runAgent, shortenToolResults, startLocalAgent, type AgentTools, type ToolAnswer, type LocalAgent,
 } from "../src";
 import { RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
 
@@ -36,11 +36,11 @@ afterEach(async () => {
   await server.close();
 });
 
-async function run(turns: readonly Turn[], keepBytes?: number, maxReads?: number) {
+async function run(turns: readonly Turn[], keepBytes?: number, maxReads?: number, answer?: ToolAnswer) {
   const replies = recordedReplies(turns);
   const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
   const called: string[] = [];
-  const tools: AgentTools = { ...agent.tools, call: async (name) => { called.push(name); return { text: BIG, body: {}, isError: false }; } };
+  const tools: AgentTools = { ...agent.tools, call: async (name) => { called.push(name); return answer ?? { text: BIG, body: {}, isError: false }; } };
   const lines: string[] = [];
   const shown: string[] = [];
   const result = await runAgent({
@@ -85,6 +85,27 @@ describe("kept tool answers", () => {
     // The person sees the summary, never the read request.
     expect(shown).toBe("Found HIDDEN-MARKER at 20000.");
     expect(lines.filter((l) => l.startsWith("text:"))).toEqual(["text: Found HIDDEN-MARKER at 20000."]);
+  });
+
+  it("keeps the remedy as data and reads from the first omitted character without retrying a refused call", async () => {
+    const next = 'reads: { ids: ["level-2"] }';
+    const suffix = `\n${JSON.stringify({ next })}`;
+    const offset = 12_000 - suffix.length;
+    const prefix = '{"status":"refused","message":"';
+    const body = { status: "refused", message: "x".repeat(offset - prefix.length) + "FIRST-OMITTED" + "y".repeat(500), next };
+    const text = JSON.stringify(body);
+    const { result, called, lastSent } = await run([
+      { tool: "bim_run_script", args: { model_id: MODEL, script: { source: "" } } },
+      { text: `read r1 ${offset}` },
+      { text: "No changes." },
+    ], undefined, undefined, { text, body, isError: false });
+    expect(called).toEqual(["bim_run_script"]);
+    expect(result.applies).toEqual([]);
+    const clipped = String(lastSent(1)?.content);
+    expect(clipped.slice(0, 12_000)).toBe(text.slice(0, offset) + suffix);
+    expect(clipped).toContain(`read r1 ${offset}]`);
+    expect(clipped).not.toContain("FIRST-OMITTED");
+    expect(String(lastSent(2)?.content)).toContain("FIRST-OMITTED");
   });
 
   it("says when the full text was not kept, and answers a read of it in words", async () => {

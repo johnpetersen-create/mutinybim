@@ -381,6 +381,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "stackedRunSpacingMm",
   "stackedRunCallout",
   "showReferenceDisciplines",
+  "gridHeadOffsetsMm",
   "symbolScale",
   "visualStyle",
   "showHiddenLines",
@@ -639,6 +640,8 @@ export interface ViewProps extends ViewGraphicsHints {
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
+  readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Absent: hidden line. */

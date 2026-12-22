@@ -218,6 +218,25 @@ describe("bim-agent loop", () => {
     } finally { await teardown(s); }
   });
 
+  it("a refused replacement preview cannot authorize a retry of the previous edit", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      let prior: Record<string, unknown> = {};
+      const turns = addLevelTurns(MODEL).slice(0, 4);
+      turns.push({ tool: "bim_run_script", args: (ctx) => {
+        prior = (ctx.lastToolAnswer()?.apply_with as { args: Record<string, unknown> }).args;
+        return { model_id: "other", script: { source: "" } };
+      } });
+      turns.push({ tool: "bim_apply_output", args: () => prior }, { text: "No change." });
+      const { result } = await run(s, turns);
+      expect(prior.model_id).toBe(MODEL);
+      expect(result.toolCalls.slice(-2).map(call => call.ok)).toEqual([false, false]);
+      expect(result.applies).toEqual([]);
+      expect(s.agent.state.decisions).toEqual([]);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
+  });
+
   it("runs no tool call from a reply cut off at the output limit, and asks for it again", async () => {
     const s = await setup(() => askPerson(async () => "yes"));
     try {

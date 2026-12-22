@@ -283,7 +283,9 @@ describe("fixture-drain-vertical-before-vent (IPC 909.2 / 1002.1)", () => {
   };
 
   it("a drain that runs level, then turns down through the floor before any vent, is reported as a trap that can siphon", () => {
-    const found = of(checkVentLayout(scene(false).head), "fixture-drain-vertical-before-vent");
+    const model = scene(false).head;
+    const found = of(checkVentLayout(model), "fixture-drain-vertical-before-vent");
+    expect(lint(model).find((f) => f.rule === "fixture-drain-vertical-before-vent")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["drain_vertical_before_vent"]);
     expect(found[0]?.elementIds).toContain("lav-2");
     expect(found[0]?.message).toMatch(/IPC 909\.2/);
@@ -357,7 +359,9 @@ describe("wet-vent-order (IPC 912.2.1)", () => {
   };
 
   it("a water closet and a tub both upstream of the dry-vented lavatory connection are reported together", () => {
-    const found = of(checkVentLayout(scene(12).head), "wet-vent-order");
+    const model = scene(12).head;
+    const found = of(checkVentLayout(model), "wet-vent-order");
+    expect(lint(model).find((f) => f.rule === "wet-vent-order")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["wet_vent_too_many_upstream"]);
     expect([...(found[0]?.elementIds ?? [])].sort()).toEqual(["lav-1", "tub-1", "wc-1"]);
     expect(found[0]?.message).toContain("IPC 912.2.1");
@@ -444,7 +448,9 @@ describe("dry-vent-rise (IPC 905.4 / 905.5)", () => {
     const low = new VentBuilding();
     trunk(low);
     dryVentedLav(low, "lav-1", 5 * FT, 912 + 2 * IN);
-    const found = of(checkVentLayout(low.head), "dry-vent-rise");
+    const model = low.head;
+    const found = of(checkVentLayout(model), "dry-vent-rise");
+    expect(lint(model).find((f) => f.rule === "dry-vent-rise")?.subject).toBe(found[0]?.code);
     expect(found.map((f) => f.code)).toEqual(["dry_vent_level_below_rim"]);
     expect(found[0]?.anchorId).toBe("lav-1");
     expect(found[0]?.message).toContain("IPC 905.4");

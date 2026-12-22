@@ -11,6 +11,7 @@ import {
   buildThermalLoadWritebackCommands,
   compileModelToEpJson,
   outOfDateAirflowMessage,
+  planThermalLoadWriteback,
   savedAirflowBasis,
   savedAirflowIsOutOfDate,
   thermalLoadBag,
@@ -71,6 +72,54 @@ describe("saved room airflow", () => {
   it("holds a load over 1 MW whole", () => {
     const bag = thermalLoadBag({ coolingSensibleW: 1_500_000, coolingLatentW: 0, coolingTotalW: 1_500_000, heatingTotalW: 0, supplyAirflowM3PerS: 100 });
     expect(channelValueIn(bag, THERMAL_WRITEBACK_CHANNELS.coolingTotal)).toBe(1_500_000);
+  });
+
+  it("keeps a large room load and treats a missing or zero supply difference as unresolved", () => {
+    const basis = { roomCoolingSensibleW: 1_500_000, roomHeatingW: 1_230_000, coolingSupplyDeltaTC: 11.1, heatingSupplyDeltaTC: 18.9 };
+    const loads = { coolingSensibleW: 1_500_000, coolingLatentW: 0, coolingTotalW: 1_500_000, heatingTotalW: 1_230_000, supplyAirflowM3PerS: 120 };
+    const saved = { basis: "calc" as const, source: { kind: "calc" as const, ref: "thermal-loads:summer" } };
+    expect(savedAirflowBasis({ ...saved, values: thermalLoadBag({ ...loads, airflowBasis: basis }) })).toEqual(basis);
+    expect(savedAirflowIsOutOfDate({ ...saved, values: thermalLoadBag({ ...loads, airflowBasis: { ...basis, coolingSupplyDeltaTC: 0 } }) })).toBe(true);
+  });
+
+  it("updates one existing panel record without touching a different load with the expected ID", async () => {
+    const model = oneRoom();
+    const solved = await new AnalyticalDesignDaySolver().solve({ model });
+    const saved = apply(model, buildThermalLoadWritebackCommands(model, solved, { idPrefix: "lp-thermal-" }));
+    const old = loadPoint(saved);
+    const manual: LoadPointElement = { ...old, id: asElementId("lp:thermal:sp-1"), source: { kind: "calc", ref: "equipment:test" } };
+    const panel: LoadPointElement = { ...old, source: { kind: "calc", ref: "thermal-loads:summer" } };
+    const mixed = { ...saved, elements: { ...saved.elements, [manual.id]: manual, [panel.id]: panel } };
+    const plan = planThermalLoadWriteback(mixed, solved);
+    expect(plan.commands).toMatchObject([{ type: "edit_load_point", loadId: panel.id }]);
+    const updated = apply(mixed, plan.commands);
+    expect(updated.elements[manual.id]).toEqual(manual);
+    expect(buildThermalLoadWritebackCommands(updated, solved)).toEqual([]);
+    const duplicate = { ...mixed, elements: { ...mixed.elements, [manual.id]: { ...old, id: manual.id } } };
+    expect(planThermalLoadWriteback(duplicate, solved)).toMatchObject({ commands: [], skipped: [{ spaceId: ROOM, reason: expect.stringContaining("multiple calculated") }] });
+  });
+
+  it("refuses conflicting results for one room before creating or editing its record", async () => {
+    const model = oneRoom();
+    const solved = await new AnalyticalDesignDaySolver().solve({ model });
+    const saved = apply(model, buildThermalLoadWritebackCommands(model, solved));
+    const repeated = { ...solved, spaces: [...solved.spaces, ...solved.spaces.map((space) => ({ ...space, coolingTotalW: 12_345 }))] };
+    for (const target of [model, saved]) {
+      expect(planThermalLoadWriteback(target, repeated)).toMatchObject({
+        commands: [], skipped: [{ spaceId: ROOM, reason: expect.stringContaining("more than once") }],
+      });
+    }
+  });
+
+  it("does not overwrite a different room or save an unavailable airflow as zero", async () => {
+    const model = oneRoom();
+    const solved = await new AnalyticalDesignDaySolver().solve({ model });
+    const old = loadPoint(apply(model, buildThermalLoadWritebackCommands(model, solved)));
+    const other: LoadPointElement = { ...old, anchor: { kind: "space", id: asElementId("other") } };
+    const mixed = { ...model, elements: { ...model.elements, [old.id]: other } };
+    expect(buildThermalLoadWritebackCommands(mixed, solved)).toMatchObject([{ type: "create_load", loads: [{ id: old.id + ":2" }] }]);
+    const invalid = { ...solved, spaces: solved.spaces.map((s) => ({ ...s, supplyAirflowM3PerS: NaN })) };
+    expect(planThermalLoadWriteback(model, invalid)).toMatchObject({ commands: [], skipped: [{ spaceId: ROOM }] });
   });
 
   it("is out of date when the calculation or the loads panel saved it without them", () => {

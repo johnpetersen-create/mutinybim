@@ -60,6 +60,19 @@ describe("IBC 2021 1011 stairs", () => {
     stair("st", "L1", "L2", risers, form),
   ]);
 
+  it("reports steep risers and excessive flight rise on the stair itself", () => {
+    const check = (model: ModelState) => withPackSet(packs, () => {
+      const engine = new LintEngine();
+      engine.build(model);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [STAIR_RISER_TREAD_RULE, STAIR_FLIGHT_RISE_RULE] });
+    });
+    const steep = check(tower(22, 22 * 7.5, "straight"));
+    for (const rule of [STAIR_RISER_TREAD_RULE, STAIR_FLIGHT_RISE_RULE]) {
+      expect(steep).toContainEqual(expect.objectContaining({ rule, elementIds: ["st"], severity: "error" }));
+    }
+    expect(check(tower(22, 22 * 6.6, "u_shape"))).toEqual([]);
+  });
+
   it("passes 6.6 in risers and 11 in treads, and flags 7.5 in risers", () => {
     const ok = review(tower(22, 22 * 6.6, "u_shape"), [STAIR_RISER_TREAD_RULE]);
     expect(pick(ok, "flight 1")).toMatchObject({ status: "pass", measured: 6.6, unit: "in" });

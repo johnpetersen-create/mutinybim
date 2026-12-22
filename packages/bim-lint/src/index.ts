@@ -35,6 +35,7 @@ export {
   type RuleScope,
 } from "./rules/registry";
 export * from "./rules/format";
+export { isNotChecked, notCheckedWords } from "./rules/not-checked";
 export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placement";
 export { solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
 export { measurePair, penetration, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";

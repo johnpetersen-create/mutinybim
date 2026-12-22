@@ -16,7 +16,6 @@ import {
 } from 'lucide-react'
 import { convert, measureIn } from '@permitzip/bim-units'
 import {
-  asElementId,
   bagChannel,
   bagMeasure,
   elementsOfKind,
@@ -54,6 +53,9 @@ import {
   roomSupplyAirflow,
   savedAirflowIsOutOfDate,
   thermalLoadBag,
+  isCalculatedRoomLoad,
+  thermalLoadTargets,
+  THERMAL_WRITEBACK_CHANNELS,
   type ThermalAirflowBasis,
 } from '@permitzip/bim-pack-thermal'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
@@ -491,7 +493,8 @@ function readPersistedSpaceLoads(
     const lpLat = lat ? measureIn(lat, 'Btu/h') : 0
     const lpTot = tot ? measureIn(tot, 'Btu/h') : lpSens + lpLat
     const lpHeat = heat ? measureIn(heat, 'Btu/h') : 0
-    const lpCfm = lp.values.cfm ?? 0
+    const airflow = bagChannel(lp.values, THERMAL_WRITEBACK_CHANNELS.supplyAirflow)
+    const lpCfm = airflow ? measureIn(airflow, 'cfm') : lp.values.cfm ?? 0
 
     const carriesThermal = Boolean(sens || lat || tot || heat)
     if (!carriesThermal) continue
@@ -505,7 +508,7 @@ function readPersistedSpaceLoads(
     supplyCfm += lpCfm
     if (lpCfm > 0 && savedAirflowIsOutOfDate(lp)) airflowOutOfDate = true
 
-    if (!existingLoadPointId && (lp.basis === 'calc' || lp.source?.ref.startsWith('thermal-loads'))) {
+    if (!existingLoadPointId && isCalculatedRoomLoad(lp)) {
       existingLoadPointId = lp.id
     }
   }
@@ -1077,13 +1080,16 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
     readonly note: string
   }> = []
 
+  const targetFor = thermalLoadTargets(model)
   for (const row of snapshot.spaces) {
+    const target = targetFor(row.spaceId)
+    if ('reason' in target) throw new Error(target.reason)
     const values = buildThermalBag(row.preview)
     const source = sourceOf(row.preview)
-    if (row.existingLoadPointId) {
+    if (target.existing) {
       commands.push({
         type: 'edit_load_point',
-        loadId: row.existingLoadPointId,
+        loadId: target.id,
         service: 'heat_gain',
         basis: 'calc',
         values,
@@ -1091,15 +1097,8 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
         note,
       })
     } else {
-      const baseId = `lp:thermal:${row.spaceId}`
-      let candidateId = baseId
-      let suffix = 1
-      while (model.elements[asElementId(candidateId)]) {
-        suffix += 1
-        candidateId = `${baseId}:${suffix}`
-      }
       newLoads.push({
-        id: candidateId,
+        id: target.id,
         anchor: { kind: 'space', id: row.spaceId },
         service: 'heat_gain',
         basis: 'calc',

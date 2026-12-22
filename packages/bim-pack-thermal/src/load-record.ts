@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { bagChannel, setBagChannel, type LoadPointElement, type QuantityBag, type TypedCustomChannel } from "@permitzip/bim-kernel";
+import { bagChannel, setBagChannel, setBagMeasure, type LoadPointElement, type QuantityBag, type TypedCustomChannel } from "@permitzip/bim-kernel";
 import { measure, measureIn } from "@permitzip/bim-units";
 
 /**
@@ -30,12 +30,18 @@ export interface SavedAirflowBasis {
 
 const roundTo = (v: number, step: number): number => Math.round(v * step) / step;
 
+/** Custom entries hold at most one million of the stated unit. Keep both coil and room loads whole. */
+export function setThermalPower(bag: QuantityBag, channel: TypedCustomChannel, watts: number): QuantityBag {
+  const power = measure("thermal_power", watts, "W");
+  return Math.abs(watts) <= 1_000_000 ? setBagChannel(bag, channel, power) : setBagMeasure(bag, channel.name, power, "kW", channel.add);
+}
+
 /** Adds how the airflow was sized to a room's load record. */
 export function setAirflowBasis(bag: QuantityBag, basis: SavedAirflowBasis): QuantityBag {
-  const watts = (w: number) => measure("thermal_power", Math.max(0, Math.min(1_000_000, roundTo(w, 100))), "W");
+  const watts = (w: number) => Math.max(0, roundTo(w, 100));
   const kelvin = (k: number) => measure("temperature_delta", roundTo(k, 10_000), "K");
-  let out = setBagChannel(bag, THERMAL_AIRFLOW_CHANNELS.roomCoolingSensible, watts(basis.roomCoolingSensibleW));
-  out = setBagChannel(out, THERMAL_AIRFLOW_CHANNELS.roomHeating, watts(basis.roomHeatingW));
+  let out = setThermalPower(bag, THERMAL_AIRFLOW_CHANNELS.roomCoolingSensible, watts(basis.roomCoolingSensibleW));
+  out = setThermalPower(out, THERMAL_AIRFLOW_CHANNELS.roomHeating, watts(basis.roomHeatingW));
   out = setBagChannel(out, THERMAL_AIRFLOW_CHANNELS.coolingSupplyDeltaT, kelvin(basis.coolingSupplyDeltaTC));
   return setBagChannel(out, THERMAL_AIRFLOW_CHANNELS.heatingSupplyDeltaT, kelvin(basis.heatingSupplyDeltaTC));
 }
@@ -69,6 +75,7 @@ export function savedAirflowBasis(load: SavedLoad): SavedAirflowBasis | null {
   const coolingDelta = bagChannel(bag, THERMAL_AIRFLOW_CHANNELS.coolingSupplyDeltaT);
   const heatingDelta = bagChannel(bag, THERMAL_AIRFLOW_CHANNELS.heatingSupplyDeltaT);
   if (!cooling || !heating || !coolingDelta || !heatingDelta) return null;
+  if (cooling.value < 0 || heating.value < 0 || coolingDelta.value <= 0 || heatingDelta.value <= 0) return null;
   return {
     roomCoolingSensibleW: measureIn(cooling, "W"),
     roomHeatingW: measureIn(heating, "W"),

@@ -28,6 +28,7 @@ import {
   type ThermalSolver,
   type ThermalSpaceLoadComponents,
 } from "./types";
+import type { RoomCoolingHour } from "./unit-peak";
 import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, roomSupplyAirflow } from "./room-airflow";
 
 /**
@@ -299,7 +300,7 @@ function evaluateSpaceCooling(
   indoorW: number,
   infiltrationAch: number,
   shadingSurfaces: readonly AnalyticalSurface[],
-): { readonly coil: CoolingEval; readonly roomSensibleW: number } {
+): { readonly coil: CoolingEval; readonly roomSensibleW: number; readonly hours: readonly RoomCoolingHour[] } {
   const month = cond.month ?? 7;
   const dailyRange = cond.dailyRangeC ?? 10.5;
   const clearness = cond.skyClearness ?? 1.0;
@@ -311,6 +312,7 @@ function evaluateSpaceCooling(
   let best: CoolingEval | null = null;
   // The room's own sensible peak, which sizes its airflow. It can fall at another hour than the coil's.
   let roomPeakSensibleW = 0;
+  const hours: RoomCoolingHour[] = [];
   for (let hour = 8; hour <= 17; hour++) {
     const f = DAILY_RANGE_FRACTION[hour] ?? 0;
     const outdoorT = cond.dryBulbC - f * dailyRange;
@@ -350,14 +352,17 @@ function evaluateSpaceCooling(
     const lightingW = loads.lightingW;
     const equipmentW = loads.equipmentW;
 
-    const ventilationSensibleW = rho * CP_AIR_J_PER_KG_K * loads.totalOutdoorAirM3PerS * (outdoorT - indoorTempC);
-    const ventilationLatentW = rho * H_FG_J_PER_KG * loads.totalOutdoorAirM3PerS * Math.max(0, outdoorW - indoorW);
+    const outdoorAirSensibleJPerM3 = rho * CP_AIR_J_PER_KG_K * (outdoorT - indoorTempC);
+    const outdoorAirLatentJPerM3 = rho * H_FG_J_PER_KG * Math.max(0, outdoorW - indoorW);
+    const ventilationSensibleW = outdoorAirSensibleJPerM3 * loads.totalOutdoorAirM3PerS;
+    const ventilationLatentW = outdoorAirLatentJPerM3 * loads.totalOutdoorAirM3PerS;
 
     const infilSensibleW = rho * CP_AIR_J_PER_KG_K * infilM3PerS * (outdoorT - indoorTempC);
     const infilLatentW = rho * H_FG_J_PER_KG * infilM3PerS * Math.max(0, outdoorW - indoorW);
 
     const roomSensibleW = envelopeW + glazingSolarW + glazingConductionW + peopleSensibleW + lightingW + equipmentW + infilSensibleW;
     roomPeakSensibleW = Math.max(roomPeakSensibleW, roomSensibleW);
+    hours.push({ conditionId: cond.id, hour, roomSensibleW, roomLatentW: peopleLatentW + infilLatentW, outdoorAirSensibleJPerM3, outdoorAirLatentJPerM3 });
     const sensibleW = Math.max(0, roomSensibleW + ventilationSensibleW);
     const latentW = Math.max(0, peopleLatentW + ventilationLatentW + infilLatentW);
     const totalW = sensibleW + latentW;
@@ -384,7 +389,7 @@ function evaluateSpaceCooling(
     }
   }
 
-  return { coil: best!, roomSensibleW: roomPeakSensibleW };
+  return { coil: best!, roomSensibleW: roomPeakSensibleW, hours };
 }
 
 function evaluateSpaceHeating(
@@ -455,6 +460,8 @@ export interface EvaluateAnalyticalDesignDayOptions {
 /** A solved space that also says how its supply airflow was sized. */
 export interface AnalyticalSpaceLoadResult extends SolvedThermalSpaceLoadResult {
   readonly airflowBasis: ThermalAirflowBasis;
+  /** Every cooling design day and hour solved, so the rooms on one unit can be added at the same hour (`unitCoolingPeak`). */
+  readonly coolingHours: readonly RoomCoolingHour[];
 }
 
 export interface EvaluatedAnalyticalDesignDay {
@@ -520,6 +527,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
 
     let peakCool: CoolingEval | null = null;
     let roomCoolingSensibleW = 0;
+    const coolingHours: RoomCoolingHour[] = [];
     for (const cond of activeCooling) {
       const evaluated = evaluateSpaceCooling(
         sp,
@@ -534,6 +542,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
         boundaries.shadingSurfaces,
       );
       roomCoolingSensibleW = Math.max(roomCoolingSensibleW, evaluated.roomSensibleW);
+      coolingHours.push(...evaluated.hours);
       if (!peakCool || evaluated.coil.totalW > peakCool.totalW) {
         peakCool = evaluated.coil;
       }
@@ -574,6 +583,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
       heatingTotalW,
       supplyAirflowM3PerS: round6(airflow.m3PerS),
       airflowBasis: airflow.basis,
+      coolingHours,
       outdoorAirM3PerS: round6(loads.totalOutdoorAirM3PerS),
       loadBasis: "coil_with_ventilation",
       peakCoolingConditionId: peakCool?.conditionId ?? activeCooling[0]?.id ?? "summer-design",
@@ -675,7 +685,8 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       status: "succeeded",
       inputFingerprint,
       watchedElementIds: compiled.watchedElementIds,
-      spaces: evaluated.spaces,
+      // The hour-by-hour figures stay with the evaluator: a saved run keeps each room's peak.
+      spaces: evaluated.spaces.map(({ coolingHours: _hours, ...space }) => space),
       totals: sumThermalSpaceLoads(evaluated.spaces, floorAreaBySpace),
       warnings: compiled.warnings,
       diagnostics,

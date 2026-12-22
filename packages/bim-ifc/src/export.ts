@@ -8,6 +8,7 @@ import {
   classSolidsOf,
   componentBaseMm,
   componentHeightMm,
+  rectCorners,
   keepsOwnHeight,
   drawnWidth,
   tradeSizeEnvelope,
@@ -223,6 +224,42 @@ function isProductKind(kind: string): boolean {
   if (DRAWING_AID_KINDS.has(kind)) return false;
   const row = kindRowOf(kind);
   return row !== undefined && kindNatureOf(row) === "physical";
+}
+
+/** One kind of record the file left out: how many, and why, in the words a person reads. */
+export interface IfcSkippedKind {
+  readonly kind: string;
+  readonly label: string;
+  readonly count: number;
+  readonly reason: string;
+}
+
+const NATURE_REASONS: Readonly<Record<string, string>> = {
+  document: "A drawing or document (a view, a sheet, a schedule), not a built thing. Issue sheets as PDFs.",
+  record: "A record (a type, a decision, a finding), not a built thing.",
+  intent: "A design intent with no body (a constraint, a program area), not a built thing.",
+};
+
+/**
+ * Why `exportIfc` left each kind in `report.skipped` out of the file, by the same rule it skipped them with: a
+ * drawing aid, a ceiling open to structure, a kind whose row calls it a document, record or intent, or a kind no
+ * row names. Read inside the model's pack set (as `exportTo` runs a writer), so a pack's own kinds are named.
+ * Most first, then by kind.
+ */
+export function skippedKinds(skipped: Readonly<Record<string, number>>): IfcSkippedKind[] {
+  return Object.entries(skipped)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => {
+      const row = kindRowOf(kind);
+      const nature = row ? kindNatureOf(row) : undefined;
+      const reason = DRAWING_AID_KINDS.has(kind) ? "A drawing aid parts are placed on, not a built thing."
+        : kind === "ceiling" ? "Open to structure: there is no ceiling to build."
+        : !row ? "No kind row says what this record is or where it sits."
+        : nature && NATURE_REASONS[nature] ? NATURE_REASONS[nature]
+        : `Its kind is ${nature ?? "unknown"}, not a physical building element.`;
+      return { kind, label: row?.label ?? kind, count, reason };
+    })
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
 }
 
 /** A run's section as a swept profile: a rectangle for rect and oval duct, a circle for round duct, pipe and conduit. */
@@ -1858,6 +1895,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (parts) {
           body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
           if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
+          // Without a class solid, only the sample footprint is known. Its
+          // placement carries the turn and elevation. Keep the face open.
+          if ([el.size.x, el.size.y].every((span) => Number.isFinite(span) && span >= 0.01)) {
+            const corners = rectCorners({ x: 0, y: 0 }, el.size);
+            body = geo.mesh(corners.flatMap(({ x, y }) => [x, y, 0]), [0, 1, 2, 0, 2, 3], false);
+          } else warn(`${el.id}: its finish footprint has no usable dimensions. The file keeps the component without a body.`);
         }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);

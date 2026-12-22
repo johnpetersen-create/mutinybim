@@ -150,11 +150,11 @@ export interface ApplyLedger {
 
 const json = (value: unknown): ToolResult => ({ content: [{ type: "text", text: stringifyToolJson(value) }] });
 
-/** A refused retry cannot undo earlier work or promise that pending work will stop. */
+/** A refused retry cannot undo earlier work or promise that pending work will stop. `nothing_changed` is about the retry; the message says what the first call may have done. */
 export function refusedReplay(state: "pending" | "ended" | "unknown"): ToolResult {
   return json({
     status: "refused",
-    message: "Cannot verify access to the original result. Check the model and your permissions.",
+    message: "Cannot verify access to the original result. This retry changed nothing. If the first call was an apply, it may already have saved, or may still save. Check the model and your permissions before trying again.",
     ...(state === "pending" ? { apply_pending: true } : state === "ended" ? { nothing_changed: true } : {}),
   });
 }

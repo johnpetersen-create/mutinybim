@@ -126,4 +126,13 @@ it('keeps linked properties when a legacy viewer cannot supply optional authorin
   Object.assign(session, { viewer: { ...viewer, referenceAuthoringTool, referenceProperties: async () => ({ ...properties, groups: [{ name: 'Pset_WallCommon' }] }) } })
   await session.selectAt(45, 51)
   expect(referenceAuthoringTool).toHaveBeenCalledTimes(1)
+
+  // A model reload may replace the viewer while the old metadata request is pending.
+  onSelection.mockClear()
+  Object.assign(session, { viewer: { ...viewer, referenceAuthoringTool: async () => {
+    Object.assign(session, { viewer })
+    return 'Archicad'
+  } } })
+  expect(await session.selectAt(45, 51)).toBeUndefined()
+  expect(onSelection).not.toHaveBeenCalled()
 })

@@ -70,6 +70,13 @@ retries identify the original answer even when providers reuse a call ID.
 If the conversation fills up, the loop can omit older read pages and
 shorten the latest one. Retries still count as AI calls.
 
+When two steps in a row fail the same way and nothing new succeeds (no clean
+check, preview or landed apply), the next request also asks the LLM for a
+revised plan in at most eight lines (done, remaining, what changes), listing
+what the run knows is left: failing checks first, then edits not applied, then
+polish. No extra call is made; each plan is kept in the result's `replans`,
+and a run replans at most `maxReplans` times (default 2).
+
 ## Approval
 
 The agent never approves its own edits. The host owns the gate; the loop's

@@ -115,6 +115,8 @@ export interface RuleDef {
   readonly title: string;
   readonly scope: RuleScope;
   readonly kinds?: readonly LintElementKind[];
+  /** Narrow a document kind before dispatch, so coverage counts only documents this rule can check. */
+  documentTarget?(model: ModelState, element: BimElement): boolean;
   /**
    * Other kinds the rule reads (a column rule that reads the footing under
    * it). When an edit changes one, the rule re-runs on every element it
