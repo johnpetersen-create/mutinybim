@@ -56,17 +56,21 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
     return pick === null ? reason : typeof pick === "string" ? pick : pick.size;
   };
   if (!exactId && !name) return chosen(null, "the file doesn't say what material it is made of");
-  const match = name && !exactId ? namedMaterial(name) : null;
+  const match = name ? namedMaterial(name) : null;
   const material = exactId ? pipeMaterialRow(exactId) : match?.material;
   if (!material) {
     const reason = `no material or product in this model matches its material "${exactId ?? name}"`;
     // An exact material id names a row an add-on here lacks: another product would be a different pipe.
     return exactId || !name ? reason : chosen(name, reason);
   }
-  // An exported run can name the material's default product in its readable label without storing a spec.
+  // A material id alone cannot distinguish products with the same OD but different walls.
   const storedSpec = stated?.spec?.trim();
-  if (storedSpec && match?.spec && storedSpec !== match.spec) return "its material labels disagree";
-  const spec = storedSpec || match?.spec;
+  if (match && (match.material.id !== material.id || (storedSpec && match.spec && storedSpec !== match.spec))) {
+    return "its material labels disagree";
+  }
+  // Native exports name even the default product in IFC. Keep that default implicit on round-trip.
+  const implicitDefault = exactId && !storedSpec && match?.spec && pipeSpec(material.id)?.spec === match.spec;
+  const spec = storedSpec || (implicitDefault ? undefined : match?.spec);
   const materialId = material.id !== material.fallback ? material.id : undefined;
   const selection = { material: material.fallback, ...(materialId !== undefined ? { materialId } : {}), ...(spec !== undefined ? { spec } : {}) };
   let nominalMm = stated?.nominalMm;
