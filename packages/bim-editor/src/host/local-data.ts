@@ -13,7 +13,7 @@ import type {
   EditorTitleBlocksPort,
   EditorViewPrefsPort,
 } from '@permitzip/bim-editor-host'
-import type { FileLibraryProvider, LibraryQuery } from '@permitzip/bim-library'
+import type { FileLibraryProvider, LibraryQuery, LibraryStorage } from '@permitzip/bim-library'
 import type { CodeCheckView, SignoffEntriesResponse, SigningKeysResponse } from '../contracts/bim/signing/api'
 
 /**
@@ -43,44 +43,107 @@ function refusal(message: string): EditorDataAnswer {
 
 const BUILTIN = 'builtin'
 
-/** The built-in catalog as a library provider, loaded the first time the library is opened. */
-function builtinLibrary(): () => Promise<FileLibraryProvider> {
-  let loaded: Promise<FileLibraryProvider> | null = null
-  return () => {
-    loaded ??= Promise.all([import('@permitzip/bim-library'), import('@permitzip/bim-library/bim-formula'), import('@permitzip/bim-library/bim-calc')])
-      .then(([{ FileLibraryProvider: Provider, builtinLibrarySource }, { bimFormulaEngine, bimUnitsCatalog }, { bimDemandProfileCheck }]) => new Provider({ env: { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck }, sources: [builtinLibrarySource()] }))
-      .catch((err: unknown) => {
-        console.error('[local-data] the built-in library could not be loaded', err)
-        loaded = null
-        throw err
-      })
-    return loaded
+const LOCAL_FIRM = 'firm:local'
+const projectScopeOf = (projectId: string): string => `project:${projectId}`
+
+/** Browser storage for the libraries on this computer; a plain in-memory map where there is none (tests, private windows that refuse it). */
+function libraryStorage(): LibraryStorage {
+  try {
+    const stored = globalThis.localStorage as LibraryStorage | undefined
+    if (stored) return stored
+  } catch {
+    // Storage can throw when a browser blocks it; the in-memory copy below is used instead.
+  }
+  return memoryLibraryStorage
+}
+const memoryData = new Map<string, string>()
+const memoryLibraryStorage: LibraryStorage = {
+  get length() {
+    return memoryData.size
+  },
+  getItem: (key) => memoryData.get(key) ?? null,
+  setItem: (key, value) => void memoryData.set(key, value),
+  key: (index) => [...memoryData.keys()][index] ?? null,
+}
+
+/**
+ * The libraries this computer can read and write: the built-in catalog, this
+ * computer's own library (shared by every project opened here) and, when a
+ * project is open, that project's library. Each is a `.mutinylib.json` file
+ * in browser storage, read and written by the same `FileLibraryProvider` a
+ * firm uses. Built fresh for each request so a save is seen at once; the
+ * built-in layer is checked once and reused.
+ */
+function localLibrary(): (projectId?: string) => Promise<FileLibraryProvider> {
+  let modules: Promise<[typeof import('@permitzip/bim-library'), typeof import('@permitzip/bim-library/bim-formula'), typeof import('@permitzip/bim-library/bim-calc')]> | null = null
+  return async (projectId) => {
+    modules ??= Promise.all([import('@permitzip/bim-library'), import('@permitzip/bim-library/bim-formula'), import('@permitzip/bim-library/bim-calc')]).catch((err: unknown) => {
+      console.error('[local-data] the built-in library could not be loaded', err)
+      modules = null
+      throw err
+    })
+    const [{ FileLibraryProvider: Provider, builtinLibrarySource, storageLibraryFileSystem }, { bimFormulaEngine, bimUnitsCatalog }, { bimDemandProfileCheck }] = await modules
+    const projectSource = projectId
+      ? [{ scope: { id: projectScopeOf(projectId), kind: 'project' as const, name: 'This project' }, kind: 'folder' as const, path: `project/${encodeURIComponent(projectId)}` }]
+      : []
+    return new Provider({
+      env: { formula: bimFormulaEngine, units: bimUnitsCatalog, checkDemandProfile: bimDemandProfileCheck },
+      sources: [...projectSource, { scope: { id: LOCAL_FIRM, kind: 'firm' as const, name: 'My library (this computer)' }, kind: 'folder' as const, path: 'firm' }, builtinLibrarySource()],
+      fs: storageLibraryFileSystem(libraryStorage()),
+    })
   }
 }
 
+/** The project a scope id names (`project:<id>`); undefined for any other scope. */
+const projectOfScope = (scope: string): string | undefined => (scope.startsWith('project:') ? scope.slice('project:'.length) : undefined)
+
 export type LocalFirmPartsPort = Required<Pick<EditorFirmLibraryPort, 'partTypes' | 'publishPartTypeAtRevision'>>
 
+const ONLY_DETAILS_HERE = 'This computer can keep reusable details in its own library. Other kinds of library items need a connected firm library to save to.'
+
 function localFirmLibrary(parts?: LocalFirmPartsPort): EditorFirmLibraryPort {
-  const library = builtinLibrary()
+  const library = localLibrary()
   const items = async (query: { readonly scope: string; readonly type?: string; readonly text?: string; readonly includeDeprecated?: boolean }): Promise<EditorDataAnswer> => {
-    // The firm's and a project's scopes are empty here: only the built-in catalog exists on this computer.
-    if (query.scope !== BUILTIN) return jsonAnswer({ items: [] })
-    const provider = await library()
+    const provider = await library(projectOfScope(query.scope))
     const { scope, ...filters } = query
     // The type is the item type the editor asked for; an unknown one simply lists nothing.
-    const listed = await provider.list(scope, filters as LibraryQuery)
+    const listed = await provider.list(scope, filters as LibraryQuery).catch((err: unknown) => {
+      // A scope this computer doesn't keep (another project's) has nothing to list.
+      if (err instanceof Error && 'code' in err && err.code === 'unknown_scope') return []
+      throw err
+    })
     return jsonAnswer({ items: listed })
   }
   return {
-    async scopes() {
-      const provider = await library()
+    async scopes(input) {
+      const provider = await library(input?.projectId)
       const scopes = await provider.scopes()
-      const capabilities = await Promise.all(scopes.map(async (s) => ({ scope: s.id, ...(await provider.capabilities(s.id)), publish: false, reason: NO_FIRM_LIBRARY })))
+      const capabilities = await Promise.all(
+        scopes.map(async (s) => {
+          const base = await provider.capabilities(s.id)
+          return { scope: s.id, ...base, ...(s.id === BUILTIN ? { reason: NO_FIRM_LIBRARY } : {}) }
+        }),
+      )
       return jsonAnswer({ scopes, capabilities })
+    },
+    async get(input) {
+      const provider = await library(input.projectId)
+      try {
+        return jsonAnswer({ item: await provider.get(input.id, input.revision) })
+      } catch (err) {
+        return jsonAnswer({ error: err instanceof Error ? err.message : 'That library item could not be read.' }, 404)
+      }
     },
     listOfType: ({ scope, type }) => items({ scope, type }),
     search: (query) => items(query),
-    publish: async () => refusal(NO_FIRM_LIBRARY),
+    async publish({ scope, item, baseRevision }) {
+      const candidate = item as { readonly type?: unknown }
+      if (candidate.type !== 'detail_assembly') return refusal(ONLY_DETAILS_HERE)
+      const provider = await library(projectOfScope(scope))
+      if (!provider.publish) return refusal(NO_FIRM_LIBRARY)
+      const result = await provider.publish(scope, item as Parameters<typeof provider.publish>[1], baseRevision)
+      return jsonAnswer(result, result.ok ? 200 : result.code === 'conflict' ? 409 : result.code === 'invalid' ? 422 : 403)
+    },
     fields: async () => jsonAnswer({ fields: [], project: { allowed: false, reason: NO_FIRM_LIBRARY } }),
     partTypes: parts ? () => parts.partTypes() : async () => jsonAnswer({ canPublish: false, partTypes: [] }),
     ...(parts && { publishPartTypeAtRevision: (input) => parts.publishPartTypeAtRevision(input) }),

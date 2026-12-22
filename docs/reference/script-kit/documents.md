@@ -171,6 +171,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.oneLine`](#documentsoneline): Creates a static (`diagram`) or live (`live`) one-line/riser diagram view; live mode forwards `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` hints.
 - [`documents.detailLibrary`](#documentsdetaillibrary): The 2D detail library: components (id, name, category, default size in mm, whether it stretches), hatch and line patterns, line styles and weights.
 - [`documents.detailAssemblies`](#documentsdetailassemblies): Lists registered 2D detail assemblies from active packs.
+- [`documents.captureDetailAssembly`](#documentscapturedetailassembly): Reads a drawn detail view as a reusable drawing definition; refuses, naming the items, when it holds something a reusable detail can't carry.
+- [`documents.detailAssemblyPreview`](#documentsdetailassemblypreview): Draws a detail (a registered assembly id or a whole drawing) as an SVG picture without placing it.
+- [`documents.placedDetailState`](#documentsplaceddetailstate): Says whether a detail view still matches the library drawing it was placed from (none, unchanged, modified) and which item and revision that was.
+- [`documents.updatePlacedDetail`](#documentsupdateplaceddetail): Replaces a placed detail's drawing with a newer definition and moves its recorded source, as one edit; refuses to discard local changes unless told to.
 - [`documents.placeDetailAssembly`](#documentsplacedetailassembly): Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
 - [`documents.sheetContentLibrary`](#documentssheetcontentlibrary): Lists built-in and pack specification sheets, discipline legends, and detail assemblies.
 - [`documents.formKinds`](#documentsformkinds): The form schedule kinds the model's add-ons offer (panel, switchboard, feeder, connection_types, equipment_connections, lighting_controls…) and whether each is the schedule of one element.
@@ -5734,12 +5738,133 @@ export default defineScript({
 
 </details>
 
+## documents.captureDetailAssembly
+
+Reads a drawn detail view as a reusable drawing definition; refuses, naming the items, when it holds something a reusable detail can't carry.
+
+```ts
+captureDetailAssembly(ctx: ScriptContext, viewRef: string, opts: CaptureDetailOptions): CapturedDetailAssembly
+```
+
+Topics: capture detail, save detail, reusable detail, typical detail, detail library
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const source = drafting.view(ctx, { name: "Typical footing", scale: 20, discipline: "structure" });
+    drafting.rect(ctx, { view: source, at: { x: units.mm(0), y: units.mm(0) }, width: units.mm(600), height: units.mm(300), lineStyle: "hidden" });
+    const captured = documents.captureDetailAssembly(ctx, source, { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings" });
+    if (!captured.ok || !captured.definition) throw new Error(captured.message ?? "Nothing captured");
+    const copy = drafting.view(ctx, { name: "Footing copy", scale: 20, discipline: "structure" });
+    documents.placeDetailAssembly(ctx, copy, captured.definition, { origin: { x: units.mm(100), y: units.mm(100) } });
+  },
+});
+```
+
+</details>
+
+## documents.detailAssemblyPreview
+
+Draws a detail (a registered assembly id or a whole drawing) as an SVG picture without placing it.
+
+```ts
+detailAssemblyPreview(ctx: ScriptContext, assembly: string | DetailAssemblyDef): DetailAssemblyPreviewResult
+```
+
+Topics: preview detail, detail picture, detail svg, detail library
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const first = documents.detailAssemblies(ctx)[0];
+    if (first) {
+      const picture = documents.detailAssemblyPreview(ctx, first.id);
+      ctx.report("Detail preview", { name: first.name, widthMm: picture.widthMm, heightMm: picture.heightMm });
+    } else {
+      ctx.report("Detail preview", "No detail assemblies are registered.");
+    }
+  },
+});
+```
+
+</details>
+
+## documents.placedDetailState
+
+Says whether a detail view still matches the library drawing it was placed from (none, unchanged, modified) and which item and revision that was.
+
+```ts
+placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState
+```
+
+Topics: detail revision, library revision, detail provenance, modified detail, detail source
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const view = documents.detailView(ctx, { name: "Footing at grid B", scale: 20 });
+    const mark = documents.placedDetailState(ctx, view);
+    ctx.label(mark.state === "none" ? "Not placed from a library item" : `Placed from revision ${mark.source?.revision}, ${mark.state}`);
+  },
+});
+```
+
+</details>
+
+## documents.updatePlacedDetail
+
+Replaces a placed detail's drawing with a newer definition and moves its recorded source, as one edit; refuses to discard local changes unless told to.
+
+```ts
+updatePlacedDetail(ctx: ScriptContext, viewRef: string, definition: DetailAssemblyDef, source: DetailSourceInput, opts?: { replaceLocalChanges?: boolean }): { itemCount: number }
+```
+
+Topics: update detail, newer revision, detail library update
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const source = { itemId: "typ-footing", scope: "firm:local", revision: 1, contentHash: "sha256:" + "1".repeat(64) };
+    const view = drafting.view(ctx, { name: "Footing at grid B", scale: 20, discipline: "structure" });
+    const drawing = { id: "typ-footing", name: "Typical footing", discipline: "structure", category: "Footings", widthMm: 600, heightMm: 300, items: [{ id: "pad", kind: "rect", points: [{ x: 0, y: 0 }, { x: 600, y: 300 }] }] };
+    documents.placeDetailAssembly(ctx, view, drawing, { source });
+    documents.updatePlacedDetail(ctx, view, drawing, { ...source, revision: 2, contentHash: "sha256:" + "2".repeat(64) });
+  },
+});
+```
+
+</details>
+
 ## documents.placeDetailAssembly
 
 Expands a registered 2D detail assembly onto a detail view or sheet; returns item ids.
 
 ```ts
-placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assemblyId: string, opts?: PlaceDetailAssemblyOptions): readonly string[]
+placeDetailAssembly(ctx: ScriptContext, ownerRef: string, assembly: string | DetailAssemblyDef, opts?: PlaceDetailAssemblyOptions): readonly string[]
 ```
 
 Topics: place detail assembly, detail assembly, standard detail

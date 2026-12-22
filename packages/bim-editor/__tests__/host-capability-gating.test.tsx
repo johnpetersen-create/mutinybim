@@ -143,6 +143,13 @@ describe('host capability gating (#798, #799)', () => {
     expect(ifcExportUnavailableReason(bare.data, bare.capabilities)).toContain('documents.exportModel')
     expect(drawingSetsUnavailableReason(bare.data, bare.capabilities)).toMatch(/^Printing and issuing sets: not available here, because this computer/)
 
+    // Connecting an AI doesn't enable a missing print or export service.
+    expect(bare.capabilities?.connectHint).toBeNull()
+    expect(ifcExportUnavailableReason(bare.data, bare.capabilities)).not.toMatch(/Connect it in|open this model/i)
+    expect(drawingSetsUnavailableReason(bare.data, bare.capabilities)).toBe("Printing and issuing sets: not available here, because this computer doesn't provide it.")
+    const hinted = createLocalEditorHost({ authorityUrl: AUTHORITY, connectHint: 'Settings › Integrations' })
+    expect(ifcExportUnavailableReason(hinted.data, hinted.capabilities)).toContain('Connect it in Settings › Integrations.')
+
     const printing = createLocalEditorHost({ authorityUrl: AUTHORITY, drawingSets: stubDrawingSets() })
     expect(drawingSetsUnavailableReason(printing.data, printing.capabilities)).toBeNull()
     const exporting = { ...bare.data, ifcExport: { list: jest.fn(), start: jest.fn(), download: jest.fn() } }
