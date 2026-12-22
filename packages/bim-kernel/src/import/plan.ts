@@ -605,7 +605,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     let selectedGroup: SizeGroup | undefined;
     let sizeChoice: ImportDecision | undefined;
-    let materialChoice: { readonly row: MaterialProduct; readonly choice: ImportDecision } | undefined;
+    let materialChoice: { readonly row: MaterialProduct; readonly choice: ImportDecision; readonly changesBody: boolean } | undefined;
     const ctx: ImportRuleContext = {
       choosePipeMaterial: (word, offers) => {
         const key = pipeMaterialWordKey(word);
@@ -633,7 +633,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         const pick = offers.find((offer) => pipeMaterialGroupId(token, offer.productId) === chosen);
         const row = group.products.get(chosen);
         if (!pick || !row) return `it isn't drawn at a listed size of ${row?.product ?? "the product"} chosen for its material`;
-        materialChoice = { row, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
+        materialChoice = { row, changesBody: pick.changesBody, choice: { kind: "pipe_material", fileMaterial: wording, productId: pick.productId, product: pick.product } };
         return pick;
       },
       reviewPipeSize: (id, name, nominalMm, outsideMm, drawnMm) => {
@@ -732,11 +732,11 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
-    if (selectedGroup && own?.kind === "run_segment") {
-      selectedGroup.planned++;
-      changedBodies.add(own.id);
+    if (own?.kind === "run_segment") {
+      if (selectedGroup) selectedGroup.planned++;
+      if (materialChoice) materialChoice.row.planned++;
+      if (selectedGroup || materialChoice?.changesBody) changedBodies.add(own.id);
     }
-    if (materialChoice && own?.kind === "run_segment") materialChoice.row.planned++;
     if (own?.kind === "run_fitting") {
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {

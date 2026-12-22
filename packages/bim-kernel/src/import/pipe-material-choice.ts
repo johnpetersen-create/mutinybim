@@ -17,6 +17,8 @@ import type { ImportProduct } from "./types";
 export interface PipeMaterialOffer {
   /** The product's id (`PIPE_PRODUCT_POINT`). */
   readonly productId: string;
+  /** A diameter inside the match tolerance can still differ from the modeled catalog body. */
+  readonly changesBody: boolean;
   /** What a person calls it ("PVC DWV, schedule 40"). */
   readonly product: string;
   readonly size: Extract<RunSize, { shape: "pipe" }>;
@@ -97,8 +99,10 @@ export function pipeMaterialOffers(p: ImportProduct, outsideMm: number): readonl
     });
     if (!parsed.success || parsed.data.shape !== "pipe") continue;
     // The product's listed size, drawn within `PIPE_BODY_MATCH_MM` of its real outside diameter.
-    if (reviewPipeBody(parsed.data, outsideMm)?.status !== "matches") continue;
-    offers.push({ productId: product.id, product: product.name, size: parsed.data });
+    const body = reviewPipeBody(parsed.data, outsideMm);
+    if (body?.status !== "matches") continue;
+    const changesBody = Math.abs(body.outsideMm - outsideMm) > 1e-9;
+    offers.push({ productId: product.id, product: product.name, size: parsed.data, changesBody });
   }
   return offers.sort((a, b) => a.product.localeCompare(b.product) || a.productId.localeCompare(b.productId));
 }

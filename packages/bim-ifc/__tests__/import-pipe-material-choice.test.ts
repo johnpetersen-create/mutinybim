@@ -7,7 +7,7 @@
  * A choice that doesn't fit a pipe, two choices for one word, or a stale choice keep it linked with a true reason.
  * The run says what was chosen in place of the file's word, and an IFC export → import → export keeps the product.
  */
-import { landImport, pipeMaterialWordKey, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
+import { keptSetsCurrent, keptSetsOf, landImport, pipeMaterialWordKey, type ImportDecision, type RunSegment } from "@permitzip/bim-kernel";
 import { pipeMaterialChoiceSchema, reviewedImportGroups } from "@permitzip/bim-sync/import-land";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { hostModel } from "./i9-fixtures";
@@ -335,6 +335,24 @@ describe("pipes of a material this model doesn't know", () => {
 });
 
 describe("export → import → export keeps the chosen product", () => {
+  it.each([48.26, 48.7])("checks source dimensions against the chosen product for a %s mm drain", (drawnMm) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Drain", [0, 0, 3100], [3000, 0, 3000], { r: drawnMm / 2 });
+    t.pset("Mechanical", [a.id], { ...SANITARY, Material: "Plastic" });
+    const diameter = t.add("IFCQUANTITYLENGTH", `'OriginalOutsideDiameter',$,$,${drawnMm},$`);
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_Manufacturer',$,$,(#${diameter})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    const text = t.text();
+    const pvc = groupFor(run(text), "Plastic", "PVC DWV, schedule 40");
+    const { model } = landImport(hostModel(), run(text, [pvc.id]).records);
+    const pipe = Object.values(model.elements).find((r) => r.kind === "run_segment");
+    if (!pipe) throw new Error("Expected the reviewed drain to land");
+    expect(keptSetsOf(pipe, model.elements).map((s) => s.name)).toContain("Qto_Manufacturer");
+    expect(keptSetsCurrent(pipe, model.elements)).toBe(drawnMm === OD_1_5);
+    const out = exportIfc({ model, project: { id: "test", name: "Drain" }, timeStamp: "2026-12-20T00:00:00" });
+    expect(out.text.includes("OriginalOutsideDiameter")).toBe(drawnMm === OD_1_5);
+  });
+
   it("reads back as the chosen material and size with no choice to make, and writes the same run again", () => {
     // Sloped 100 mm in 3 m, as a drain must be to land.
     const t = start();
