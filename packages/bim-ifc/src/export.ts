@@ -71,6 +71,7 @@ import {
   resolveConnectors,
   resolveGeometry,
   riserWidthAxis,
+  segmentLength3,
   segmentWidthAxis,
   serviceRoutingRules,
   siteMapConversion,
@@ -1021,8 +1022,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);
-        else if (set.kind === "quantities") staleQuantitySets += 1;
-        else {
+        else if (set.kind === "quantities") {
+          // A straight pipe or duct sweeps its full axis. Recompute its standard
+          // Length after a join or edit. The chord of a flex run is not its length.
+          if (element.kind === "run_segment" && !element.flex &&
+              (entity === "IfcDuctSegment" || entity === "IfcPipeSegment") &&
+              set.name === `Qto_${entity.slice(3)}BaseQuantities` && set.properties.some((p) => p.name === "Length")) {
+            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(element), unit: "mm" });
+            if (set.properties.length === 1) continue;
+          }
+          staleQuantitySets += 1;
+        } else {
           const left = keptSetWithoutSizes(set, sizes);
           if (left) bag.keep(left);
         }
