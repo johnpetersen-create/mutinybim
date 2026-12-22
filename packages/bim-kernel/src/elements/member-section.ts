@@ -24,6 +24,28 @@ import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
  * rectangle of its new size, and undo brings the outline back.
  */
 
+/** Twelve corners of a symmetric, sharp-edged I profile, centred on the origin.
+ * No catalogue or material is assumed. Rounded or sloping faces need their own outline. */
+export function symmetricISectionOutline(dimensions: {
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly webMm: number;
+  readonly flangeMm: number;
+}): SectionPoint[] | null {
+  const { widthMm, depthMm, webMm, flangeMm } = dimensions;
+  if (![widthMm, depthMm, webMm, flangeMm].every((v) => Number.isFinite(v) && v > 0)
+    || webMm >= widthMm || 2 * flangeMm >= depthMm) return null;
+  const b = widthMm / 2;
+  const w = webMm / 2;
+  const h = depthMm / 2;
+  const y = h - flangeMm;
+  return [
+    { x: -b, y: h }, { x: -b, y }, { x: -w, y }, { x: -w, y: -y },
+    { x: -b, y: -y }, { x: -b, y: -h }, { x: b, y: -h }, { x: b, y: -y },
+    { x: w, y: -y }, { x: w, y }, { x: b, y }, { x: b, y: h },
+  ];
+}
+
 /** Corners one outline may have. A rolled section with its fillets drawn as short lines has about 24. */
 export const SECTION_OUTLINE_MAX_POINTS = 256;
 /** The furthest any corner may be from the member's line or point, mm (a member's largest stated width or depth). */

@@ -155,6 +155,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod, openingFits: compiled.summary.openingFits, zones: compiled.summary.counts.zones, splitRooms: compiled.summary.splitRooms });\n  },\n});\n`,
   },
   {
+    name: "thermal.returnPlenum",
+    summary: "Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements. Needs licensed review.",
+    topics: ["thermal", "energyplus", "return plenum", "ceiling plenum", "plenum return", "return air", "ducted return", "AirLoopHVAC:ReturnPlenum", "plenum heat", "lighting heat", "space role", "coil load"],
+    searchPhrases: ["return air plenum", "plenum heat pickup", "open plenum return", "ceiling space return air", "heat gain in the return air"],
+    signature: "returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced",
+    example: kitExampleSource("return-plenum"),
+  },
+  {
     name: "thermal.exportEpJson",
     summary: "Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: \"epjson\"`) for the whole model or a single level. Set `indoorRelativeHumidity` to the same dehumidification fraction used for compilation and simulation (default 0.5).",
     topics: ["thermal", "energyplus", "epjson", "export", "download", "hvac", "simulation"],
@@ -7033,6 +7041,8 @@ export interface HvacTopologySummary {
   readonly zoneEquipments: readonly Record<string, unknown>[];
   /** Every air handler and zone unit with the zones it went to; a unit with none has \`unmapped\` (why), never left out. */
   readonly equipment: readonly HvacEquipmentRow[];
+  /** Each ceiling return plenum in a unit's return path, with the rooms whose air passes through it. */
+  readonly returnPlenums: readonly { readonly spaceId: string; readonly zoneName: string; readonly airLoopName: string; readonly roomZoneNames: readonly string[] }[];
   readonly idealLoadsFallbackZones: readonly string[];
   readonly compiledScheduleNames: readonly string[];
   readonly compiledCurveNames: readonly string[];
@@ -7151,6 +7161,18 @@ export interface CompileEpJsonResult {
   readonly surfaceThermalAssemblies: Readonly<Record<string, CompiledSurfaceThermalAssemblySummary>>;
   readonly buildingNorthAxisDeg: number;
 }
+/** A ceiling return plenum over rooms on one level (\`thermal.returnPlenum\`). */
+export interface ReturnPlenumSpec {
+  readonly rooms: readonly string[]; readonly outline: readonly PlanPoint[];
+  /** Height of the ceiling above the rooms' floor; the plenum runs from there up by \`depth\`. */
+  readonly ceilingHeight: Measure; readonly depth: Measure;
+  readonly number: string; readonly name?: string;
+  /** Rooms under it that return their air in duct instead. */
+  readonly ductedRooms?: readonly string[];
+  /** Share of the rooms' lighting heat the return air carries off at the lights, percent. */
+  readonly lightingToReturnPct?: number;
+}
+export interface ReturnPlenumPlaced { readonly spaceId: string; readonly levelId: string }
 export interface ExportEpJsonSpec {
   readonly indoorRelativeHumidity?: number;
   readonly level?: string;

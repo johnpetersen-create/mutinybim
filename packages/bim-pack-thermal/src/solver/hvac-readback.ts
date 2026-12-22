@@ -11,6 +11,7 @@ import {
   HVAC_HEATING_VARIABLE,
   HVAC_NODE_VARIABLES,
   HVAC_REHEAT_VARIABLES,
+  HVAC_RETURN_VARIABLES,
   HVAC_STAGE_VARIABLES,
   HVAC_ZONE_VARIABLES,
   type HvacReportSystem,
@@ -94,6 +95,19 @@ export interface HvacZoneResult {
   readonly maxRelativeHumidityPct: number | null;
 }
 
+/** A ceiling plenum at the unit's cooling peak: what the return air gains between the rooms and the unit. */
+export interface HvacReturnPlenumResult {
+  readonly spaceId: ElementId;
+  readonly zoneName: string;
+  readonly roomZoneNames: readonly string[];
+  readonly airDryBulbC: number | null;
+  /** The rooms' air, weighted by their return airflow. */
+  readonly roomsDryBulbC: number | null;
+  readonly leavingDryBulbC: number | null;
+  /** Sensible heat the return air picks up above the room air, from the lights and the plenum. Negative when the plenum cools it. */
+  readonly heatPickupW: number | null;
+}
+
 export interface HvacSystemResult {
   readonly equipmentId: ElementId;
   readonly equipmentMark: string;
@@ -103,6 +117,8 @@ export interface HvacSystemResult {
   /** Null for a unit with no dehumidification mode in the simulation. */
   readonly dehumidification: HvacDehumidificationResult | null;
   readonly zones: readonly HvacZoneResult[];
+  /** Empty when the return air passes through no plenum. */
+  readonly returnPlenums: readonly HvacReturnPlenumResult[];
   /** One entry per value that is `null` or absent, and why. */
   readonly unavailable: readonly { readonly field: string; readonly reason: string }[];
 }
@@ -114,6 +130,9 @@ const r = (v: number, digits: number): number => {
   const out = Math.round(v * f) / f;
   return Object.is(out, -0) ? 0 : out;
 };
+/** Specific heats of dry air and water vapor, J/(kg·K) (ASHRAE Fundamentals Ch. 1). */
+const CP_DRY_AIR = 1006;
+const CP_VAPOR = 1860;
 const F = (c: number): number => convert(c, "degC", "degF");
 const W = (btuh: number): number => r(btuh * BTUH_TO_W, 1);
 
@@ -290,7 +309,43 @@ function readSystem(system: HvacReportSystem, eso: EsoSeries): HvacSystemResult 
       maxRelativeHumidityPct: maxWhileCooling(zoneName),
     };
   });
-  return { equipmentId: system.equipmentId, equipmentMark: system.equipmentMark, airLoopName: system.airLoopName, cooling, heating, dehumidification, zones, unavailable };
+  const returnPlenums = (system.returnPlenums ?? []).map((p): HvacReturnPlenumResult => {
+    const at = (field: string, key: string, variable: string): number | null => {
+      const v = series(`returnPlenums.${p.zoneName}.${field}`, key, variable);
+      return v && peak >= 0 ? sample(v, peak) : null;
+    };
+    const air = at("airDryBulbC", p.zoneName, HVAC_ZONE_VARIABLES.dryBulbC);
+    const leaving = at("leavingDryBulbC", p.outletNode, HVAC_RETURN_VARIABLES.dryBulbC);
+    const humidityRatio = at("heatPickupW", p.outletNode, HVAC_RETURN_VARIABLES.humidityRatio);
+    const mass = at("heatPickupW", p.outletNode, HVAC_RETURN_VARIABLES.massKgPerS);
+    const rooms = p.rooms.map((z) => ({
+      massKgPerS: at("roomsDryBulbC", z.returnNode, HVAC_RETURN_VARIABLES.massKgPerS),
+      dryBulbC: at("roomsDryBulbC", z.zoneName, HVAC_ZONE_VARIABLES.dryBulbC),
+    }));
+    const flow = rooms.reduce((sum, z) => sum + (z.massKgPerS ?? 0), 0);
+    const known = rooms.every((z) => z.massKgPerS !== null && z.massKgPerS >= 0 && z.dryBulbC !== null) && flow > 0;
+    const fromRooms = known ? rooms.reduce((sum, z) => sum + (z.massKgPerS ?? 0) * (z.dryBulbC ?? 0), 0) / flow : null;
+    // This compiled plenum has only the named inlets and one outlet. Allow
+    // output rounding, never infer an inlet or use a negative flow as a credit.
+    const balanced = mass !== null && mass > 0 && Math.abs(mass - flow) <= 1e-6 * Math.max(flow, mass);
+    const heatPickupW = fromRooms !== null && leaving !== null && humidityRatio !== null && humidityRatio >= 0 && balanced
+      ? r(mass * (CP_DRY_AIR + CP_VAPOR * humidityRatio) * (leaving - fromRooms), 1)
+      : null;
+    if (peak >= 0 && heatPickupW === null && mass !== null && humidityRatio !== null && leaving !== null &&
+        rooms.every((z) => z.massKgPerS !== null && z.dryBulbC !== null)) {
+      unavailable.push({ field: `returnPlenums.${p.zoneName}.heatPickupW`, reason: "Check the return humidity ratio and flow directions. The room flows must sum to a positive plenum outlet flow at the cooling peak." });
+    }
+    return {
+      spaceId: p.plenumSpaceId,
+      zoneName: p.zoneName,
+      roomZoneNames: p.rooms.map((z) => z.zoneName),
+      airDryBulbC: air === null ? null : r(air, 2),
+      roomsDryBulbC: fromRooms === null ? null : r(fromRooms, 2),
+      leavingDryBulbC: leaving === null ? null : r(leaving, 2),
+      heatPickupW,
+    };
+  });
+  return { equipmentId: system.equipmentId, equipmentMark: system.equipmentMark, airLoopName: system.airLoopName, cooling, heating, dehumidification, zones, returnPlenums, unavailable };
 }
 
 /** Coil-side results for every reported unit. With no usable output file, each unit says so and holds no numbers. */
@@ -306,6 +361,7 @@ export function readHvacSystemResults(systems: readonly HvacReportSystem[], esoT
       heating: null,
       dehumidification: null,
       zones: s.zoneNames.map((zoneName) => ({ zoneName, coolingUnmetHours: null, heatingUnmetHours: null, dryBulbC: null, relativeHumidityPct: null, maxRelativeHumidityPct: null })),
+      returnPlenums: (s.returnPlenums ?? []).map((p) => ({ spaceId: p.plenumSpaceId, zoneName: p.zoneName, roomZoneNames: p.rooms.map((z) => z.zoneName), airDryBulbC: null, roomsDryBulbC: null, leavingDryBulbC: null, heatPickupW: null })),
       unavailable: [{ field: "all", reason: eso.problem }],
     }));
   }

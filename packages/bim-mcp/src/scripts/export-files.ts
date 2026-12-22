@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { asElementId, projectModelForAudience, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
+  exportTargets,
   exportTo,
+  type ExportScopeKind,
   type ExportTargetInput,
   type ExportedArtifact,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
+import { withModelStatePacks, type ModelPackState } from "@permitzip/bim-kernel/packs";
 import { pdfExportIssue, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ScriptExportedFile } from "../host";
 import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "../render/job";
@@ -148,14 +151,55 @@ async function ensureTargetLoaded(target: string): Promise<void> {
   }
 }
 
+const isPdfRequest = (req: ScriptExportRequest) => !req.render && (req.scope.kind === "sheets" || req.target === "pdf");
+
+const SCOPE_WORDS: Readonly<Record<ExportScopeKind, { readonly writes: string; readonly asked: string }>> = {
+  model: { writes: "the whole model", asked: "the whole model" },
+  level: { writes: "one level", asked: "one level" },
+  elements: { writes: "chosen elements", asked: "chosen elements" },
+  view: { writes: "one view", asked: "one view" },
+  sheet: { writes: "a sheet", asked: "one sheet" },
+};
+
+/**
+ * The first request its format can never write (IFC of one level), in words
+ * that name it; null when every one can be tried. Reads each format's own
+ * `scopes` and builds nothing, so a preview can refuse the request before
+ * anyone approves an edit, and a batch before its first file (#1958).
+ *
+ * A format this server doesn't know is not judged here: the host that writes
+ * the files may know it, and `exportTo` refuses it by name otherwise.
+ */
+export async function exportScopeIssue(model: ModelPackState, requests: readonly ScriptExportRequest[]): Promise<string | null> {
+  for (const req of requests) if (!req.render && !isPdfRequest(req)) await ensureTargetLoaded(req.target);
+  return loadedScopeIssue(model, requests);
+}
+
+/** `exportScopeIssue` once every format the requests name is loaded. */
+function loadedScopeIssue(model: ModelPackState, requests: readonly ScriptExportRequest[]): string | null {
+  return withModelStatePacks(model, () => {
+    const targets = exportTargets();
+    for (const req of requests) {
+      if (req.render || req.scope.kind === "sheets") continue; // `pdfExportIssue` checks a sheet set.
+      const def = req.target === "pdf" ? { label: "PDF", scopes: ["sheet"] as const } : targets.find((d) => d.id === req.target);
+      const asked: ExportScopeKind = req.scope.kind;
+      if (!def || def.scopes.some((scope) => scope === asked)) continue;
+      const writes = req.target === "pdf" ? "requires a sheet scope" : `writes ${def.scopes.map((scope) => SCOPE_WORDS[scope].writes).join(" or ")}`;
+      return `File request ${JSON.stringify(req.label)} can't be written: ${def.label} ${writes}, not ${SCOPE_WORDS[asked].asked}.`;
+    }
+    return null;
+  });
+}
+
 /**
  * Default host-side exporter for `bim_run_script` (`ctx.export` / `documents.exportModel`).
  * Runs each queued export through `EXPORT_TARGET_POINT` (`glb`, `obj`, `stl`, `ifc`,
  * or any registered add-on export target), hashes the output, and invokes `opts.persist`
  * when supplied so the host can return a download link or local file path.
  *
- * Every request is built before any is persisted, so a request the target refuses
- * (an unknown target, a scope it can't write) stops the batch with no file written,
+ * A scope a format can't write is refused before the first file is built. Every
+ * request is built before any is persisted, so any other refusal (an unknown
+ * target, a sheet that isn't there) also stops the batch with no file written,
  * and the refusal's "Nothing was written" stays true (#800).
  */
 export async function exportScriptRequests(
@@ -164,7 +208,9 @@ export async function exportScriptRequests(
   opts: ExportScriptRequestsOptions = {},
 ): Promise<readonly ScriptExportedFile[]> {
   if (requests.length === 0) return [];
-  const issue = pdfExportIssue(requests);
+  // A batch of PDFs alone loads nothing, so it joins the print queue without waiting.
+  const issue = pdfExportIssue(requests)
+    ?? (requests.every(isPdfRequest) ? loadedScopeIssue(model, requests) : await exportScopeIssue(model, requests));
   if (issue) throw new Error(issue + " Nothing was written.");
   preflightRenders(requests);
   const timeStamp = opts.timeStamp ?? new Date().toISOString();
@@ -191,11 +237,10 @@ export async function exportScriptRequests(
       ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
     },
   });
-  const isPdf = (req: ScriptExportRequest) => !req.render && (req.scope.kind === "sheets" || req.target === "pdf");
   /** The batch's PDFs, drawn together at the first one so a renderer is sent the model once. */
   let printed: ExportedArtifact[] | undefined;
   const print = async (): Promise<ExportedArtifact[]> => {
-    const jobs = requests.filter(isPdf).map((req): PdfPrintJob => {
+    const jobs = requests.filter(isPdfRequest).map((req): PdfPrintJob => {
       const { model: _model, ...input } = inputOf(req);
       return { input, ...(req.scope.kind === "sheets" ? { sheetIds: req.scope.sheetIds } : {}) };
     });
@@ -221,7 +266,7 @@ export async function exportScriptRequests(
       built.push({ req, artifact: renderArtifact(shared, req, render, timeStamp), render });
       continue;
     }
-    if (isPdf(req)) {
+    if (isPdfRequest(req)) {
       printed ??= await print();
       const artifact = printed.shift();
       if (!artifact) throw new Error("A PDF is missing from the print. Nothing was written.");

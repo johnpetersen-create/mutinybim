@@ -187,6 +187,7 @@ import { showcaseSpaceRegionReview } from "./showcase-space-region";
 import { showcaseAcoustics } from "./showcase-acoustics";
 import { showcaseReceivingHall } from "./showcase-receiving-hall";
 import { showcaseSavedSliderSheet } from "./showcase-saved-slider";
+import { showcasePlenumRooftopSheet } from "./showcase-plenum-rooftop";
 import { showcaseSchoolVentilationSheet } from "./showcase-school-ventilation";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseSheetScripting } from "./showcase-sheet-scripting";
@@ -224,6 +225,7 @@ import { showcaseLoadReportSheet } from "./showcase-load-report";
 import { showcaseHeatingDutyNote } from "./showcase-heating-duty";
 import { showcaseHvacZonesSheet } from "./showcase-hvac-zones";
 import { showcaseUnitSelectionSheet } from "./showcase-unit-selection";
+import { showcaseReturnPlenum, showcaseReturnPlenumSheet } from "./showcase-return-plenum";
 import { NECK_SWAP_GROUP, NECK_SWAP_SYSTEM, showcaseTerminalNeckSwap, showcaseTerminalNeckSwapRuns, showcaseTerminalNeckSwapSheet } from "./showcase-terminal-neck-swap";
 import { AIRFLOW_GROUP, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
 import {
@@ -256,6 +258,7 @@ import { EXCLUDE_FOUNDATION_ANCHORS, showcaseFoundationAnchors, showcaseFoundati
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
 import { showcaseTypicalDetailSheet, showcaseTypicalDetailSource } from "./showcase-typical-details";
 import { showcaseBeamEndStretch, showcaseBeamEndStretchMembers, showcaseBeamEndStretchSheet } from "./showcase-beam-end-stretch";
+import { MEMBER_MOVE_GROUP, showcaseMemberMoveCopy, showcaseMemberMoveCopySheet } from "./showcase-member-move-copy";
 import { showcaseSlabTypes } from "./showcase-slab-types";
 import { FOUNDATION_TYPES_GROUP, showcaseFoundationTypes } from "./showcase-foundation-types";
 import { showcaseGridHeads } from "./showcase-grid-heads";
@@ -275,7 +278,7 @@ import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showc
 import { FLAT_REDUCER_SYSTEM, showcaseFlatReducerRuns, showcaseFlatReducerSheet, showcaseFlatReducerSwaps } from "./showcase-flat-reducers";
 import { SHORT_LEG_OA_SYSTEM, SHORT_LEG_SA_SYSTEM, showcaseShortLegRuns, showcaseShortLegSheet } from "./showcase-short-leg-elbows";
 import { SMALL_AIR_TERMINALS_GROUP, SMALL_AIR_TERMINALS_PART_IDS, SMALL_AIR_TERMINALS_SYSTEMS, showcaseSmallAirTerminals, showcaseSmallAirTerminalsSheet, showcaseSmallAirTerminalsTags } from "./showcase-small-air-terminals";
-import { DWV_RULES_SYSTEM, showcaseDwvFittingRuleRuns, showcaseDwvFittingRuleSheet } from "./showcase-dwv-fitting-rules";
+import { DWV_MATERIAL_SYSTEM, DWV_RULES_SYSTEM, showcaseDwvFittingRuleRuns, showcaseDwvFittingRuleSheet } from "./showcase-dwv-fitting-rules";
 import { AAV_SYSTEMS, showcaseAavTrapArmRuns, showcaseAavTrapArmSheet } from "./showcase-aav-trap-arm";
 import { DOUBLE_FITTINGS_SYSTEM, showcaseDoubleFittingRuns, showcaseDoubleFittingSheet } from "./showcase-double-fittings";
 import { CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM, showcaseClosetBendRuns, showcaseClosetBendSheet, showcaseClosetBendVents } from "./showcase-closet-bend";
@@ -3138,7 +3141,7 @@ function buildShowcase(modelId: string): ModelState {
 
   // The P-102 riser and isometric show the building, excluding the same separate worked examples.
   const dwvExampleSystems = [
-    DWV_RULES_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
+    DWV_RULES_SYSTEM, DWV_MATERIAL_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS, IFC_PIPE_CHOICES_SANITARY_SYSTEM,
   ];
@@ -3877,6 +3880,7 @@ function buildShowcase(modelId: string): ModelState {
             EXCLUDE_ANCHORAGE,
             EXCLUDE_SECONDARY_GIRDER,
             { path: "group_id", op: "not_equals", value: FOUNDATION_TYPES_GROUP },
+            { path: "group_id", op: "not_equals", value: MEMBER_MOVE_GROUP },
           ],
         },
       },
@@ -8207,6 +8211,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBeamEndStretchMembers());
   m = runCmds(m, showcaseBeamEndStretch(m));
   m = runCmds(m, showcaseBeamEndStretchSheet(m));
+  // S-532: a bay of columns and girder moved whole, then copied with its anchored footings.
+  m = runCmds(m, showcaseMemberMoveCopy());
+  m = runCmds(m, showcaseMemberMoveCopySheet());
   // S-526: a typical detail drawn once, saved as a reusable drawing (captureDetailAssembly) and placed again.
   m = runCmds(m, showcaseTypicalDetailSource());
   m = runCmds(m, showcaseTypicalDetailSheet(m));
@@ -8371,6 +8378,8 @@ function buildShowcase(modelId: string): ModelState {
   // M-306: a classroom (ages 5 to 8), an art room that must be exhausted and a gym, each on its IMC Table 403.3.1.1 space use.
   // The rooms are drawn in a copy that is not saved; the sheet prints what the ventilation engine says of them.
   m = runCmds(m, showcaseSchoolVentilationSheet(m, runCmds));
+  // M-311: a rooftop unit from the library with its return open to the ceiling plenum, also drawn in a copy that is not saved.
+  m = runCmds(m, showcasePlenumRooftopSheet(m, runCmds));
   const foldingDoor = exampleFoldingLeaves();
   const foldingDoorAt = pt(W_ALL + 4 * FT, D_ALL / 2);
   m = runCmds(m, [
@@ -8998,6 +9007,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, [showcaseHeatingDutyNote(m)]);
   // M-304: the finished envelope checked against IECC 2021 C402 as a Group R building in climate zone 1A (an alternate).
   m = runCmds(m, showcaseEnvelopeCodeSheet(m, ARCH_HIDE_MEP, { min: pt(-2 * FT, -2 * FT), max: pt(W_ALL + 2 * FT, D_ALL + 2 * FT) }));
+  // Model the ceiling return over room 103 before the M-305 and M-309 energy snapshots.
+  m = runCmds(m, showcaseReturnPlenum());
   // M-305: the zone each HVAC unit goes to in the energy export, and every unit it can't map, from the finished model.
   m = runCmds(m, showcaseHvacZonesSheet(m));
 
@@ -9012,6 +9023,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseThermalShellSheet(m));
   // M-308: a rooftop unit type with published capacity tables, checked at three humidity setpoints. The type is saved, not placed.
   m = runCmds(m, showcaseUnitSelectionSheet());
+  // M-309: RTU-1's return path in the energy export.
+  m = runCmds(m, showcaseReturnPlenumSheet(m));
   // M-310: the building's load calculation report as live tables (mechanical.placeLoadReport).
   m = runCmds(m, showcaseLoadReportSheet());
   // Read the finished campus so all placed fixtures participate, including later studies.

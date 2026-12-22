@@ -80,7 +80,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 60 |
+| Fitting families | 61 |
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
@@ -119,7 +119,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Calculations | 18 |
 | Clearance purposes | 1 |
 | Commands | 6 |
-| Connector end types | 6 |
+| Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
 | Detail assemblies | 6 |

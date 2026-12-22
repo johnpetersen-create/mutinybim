@@ -240,6 +240,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "dwv-fitting-rules", title: "DWV fitting rules",
     builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance. Then joins two back-to-back lavatories to one 2 in. riser: the second routes.branch, opposite the first at the same height, makes the sanitary tee a double sanitary tee (or, with long_turn, the double fixture fitting); routes.hostedOn shows the one fitting with both openings, and the trap-arm-length and common-vent rules see both lavatories on it.",
     topics: ["sanitary", "drain", "DWV", "wye", "45 degree", "angleDeg", "trap arm", "short stub", "shortest straight piece", "resize", "resize_stretch", "slideHosted", "slide branch", "refusal", "back to back", "back-to-back fixtures", "double sanitary tee", "sanitary cross", "double fixture fitting", "double wye", "cross", "opposite branches", "same height", "riser", "common vent", "IPC 911", "IPC 706.3", "routes.hostedOn"] },
+  { name: "dwv-material-transition", title: "DWV material transition",
+    builds: "Routes a 2 in. PVC drain and changes its middle 800 mm to cast iron at the same size, with a no-hub transition coupling named for each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). Set coupling off to read the refusal, which says a material change needs a transition fitting made for that pair. The router never picks a material-change fitting for you, and a coupling is made for one pair of materials at one size.",
+    topics: ["material", "change material", "pipe material", "PVC", "cast iron", "ABS", "transition", "transition coupling", "no-hub", "shielded coupling", "adapter", "resize", "resize_stretch", "routes.resize", "sanitary", "DWV", "drain", "refusal", "joins different materials"] },
   { name: "move-stack", title: "Move stack",
     builds: "Draws a sanitary stack with a vent, open stubs and a lateral on a combination wye, then moves the whole stack with plumbing.moveStack. The wye follows the sloped building drain and the lateral keeps its slope.",
     topics: ["plumbing", "move stack", "stack", "riser", "lateral", "building drain", "sloped drain", "combination wye", "slide along trunk", "move_elements", "redline"] },
@@ -1135,6 +1138,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["load calculation report", "load report", "loads", "manual n", "cooling load", "heating load", "unit peak hour", "assumptions", "sheet", "mechanical.loadCalculationReport", "mechanical.placeLoadReport", "M-310"],
   },
   {
+    name: "plenum-return-coil-load",
+    title: "Coil load with a ceiling plenum return",
+    fixture: "showcase",
+    builds: "An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load.",
+    topics: ["packaged unit", "coil load", "plenum return", "ceiling plenum", "return air", "open return", "return airflow", "outdoor air", "mechanical.designDayLoads", "parts.setConnectorDisposition"],
+  },
+  {
     name: "energyplus-coil-loads",
     title: "EnergyPlus loads with outdoor air",
     builds: "Changes nothing. Reads each zone's design outdoor air in the EnergyPlus model (the governing ventilation result, Voz, with its source), checks it against the design-day calculation, reports what a native run returns (summary.nativeLoadBasis: coil loads with outdoor air and a solved latent load, or the room's own load with the latent load unknown) and queues a design-day run. On Showcase it lists the rooms of sheet M-305.",
@@ -1145,6 +1155,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "A rooftop unit checked against its published capacity",
     builds: "Two classrooms on a 5 ton two-stage rooftop unit with a reheat coil, its type carrying synthetic capacity tables by airflow, entering wet bulb, entering dry bulb and outdoor temperature, for normal cooling, subcooling and hot gas reheat. Checks the unit against the room loads at the coil's real entering air (mechanical.selectUnit): total, sensible, latent and heating with the margin or shortfall, the share of the hour each reheat mode runs at a stated humidity setpoint, and the room humidity or temperature drift that is left. Then compiles the same tables to an EnergyPlus Coil:Cooling:DX and reports the fit error and what EnergyPlus's reheat coil leaves out.",
     topics: ["packaged rooftop unit", "RTU", "equipment selection", "capacity table", "expanded performance data", "psychrometrics", "mixed air", "entering wet bulb", "sensible capacity", "latent capacity", "hot gas reheat", "HGRH", "subcooling", "dehumidification", "humidity setpoint", "humidistat", "two-stage", "EnergyPlus", "Coil:Cooling:DX", "undersized unit", "coolingCapacityTables", "selectUnit"],
+  },
+  {
+    name: "return-plenum",
+    title: "A ceiling return plenum in the energy model",
+    builds: "Two offices and a file room under one flat roof, with a ceiling return plenum over all three (thermal.returnPlenum) and a rooftop unit with diffusers. The offices' return air passes through the plenum on its way to the unit and the file room's returns in duct. Reports which rooms return through the plenum from thermal.compileEpJson, then queues an EnergyPlus run whose result gives the heat the return air picks up there. The unit's numbers are synthetic.",
+    topics: ["return plenum", "ceiling plenum", "plenum return", "return air", "ducted return", "AirLoopHVAC:ReturnPlenum", "plenum heat", "heat pickup", "lighting heat to return", "roof load", "coil load", "EnergyPlus", "rooftop unit", "M-309"],
   },
   {
     name: "split-room-energy-zones",
@@ -1458,6 +1474,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
     fixture: "showcase",
     topics: ["floor finish", "coverage", "finish zone", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
+    name: "move-copy-frame",
+    title: "Move a structural bay and copy it to the next grid line",
+    builds: "Builds two columns, a girder and anchored footings, moves the bay with building.moveMembers, copies it with building.copyMembers and reports the moved members' ids and the copies' new ids.",
+    topics: ["structural", "move beam", "move column", "copy beam", "copy column", "copy and paste", "repeat bay", "footing anchor", "move_elements", "copy_elements"],
   },
   {
     name: "beam-roll",

@@ -5111,6 +5111,54 @@ export default defineScript({
 });
 ```
 
+## DWV material transition
+
+Routes a 2 in. PVC drain and changes its middle 800 mm to cast iron at the same size, with a no-hub transition coupling named for each end (routes.resize with transition: { family: "dwv.transition_coupling" }). Set coupling off to read the refusal, which says a material change needs a transition fitting made for that pair. The router never picks a material-change fitting for you, and a coupling is made for one pair of materials at one size.
+
+Run it: `npm run example -- dwv-material-transition`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/dwv-material-transition.ts`](../../packages/bim-script/examples/dwv-material-transition.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Change the material of part of a drain: a 2" PVC sanitary line whose middle
+// stretch becomes cast iron, joined at each end by a named no-hub transition
+// coupling. The router never picks a material-change fitting for you: leave
+// `coupling` off to read the refusal, which says what to name.
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {
+    coupling: { type: "boolean", label: "Name the transition coupling (else the edit is refused and says what to name)", default: true },
+  },
+  run(ctx, { coupling }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Outside the building in the Showcase demo, on a separate synthetic system.
+    const X = 215_000;
+    const Y = 215_000;
+    const pt = (x: number, y: number) => ({ x: units.mm(X + x), y: units.mm(Y + y) });
+    const system = { id: ctx.id("dwv-material-sanitary"), kind: "sanitary" as const, name: "Material change exercise" };
+
+    // A straight 2" PVC drain, 2 m long.
+    const run = routes.along(ctx, { level, domain: "pipe", system, id: "demo-dwv-mat", size: routes.pipe(units.in(2), "pvc"), height: units.mm(1000), points: [pt(0, 0), pt(2000, 0)] });
+
+    // The middle 800 mm becomes cast iron at the same 2" size. With the coupling named, a transition coupling
+    // goes at each end of the stretch; without it the edit is refused. Each piece keeps its own material.
+    routes.resize(ctx, {
+      id: "demo-dwv-mat-ci",
+      segments: [run.segment(1)],
+      from: units.mm(600),
+      to: units.mm(1400),
+      size: routes.pipe(units.in(2), "cast_iron"),
+      ...(coupling ? { transition: { family: "dwv.transition_coupling" } } : {}),
+    });
+
+    ctx.note({ publicNote: "A cast iron stretch in a PVC drain, joined at each end by a named no-hub transition coupling. Check the coupling's listing and both pipe standards." });
+    ctx.label("PVC drain with a cast iron stretch and two transition couplings");
+  },
+});
+```
+
 ## Move stack
 
 Draws a sanitary stack with a vent, open stubs and a lateral on a combination wye, then moves the whole stack with plumbing.moveStack. The wye follows the sloped building drain and the lateral keeps its slope.
@@ -16081,6 +16129,94 @@ export default defineScript({
 });
 ```
 
+## Coil load with a ceiling plenum return
+
+An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load.
+
+Run it: `npm run example -- plenum-return-coil-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/plenum-return-coil-load.ts`](../../packages/bim-script/examples/plenum-return-coil-load.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * The coil load of a rooftop unit whose return is open to the ceiling plenum.
+ *
+ * The unit's type says where its cooling coil is: outdoor air and return mix
+ * ahead of it. This example has no relief branch inside the unit. Return
+ * air enters at room conditions, without any plenum heat pickup. What
+ * the type cannot say is where the return air comes from on your project, so
+ * the unit gives no coil load until you say it. Either duct the return to
+ * grilles, or mark the port as open to the ceiling plenum, as here. A type
+ * that always returns from the plenum can say so itself: `openAsDesigned`
+ * with the end type `mechanical.plenum` on its return.
+ *
+ * Every number for the unit is synthetic. On Showcase the room is drawn clear
+ * of the campus. Run it: `npm run example -- plenum-return-coil-load --showcase`.
+ */
+import { building, defineScript, equipment, mechanical, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, calc: ["mech.thermal_design_day_loads"] },
+  notes: { publicNote: "Drew an open office on one rooftop unit, marked its return as open to the ceiling plenum and read the unit's coil load. Check the coil's capacity at design conditions against the product data." },
+  parameters: {
+    supply_cfm: { type: "number", label: "Supply airflow, cfm", default: 2000 },
+    outdoor_cfm: { type: "number", label: "Outdoor airflow, cfm", default: 400 },
+  },
+  run(ctx, { supply_cfm, outdoor_cfm }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Beside a building that is already there, not on top of it.
+    const clear = ctx.model.ofKind("space").length > 0;
+    const at = (xFt: number, yFt: number) => ({ x: units.mm((clear ? 600_000 : 0) + xFt * 304.8), y: units.mm((clear ? 340_000 : 0) + yFt * 304.8) });
+    const office = building.space(ctx, { level, number: "R101", name: "OPEN OFFICE", use: "office_space", ceilingHeight: units.ft(9), outline: [at(0, 0), at(60, 0), at(60, 40), at(0, 40)] });
+
+    const port = (connectorId: string) => ({ kind: "connector" as const, connectorId });
+    const coil = { kind: "section" as const, sectionId: "cooling_coil" };
+    const rtu = parts.part("Rooftop unit", {
+      type: "5 ton, plenum return (synthetic)",
+      category: "mechanical_equipment",
+      assembly: {
+        sections: [{ id: "cooling_coil", name: "Cooling coil", role: "cooling_coil" }],
+        sectionLinks: [
+          { id: "outdoor", kind: "flow", from: port("outdoor_air"), to: coil },
+          { id: "return", kind: "return", from: port("return"), to: coil },
+          { id: "supply", kind: "flow", from: coil, to: port("supply") },
+        ],
+      },
+    });
+    const supply = rtu.param("supply_cfm", { label: "Supply airflow", kind: "number", unit: "cfm", min: 0, value: supply_cfm });
+    const outdoor = rtu.param("outdoor_cfm", { label: "Outdoor airflow", kind: "number", unit: "cfm", min: 0, value: outdoor_cfm });
+    rtu.box({ length: units.in(84), width: units.in(48), height: units.in(42) });
+    rtu.connector("bottom", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(20), height: units.in(14), offset: [units.in(-24), units.in(0)], flow: supply, flowDirection: "out" });
+    rtu.connector("bottom", { id: "return", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: units.in(20), height: units.in(16), offset: [units.in(24), units.in(0)], flow: { formula: "supply_cfm - outdoor_cfm" }, flowDirection: "in" });
+    rtu.connector("right", { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", shape: "rect", width: units.in(30), height: units.in(12), flow: outdoor, flowDirection: "in", intake: "hood" });
+    ctx.edit({ type: "save_part_types", label: "Rooftop unit", types: [{ typeId: "example.rtu-plenum-return", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-plenum-return", at: at(30, 20), height: units.ft(14), mark: "RTU-R1" });
+    ctx.edit({ type: "create_zone", zoneId: "zone-rooftop-unit-coil", name: "Open office", purpose: "thermal", spaceIds: [office], servedBy: unit.id });
+
+    const read = (label: string) => {
+      const loads = mechanical.designDayLoads(ctx, { spaceIds: [office] });
+      const done = loads.units.find((u) => u.mark === "RTU-R1");
+      const waiting = loads.incompleteUnits.find((u) => u.mark === "RTU-R1");
+      ctx.report(label, done
+        ? {
+            returnAirCfm: done.returnAirCfm,
+            reliefAirCfm: done.reliefAirCfm,
+            recirculatedCfm: done.returnAirCfm - done.reliefAirCfm,
+            openReturn: done.openReturn,
+            roomsBtuh: Math.round(done.roomSensibleBtuh + done.roomLatentBtuh),
+            outdoorAirBtuh: Math.round(done.outdoorAirSensibleBtuh + done.outdoorAirLatentBtuh),
+            fanHeatBtuh: Math.round(done.fanHeatBtuh),
+            coilLoadBtuh: Math.round(done.totalBtuh),
+          }
+        : { stillNeeded: waiting?.reason ?? loads.issues.map((i) => i.message).join(" ") });
+    };
+    read("As placed");
+    parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
+    read("With the return open to the ceiling plenum");
+  },
+});
+```
+
 ## EnergyPlus loads with outdoor air
 
 Changes nothing. Reads each zone's design outdoor air in the EnergyPlus model (the governing ventilation result, Voz, with its source), checks it against the design-day calculation, reports what a native run returns (summary.nativeLoadBasis: coil loads with outdoor air and a solved latent load, or the room's own load with the latent load unknown) and queues a design-day run. On Showcase it lists the rooms of sheet M-305.
@@ -16342,6 +16478,104 @@ export default defineScript({
     // Runs on a host with an EnergyPlus worker. The result's hvacSystems holds coil loads, states, mode hours and unmet hours.
     thermal.runEnergyPlus(ctx, { label: "RTU-C1 on its design days", hvacMode: "auto", writeback: false });
     ctx.label(`RTU-C1: ${selection.verdict.replace("_", " ")}`);
+  },
+});
+```
+
+## A ceiling return plenum in the energy model
+
+Two offices and a file room under one flat roof, with a ceiling return plenum over all three (thermal.returnPlenum) and a rooftop unit with diffusers. The offices' return air passes through the plenum on its way to the unit and the file room's returns in duct. Reports which rooms return through the plenum from thermal.compileEpJson, then queues an EnergyPlus run whose result gives the heat the return air picks up there. The unit's numbers are synthetic.
+
+Run it: `npm run example -- return-plenum`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/return-plenum.ts`](../../packages/bim-script/examples/return-plenum.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Return a rooftop unit's air through the ceiling plenum in the energy model.
+ *
+ * Two offices share one ceiling plenum under a flat roof. The rooms' air goes
+ * up into the plenum, picks up the roof's heat and part of the lights' heat,
+ * and then reaches the unit. Check the outlet temperature and the amount
+ * recirculated after relief. The return path cannot prove an outdoor airflow.
+ *
+ * 1. `thermal.returnPlenum` draws the plenum as a space on a ceiling level. The
+ *    file room under it returns its air in duct instead.
+ * 2. `thermal.compileEpJson` writes it as an unconditioned zone with an
+ *    `AirLoopHVAC:ReturnPlenum`, and `summary.hvacTopology.returnPlenums` says
+ *    which rooms return through it.
+ * 3. `thermal.runEnergyPlus` runs it. Each unit in the result's `hvacSystems`
+ *    lists its `returnPlenums`: the room air, the air leaving the plenum, and
+ *    the sensible change in watts. For a separate selection at this hour,
+ *    pass only verified positive recirculated gain to mechanical.selectUnit
+ *    as plenumHeat: units.of("thermal_power", watts, "W"). A bare number
+ *    means Btu/h. Do not count lighting twice or add it to a coil result.
+ *
+ * The share of the lights' heat that goes to the return air is an input: take
+ * it from the light's data. Every number for the unit is synthetic. Needs
+ * licensed review.
+ *
+ * Run it: `npm run example -- return-plenum`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const degF = (v: number) => units.of("temperature", v, "degF");
+// An isolated area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(2800 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Draw a ceiling return plenum over two offices and a file room, and return a rooftop unit's air through it in the energy model." },
+  reads: { all: true },
+  parameters: {
+    lights_to_return: { type: "number", label: "Lighting heat carried off by the return air, %", default: 30 },
+  },
+  run(ctx, { lights_to_return }) {
+    // A model with no weather yet gets a synthetic site; one with its own keeps it.
+    const site = building.siteLocation(ctx);
+    if (!site.location && !site.climate && site.designConditions.length === 0) {
+      building.setSiteLocation(ctx, {
+        location: { latitudeDeg: 37.5, longitudeDeg: -77.3, elevation: ft(160), timeZoneOffsetHours: -5, label: "Synthetic site" },
+        climate: { climateZone: "4A" },
+        designConditions: [
+          { id: "summer", label: "Summer", season: "summer", basis: "cooling_dry_bulb", dryBulb: degF(95), wetBulb: degF(76), dailyRange: units.of("temperature_delta", 20, "delta_degF"), month: 7, day: 21 },
+          { id: "winter", label: "Winter", season: "winter", basis: "heating_dry_bulb", dryBulb: degF(18), month: 1, day: 21 },
+        ],
+      });
+    }
+    const level = building.level(ctx, { name: "Plenum demo level", elevation: ft(0) });
+
+    // Two offices and a file room under one flat roof, 13 ft up.
+    const outline = [at(0, 0), at(60, 0), at(60, 24), at(0, 24)];
+    building.walls(ctx, { level, points: outline, closed: true, thickness: inch(8), height: ft(13) });
+    for (const x of [26, 52]) building.wall(ctx, { level, from: at(x, 0), to: at(x, 24), thickness: inch(5), height: ft(13) });
+    const room = (x: number, number: string, name: string, use: string) => building.spaceInWalls(ctx, { level, inside: at(x, 12), number, name, use });
+    const [west, east, files] = [room(13, "201", "Office", "office_space"), room(39, "202", "Office", "office_space"), room(56, "203", "Files", "storage")];
+    building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(13) });
+
+    // 1. The plenum, from the 9 ft ceiling to the roof.
+    const plenum = thermal.returnPlenum(ctx, { rooms: [west, east, files], outline, ceilingHeight: ft(9), depth: ft(4), number: "PL-A", ductedRooms: [files], lightingToReturnPct: lights_to_return });
+
+    const rtu = parts.part("Packaged rooftop unit", { type: "5 ton, for the plenum demo (synthetic)", category: "mechanical_equipment" });
+    rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
+    rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
+    rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
+    rtu.hvacRatings({ heating: "gas", coolingBtuh: 59000, heatingBtuh: 80000, airflowCfm: 2000, outdoorAirCfm: 220, seer2: 14.3, eer2: 11 });
+    ctx.edit({ type: "save_part_types", label: "RTU for the plenum demo", types: [{ typeId: "example.rtu-plenum-demo", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-plenum-demo", at: at(5, 9), height: ft(14), mark: "RTU-P1" });
+    const diffusers = [8, 20, 33, 46, 56].map((x, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 6), height: ft(9), mark: `SP-${i + 1}`, values: { airflow: 400 } }));
+    const main = routes.along(ctx, { id: "rtup1-sa", level, domain: "duct", size: routes.rect(inch(20), inch(14)), system: { id: "rtup1-supply", kind: "supply_air", name: "RTU-P1 supply" }, height: ft(10.5), from: unit.connector("sa"), points: [at(3, 9), at(58, 9)] });
+    mechanical.connectDiffusers(ctx, { from: diffusers, into: main.segment(2) });
+
+    // 2. The energy model, with the plenum in the unit's return path.
+    const { summary, warnings } = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const row = summary.hvacTopology?.returnPlenums.find((p) => p.spaceId === plenum.spaceId);
+    if (!row) throw new Error(`The plenum is not in a return path: ${JSON.stringify(warnings)}`);
+    ctx.report("Return plenum", { airLoop: row.airLoopName, roomsReturningThroughIt: row.roomZoneNames, valid: summary.valid });
+    // 3. Runs on a host with an EnergyPlus worker. The result's hvacSystems[].returnPlenums holds the heat picked up.
+    thermal.runEnergyPlus(ctx, { label: "RTU-P1 with a ceiling return plenum", hvacMode: "auto", writeback: false });
+    ctx.label(`RTU-P1 returns air from ${row.roomZoneNames.length} rooms through the ceiling plenum`);
   },
 });
 ```
@@ -19461,6 +19695,46 @@ export default defineScript({
     ctx.report("Inside the pavers", check(-1676)); // pass
     ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
     ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+## Move a structural bay and copy it to the next grid line
+
+Builds two columns, a girder and anchored footings, moves the bay with building.moveMembers, copies it with building.copyMembers and reports the moved members' ids and the copies' new ids.
+
+Run it: `npm run example -- move-copy-frame`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/move-copy-frame.ts`](../../packages/bim-script/examples/move-copy-frame.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Move a bay of columns, girder and footings, then copy it. Run with npm run example -- move-copy-frame. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column", "component"] },
+  notes: { publicNote: "Moved a synthetic bay and copied it to the next grid line." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const columns = [0, 6000].map((x) =>
+      building.column(ctx, { level, at: at(90000 + x, 0), width: mm(400), depth: mm(400), height: mm(3600) }),
+    );
+    const girder = building.beam(ctx, { level, from: at(90000, 0), to: at(96000, 0), width: mm(200), depth: mm(450) });
+    const footings = columns.map((column, i) => {
+      const id = ctx.id("footing");
+      ctx.edit({ type: "create_element", elementId: id, kind: "component", classId: "struct.footing", category: "footing", levelId: level,
+        placement: { kind: "point", position: { x: 90000 + i * 6000, y: 0 } }, size: { widthMm: 1500, depthMm: 1500 } });
+      ctx.edit({ type: "set_element_anchor", elementId: id, anchor: { kind: "element", id: column } });
+      return id;
+    });
+    // The footings are anchored to their columns, so they follow without being named.
+    building.moveMembers(ctx, [...columns, girder], at(0, 2000));
+    const copies = building.copyMembers(ctx, [...columns, girder, ...footings], at(0, 8000));
+    ctx.report("Bay", { moved: [...columns, girder], copies });
+    ctx.label("Move a bay and copy it to the next grid line");
   },
 });
 ```

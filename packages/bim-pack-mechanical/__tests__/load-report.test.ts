@@ -30,7 +30,7 @@ interface Setup { readonly rooms?: number; readonly inZone?: number; readonly to
 function building({ rooms = 3, inZone = 2, tons, outdoorCfm = 400, airPath = true, site = true }: Setup = {}): ModelState {
   const port = (id: string, systemKind: string, flowDirection: "in" | "out", flow: number): PartConnector => ({
     id, label: id, domain: "duct", systemKind, flowDirection, flow, position: [0, 0, 500], direction: [flowDirection === "in" ? -1 : 1, 0, 0],
-    shape: "round", diameter: 300, ...(flowDirection === "in" ? { openAsDesigned: true, endType: "mechanical.atmosphere" } : {}),
+    shape: "round", diameter: 300, ...(flowDirection === "in" ? { openAsDesigned: true, endType: systemKind === "return_air" ? "mechanical.plenum" : "mechanical.atmosphere" } : {}),
   });
   const partType: PartTypeDefinition = {
     familyName: "Rooftop unit", typeName: "RTU", category: "mechanical_equipment",
@@ -225,7 +225,7 @@ it("lists every default it used, and drops the line once the model gives the val
   expect(topics(given, "weather")).toEqual([]);
   expect(topics(given, "fan").map((i) => i.where)).toEqual([["RTU-1"]]);
   // A nameplate is not the capacity at these conditions, so that line stays.
-  expect(topics(given, "equipment").map((i) => i.message)).toEqual([expect.stringContaining("nameplate")]);
+  expect(topics(given, "equipment").map((i) => i.message)).toEqual([expect.stringContaining("open return uses room temperature and humidity"), expect.stringContaining("nameplate")]);
   const sheet = renderLoadReportTable(model, { section: "assumptions" }).text;
   for (const item of r.toConfirm) expect(sheet).toContain(item.message);
 });

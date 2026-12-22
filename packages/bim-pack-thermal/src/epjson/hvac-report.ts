@@ -2,6 +2,7 @@
 
 import type { ElementId } from "@permitzip/bim-kernel";
 import type { CoolingCapacityTables, DehumidificationMode } from "./cooling-capacity-table";
+import type { CompiledReturnPlenum } from "./return-plenum";
 
 /**
  * What a design-day run with real HVAC reports about each packaged unit, so
@@ -18,6 +19,8 @@ export interface HvacReportSystem {
   readonly airLoopName: string;
   readonly unitarySystemName: string;
   readonly zoneNames: readonly string[];
+  /** Ceiling plenums in the return path, each with its outlet node and the return node of each room under it. */
+  readonly returnPlenums?: readonly CompiledReturnPlenum[];
   readonly coolingCoilName: string;
   readonly fanName: string;
   readonly heatingCoilName?: string;
@@ -57,6 +60,12 @@ export const HVAC_REHEAT_VARIABLES = {
   ratio: "SubcoolReheat Cooling Coil Operation Mode Ratio",
   recoveredW: "SubcoolReheat Cooling Coil Recovered Heat Energy Rate",
 } as const;
+/** Read at a plenum's nodes for the heat its return air picks up. */
+export const HVAC_RETURN_VARIABLES = {
+  dryBulbC: "System Node Temperature",
+  humidityRatio: "System Node Humidity Ratio",
+  massKgPerS: "System Node Mass Flow Rate",
+} as const;
 export const HVAC_HEATING_VARIABLE = "Heating Coil Heating Rate";
 export const HVAC_FAN_VARIABLE = "Fan Electricity Rate";
 export const HVAC_ZONE_VARIABLES = {
@@ -76,6 +85,11 @@ export function hvacReportSeries(system: HvacReportSystem): readonly (readonly [
     [system.fanName, HVAC_FAN_VARIABLE],
     ...[...new Set(Object.values(system.nodes))].flatMap((node) => Object.values(HVAC_NODE_VARIABLES).map((v) => [node, v] as const)),
     ...(system.condenserNode ? [[system.condenserNode, HVAC_NODE_VARIABLES.dryBulbC] as const] : []),
+    ...(system.returnPlenums ?? []).flatMap((p) => [
+      [p.zoneName, HVAC_ZONE_VARIABLES.dryBulbC] as const,
+      ...Object.values(HVAC_RETURN_VARIABLES).map((v) => [p.outletNode, v] as const),
+      ...p.rooms.map((z) => [z.returnNode, HVAC_RETURN_VARIABLES.massKgPerS] as const),
+    ]),
     ...system.zoneNames.flatMap((z) => Object.values(HVAC_ZONE_VARIABLES).map((v) => [z, v] as const)),
   ];
 }

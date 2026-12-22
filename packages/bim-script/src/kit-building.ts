@@ -3103,6 +3103,26 @@ export const building = {
     if (typeof placement === "string") throw new ScriptRunError(`building.moveBeamEnd: ${placement}`);
     ctx.edit({ type: "set_element_placement", elementId: beamId, placement });
   },
+  /**
+   * Move whole beams, columns and footings by a plan delta, as dragging them in the editor does: both ends of a beam go together,
+   * and levels, heights, section, material and values stay. Footings anchored to a moved column follow it. Beams and unanchored
+   * footings that merely meet a moved column stay where they are: name them too to carry them. A locked element refuses the
+   * whole move.
+   */
+  moveMembers(ctx: ScriptContext, ids: string | readonly string[], delta: PlanPoint): void {
+    ctx.edit({ type: "move_elements", ids: typeof ids === "string" ? [ids] : [...ids], delta: planMm(delta, "Delta") });
+  },
+  /**
+   * Copy beams, columns, footings and parts by a plan delta, as Copy and Paste in the editor do; returns the new ids in the order
+   * given. A copy keeps its level, heights, section, material and values and starts unlocked with no mark and no IFC identity.
+   * A reference or anchor between two copied elements joins their copies; one to an element left behind is dropped.
+   */
+  copyMembers(ctx: ScriptContext, ids: string | readonly string[], delta: PlanPoint): string[] {
+    const from = typeof ids === "string" ? [ids] : [...ids];
+    const newIds = from.map(() => ctx.id("copy"));
+    ctx.edit({ type: "copy_elements", ids: from, newIds, delta: planMm(delta, "Delta") });
+    return newIds;
+  },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });

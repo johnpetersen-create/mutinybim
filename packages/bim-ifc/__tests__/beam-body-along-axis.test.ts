@@ -124,12 +124,12 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("preserves the edited S-522 ends and all level beam axes, including S-509 and S-605", () => {
+  it("preserves the edited S-522 ends and all level beam axes, including S-509, S-532 and S-605", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const originals = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    const { edge, level, steelCount, stretched } = showcaseBeamInventory(originals);
+    const { edge, level, steelCount, moved, stretched } = showcaseBeamInventory(originals);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -155,7 +155,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     if (ratios?.kind !== "list" || ratios.items[1]?.kind !== "number") throw new Error("Missing fall direction");
     expect(ratios.items[1].value * sweepLength).toBeCloseTo(-305, 2);
     expect(of(edge)).toBeUndefined();
-    for (const beam of stretched) {
+    for (const beam of [...stretched, ...moved]) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       const solid = extrusionOf(file, product);
