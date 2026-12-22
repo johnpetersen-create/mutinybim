@@ -1,3 +1,4 @@
+import type { DetailSource } from "./annotation/detail-source";
 import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
@@ -321,7 +322,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -365,6 +366,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "discipline",
   "hiddenCategories",
   "hiddenElementIds",
+  "detailSource",
   "showClearanceLabels",
   "hideDeviceMarks",
   "hiddenDraftingCategories",
@@ -603,6 +605,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenCategories?: readonly ViewCategory[];
   /** Individual element ids hidden in this view only; cleared by removing them from the list. Stored only when peers advertise `views:hidden_elements`. */
   readonly hiddenElementIds?: readonly string[];
+  /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
+  readonly detailSource?: DetailSource;
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Absent: on. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */

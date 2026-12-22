@@ -84,7 +84,6 @@ const editor = createLocalEditorHost({
   partPreview: true,
   displayName: data.displayName,
   token: 'session',
-  connectHint: 'Connect your own AI assistant to this model: Connect an assistant, in the bar above.',
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
 const uploadPorts: Partial<EditorDataHost> = data.uploads ? {

@@ -249,6 +249,7 @@ import { FOOTING_BODIES_GROUP, showcaseFootingBodies, showcaseFootingBodiesSheet
 import { showcaseSlabEdges, showcaseSlabEdgesSheet } from "./showcase-slab-edges";
 import { FOUNDATION_ANCHORS_GROUP, showcaseFoundationAnchors, showcaseFoundationAnchorsSheet } from "./showcase-foundation-anchors";
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
+import { showcaseTypicalDetailSheet, showcaseTypicalDetailSource } from "./showcase-typical-details";
 import { showcaseBeamEndStretch, showcaseBeamEndStretchMembers, showcaseBeamEndStretchSheet } from "./showcase-beam-end-stretch";
 import { showcaseSlabTypes } from "./showcase-slab-types";
 import { showcasePlanSymbolSlab, showcasePlanSymbols } from "./showcase-plan-symbols";
@@ -8174,6 +8175,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBeamEndStretchMembers());
   m = runCmds(m, showcaseBeamEndStretch(m));
   m = runCmds(m, showcaseBeamEndStretchSheet(m));
+  // S-526: a typical detail drawn once, saved as a reusable drawing (captureDetailAssembly) and placed again.
+  m = runCmds(m, showcaseTypicalDetailSource());
+  m = runCmds(m, showcaseTypicalDetailSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
   // S-509: the compact structural annotation (beam keys, reference TOS, moment ends, column and footing annotations).

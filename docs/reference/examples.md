@@ -12545,6 +12545,117 @@ export default defineScript({
 });
 ```
 
+## Save a typical detail and reuse it
+
+Draws a pad footing on a detail view, captures it as a reusable drawing definition with documents.captureDetailAssembly, and places the same drawing on a second detail view. A view that holds dimensions, tags or other content a reusable detail cannot carry is refused with the items named.
+
+Run it: `npm run example -- typical-detail-capture`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/typical-detail-capture.ts`](../../packages/bim-script/examples/typical-detail-capture.ts).
+
+```ts
+/**
+ * Save a drawn detail as a reusable drawing, then place it on another detail
+ * view. `documents.captureDetailAssembly` reads the drawing in local
+ * coordinates and refuses, naming the items, when the view holds something a
+ * reusable detail cannot carry. The editor's "Save as reusable detail" uses
+ * the same function, so a library detail and a scripted one are identical.
+ * `documents.detailAssemblyPreview` draws it as a picture without placing it.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const mm = units.mm;
+const pt = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const source = drafting.view(ctx, { name: "Typical pad footing", scale: 20, discipline: "structure" });
+    drafting.rect(ctx, { view: source, at: pt(2000, 1000), width: mm(900), height: mm(300), lineStyle: "hidden" });
+    drafting.rect(ctx, { view: source, at: pt(2200, 1300), width: mm(500), height: mm(500), lineStyle: "hidden" });
+
+    const captured = documents.captureDetailAssembly(ctx, source, {
+      id: "typ-pad-footing",
+      name: "Typical pad footing",
+      discipline: "structure",
+      category: "Footings",
+      defaultScale: 20,
+    });
+    if (!captured.ok || !captured.definition) throw new Error(captured.message ?? "Nothing was captured.");
+
+    const copy = drafting.view(ctx, { name: "Pad footing at grid B", scale: 20, discipline: "structure" });
+    const placed = documents.placeDetailAssembly(ctx, copy, captured.definition, { origin: pt(0, 0) });
+    const picture = documents.detailAssemblyPreview(ctx, captured.definition);
+    ctx.report("Detail preview", { widthMm: picture.widthMm, heightMm: picture.heightMm });
+    ctx.label(`Captured ${captured.itemCount} items and placed ${placed.length} on a second view`);
+  },
+});
+```
+
+## Typical detail revisions
+
+Places a typical detail on a view with its library source recorded (item, scope, revision, hash), reads whether the copy is unchanged or was modified, then updates it to revision 2 with documents.updatePlacedDetail, which refuses to discard local changes unless replaceLocalChanges is true.
+
+Run it: `npm run example -- typical-detail-revision`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/typical-detail-revision.ts`](../../packages/bim-script/examples/typical-detail-revision.ts).
+
+```ts
+/**
+ * A placed typical detail remembers which library item and revision it was
+ * copied from, and whether it was changed here since. Updating to a newer
+ * revision is a deliberate edit: it replaces the copy's drawing in one step
+ * and refuses, naming what would be lost, when the copy was changed unless
+ * `replaceLocalChanges: true` says to replace those changes too.
+ * The library item itself is never read or changed by these functions.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const mm = units.mm;
+
+const FOOTING = {
+  id: "typ-footing",
+  name: "Typical pad footing",
+  discipline: "structure",
+  category: "Footings",
+  defaultScale: 20,
+  widthMm: 900,
+  heightMm: 300,
+  items: [
+    { id: "pad", kind: "rect", points: [{ x: 0, y: 0 }, { x: 900, y: 300 }] },
+    { id: "bars", kind: "line", points: [{ x: 60, y: 60 }, { x: 840, y: 60 }], lineStyle: { weight: "thin", pattern: "dashed" } },
+  ],
+} as const;
+// Revision 2 of the same detail: one more bar.
+const FOOTING_R2 = { ...FOOTING, items: [...FOOTING.items, { id: "bars-top", kind: "line", points: [{ x: 60, y: 240 }, { x: 840, y: 240 }], lineStyle: { weight: "thin", pattern: "dashed" } }] } as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const rev1 = { itemId: "typ-footing", scope: "firm:local", scopeName: "My library", revision: 1, contentHash: `sha256:${"1".repeat(64)}` };
+    const rev2 = { ...rev1, revision: 2, contentHash: `sha256:${"2".repeat(64)}` };
+
+    const view = drafting.view(ctx, { name: "Pad footing at grid B", scale: 20, discipline: "structure" });
+    documents.placeDetailAssembly(ctx, view, FOOTING, { origin: { x: mm(0), y: mm(0) }, source: rev1 });
+    const placed = documents.placedDetailState(ctx, view);
+
+    // Draw on the copy: it no longer matches revision 1, and updating now refuses to discard that.
+    drafting.line(ctx, { view, from: { x: mm(0), y: mm(500) }, to: { x: mm(900), y: mm(500) }, lineStyle: "hidden" });
+    const edited = documents.placedDetailState(ctx, view);
+    let refused = "";
+    try {
+      documents.updatePlacedDetail(ctx, view, FOOTING_R2, rev2);
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+    }
+
+    documents.updatePlacedDetail(ctx, view, FOOTING_R2, rev2, { replaceLocalChanges: true });
+    const updated = documents.placedDetailState(ctx, view);
+    ctx.label(`${placed.state} -> ${edited.state} (${refused ? "update refused" : "no refusal"}) -> ${updated.state} at revision ${updated.source?.revision ?? "?"}`);
+  },
+});
+```
+
 ## Re-section a column and a beam in place
 
 Draws two PC24X24 precast columns and an IT32/20 inverted tee, then re-sections column C2 to PC24X36 and the tee to IT42/24 with building.setSection: each is redrawn from the catalogue in one edit and keeps its id, mark and placement. Reports the sizes read back and the words that refuse a made-up PC99X99.

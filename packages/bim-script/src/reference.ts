@@ -3714,6 +3714,57 @@ export interface PlaceDetailAssemblyOptions {
   readonly rotationDeg?: number;
   readonly idPrefix?: string;
   readonly detailGroup?: string;
+  /** Records which library item and revision this drawing was copied from (detail views only; scale 1, no rotation). */
+  readonly source?: DetailSourceInput;
+}
+/** Which library item and revision a placed detail was copied from. */
+export interface DetailSourceInput {
+  readonly itemId: string;
+  /** e.g. firm:local, project:7301. */
+  readonly scope: string;
+  readonly scopeName?: string;
+  readonly revision: number;
+  /** sha256:<hex> content hash of the library item at that revision. */
+  readonly contentHash: string;
+}
+export interface PlacedDetailState {
+  readonly state: "none" | "unchanged" | "modified";
+  readonly source?: DetailSourceInput & { readonly placedDigest: string };
+}
+export interface DetailAssemblyDef {
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly category: string;
+  readonly description?: string;
+  readonly standardRef?: string;
+  readonly defaultScale?: number;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly items: readonly Readonly<Record<string, unknown>>[];
+}
+export interface CaptureDetailOptions {
+  readonly id: string;
+  readonly name: string;
+  readonly discipline: string;
+  readonly category: string;
+  readonly description?: string;
+  readonly standardRef?: string;
+  readonly defaultScale?: number;
+  readonly itemIds?: readonly string[];
+}
+export interface CapturedDetailAssembly {
+  readonly ok: boolean;
+  readonly definition?: DetailAssemblyDef;
+  readonly itemCount?: number;
+  readonly notices?: readonly string[];
+  readonly message?: string;
+  readonly unsupported?: readonly { readonly itemId: string; readonly shape: string; readonly message: string }[];
+}
+export interface DetailAssemblyPreviewResult {
+  readonly svg: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
 }
 export type SheetContentEntryKind = "spec_sheet" | "standard_legend" | "detail_assembly";
 export interface SheetContentLibraryFilter {

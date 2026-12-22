@@ -131,6 +131,8 @@ export interface ApplyLedgerOptions {
 }
 
 export interface ApplyCall {
+  /** A fresh creation preview has a unique identity even when its source has not changed. */
+  readonly distinctCreation?: boolean;
   /** The apply's identity: retry scope, caller and exact apply_with.args. */
   readonly key: string;
   readonly callerId: string;
@@ -157,7 +159,7 @@ export function refusedReplay(state: "pending" | "ended" | "unknown"): ToolResul
   });
 }
 
-interface Receipt { readonly status?: unknown; readonly kind?: unknown; readonly exported_files?: unknown }
+interface Receipt { readonly action?: unknown; readonly status?: unknown; readonly kind?: unknown; readonly exported_files?: unknown }
 
 function receiptOf(result: ToolResult): Receipt {
   const first = result.content[0];
@@ -181,9 +183,9 @@ function statusOf(result: ToolResult): string | undefined {
  * comment, close, checkout) can be asked for again with the same arguments
  * after other work: it must run, not read the last one's "saved".
  */
-function onlyARetry(result: ToolResult): boolean {
-  const { status, kind } = receiptOf(result);
-  return status === "saved" && kind !== "branch_action";
+function onlyARetry(result: ToolResult, call: ApplyCall): boolean {
+  const { status, kind, action } = receiptOf(result);
+  return status === "saved" && (kind !== "branch_action" || (call.distinctCreation === true && action === "create"));
 }
 
 const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script. After a restart, sign-in change or long delay, check the model before retrying.";
@@ -313,7 +315,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     // A waiting poll and a later retry must both pass the read check before
     // consuming a one-shot result, even when the action itself ended refused.
     // A second reader may already have consumed it and started new work.
-    if (kept?.result === result && !onlyARetry(result) && ended.get(call.key) === kept) ended.delete(call.key);
+    if (kept?.result === result && !onlyARetry(result, call) && ended.get(call.key) === kept) ended.delete(call.key);
     return applyId ? withCallId(result, words.idField, applyId) : result;
   }
 
@@ -394,7 +396,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
       void entry.done.then(async (result) => {
         running.delete(call.key);
         const { answeredPending } = entry;
-        if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result) || receiptOf(result).exported_files !== undefined)) return;
+        if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result, call) || receiptOf(result).exported_files !== undefined)) return;
         ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id });
         forget();
         if (!answeredPending) return;

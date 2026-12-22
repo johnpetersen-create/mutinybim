@@ -73,7 +73,7 @@ describe("an apply that ended before anyone was told it was pending", () => {
     expect(ended).not.toHaveBeenCalled();
   });
 
-  it("runs a refused one again, but never a saved one the caller can no longer read", async () => {
+  it("retries a refusal, but never starts a saved apply over when access changes", async () => {
     const ledger = createApplyLedger();
     const refused = jest.fn(async () => result("refused"));
     await ledger.answer(callWith(refused));
@@ -83,8 +83,10 @@ describe("an apply that ended before anyone was told it was pending", () => {
     const other = createApplyLedger();
     const saved = jest.fn(async () => result("saved"));
     await other.answer(callWith(saved));
-    const denied = await other.answer(callWith(saved, async () => false));
-    expect(JSON.parse((denied.content[0] as { text: string }).text)).toMatchObject({ status: "refused", nothing_changed: true });
+    for (const denied of [async () => false, async () => { throw new Error("Unavailable"); }]) {
+      const hidden = await other.answer(callWith(saved, denied));
+      expect(JSON.parse((hidden.content[0] as { text: string }).text)).toMatchObject({ status: "refused", nothing_changed: true });
+    }
     expect(await other.answer(callWith(saved))).toEqual(result("saved"));
     expect(saved).toHaveBeenCalledTimes(1);
   });
@@ -95,6 +97,23 @@ describe("an apply that ended before anyone was told it was pending", () => {
     const work = jest.fn(async () => branchAction(action, ++version));
     expect(await ledger.answer(callWith(work))).toEqual(branchAction(action, 1));
     expect(await ledger.answer(callWith(work))).toEqual(branchAction(action, 2));
+    expect(work).toHaveBeenCalledTimes(2);
+  });
+
+  it("replays exactly one branch creation across reconnects and runs a new preview", async () => {
+    const ledger = createApplyLedger({ answerMs: 5 });
+    const first = Promise.withResolvers<ToolResult>();
+    const work = jest.fn(async () => branchAction("create", 2)).mockImplementationOnce(() => first.promise);
+    const create = { ...callWith(work), distinctCreation: true };
+    expect(status(await ledger.answer(create))).toBe("pending");
+    const reading = ledger.answer(create);
+    first.resolve(branchAction("create", 1));
+    const saved = await reading;
+    expect(status(saved)).toBe("saved");
+    expect(status(await ledger.answer({ ...create, stillAllowed: async () => false }))).toBe("refused");
+    expect(await ledger.answer(create)).toEqual(saved);
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(await ledger.answer({ ...create, key: "new-preview" })).toEqual(branchAction("create", 2));
     expect(work).toHaveBeenCalledTimes(2);
   });
 
@@ -346,6 +365,22 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     expect(JSON.stringify(denied)).not.toContain("/approvals/private");
     expect(hidden.status).toBe("refused");
     expect(hidden).not.toHaveProperty("revision");
+  });
+
+  it("a revoked grant cannot read a quick save through the older preview cache", async () => {
+    let allowed = true;
+    const { call, args, edits } = await connect({ grant: async () => allowed, approvals: { mode: "auto", decide: async () => ({ approved: true, by: "auto" }) } });
+    const saved = await call("bim_apply_output", args);
+    expect(saved.status).toBe("saved");
+    allowed = false;
+    const hidden = await call("bim_apply_output", args);
+    expect(hidden).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(hidden).not.toHaveProperty("revision");
+    // Different outer arguments miss the apply ledger but identify the same preview.
+    expect(await call("bim_apply_output", { ...args, label: "Retry" })).toEqual(hidden);
+    allowed = true;
+    expect(await call("bim_apply_output", args)).toEqual(saved);
+    expect(edits.value).toBe(1);
   });
 
   it("answers at once when the apply is quick", async () => {

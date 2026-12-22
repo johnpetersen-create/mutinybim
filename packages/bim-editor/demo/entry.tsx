@@ -95,7 +95,6 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     linked: config.authority === 'in-process' && config.linkedModels
       ? { ...createDemoLinkedModels(displayName), ifcImport: createDemoProposals({ userId, displayName }) } : undefined,
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
-    connectHint: 'Connect your own AI to this model with the tool server (docs/CONNECT-AN-AGENT.md).',
   })
   let signingOut = false
   const signOut = nativeMembership && external ? () => {
