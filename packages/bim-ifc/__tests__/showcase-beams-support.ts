@@ -17,10 +17,12 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   // their axes separately and never add them to the steel conversion count.
   const stretched = level.filter((beam) => beam.id.startsWith("s522-"));
   expect(stretched.map((beam) => beam.id).sort()).toEqual(["s522-girder", "s522-joist-long", "s522-joist-short"]);
+  const moved = level.filter((beam) => beam.id.startsWith("s532-"));
+  expect(moved.map((beam) => beam.id).sort()).toEqual(["s532-girder", "s532-girder2"]);
   const bay = level.filter((beam) => beam.id.startsWith("pc-"));
   expect(bay.map((beam) => beam.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
   const timber = level.filter((beam) => beam.id.startsWith("s508-"));
   expect(timber.map((beam) => beam.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
-  expect(level.length - studyBeams.length - stretched.length).toBe(84);
-  return { level, edge, steelCount: 74 + studyBeams.length, stretched, bay, timber };
+  expect(level.length - studyBeams.length - moved.length - stretched.length).toBe(84);
+  return { level, edge, steelCount: 74 + studyBeams.length, stretched, moved, bay, timber };
 }

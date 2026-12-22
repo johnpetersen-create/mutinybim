@@ -119,7 +119,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Calculations | 18 |
 | Clearance purposes | 1 |
 | Commands | 6 |
-| Connector end types | 6 |
+| Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
 | Detail assemblies | 6 |

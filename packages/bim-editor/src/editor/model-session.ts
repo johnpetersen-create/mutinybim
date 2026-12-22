@@ -23,6 +23,8 @@ import { projectFamilyTable, projectPartTypesToSave } from '../contracts/bim/fir
 import { isStarterLevelRace, starterLevelCommand } from './levels/starter-level'
 import { axisBadge, resolveRoutePoint, snapDrag, type AxisLock, type RouteAxis } from './route-axis'
 import { hostForPlacement, placementOnSurface, routeStartOnSurface, type RouteStart } from './surface-point'
+import { toast } from 'sonner'
+import { isStructuralMember, leftBehindNotice, snapMemberMove } from './architecture/member-move'
 import { LOW_VIEW_DEG, connectEndToSideCommand, grabFor, grabHint, isVerticalAxis, isVerticalSegment, sideUnderEnd, type RunGrab } from './run-grab'
 import { resizeRequestFor } from './resize-scope'
 import { faceHandleSides, isDrainService, isVerticalDirection, plusSpots, slopedSideHandles, tapOffsetFor, verticalStubElevationMm, type BranchFace } from './plus-tee'
@@ -393,8 +395,13 @@ export { angleLock } from './route-axis'
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
-    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component'
+    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component' || k === 'column' || k === 'beam'
   })
+  // A move up or down changes parts and runs. Members have no height of their own to change, so they stay when anything else can rise.
+  if (dzMm !== 0) {
+    const rising = movable.filter((id) => !isStructuralMember(view.elements[id]))
+    if (rising.length > 0) movable = rising
+  }
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {
       const k = view.elements[id]?.kind
@@ -437,6 +444,9 @@ function splitAlong(seg: RunSegment, s: number): { seg: RunSegment; s: number } 
   return { seg, s: Math.min(len - 1, Math.max(1, snapped)) }
 }
 
+/** How near (model mm) a member dragged in the 3D or live plan view must come to a column, beam end or grid intersection to land on it. */
+const MEMBER_SNAP_MM = 200
+
 /** Does the box filter keep this element? (The 3D view and drawings share it.) */
 function boxAccepts(el: BimElement | undefined, categories: ReadonlySet<BoxCategory>): boolean {
   if (!el) return false
@@ -444,7 +454,7 @@ function boxAccepts(el: BimElement | undefined, categories: ReadonlySet<BoxCateg
   if (el.kind === 'run_segment' || el.kind === 'run_fitting') return categories.has(el.domain === 'pipe' ? 'pipe' : 'duct')
   if (el.kind === 'duct_segment' || el.kind === 'tap' || el.kind === 'elbow') return categories.has(el.service && el.service !== 'air' ? 'pipe' : 'duct')
   if (el.kind === 'terminal' || el.kind === 'equipment') return categories.has('parts')
-  if (el.kind === 'wall' || el.kind === 'opening' || el.kind === 'column' || el.kind === 'slab' || el.kind === 'ceiling') return true
+  if (el.kind === 'wall' || el.kind === 'opening' || el.kind === 'column' || el.kind === 'slab' || el.kind === 'ceiling' || isStructuralMember(el)) return true
   return false
 }
 
@@ -2290,7 +2300,11 @@ export class ModelSession {
     const paused = this.refusePaused()
     if (paused) return paused
     const move = moveCommandFor(view, ids, delta, dzMm)
-    return typeof move === 'string' ? move : this.submit(move)
+    if (typeof move === 'string') return move
+    const notice = delta.x !== 0 || delta.y !== 0 ? leftBehindNotice(view, move.ids) : null
+    const refused = this.submit(move)
+    if (refused === null && notice) toast.info(notice)
+    return refused
   }
 
   /** Resize or reshape what is selected (one piece, or every routed piece of a group) in one edit, with transitions where neighbours keep their size. */
@@ -2683,6 +2697,10 @@ export class ModelSession {
     // Up and down (Shift, or from a low view) lands on whole inches (or 1 mm when Free).
     const zStep = stepMm <= 0 ? 0 : Math.min(stepMm, MM_PER_IN)
     const snapped = { x: plan.x, y: plan.y, z: snapToIncrement(raw.z, zStep) }
+    if (snapped.z === 0 && !freeOverride) {
+      const member = snapMemberMove({ model: view, ids: group.ids, grabbedId: d.id, delta: { x: raw.x, y: raw.y }, toleranceMm: MEMBER_SNAP_MM })
+      if (member.snap) Object.assign(snapped, member.delta)
+    }
     if (Math.hypot(snapped.x, snapped.y, snapped.z) < 1) {
       d.delta = null
       this.clearRoutePreview()
@@ -2793,7 +2811,10 @@ export class ModelSession {
     this.nudge = null
     this.preview = null
     this.previewChangedIds = null
+    const view = this.view
+    const notice = view && n.command.type === 'move_elements' && (n.delta.x !== 0 || n.delta.y !== 0) ? leftBehindNotice(view, n.command.ids) : null
     const refused = this.submit(n.command)
+    if (refused === null && notice) toast.info(notice)
     this.redraw()
     return refused
   }

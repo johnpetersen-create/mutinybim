@@ -84,6 +84,32 @@ describe("energyplus-smoke", () => {
       expect(eio).toMatch(/ZoneHVAC:PackagedTerminalHeatPump, PTHP_VPAK-1/i);
     }, 600_000);
 
+    const withDrawThroughFan = (model: ModelState, typeId: string): ModelState => {
+      const type = model.elements[typeId];
+      if (type?.kind !== "part_type") throw new Error("Missing packaged unit type");
+      const sections = ["mixing_box", "cooling_coil", "heating_coil", "fan"].map((role, order) => ({ id: `s${order}`, name: `Section ${order + 1}`, role, order, params: {} }));
+      return { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, sections } } } };
+    };
+
+    it("simulates the same air handler with its fan after the coils, as its sections show it", async () => {
+      const { model } = await runExample(KIT_EXAMPLE_SOURCES["hvac-zone-map"] ?? "", { repoRoot: REPO_ROOT, modelId: "hvac-draw-through", ...(runner ? { runner } : {}) });
+      const ahu = Object.values(model.elements).find((e) => e.kind === "part" && e.mark === "AHU-1");
+      const type = ahu?.kind === "part" ? model.elements[ahu.typeId] : undefined;
+      if (type?.kind !== "part_type") throw new Error("the example has no AHU-1");
+      const sectioned = withDrawThroughFan(model, type.id);
+      const compiled = compileModelToEpJson(sectioned, { hvacMode: "auto" });
+      const [unitary] = Object.values((compiled.epJson as Record<string, Record<string, Record<string, unknown>>>)["AirLoopHVAC:UnitarySystem"] ?? {});
+      expect(unitary?.fan_placement).toBe("DrawThrough");
+      const input = join(dir, "draw-through.epJSON");
+      writeFileSync(input, compiled.jsonText);
+      const out = join(dir, "draw-through-out");
+      const run = spawnSync(BIN, ["-d", out, input], { encoding: "utf8", timeout: 300_000 });
+      const err = readFileSync(join(out, "eplusout.err"), "utf8");
+      const severe = err.split("\n").filter((l) => /\*\* (Severe|\s*Fatal)/.test(l));
+      expect({ status: run.status, severe }).toEqual({ status: 0, severe: [] });
+      expect(err).toMatch(/EnergyPlus Completed Successfully-- \d+ Warning; 0 Severe Errors/);
+    }, 600_000);
+
     it("simulates the full Showcase export with no severe error, every window inside its base surface", () => {
       const compiled = compileModelToEpJson(createShowcaseDemoModel("energyplus-smoke-showcase"), { hvacMode: "auto" });
       // The window across the 219A / 219B room line is written once per room, and reported.
@@ -132,6 +158,18 @@ describe("energyplus-smoke", () => {
         return { system: parsed.hvacSystems![0]!, compiled };
       };
       const table = (compiled: ReturnType<typeof compileModelToEpJson>) => compiled.hvacReport[0]!.coolingTables!.stages[1]!;
+
+      it("reports the actual coil inlet on a draw-through unit with published performance tables", () => {
+        const model = variant(coolingOnly);
+        const part = Object.values(model.elements).find((e) => e.kind === "part" && e.mark === "RTU-C1");
+        if (part?.kind !== "part") throw new Error("Missing RTU-C1");
+        const { system, compiled } = simulate("rtu-draw-through", withDrawThroughFan(model, part.typeId));
+        const nodes = compiled.hvacReport[0]?.nodes;
+        expect(nodes?.coilEntering).toBe(nodes?.mixedAir);
+        expect(system.unavailable).toEqual([]);
+        expect(system.cooling?.states.coilEntering).toBeDefined();
+        expect(system.cooling?.states.coilEntering).toEqual(system.cooling?.states.mixedAir);
+      }, 600_000);
 
       it("runs both stages, and a short unit flat out at its published capacity", () => {
         const { system, compiled } = simulate("rtu-stages", variant(coolingOnly));

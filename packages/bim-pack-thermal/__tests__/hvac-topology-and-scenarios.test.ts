@@ -23,6 +23,8 @@ import {
   type Zone,
 } from "@permitzip/bim-kernel";
 import { buildCoolingCapacityTables, compileModelToEpJson, validateEpJsonDocument } from "../src";
+import { readHvacProductData } from "../src/epjson/hvac-product-data";
+import { sectionEconomizer, sectionFanPosition, unitSections } from "../src/epjson/unit-sections";
 import { partTypeWith, syntheticSpec } from "./synthetic-unit-table";
 import {
   applyAnnualRunPeriodToEpJson,
@@ -947,11 +949,14 @@ function expectConnectedAirLoop(objects: EpObjects, loopName: string): { termina
     const us = objects["AirLoopHVAC:UnitarySystem"]![usComp.component_name!]!;
     expect(str(us, "air_inlet_node_name")).toBe(usComp.component_inlet_node_name);
     expect(str(us, "air_outlet_node_name")).toBe(usComp.component_outlet_node_name);
-    // Blow-through: fan, cooling coil, heating coil, supplemental heat, in that order.
+    // Cooling coil, heating coil, supplemental heat; the fan is before them, or after the main heater when draw-through.
+    const fan = objects[str(us, "supply_fan_object_type")]?.[str(us, "supply_fan_name")];
+    const drawThrough = us.fan_placement === "DrawThrough";
     const chain = [
-      objects[str(us, "supply_fan_object_type")]?.[str(us, "supply_fan_name")],
+      ...(drawThrough ? [] : [fan]),
       objects[str(us, "cooling_coil_object_type")]?.[str(us, "cooling_coil_name")],
       ...(us.heating_coil_name ? [objects[str(us, "heating_coil_object_type")]?.[str(us, "heating_coil_name")]] : []),
+      ...(drawThrough ? [fan] : []),
       ...(us.supplemental_heating_coil_name ? [objects[str(us, "supplemental_heating_coil_object_type")]?.[str(us, "supplemental_heating_coil_name")]] : []),
     ];
     for (const c of chain) expect(c).toBeDefined();
@@ -1214,6 +1219,125 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
     expect(res.summary.equipment.find((e) => e.equipmentMark === "ERV-1")?.zoneNames.length).toBeGreaterThan(0);
     const [, fuel] = one(objects, "Coil:Heating:Fuel");
     expect(fuel).toMatchObject({ nominal_capacity: expect.closeTo(54000 * BTUH, 0), burner_efficiency: expect.closeTo(54 / 67, 3) });
+  });
+
+  describe("legacy economizer declarations on units without sections", () => {
+    const declared = (typeValues: PartTypeDefinition["typeValues"], description?: string) => {
+      const { definition } = makePartType("pt-legacy", { familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment", typeValues });
+      return readHvacProductData({ def: { ...definition, description }, sections: [], values: {} }).economizer?.value;
+    };
+
+    it("accepts installed equipment in descriptions, custom fields and explicit flags", () => {
+      expect(declared({}, "Gas heat, factory economizer")).toBe(true);
+      expect(declared({ oem_features: "Factory-installed air-side economiser" })).toBe(true);
+      expect(declared({ custom_package: "Economizer included" })).toBe(true);
+      expect(declared({ sequence_of_operation: "Occupied 68F/74F w/ economizer, CO2 DCV & night setback" })).toBe(true);
+      expect(declared({ economizer: true })).toBe(true);
+    });
+
+    it("rejects commercial, optional, unrelated and negative text including conflicting fields", () => {
+      for (const text of [
+        "Economizer price $400", "Economizer available as an option", "Optional factory economizer",
+        "No economizer", "Unit without economizer", "Economizer not installed", "Economizer bypass",
+        "Bypassed factory economizer", "Economizer disabled", "Economizer access clearance", "Water-side economizer",
+      ]) expect(declared({ custom_package: text })).toBeUndefined();
+      expect(declared({ price: "Factory economizer" })).toBeUndefined();
+      expect(declared({ economizer: false }, "Unit with economizer")).toBeUndefined();
+      expect(declared({ controls: "Economizer disabled" }, "Unit with economizer")).toBeUndefined();
+    });
+  });
+
+  describe("a packaged unit whose part shows its sections", () => {
+    const oa = [{ ...supplyAir[0]!, id: "oa", label: "Outdoor air", systemKind: "outdoor_air", flowDirection: "in" as const }];
+    const flowLinks = (ids: readonly string[]): PartTypeDefinition["sectionLinks"] =>
+      ids.slice(1).map((id, i) => ({ id: `l${i}`, from: { kind: "section" as const, sectionId: ids[i]! }, to: { kind: "section" as const, sectionId: id }, kind: "flow" as const }));
+    /** The unit's sections in airflow order. Their names say nothing about what they do. */
+    const unit = (order: readonly string[], heating: Record<string, number | string>, damperControl?: string, description?: string): EpObjects => {
+      const base = freshShowcase("hvac-unitary-sections");
+      const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+      const sections = order.map((role, i) => ({ id: `s_${role}`, name: `Section ${i + 1}`, role, order: i, ...(role === "damper" && damperControl ? { params: { control: damperControl } } : {}) }));
+      const type = makePartType("pt-rtu", {
+        familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment", connectors: [...supplyAir, ...oa], sections, sectionLinks: flowLinks(sections.map((x) => x.id)),
+        typeValues: { cooling_capacity_btuh: 60000, supply_airflow_cfm: 2000, outdoor_cfm: 400, eer2: 11, ...heating, ...(description ? { description } : {}) },
+      });
+      const model = withAddedElements(withoutExistingHvac(base), [type, makePart("eq-rtu-1", "pt-rtu", levelId, "RTU-1", { x: 0, y: 0 }), makeZone("zone-rtu", "RTU-1 zones", zones.map((z) => z.spaceId), "eq-rtu-1")]);
+      return compileHvacTopologyToEpJson(model, zones).objects as EpObjects;
+    };
+    const blowThrough = ["intake", "damper", "mixing_box", "filter", "fan", "cooling_coil", "heating_coil"];
+    const drawThrough = ["intake", "damper", "mixing_box", "filter", "cooling_coil", "heating_coil", "fan"];
+
+    it.each([
+      ["gas", { heating_type: "gas", heating_mbh: 54, input_mbh: 67 }],
+      ["electric", { heating_type: "electric_resistance", heating_kw: 15 }],
+      ["heat pump", { heating_type: "heat_pump", heating_capacity_btuh: 54000, supplemental_heat_kw: 10 }],
+      ["cooling only", { heating_type: "none" }],
+    ])("puts the fan where the sections show it: %s", (_name, heating) => {
+      for (const [order, placement] of [[blowThrough, "BlowThrough"], [drawThrough, "DrawThrough"]] as const) {
+        const objects = unit(order, heating);
+        const [loopName] = one(objects, "AirLoopHVAC");
+        expect(one(objects, "AirLoopHVAC:UnitarySystem")[1].fan_placement).toBe(placement);
+        expectConnectedAirLoop(objects, loopName);
+      }
+    });
+
+    it("uses a declared economizer with a modulating damper and corrects mixed air for fan heat", () => {
+      const heating = { heating_type: "gas", heating_mbh: 54, input_mbh: 67 };
+      for (const order of [blowThrough, drawThrough]) {
+        const objects = unit(order, heating, "modulating", "Rooftop unit with economizer");
+        expect(one(objects, "Controller:OutdoorAir")[1].economizer_control_type).toBe("DifferentialDryBulb");
+        const [, fan] = one(objects, "Fan:OnOff");
+        expect(one(objects, "SetpointManager:MixedAir")[1]).toMatchObject({ fan_inlet_node_name: fan.air_inlet_node_name, fan_outlet_node_name: fan.air_outlet_node_name });
+      }
+    });
+
+    it("isolates the return fan and its damper from the supply stream through a shared recovery section", () => {
+      const section = (sectionId: string) => ({ kind: "section" as const, sectionId });
+      const layout = unitSections({
+        sections: [
+          { id: "intake", name: "1", role: "intake" },
+          { id: "wheel", name: "2", role: "heat_recovery" },
+          { id: "returnFan", name: "3", role: "fan" },
+          { id: "relief", name: "4", role: "damper", params: { control: "fixed" } },
+          { id: "oa", name: "5", role: "damper", params: { control: "modulating", economizer: true } },
+          { id: "mix", name: "6", role: "mixing_box" },
+          { id: "coil", name: "7", role: "dx_coil" },
+          { id: "supply", name: "8", role: "fan" },
+        ],
+        sectionLinks: [
+          { id: "1", from: section("intake"), to: section("wheel"), stream: "a" },
+          { id: "2", from: { kind: "connector", connectorId: "return" }, to: section("returnFan"), kind: "return", stream: "b" },
+          { id: "3", from: section("returnFan"), to: section("wheel"), stream: "b" },
+          { id: "4", from: section("wheel"), to: section("relief"), stream: "b" },
+          { id: "5", from: section("wheel"), to: section("oa"), stream: "a" },
+          { id: "6", from: section("oa"), to: section("mix"), stream: "a" },
+        ],
+      });
+      expect(layout.outdoorDamper?.id).toBe("oa");
+      expect(sectionEconomizer(layout)).toBe(true);
+      expect(layout.fan?.id).toBe("supply");
+      expect(sectionFanPosition(layout)).toBe("draw_through");
+    });
+
+    it("keeps ventilation separate from free cooling unless the part actually indicates an economizer", () => {
+      const heating = { heating_type: "none" };
+      for (const description of [undefined, "Demand-controlled ventilation", "No economizer", "Economizer optional"]) {
+        const [, controller] = one(unit(blowThrough, heating, "modulating", description), "Controller:OutdoorAir");
+        expect(controller).toMatchObject({ economizer_control_type: "NoEconomizer", maximum_outdoor_air_flow_rate: controller.minimum_outdoor_air_flow_rate });
+        expect(controller.minimum_outdoor_air_flow_rate).toBeCloseTo(0.18878, 4); // 400 cfm
+      }
+      const order = ["intake", "damper", "economizer", "mixing_box", "fan", "cooling_coil"];
+      const [, controller] = one(unit(order, heating, "modulating"), "Controller:OutdoorAir");
+      expect(controller.economizer_control_type).toBe("DifferentialDryBulb");
+      expect(controller.maximum_outdoor_air_flow_rate).toBeCloseTo(0.94389, 4); // Up to 2,000 cfm
+      expect(one(unit(order, heating, "fixed"), "Controller:OutdoorAir")[1].economizer_control_type).toBe("NoEconomizer");
+    });
+
+    it("follows the damper over the description, and the description when the damper doesn't say", () => {
+      const heating = { heating_type: "gas", heating_mbh: 54, input_mbh: 67 };
+      const control = (damper?: string): unknown => one(unit(blowThrough, heating, damper, "Rooftop unit with economizer"), "Controller:OutdoorAir")[1].economizer_control_type;
+      expect(control("fixed")).toBe("NoEconomizer");
+      expect(control()).toBe("DifferentialDryBulb");
+    });
   });
 
   describe("published cooling capacity tables", () => {

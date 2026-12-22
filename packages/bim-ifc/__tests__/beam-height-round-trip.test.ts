@@ -165,7 +165,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
     // as precast beams, since the importer reads the catalogue section they name.
-    const { steelCount, stretched, bay, timber } = showcaseBeamInventory(originals);
+    const { steelCount, moved, stretched, bay, timber } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
@@ -177,12 +177,13 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
         continue;
       }
       const got = of(before.id);
-      if (stretched.includes(before)) {
+      if (stretched.includes(before) || moved.includes(before)) {
         const want = line3d(showcase, before);
         const actual = line3d(after, got);
-        const girder = before.id === "s522-girder";
+        const girder = moved.includes(before) || before.id === "s522-girder";
         expect([got.widthMm, got.depthMm]).toEqual(girder ? [305, 610] : [152, 305]);
-        expect(Math.hypot(got.end.x - got.start.x, got.end.y - got.start.y)).toBeCloseTo((girder ? 24 : 20) * 304.8, 1);
+        expect(Math.hypot(got.end.x - got.start.x, got.end.y - got.start.y)).toBeCloseTo((before.id === "s522-girder" ? 24 : 20) * 304.8, 1);
+        if (moved.includes(before)) expect(actual.start.z).toBeCloseTo(10 * 304.8, 1);
         expect(actual.vertical).toBe(want.vertical);
         for (const end of ["start", "end"] as const) {
           expect(actual[end].x).toBeCloseTo(want[end].x, 1);

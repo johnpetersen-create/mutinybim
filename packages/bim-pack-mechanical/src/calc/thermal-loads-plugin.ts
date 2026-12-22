@@ -86,6 +86,11 @@ export interface UnitPeakLoadRow {
   readonly sumOfRoomPeaksBtuh: number;
   readonly supplyCfm: number;
   readonly outdoorAirCfm: number;
+  /** Air entering the unit before relief. Only the remainder reaches the mixer. */
+  readonly returnAirCfm: number;
+  readonly reliefAirCfm: number;
+  /** An open return assumes room conditions and omits plenum heat pickup. */
+  readonly openReturn: boolean;
   /** Nameplate reference. Net ratings and nominal tonnage do not establish design capacity. */
   readonly ratedBtuh: number | null;
   readonly ratedFrom: "net_rating" | "nominal_tons" | null;
@@ -277,6 +282,9 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
       sumOfRoomPeaksBtuh: toBtuh(load.sumOfRoomPeaksW),
       supplyCfm: round2(load.supplyCfm),
       outdoorAirCfm: round2(load.outdoorAirCfm),
+      returnAirCfm: round2(load.returnAirCfm),
+      reliefAirCfm: round2(load.reliefAirCfm),
+      openReturn: load.openReturn,
       ratedBtuh: load.ratedW === null ? null : toBtuh(load.ratedW),
       ratedFrom: load.ratedFrom,
       fanAssumed: load.fanAssumed,
@@ -351,6 +359,9 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
     severity: "warning", message: `${u.mark} coil load incomplete. ${u.reason}`, cite: [],
   }));
   for (const u of units) {
+    if (u.openReturn) {
+      issues.push({ severity: "info", message: `${u.mark} assumes room conditions at the open return. Verify the return path and any ceiling plenum heat pickup separately.`, cite: [] });
+    }
     if (u.ratedBtuh !== null) {
       issues.push({ severity: "warning", message: `${u.mark}: verify total and sensible capacity at design conditions. The nameplate rating is for reference only.`, cite: [] });
     }
@@ -370,7 +381,7 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
 
 export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
-  version: "1.2.0",
+  version: "1.3.0",
   domain: "mechanical",
   title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
   summary:

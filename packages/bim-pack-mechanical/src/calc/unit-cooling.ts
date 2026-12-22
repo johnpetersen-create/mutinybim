@@ -3,13 +3,14 @@
 import {
   componentBeyond,
   elementsOfKind,
+  intakeOf,
   partNode,
   resolveConnectors,
   runNeighbours,
-  sectionFlowConnectedConnectors,
+  sectionFlowSteps,
   siteOf,
   type PartSection,
-  type PartTypeDefinition,
+  type PartSectionLink,
   type ResolvedConnector,
   leafSpaceIndex,
   orderedPartSections,
@@ -74,36 +75,87 @@ function unitOrSectionNumber(elements: Elements, unit: PartInstance, role: strin
   return null;
 }
 
-/** The kernel indexes stream-separated connectivity. The coil also needs
- * direction, an unambiguous path, and the order of the equipment on it. */
-function airPath(def: PartTypeDefinition, inlet: string, outlet: string) {
-  if (!sectionFlowConnectedConnectors(def.sectionLinks, inlet).includes(outlet)) return null;
-  const links = def.sectionLinks?.filter((l) => !l.kind || l.kind === "flow" || l.kind === "return" || l.kind === "bypass") ?? [];
+type FlowSteps = ReturnType<typeof sectionFlowSteps>;
+
+/** A relief branch must end at an identified discharge with known flow.
+ * A dead end, bypass or split that rejoins the coil cannot dispose of air. */
+function reliefFlow(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>, unit: PartInstance,
+  ports: readonly ResolvedConnector[], branch: PartSectionLink): number | null {
+  if (branch.kind !== "return") return null;
+  let target = branch.to;
+  if (target.kind === "section") {
+    if (sections.get(target.sectionId)?.role !== "relief") return null;
+    const next = steps(target, branch.stream);
+    const out = next[0];
+    if (next.length !== 1 || !out || out.kind === "bypass") return null;
+    target = out.to;
+  }
+  if (target.kind !== "connector") return null;
+  const id = target.connectorId;
+  const port = ports.find(c => c.id === id);
+  if (!port || port.flowDirection !== "out" || (port.systemKind !== "exhaust_air" && port.systemKind !== "relief_air") ||
+      !atmosphere(port) || unit.links?.[id] || closed(unit, id) || !port.flow || !Number.isFinite(port.flow) || port.flow < 0) return null;
+  return port.flow;
+}
+
+/** Follow one stream to the outlet. Only the unmixed return can shed air.
+ * Reject ambiguous branches in either link order. */
+function airPath(steps: FlowSteps, sections: ReadonlyMap<string, PartSection>, inlet: ResolvedConnector,
+  outlet: ResolvedConnector, unit: PartInstance, ports: readonly ResolvedConnector[]) {
   const path: PartSection[] = [];
-  let step = links.filter((l) => l.from.kind === "connector" && l.from.connectorId === inlet);
+  const seen = new Set<string>();
+  let reliefCfm = 0;
+  let step = steps({ kind: "connector", connectorId: inlet.id });
   const stream = step[0]?.stream;
   while (step.length === 1) {
-    const [link] = step;
+    const link = step[0];
     if (!link || link.kind === "bypass") return null;
     const to = link.to;
-    if (to.kind === "connector") return to.connectorId === outlet ? { stream, path } : null;
-    const section = def.sections?.find((s) => s.id === to.sectionId);
-    if (!section || path.includes(section)) return null;
+    if (to.kind === "connector") return to.connectorId === outlet.id ? { stream, path, reliefCfm } : null;
+    const section = sections.get(to.sectionId);
+    if (!section || seen.has(section.id)) return null;
+    seen.add(section.id);
     path.push(section);
-    step = links.filter((l) => l.from.kind === "section" && l.from.sectionId === to.sectionId && l.stream === stream);
+    step = steps(to, stream);
+    if (step.length === 2 && inlet.systemKind === "return_air" && !reliefCfm && link.kind === "return" &&
+        path.every(s => s.role === "return")) {
+      const branch = step.find(l => l.to.kind === "connector" ? l.to.connectorId !== outlet.id : sections.get(l.to.sectionId)?.role === "relief");
+      if (!branch) return null;
+      const flow = reliefFlow(steps, sections, unit, ports, branch);
+      if (flow === null) return null;
+      reliefCfm = flow;
+      step = step.filter(l => l !== branch);
+    }
   }
   return null;
+}
+
+function closed(unit: PartInstance, port: string): boolean {
+  const placed = unit.connectorDispositions?.[port];
+  return placed !== undefined && placed.status !== "open_as_designed";
 }
 
 function atmosphere(c: ResolvedConnector): boolean {
   return c.openAsDesigned === true && c.endType === "mechanical.atmosphere";
 }
 
-/** A directed outdoor port is not by itself an intake. It must open to
- * atmosphere or physically reach a passive intake terminal. An upstream
+/** An unconnected port that takes its air where it stands: outdoor air through a hood or an opening to
+ * atmosphere, or return air from the rooms or the ceiling plenum, once the type or this unit says it is open. */
+function opensToAir(unit: PartInstance, inlet: ResolvedConnector): boolean {
+  const placed = unit.connectorDispositions?.[inlet.id];
+  // Capped or left for later on this unit, whatever its type says.
+  if (closed(unit, inlet.id)) return false;
+  if (atmosphere(inlet)) return true;
+  if (inlet.systemKind === "outside_air") return inlet.endType !== "mechanical.plenum" && intakeOf(inlet, unit.intakes) !== null;
+  return inlet.systemKind === "return_air" && (placed !== undefined || (inlet.openAsDesigned === true && inlet.endType === "mechanical.plenum"));
+}
+
+/** A directed port is not by itself a source of air. It must be open by
+ * design or physically reach a passive intake terminal. An upstream
  * device or a separate logical supply needs its own leaving-air state. */
 function passiveAirSource(elements: Elements, unit: PartInstance, inlet: ResolvedConnector, deps?: Set<ElementId>): boolean {
-  if (!unit.links?.[inlet.id]) return atmosphere(inlet);
+  if (closed(unit, inlet.id)) return false;
+  if (!unit.links?.[inlet.id]) return opensToAir(unit, inlet);
   const outdoor = inlet.systemKind === "outside_air";
   const start = partNode(unit.id, inlet.id);
   const nodes = componentBeyond(elements, unit.id, start, (n) => runNeighbours(elements, n));
@@ -129,14 +181,14 @@ function passiveAirSource(elements: Elements, unit: PartInstance, inlet: Resolve
     if (ports.length !== (outdoor ? 2 : 1) || !ports.every((c) => c.systemKind === inlet.systemKind)) return false;
     const output = ports.find((c) => c.id === port && c.flowDirection === "out" && el.links?.[c.id]);
     if (!output) return false;
-    if (outdoor && !ports.some((c) => c.flowDirection === "in" && atmosphere(c) && !el.links?.[c.id])) return false;
+    if (outdoor && !ports.some((c) => c.flowDirection === "in" && atmosphere(c) && !closed(el, c.id) && !el.links?.[c.id])) return false;
     sourceFlow += output.flow ?? 0;
     sources++;
   }
   return sources > 0 && (inlet.systemKind !== "exhaust_air" || sourceFlow === inlet.flow);
 }
 
-type AirCheck = { readonly reason: string } | { readonly supplyCfm: number; readonly outdoorAirCfm: number; readonly recovery: UnitCoolingLoad["recovery"] };
+type AirCheck = { readonly reason: string } | Pick<UnitCoolingLoad, "supplyCfm" | "outdoorAirCfm" | "returnAirCfm" | "reliefAirCfm" | "openReturn" | "recovery">;
 
 function checkAirPath(elements: Elements, input: UnitCoolingInput): AirCheck {
   const { unit, separateSupply } = input.served;
@@ -152,7 +204,10 @@ function checkAirPath(elements: Elements, input: UnitCoolingInput): AirCheck {
   const oa = unique("outside_air", "in");
   const supply = unique("supply_air", "out");
   const ret = unique("return_air", "in");
-  const route = oa && supply && airPath(def, oa.id, supply.id);
+  const steps = sectionFlowSteps(def.sectionLinks, true);
+  const sections = new Map(def.sections?.map(s => [s.id, s]));
+  const trace = (from: ResolvedConnector, to: ResolvedConnector) => airPath(steps, sections, from, to, unit, ports);
+  const route = oa && supply && trace(oa, supply);
   const coil = route?.path.find((s) => s.role === "cooling_coil");
   if (!oa || !supply || !route || !coil) return { reason: "Verify the outdoor air path from intake through the cooling coil to supply." };
   const inbound = mechanicalLogicalLinks(elements).filter((l) => l.targetId === unit.id && l.kind !== "control" && l.kind !== "signal" && ports.some((c) => c.id === l.targetPort));
@@ -172,32 +227,43 @@ function checkAirPath(elements: Elements, input: UnitCoolingInput): AirCheck {
   }
   // A second unit feeding a return changes its state. Never treat its
   // preconditioned air as room return or as another raw outdoor intake.
-  const returnPath = ret && airPath(def, ret.id, supply.id);
-  if (!ret || !returnPath?.path.includes(coil) || returnPath.stream !== route.stream ||
-    !passiveAirSource(elements, unit, ret, input.dependsOn) || ret.flow !== supplyCfm - outdoorAirCfm) {
-    return { reason: "Verify the mixed return. An upstream supply needs its leaving temperature, humidity and flow." };
+  const returnPath = ret && trace(ret, supply);
+  if (ret && !unit.links?.[ret.id] && !opensToAir(unit, ret)) {
+    return { reason: "Connect the return duct, or mark the return port as open if it takes air from the rooms or the ceiling plenum." };
   }
+  if (!ret || !returnPath?.path.includes(coil) || returnPath.stream !== route.stream || !passiveAirSource(elements, unit, ret, input.dependsOn)) {
+    return { reason: "Verify the mixed return. Check relief flow and the path to the coil. Upstream equipment needs a leaving temperature, humidity and flow." };
+  }
+  // Balance the mixer, not the return inlet upstream of the relief branch.
+  const reliefAirCfm = returnPath.reliefCfm;
+  const expected = supplyCfm - outdoorAirCfm + reliefAirCfm;
+  if (reliefAirCfm > outdoorAirCfm || !ret.flow || !Number.isFinite(ret.flow) || Math.abs(ret.flow - expected) > Number.EPSILON * supplyCfm * 4) {
+    return { reason: reliefAirCfm
+      ? "Check the return and relief airflows. Return minus relief plus outdoor air must equal supply. Extra exhaust needs a separate makeup air check."
+      : "Correct the return airflow. It must be the supply airflow minus the outdoor airflow." };
+  }
+  const flows = { supplyCfm, outdoorAirCfm, returnAirCfm: ret.flow, reliefAirCfm, openReturn: !unit.links?.[ret.id] };
   const wheels = route.path.filter((s) => s.role === "heat_recovery");
   if (wheels.length > 1 || returnPath.path.some((s) => s.role === "heat_recovery")) {
     return { reason: "Verify recovery before outdoor air mixes with the return." };
   }
   const wheel = wheels[0];
-  if (!wheel) return { supplyCfm, outdoorAirCfm, recovery: null };
+  if (!wheel) return { ...flows, recovery: null };
   // An effectiveness label alone does not establish a balanced second
   // stream. Both opposing paths must pass through the same exchanger.
   const exhaust = unique("exhaust_air", "out");
   const extract = unique("exhaust_air", "in");
-  const opposite = extract && exhaust && airPath(def, extract.id, exhaust.id);
+  const opposite = extract && exhaust && trace(extract, exhaust);
   const sensible = wheel.params?.sensible_effectiveness;
   const latent = wheel.params?.latent_effectiveness;
-  if (!opposite || !opposite.path.includes(wheel) || !opposite.stream || !route.stream || opposite.stream === route.stream ||
+  if (reliefAirCfm || !opposite || !opposite.path.includes(wheel) || !opposite.stream || !route.stream || opposite.stream === route.stream ||
     route.path.indexOf(wheel) > route.path.indexOf(coil) || !extract || !exhaust ||
-    extract.flow !== outdoorAirCfm || exhaust.flow !== outdoorAirCfm || !atmosphere(exhaust) || unit.links?.[exhaust.id] ||
+    extract.flow !== outdoorAirCfm || exhaust.flow !== outdoorAirCfm || !atmosphere(exhaust) || closed(unit, exhaust.id) || unit.links?.[exhaust.id] ||
     !unit.links?.[extract.id] || !passiveAirSource(elements, unit, extract, input.dependsOn) ||
     typeof sensible !== "number" || typeof latent !== "number" || ![sensible, latent].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
     return { reason: "Verify balanced exhaust, the recovery path and both effectiveness values." };
   }
-  return { supplyCfm, outdoorAirCfm, recovery: { sensible, latent } };
+  return { ...flows, recovery: { sensible, latent } };
 }
 
 export interface ServedUnit {
@@ -244,6 +310,11 @@ export interface UnitCoolingLoad {
   readonly supplyCfm: number;
   /** Flow through the demonstrated outdoor path, distinct from a minimum ventilation requirement. */
   readonly outdoorAirCfm: number;
+  /** Air entering the unit before relief. Only the remainder reaches the mixer. */
+  readonly returnAirCfm: number;
+  readonly reliefAirCfm: number;
+  /** An open return assumes room conditions and omits plenum heat pickup. */
+  readonly openReturn: boolean;
   readonly fanPressureRisePa: number;
   readonly fanTotalEfficiency: number;
   /** At least one fan input was assumed. */
@@ -329,6 +400,9 @@ export function evaluateUnitCoolingLoad(elements: Elements, input: UnitCoolingIn
     }, 0),
     supplyCfm,
     outdoorAirCfm,
+    returnAirCfm: air.returnAirCfm,
+    reliefAirCfm: air.reliefAirCfm,
+    openReturn: air.openReturn,
     fanPressureRisePa,
     fanTotalEfficiency,
     fanAssumed: fanPressureRisePa !== pressure || fanTotalEfficiency !== efficiency,
