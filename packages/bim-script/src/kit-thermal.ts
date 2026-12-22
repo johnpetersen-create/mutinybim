@@ -261,8 +261,10 @@ export interface RunEnergyPlusSpec {
   readonly indoorHeatingTempC?: number;
   /** Indoor design relative humidity fraction in `(0, 1)`. */
   readonly indoorRelativeHumidity?: number;
-  /** Supply-air cooling ΔT across zone in K. */
+  /** Room air less supply air in cooling, K. EnergyPlus sizes each room's cooling airflow with it. Omit for 12.8 °C (55 °F) supply air. */
   readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air in heating, K. EnergyPlus sizes each room's heating airflow with it. Omit for 40 °C (104 °F) supply air. */
+  readonly supplyAirHeatingDeltaTC?: number;
   /** Envelope infiltration rate in air changes per hour (ACH). */
   readonly infiltrationAch?: number;
   /** Worker request timeout in milliseconds. */
@@ -621,6 +623,7 @@ export const thermal = {
     assertFiniteOptional(opts.indoorHeatingTempC, "indoorHeatingTempC", { min: 5, max: 35 });
     assertFiniteOptional(opts.indoorRelativeHumidity, "indoorRelativeHumidity", { exclusiveMin: 0, exclusiveMax: 1 });
     assertFiniteOptional(opts.supplyAirDeltaTC, "supplyAirDeltaTC", { exclusiveMin: 0, max: 40 });
+    assertFiniteOptional(opts.supplyAirHeatingDeltaTC, "supplyAirHeatingDeltaTC", { exclusiveMin: 0, max: 60 });
     assertFiniteOptional(opts.infiltrationAch, "infiltrationAch", { min: 0, max: 50 });
     assertFiniteOptional(opts.timeoutMs, "timeoutMs", { min: 1_000, max: 600_000 });
     const runPeriod = validateRunPeriod(opts.runPeriod);
@@ -648,6 +651,7 @@ export const thermal = {
       ...(opts.indoorHeatingTempC !== undefined ? { indoorHeatingTempC: opts.indoorHeatingTempC } : {}),
       ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
       ...(opts.supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC: opts.supplyAirDeltaTC } : {}),
+      ...(opts.supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC: opts.supplyAirHeatingDeltaTC } : {}),
       ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: Math.round(opts.timeoutMs) } : {}),
     };

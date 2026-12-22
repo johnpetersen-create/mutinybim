@@ -81,6 +81,7 @@ import {
   idealLoadsReportOutputVariables,
   idealLoadsSystemName,
 } from "./ideal-loads-report";
+import { hvacReportOutputVariables, type HvacReportSystem } from "./hvac-report";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
 import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
 import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
@@ -173,6 +174,10 @@ export interface EpJsonCompileOptions {
    * holding the room there, not a fixed share of the sensible load.
    */
   readonly indoorRelativeHumidity?: number;
+  /** Room air less supply air that EnergyPlus sizes each zone's cooling airflow on, K. Default: 12.8 °C (55 °F) supply air. */
+  readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air that EnergyPlus sizes each zone's heating airflow on, K. Default: 40 °C (104 °F) supply air. */
+  readonly supplyAirHeatingDeltaTC?: number;
 }
 
 export interface EpJsonCompileCounts {
@@ -276,6 +281,8 @@ export interface EpJsonCompileResult {
    * (`hvacMode` `"auto"` / `"detailed"`) and weather-file runs.
    */
   readonly coilLoadReport: boolean;
+  /** Packaged units whose coils, airflows and nodes the document asks EnergyPlus to report. Empty for ideal-loads and weather-file runs. */
+  readonly hvacReport: readonly HvacReportSystem[];
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -1015,12 +1022,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
       sizingZoneObj[`SizingZone_${zoneName}`] = {
         zone_or_zonelist_name: zoneName,
-        zone_cooling_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_input_method: opts.supplyAirDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_cooling_design_supply_air_temperature: 12.8,
-        zone_cooling_design_supply_air_temperature_difference: 11.1,
-        zone_heating_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_difference: opts.supplyAirDeltaTC ?? 11.1,
+        zone_heating_design_supply_air_temperature_input_method: opts.supplyAirHeatingDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_heating_design_supply_air_temperature: 40.0,
-        zone_heating_design_supply_air_temperature_difference: 18.9,
+        zone_heating_design_supply_air_temperature_difference: opts.supplyAirHeatingDeltaTC ?? 18.9,
         zone_cooling_design_supply_air_humidity_ratio: 0.0085,
         zone_heating_design_supply_air_humidity_ratio: 0.008,
         design_specification_outdoor_air_object_name: dsoaName,
@@ -1426,10 +1433,16 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ? compileHvacTopologyToEpJson(model, hvacZoneInputs, {
         ...(opts.hvacOptions ?? {}),
         mode: opts.hvacMode,
-      }, opts.levelId !== undefined ? { levelId: opts.levelId } : {})
+      }, {
+        ...(opts.levelId !== undefined ? { levelId: opts.levelId } : {}),
+        ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
+      })
     : undefined;
   if (hvacCompiled) {
     warnings.push(...hvacCompiled.warnings);
+    if ((opts.runWeatherFilePeriod || opts.annual) && hvacCompiled.summary.equipment.some((e) => e.coolingTable?.dehumidification?.simulated)) {
+      warnings.push("This run has a reheat coil. EnergyPlus 26.1 keeps reporting the coil's last compressor power after it stops, so do not use the run's cooling energy totals.");
+    }
   }
   const simCtrlOverrides = hvacCompiled?.summary.simulationControlOverrides;
   const weatherFileRun = Boolean(opts.runWeatherFilePeriod || opts.annual);
@@ -1445,6 +1458,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       delete ideal.cooling_sensible_heat_ratio;
     }
   }
+
+  const hvacReport = !weatherFileRun ? (hvacCompiled?.reportSystems ?? []) : [];
 
   const rawDoc: Record<string, unknown> = {
     Version: {
@@ -1596,6 +1611,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       },
     },
     ...(coilLoadReport ? { "Output:Variable": idealLoadsReportOutputVariables() } : {}),
+    ...(hvacReport.length > 0 ? { "Output:Variable": hvacReportOutputVariables(hvacReport) } : {}),
   };
 
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
@@ -1675,6 +1691,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     designOutdoorAir,
     indoorRelativeHumidity,
     coilLoadReport,
+    hvacReport,
   };
 }
 

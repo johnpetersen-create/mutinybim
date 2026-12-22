@@ -1417,7 +1417,7 @@ async function waitForApplyApproval(client: Client, args: Body): Promise<Body> {
   return pending;
 }
 
-test("a fresh transport reads a pending branch creation and a branch edit without rerunning either", async () => {
+test("a fresh transport replays saved creations and edits but checks a distinct branch preview", async () => {
   await app?.close();
   await start(60_000, 400);
   const owner = await signUp("owner@example.test", "Owner");
@@ -1425,29 +1425,48 @@ test("a fresh transport reads a pending branch creation and a branch edit withou
   const access = await signInAssistant(owner);
   const client = await connect(access);
   const poller = await connect(access);
-  const apply = async (branch: string, source: string) => {
+  const result = async (args: Body) => {
+    let answer = await call(poller, "bim_apply_output", args);
+    for (let i = 0; i < 50 && answer.status === "pending"; i++) answer = await call(poller, "bim_apply_output", args);
+    return answer;
+  };
+  const previewArgs = async (branch: string, source: string) => {
     const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch, script: { source } });
     expect(preview.status).toBe("previewed");
-    const args = (preview.apply_with as { args: Body }).args;
+    return (preview.apply_with as { args: Body }).args;
+  };
+  const apply = async (args: Body) => {
     const pending = await waitForApplyApproval(client, args);
     const request = await waitingApproval(owner);
     await post(`/approvals/${request}`, { decision: "approve" }, owner);
-    let saved = await call(poller, "bim_apply_output", args);
-    for (let i = 0; i < 50 && saved.status === "pending"; i++) saved = await call(poller, "bim_apply_output", args);
+    const saved = await result(args);
     expect(saved).toMatchObject({ status: "saved", apply_id: pending.apply_id });
-    expect(await call(poller, "bim_apply_output", args)).toEqual(saved);
-    return saved;
+    return { saved, args };
   };
   try {
-    const created = await apply("main", `import { defineScript, branches } from "@permitzip/bim-script";
+    const create = `import { defineScript, branches } from "@permitzip/bim-script";
       export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
         branches.create(ctx, { name: "Review", from: "main" });
-      } });`);
-    expect(created.branch_result).toBe("started");
-    const branch = (created.branch as { id: string }).id;
+      } });`;
+    const original = await previewArgs("main", create);
+    const other = await previewArgs("main", create);
+    expect(original.branch_creation_id).toEqual(expect.any(String));
+    expect(other.branch_creation_id).toEqual(expect.any(String));
+    expect(other.branch_creation_id).not.toBe(original.branch_creation_id);
+    const created = await apply(original);
+    expect(created.saved).toMatchObject({ action: "create", branch_result: "started" });
+    const branch = (created.saved.branch as { id: string }).id;
+    expect(await result(created.args)).toEqual(created.saved);
+    // A second preview of identical source must check the live branch list.
+    expect(await result(other)).toMatchObject({
+      status: "refused", action: "create", nothing_changed: true, message: expect.stringContaining(`(${branch}) is already open`),
+    });
+    const summary = await call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch: "main" });
+    expect(summary.branches).toEqual([expect.objectContaining({ id: branch, name: "Review" })]);
     const copy = `${modelId}~${branch}`;
     const revision = (await app!.models.headFor(modelId, copy))!.revision;
-    await apply(branch, LEVEL_SCRIPT("only-on-copy", "Copy level", 4000));
+    const edit = await apply(await previewArgs(branch, LEVEL_SCRIPT("only-on-copy", "Copy level", 4000)));
+    expect(await call(poller, "bim_apply_output", edit.args)).toEqual(edit.saved);
     const savedCopy = await app!.models.headFor(modelId, copy);
     expect(savedCopy?.revision).toBe(revision + 1);
     expect(savedCopy?.elements["only-on-copy"]).toMatchObject({ kind: "level", name: "Copy level" });
@@ -2216,7 +2235,7 @@ test("an approved script saves the editor's merge proposal for the person, and o
     expect(list.value.find(b => b.id === branchId)).toMatchObject({ proposal: { id: proposalId, state: "open" } });
     const example = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId,
       script: { source: KIT_EXAMPLE_SOURCES["merge-proposal-checks"]! }, values: { step: "checks" } });
-    expect(example).toMatchObject({ status: "reported", report: [{ label: "1 merge proposal", value: { proposals: [{ id: proposalId, branch: "Option A", branchHead: branchBefore!.revision, summary: "Ready for review", checksComplete: expect.any(Boolean) }] } }] });
+    expect(example).toMatchObject({ status: "reported", report: [{ label: "1 merge proposal", value: { proposals: [{ id: proposalId, branch: "Option A", branchHead: branchBefore!.revision, checkScope: { model: "source", baseRevision, targetRevision: mainHead }, summary: "Ready for review", checksComplete: expect.any(Boolean) }] } }] });
     const exampleProposal = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId,
       script: { source: KIT_EXAMPLE_SOURCES["merge-proposal-checks"]! }, values: { step: "propose" } });
     expect(exampleProposal).toMatchObject({ status: "previewed", approval: "ask_every_time", proposal: { target: "Main", refreshes: proposalId } });
@@ -2248,6 +2267,8 @@ test("an approved script saves the editor's merge proposal for the person, and o
     expect(refreshed).toMatchObject({ status: "saved", refreshed: true });
     const updated = (await merges({ action: "pullGet", id: proposalId })).pull as Body;
     expect(updated).toMatchObject({ id: proposalId, status: "open", body: "Ready for review", mainHead: mainBefore.revision + 1,
+      checks: { revision: branchBefore!.revision, scope: { model: "source", baseRevision, targetRevision: mainBefore.revision + 1 },
+        words: expect.stringContaining("Rebase and refresh") },
       canMerge: false, threads: [{ comments: [{ body: "Keep this thread" }] }] });
     expect((updated.events as Body[]).at(-1)).toMatchObject({ kind: "refreshed", agent: { name: "Test Assistant" },
       author: { id: principal.id }, body: expect.stringContaining("Updated comparison") });

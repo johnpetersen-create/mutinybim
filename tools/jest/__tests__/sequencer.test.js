@@ -6,6 +6,7 @@ import path from "node:path";
 import config from "../../../jest.config.cjs";
 import refresh from "../durations.cjs";
 import durations from "../durations.json";
+import examplesBySuite from "../rule-examples.json";
 import Sequencer from "../sequencer.cjs";
 const rootDir = path.resolve(__dirname, "../../..");
 
@@ -77,6 +78,9 @@ it("runs every suite Jest finds exactly once across CI's unit-test shards", () =
   const all = listed.map((file) => path.relative(rootDir, file).split(path.sep).join("/")).sort();
   expect(all.length).toBeGreaterThan(1000);
   expect(new Set(all).size).toBe(all.length);
+
+  // A stale path would leave its rule examples unchecked on every shard.
+  expect(Object.keys(examplesBySuite).filter(file => !all.includes(file))).toEqual([]);
 
   const shards = partition(all, count);
   const union = shards.flat().sort();

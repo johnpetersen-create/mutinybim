@@ -57,7 +57,43 @@ describe("runs the file puts in no system", () => {
     expect(p.report.notes).toContain('Runs the file puts in no system came in in "Sanitary 1", the one system of what they join; check them');
   });
 
-  it.each([true, false])("keeps a run linked when one neighbour belongs to two systems (reverse %s)", (reverse) => {
+  it.each<Readonly<Record<string, string>>>([
+    { "System Name": "Sanitary 1,Cold 1", "System Classification": "Sanitary" },
+    { "System Name": "Cold 1,Sanitary 1" },
+    { "System Name": "Sanitary 1", "System Classification": "Sanitary,Domestic Cold Water" },
+    { "System Type": "Piping System: Sanitary,Domestic Cold Water" },
+  ])("does not assign a multi-system pipe to its neighbour from %j", (properties) => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+    const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 24.13 });
+    join(t, a.ports[1]!, b.ports[0]!);
+    material(t, "PVC", [a.id, b.id]);
+    t.pset("Mechanical", [a.id], properties);
+    t.pset("Mechanical", [b.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
+    const p = plan(t);
+    expect(runs(p).map((r) => r.start.x)).toEqual([3000]);
+    expect(systems(p)).toEqual([{ name: "Sanitary 1", systemKind: "sanitary" }]);
+    expect(linkedReasons(p)).toEqual(["its system properties disagree"]);
+    expect(p.report.notes.join(" ")).not.toContain("the one system of what they join");
+  });
+
+  it("one explicit IFC assignment resolves a list and supplies the genuinely unassigned neighbour", () => {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+    const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 24.13 });
+    join(t, a.ports[1]!, b.ports[0]!);
+    material(t, "PVC", [a.id, b.id]);
+    t.pset("Mechanical", [a.id], { "System Name": "Cold 1,Sanitary 1" });
+    const system = t.add("IFCSYSTEM", `${t.guid()},$,'Sanitary 1',$,$`);
+    t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${a.id}),$,#${system}`);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(systems(p)).toEqual([{ name: "Sanitary 1", systemKind: "sanitary" }]);
+    expect(runs(p)).toHaveLength(2);
+    expect(new Set(runs(p).map((r) => r.systemId)).size).toBe(1);
+  });
+
+  it.each([true, false])("keeps both a multi-system run and its unassigned neighbour linked (reverse %s)", (reverse) => {
     const t = start();
     const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
     const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 24.13 });
@@ -69,9 +105,12 @@ describe("runs the file puts in no system", () => {
       t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${a.id}),$,#${system}`);
     }
     const p = plan(t);
-    expect(linkedReasons(p)).toEqual(["the file doesn't put it in a system, and what it joins is in more than one"]);
-    expect(runs(p)).toHaveLength(1);
-    expect(runs(p)[0]?.start.x).toBe(0);
+    expect(linkedReasons(p).sort()).toEqual([
+      "the file assigns it to more than one system",
+      "the file doesn't put it in a system, and what it joins is in more than one",
+    ]);
+    expect(runs(p)).toEqual([]);
+    expect(systems(p)).toEqual([]);
   });
 
   it.each([false, true])("does not infer a system from contradictory Revit properties (reverse %s)", (reverse) => {
@@ -103,13 +142,14 @@ describe("runs the file puts in no system", () => {
     const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
     const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [0, 2000, 3000], [3000, 2000, 3000], { r: 24.13 });
     material(t, "PVC", [a.id, b.id]);
+    segment(t, "IFCDUCTSEGMENT", "No system", [0, 6000, 3000], [3000, 6000, 3000], { r: 150 });
     const d = segment(t, "IFCDUCTSEGMENT", "Duct", [0, 4000, 3000], [3000, 4000, 3000], { r: 150 });
     // Equipment lists every system it is in: no one system to put it in.
     t.pset("Mechanical", [d.id], { "System Classification": "Supply Air,Return Air", "System Name": "Supply 1,Return 1" });
     const p = plan(t);
     expect(systems(p)).toEqual([{ name: "Runs in no system", systemKind: "other" }]);
     expect(runs(p)).toHaveLength(2);
-    expect(linkedReasons(p)).toEqual(["the file doesn't put it in a system, and nothing it joins is in one"]);
+    expect(linkedReasons(p).sort()).toEqual(["its system properties disagree", "the file doesn't put it in a system, and nothing it joins is in one"]);
     expect(p.report.notes).toContain('Runs the file puts in no system, joined to nothing in one, came in in one system, "Runs in no system", of kind Other; put them in their own systems');
   });
 

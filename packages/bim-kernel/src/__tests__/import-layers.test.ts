@@ -32,7 +32,9 @@ interface Baseline {
 
 type Graph = ReadonlyMap<string, readonly string[]>;
 
-const IMPORT_RE = /^\s*(import|export)\s+([^;]*?)\s+from\s+["']([^"']+)["']/gm;
+// Only a named or star export can re-export a module. A value declaration
+// can contain example text such as an import statement in a help message.
+const IMPORT_RE = /^\s*(import|export(?!\s+(?:const|let|var|function|class|default|async|enum|interface)\b))\s+([^;]*?)\s+from\s+["']([^"']+)["']/gm;
 const SIDE_EFFECT_RE = /^\s*import\s+["']([^"']+)["']/gm;
 
 function isTypeOnly(clause: string): boolean {
@@ -81,8 +83,7 @@ interface Edge {
   readonly relative: boolean;
 }
 
-function valueImports(file: string): Edge[] {
-  const source = readFileSync(file, "utf8");
+function valueImports(file: string, source = readFileSync(file, "utf8")): Edge[] {
   const out = new Map<string, Edge>();
   const add = (spec: string) => {
     const to = resolveSpec(file, spec);
@@ -174,7 +175,7 @@ const isCommandModule = (f: string) => {
   const p = kernelPath(f);
   return p !== null && p !== "command-core.ts" && (p === "commands.ts" || p.startsWith("commands/") || /(^|\/)commands\.ts$/.test(p) || /-commands\.ts$/.test(p));
 };
-const UPPER_PACKAGES = ["bim-agent", "bim-ai", "bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli", "bim-object-store"];
+const UPPER_PACKAGES = ["bim-agent", "bim-ai", "bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli", "bim-object-store", "bim-site-context"];
 const packageOf = (f: string) => f.match(/^packages\/(bim-[a-z0-9-]+)\//)?.[1] ?? (f.startsWith("services/bim-authority/") ? "bim-authority" : null);
 
 const LAYER_RULES: readonly LayerRule[] = [
@@ -288,6 +289,19 @@ describe("MutinyBIM import layers", () => {
     expect(graph.get(`${K}command-core.ts`)).not.toContain(`${K}commands.ts`);
     // A package import resolves through the package's exports map.
     expect(graph.get("packages/bim-pack-mechanical/src/calc/ventilation/engine.ts")).toContain(`${K}packs/index.ts`);
+  });
+
+  it("keeps runtime re-exports but ignores imports printed in a help string", () => {
+    const from = path.join(__dirname, "../index.ts");
+    const sources = [
+      `export const hint = { text: 'import { defineScript } from "@permitzip/bim-script";' };`,
+      'export { type A } from "./commands";',
+      'export { type B, value } from "./command-core";',
+      'export /* public */ * as paper from "./schedules/paper";',
+      'import "./drawing/views";',
+    ];
+    const edges = valueImports(from, sources.join("\n"));
+    expect(edges.map(edge => path.basename(edge.to)).sort()).toEqual(["command-core.ts", "paper.ts", "views.ts"]);
   });
 
   it("has no runtime import cycle or layer violation beyond the baseline", () => {

@@ -38,6 +38,10 @@ export interface PullEvent {
   mainHead: number;
 }
 export interface PullChecks {
+  /** Live changes and skipped removals, when supplied by the checker. */
+  checked?: number;
+  removed?: number;
+  scope?: { model: "source"; baseRevision: number; targetRevision: number };
   checks?: Record<"clash" | "validation" | "sheet", {
     ran: boolean; note?: string; error: number; warning: number; info: number;
   }>;
