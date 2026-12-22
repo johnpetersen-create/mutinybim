@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { landImport, type ModelState } from "@permitzip/bim-kernel";
+import { commandSchema, executeCommand, landImport, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { importIfc, readIfcSource } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -47,10 +47,11 @@ const levelsOf = (records: ReturnType<typeof plan>["records"]) => records.flatMa
 
 const MOVE = "This file places its floors 29 m below the heights it states for them. They came in lined up with the linked model. "
   + "To read the stated heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. ";
-const BELOW = `${MOVE}Move any other linked model of the same site by the same amount.`;
-/** The same, in a model that already has something from an earlier import. */
-const BELOW_AFTER_IMPORTS = `${MOVE}What earlier imports brought in stays where it is. If it already lines up with this file, leave the linked model where it is, `
-  + "or the two will end up 29 m apart. If you do move it, check that other linked models of the same site still line up with it.";
+const OTHERS = "Move any other linked model of the same site that lines up with it now by the same amount.";
+const BELOW = `${MOVE}${OTHERS}`;
+/** The same, in a model that already has something in it, drawn or imported. */
+const BELOW_WITH_CONTENT = `${MOVE}What is already in this model stays where it is. If it lines up with this file now, leave the linked model where it is, `
+  + `or the two will end up 29 m apart. ${OTHERS}`;
 
 describe("a file whose floors are all one distance from the heights it states", () => {
   it("says how far below, and to move the linked model up", () => {
@@ -213,7 +214,7 @@ describe("when the project already has levels for these floors", () => {
     const right = landImport(metric(), plan(text, metric(), { dz: 29_000 }).records).model;
     const names = Object.values(right.elements).flatMap((e) => (e.kind === "level" ? [e.name] : []));
     expect(names).toEqual(expect.arrayContaining(["Lower", "Upper"]));
-    expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW_AFTER_IMPORTS]);
+    expect(floorNotes(plan(text, right, undefined, "v2"))).toEqual([BELOW_WITH_CONTENT]);
   });
 
   describe("because another file of the site is merged, matched by height only", () => {
@@ -255,16 +256,14 @@ describe("when the project already has levels for these floors", () => {
     const land = (model: ModelState, moved?: Moved) => landImport(model, plan(text, model, moved, "v0").records).model;
 
     it("says when not to move, whether that file was merged low or at its stated heights", () => {
-      for (const moved of [undefined, { dz: 29_000 }]) expect(floorNotes(plan(frame, land(metric(), moved)))).toEqual([BELOW_AFTER_IMPORTS]);
+      for (const moved of [undefined, { dz: 29_000 }]) expect(floorNotes(plan(frame, land(metric(), moved)))).toEqual([BELOW_WITH_CONTENT]);
     });
 
     it("says it too when that import added no level, only objects", () => {
       const own = metric(hostModel(FLOORS.map((f, i) => ({ id: `L${i}`, name: f.name, elevationMm: f.at }))));
       const model = land(own);
       expect(Object.values(model.elements).filter((e) => e.kind === "level" && e.source)).toEqual([]);
-      expect(floorNotes(plan(frame, model))).toEqual([BELOW_AFTER_IMPORTS]);
-      // Levels nothing was imported onto don't call for it.
-      expect(floorNotes(plan(frame, own))).toEqual([BELOW]);
+      expect(floorNotes(plan(frame, model))).toEqual([BELOW_WITH_CONTENT]);
     });
 
     it("gives the distance of the move it suggests, in the project's units", () => {
@@ -292,6 +291,45 @@ describe("when the project already has levels for these floors", () => {
     });
   });
 
+  describe("and what the person drew themselves", () => {
+    /** Commands as the editor sends them, on levels at the heights the file places its floors. */
+    const drawn = (...commands: readonly Record<string, unknown>[]): ModelState => {
+      const start = metric(hostModel(FLOORS.map((f, i) => ({ id: `O${i}`, name: `Own ${i}`, elevationMm: f.at - 29_000 }))));
+      return commands.reduce<ModelState>((m, c) => {
+        const r = withUpgradePolicy(() => true, () => executeCommand(m, commandSchema.parse(c)));
+        if (!r.ok) throw new Error(r.error.message);
+        return r.model;
+      }, start);
+    };
+    const wall = { type: "create_element", elementId: "own-wall", kind: "wall", levelId: "O1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 } } };
+    // Its partition names a level, as a wall's does.
+    const grid = { id: "own-grid", kind: "grid", version: 0, authoredRev: {}, label: "A", start: { x: 0, y: 0 }, end: { x: 0, y: 9000 }, partition: { level: "Own 1", zone: "*", discipline: "architecture" } };
+    const view = { type: "create_view", viewId: "own-view", name: "Own plan", viewType: "floor_plan", props: { level: "Own 1", scale: 50 } };
+
+    it("says when not to move once there are walls of their own", () => {
+      const model = drawn(wall);
+      const p = plan(text, model);
+      expect(levelsOf(p.records)).toEqual([]);
+      expect(floorNotes(p)).toEqual([BELOW_WITH_CONTENT]);
+      // Why: after the move the file no longer lands on their levels.
+      expect(levelsOf(plan(text, model, { dz: 29_000 }).records)).not.toEqual([]);
+    });
+
+    it("needn't with levels, grids and views only, or in an empty project", () => {
+      const viewed = drawn(view);
+      const model = { ...viewed, elements: { ...viewed.elements, [grid.id]: grid } } as ModelState;
+      expect(Object.values(model.elements).map((e) => e.kind)).toEqual(expect.arrayContaining(["level", "grid", "view"]));
+      expect(floorNotes(plan(text, model))).toEqual([BELOW]);
+      expect(floorNotes(plan(text, { ...metric(), elements: {} }))).toEqual([BELOW]);
+    });
+  });
+
+  it("leaves out another linked model that was moved already, whose import isn't merged", () => {
+    // The project doesn't hold that import, and the plan isn't told of other links: the sentence has to be true by itself.
+    const [note] = floorNotes(plan(text, metric()));
+    expect(note).toMatch(/ Move any other linked model of the same site that lines up with it now by the same amount\.$/);
+  });
+
   it("says when it is only some of them", () => {
     const one = landImport(metric(), plan(file([{ name: "Upper", at: 9000 }]), metric(), undefined, "v0").records).model;
     expect(floorNotes(plan(text, one))[0]).toContain("already has levels for some of these floors at other heights.");
@@ -303,7 +341,7 @@ describe("when the project already has levels for these floors", () => {
     const model = { ...near, elements } as ModelState;
     const p = plan(text, model);
     expect(levelsOf(p.records).map(([n]) => n)).toEqual(["Lower", "Upper"]);
-    expect(floorNotes(p)).toEqual([BELOW_AFTER_IMPORTS]);
+    expect(floorNotes(p)).toEqual([BELOW_WITH_CONTENT]);
     expect(levelsOf(plan(text, model, { dz: 29_000 }).records).map(([, z]) => z)).toEqual(expect.arrayContaining([-3500, 3600]));
   });
 });

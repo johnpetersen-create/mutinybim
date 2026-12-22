@@ -10,6 +10,9 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
+import { datumRow } from "../datums/point";
+import { kindRowOf } from "../kinds/rows";
+import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
@@ -364,7 +367,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || levelName(level.name) === levelName(storey.name)) ? level : undefined;
     },
     onImportedLevel: (mm) => importedLevels.some((l) => Math.abs(l.elevationMm - mm) <= LEVEL_MATCH_MM),
-    imports: importedLevels.length > 0 || Object.values(opts.model.elements).some((e) => "provenance" in e && e.provenance?.ifcGlobalId !== undefined),
+    // A physical thing on a level; a level, grid or reference plane is a datum.
+    placed: Object.values(opts.model.elements).some((e) => kindRowOf(e.kind)?.nature === "physical" && !datumRow(e.kind) && elementLevel(opts.model.elements, e) !== null),
   };
   const byElevation = [...levels].sort((a, b) => a.elevationMm - b.elevationMm);
   const levelFor = (p: ImportProduct): Level | null => {

@@ -43,8 +43,8 @@ export interface FloorsBefore {
   readonly kept: (storey: ImportStorey) => Level | undefined;
   /** Whether a floor at this height, mm, lands on a level an earlier import made. */
   readonly onImportedLevel: (elevationMm: number) => boolean;
-  /** Whether an earlier import brought anything in. */
-  readonly imports: boolean;
+  /** Whether anything stands on its levels, drawn there or imported. */
+  readonly placed: boolean;
 }
 
 /**
@@ -58,8 +58,9 @@ export interface FloorsBefore {
  * move would bring the floor the note doesn't suggest the move. Nor does it
  * when more of the other floors are on levels earlier imports made now than
  * would be after the move: the file lines up with those imports as it is.
- * Whatever else earlier imports brought in may or may not line up with this
- * file, which can't be told from here, so the note says when not to move.
+ * Whatever else the project holds, drawn or imported, may or may not line up
+ * with this file, which can't be told from here, so the note says when not to
+ * move.
  */
 export function floorOffsetNote(storeys: readonly ImportStorey[], before: FloorsBefore, units: UnitSystem): FloorOffset | null {
   const stating = storeys.flatMap((storey) => (storey.stated ? [{ storey, stated: storey.stated }] : []));
@@ -98,9 +99,10 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], before: Floors
   const move = `${now < 0 ? "up" : "down"} ${distance(now)}${units === "metric" ? "" : ` (${metresText(Math.abs(now))})`}`;
   const where = inPlace ? `${storeys.length === 1 ? "It" : "They"} came in lined up with the linked model.` : moved;
   const note = `${fact}. ${where} To read the stated ${heights} instead, leave this import unmerged, move the linked model ${move}, and import it again from Main.`;
-  // Another linked model may have been moved before it was imported, so with earlier imports there is no one amount to move it by.
-  const rest = before.imports
-    ? `What earlier imports brought in stays where it is. If it already lines up with this file, leave the linked model where it is, or the two will end up ${distance(now)} apart. If you do move it, check that other linked models of the same site still line up with it.`
-    : "Move any other linked model of the same site by the same amount.";
-  return { note: `${note} ${rest}`, settledByMove: had.map((h) => h.storey.sourceId) };
+  const unless = before.placed
+    ? ` What is already in this model stays where it is. If it lines up with this file now, leave the linked model where it is, or the two will end up ${distance(now)} apart.`
+    : "";
+  // Only one that lines up now: another linked model may have been moved already.
+  const otherLinks = " Move any other linked model of the same site that lines up with it now by the same amount.";
+  return { note: note + unless + otherLinks, settledByMove: had.map((h) => h.storey.sourceId) };
 }
