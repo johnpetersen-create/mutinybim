@@ -19,19 +19,20 @@ export interface IfcAuthoringEvidence {
   readonly originatingSystem?: string | null;
 }
 
-/** A word on its own: no letter or digit, in any script, right before or after it. */
-const word = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?![\\p{L}\\p{N}])`, "iu");
-
-/** Programs known by name, with how their exports spell it. Revit's own IFC exporter signs the header "… Exporter 24.1.0.0 - Default UI". */
+/** Match a product and its optional version/locale, never a filename or the target of an export utility. */
+const product = (body: string) => new RegExp(`^(?:${body})®?(?:[ -]v?\\d+(?:\\.\\d+)*)?(?: \\([a-z]{2,4}\\))?$`, "iu");
 const KNOWN_TOOLS: readonly (readonly [string, RegExp])[] = [
-  ["Revit", word(String.raw`revit|exporter\s+[\d.]+\s*-\s*(?:default|alternate)\s+ui`)],
-  ["Archicad", word("archicad")],
-  ["Tekla Structures", word("tekla")],
-  ["Vectorworks", word("vectorworks")],
-  ["Allplan", word("allplan")],
-  ["Bonsai", word("bonsai|blenderbim")],
-  ["MutinyBIM", word("mutinybim")],
+  ["Revit", product(String.raw`(?:autodesk®? )?revit(?: (?:architecture|structure|mep|lt))?`)],
+  ["Archicad", product("(?:graphisoft )?archicad")],
+  ["Tekla Structures", product("(?:trimble )?tekla structures")],
+  ["Vectorworks", product("vectorworks(?: architect| landmark| spotlight| designer)?")],
+  ["Allplan", product("(?:nemetschek )?allplan")],
+  ["Bonsai", product("bonsai|blenderbim(?: add-on)?")],
+  ["MutinyBIM", product("mutinybim")],
 ];
+
+// Only in FILE_NAME's originating system. An application called "Exporter" is not evidence of Revit.
+const REVIT_EXPORTER = /^\d+(?:\.\d+){3} - Exporter \d+(?:\.\d+){3} - (?:Default|Alternate) UI(?: \d+(?:\.\d+){3})?$/i;
 
 /** The programs this module names the usual way; any other name is the file's own and is quoted. */
 export const KNOWN_IFC_AUTHORING_TOOLS: readonly string[] = KNOWN_TOOLS.map(([name]) => name);
@@ -41,8 +42,8 @@ const PLACEHOLDERS = new Set(["name", "unknown", "any", "none", "n/a", "na", "nu
 
 const MAX_NAME = 60;
 
-function known(values: readonly string[]): string[] {
-  return [...new Set(values.flatMap((v) => KNOWN_TOOLS.filter(([, re]) => re.test(v)).map(([name]) => name)))];
+function known(name: string): string | null {
+  return KNOWN_TOOLS.find(([, re]) => re.test(name))?.[0] ?? null;
 }
 
 /** Control and format characters (right-to-left overrides, zero-width spaces…) removed, spaces collapsed; placeholders dropped. */
@@ -53,6 +54,11 @@ function cleanName(value: string | null | undefined): string | null {
   return text;
 }
 
+/** A quoted name must fit in full and cannot close its quotation or reveal a path. */
+function displayName(name: string): boolean {
+  return name.length <= MAX_NAME && !/[“”"<>/\\]|\.ifc(?:zip|xml)?$/iu.test(name);
+}
+
 /**
  * The program that wrote the file, or null when the file doesn't say or names
  * more than one (a federated file). A known program gets its usual name; an
@@ -61,14 +67,23 @@ function cleanName(value: string | null | undefined): string | null {
  * program.
  */
 export function ifcAuthoringTool(evidence: IfcAuthoringEvidence): string | null {
-  const apps = [...new Map((evidence.applications ?? []).map(cleanName).filter((a): a is string => a !== null).map((a) => [a.toLowerCase(), a])).values()];
-  const fromApps = known(apps);
-  if (fromApps.length === 1 && apps.every((a) => known([a]).length > 0)) return fromApps[0] ?? null;
-  if (apps.length > 1) return null;
-  if (apps.length === 1) return fromApps[0] ?? (apps[0] && apps[0].length <= MAX_NAME ? apps[0] : null);
-  const system = cleanName(evidence.originatingSystem);
-  const fromHeader = system === null ? [] : known([system]);
-  return fromHeader.length === 1 ? fromHeader[0] ?? null : null;
+  let application: string | null = null;
+  for (const raw of evidence.applications ?? []) {
+    // Bound work on untrusted metadata before Unicode normalization. Don't
+    // silently discard an unreadable row and name a different program instead.
+    if (raw && raw.length > 255) return null;
+    const name = cleanName(raw);
+    if (!name) continue;
+    const tool = known(name) ?? name;
+    if (!displayName(tool) || (application && application.toLowerCase() !== tool.toLowerCase())) return null;
+    application = tool;
+  }
+  if (application) return application;
+  const raw = evidence.originatingSystem;
+  if (!raw || raw.length > 255) return null;
+  const system = cleanName(raw);
+  if (!system) return null;
+  return REVIT_EXPORTER.test(system) ? "Revit" : known(system);
 }
 
 /** A FILE_NAME time stamp: ISO 8601, date and time. */
@@ -99,16 +114,16 @@ export function linkedPropertiesAdvice(tool: string | null): LinkedPropertiesAdv
   if (tool === "Revit") {
     return {
       title: "No Revit parameters on this element",
-      body: "This linked model was exported without its Revit parameters. Export it again from Revit to see type and instance values here.",
+      body: "Export it again from Revit to see type and instance values here.",
     };
   }
-  const name = tool === null ? null : cleanName(tool);
+  const name = tool && tool.length <= 255 ? cleanName(tool) : null;
   const from =
-    name === null ? "the program that made it"
+    name === null || !displayName(name) ? "the program that made it"
     : KNOWN_IFC_AUTHORING_TOOLS.includes(name) ? name
-    : `the program that made it (the file names it “${name.slice(0, MAX_NAME)}”)`;
+    : `the program that made it (the file names it “${name}”)`;
   return {
     title: "No properties on this element",
-    body: `This linked model was exported without its property sets. Export it again from ${from}, with property sets included, to see type and instance values here.`,
+    body: `Export it again from ${from}, with property sets included, to see type and instance values here.`,
   };
 }

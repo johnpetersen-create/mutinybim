@@ -214,6 +214,30 @@ describe("the program that wrote a linked file survives conversion", () => {
     expect(await authoringTool(withSource(shifted, "'Autodesk Revit 2024 (ENU)','Revit'"), false)).toBeNull();
   }, 60_000);
 
+  it("keeps advice neutral if the named product is just the target of a converter", async () => {
+    const name = await authoringTool(withSource(NO_HEADER, "'IFC Converter for Revit','Converter'"), true);
+    expect(name).not.toBe("Revit");
+  }, 60_000);
+
+  it("does not identify a federated file by sampling the first applications", async () => {
+    const ids = Array.from({ length: 21 }, (_, i) => i + 1);
+    const getItemsData = jest.fn((read: number[]) => read.map((id) => ({ ApplicationFullName: { value: id === 21 ? "Archicad" : "Revit" } })));
+    const source = { getMetadata: () => null, getItemsOfCategories: () => ({ IFCAPPLICATION: ids }), getItemsData };
+    expect(await readAuthoringTool(source)).toBeNull();
+    expect(getItemsData).not.toHaveBeenCalled();
+    expect(await readAuthoringTool({ ...source, getItemsOfCategories: () => ({ IFCAPPLICATION: [1, 21] }), getItemsData: () => getItemsData([1]) })).toBeNull();
+  });
+
+  it("never shifts a malformed header and still reads reliable application data without metadata", async () => {
+    const source = {
+      getMetadata: () => ({ names: ["f.ifc", "2026-12-21T00:00:00", "A", "B", null, "Other", "Revit", ""] }),
+      getItemsOfCategories: () => ({}), getItemsData: () => [{ ApplicationFullName: { value: "ARCHICAD-64" } }],
+    };
+    expect(await readAuthoringTool(source)).toBeNull();
+    expect(await readAuthoringTool({ ...source, getMetadata: () => { throw new Error("not available"); },
+      getItemsOfCategories: () => ({ IFCAPPLICATION: [1] }) })).toBe("Archicad");
+  });
+
   it("says nothing when the file doesn't say", async () => {
     expect(await authoringTool(withSource(NO_HEADER, null), true)).toBeNull();
   }, 60_000);

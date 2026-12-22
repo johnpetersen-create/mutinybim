@@ -4,9 +4,8 @@
  * property sets (type values), quantity sets, the systems it belongs to and
  * its connection ports. Reads Fragments item data; no three.js here.
  */
-import { linkedGlobalIdSchema } from "@permitzip/bim-kernel";
+import { ifcAuthoringTool, ifcHeaderProgram, linkedGlobalIdSchema } from "@permitzip/bim-kernel";
 import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
-import { ifcAuthoringTool, ifcHeaderProgram } from "@permitzip/bim-kernel";
 
 export interface PropertyRow {
   readonly name: string;
@@ -127,12 +126,27 @@ const MAX_APPLICATIONS = 20;
  * (`ifcHeaderProgram`). Null when the file doesn't say.
  */
 export async function readAuthoringTool(model: AuthoringToolSource): Promise<string | null> {
+  const rows = await model.getItemsOfCategories([/^IFCAPPLICATION$/]);
+  const ids = rows.IFCAPPLICATION ?? [];
+  // A sample cannot rule out a second program later in a federated file.
+  if (ids.length > MAX_APPLICATIONS) return null;
+  if (ids.length) {
+    const items = await model.getItemsData(ids, { attributesDefault: true, relationsDefault: { attributes: false, relations: false } });
+    if (items.length !== ids.length) return null;
+    const applications = items.map((item) => text(item, "ApplicationFullName"));
+    const tool = ifcAuthoringTool({ applications });
+    if (tool !== null) return tool;
+    // Recheck with the header so placeholders can fall back, but a conflict cannot.
+    return ifcAuthoringTool({ applications, ...await headerProgram(model) });
+  }
+  return ifcAuthoringTool(await headerProgram(model));
+}
+
+async function headerProgram(model: AuthoringToolSource) {
   const meta: unknown = await model.getMetadata();
   const names: unknown = typeof meta === "object" && meta !== null ? Reflect.get(meta, "names") : null;
-  const header = Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
-  const ids = Object.values(await model.getItemsOfCategories([/^IFCAPPLICATION$/])).flat().slice(0, MAX_APPLICATIONS);
-  const items = ids.length > 0 ? await model.getItemsData(ids, { attributesDefault: true, relationsDefault: { attributes: false, relations: false } }) : [];
-  return ifcAuthoringTool({ applications: items.map((item) => text(item, "ApplicationFullName")), ...ifcHeaderProgram(header) });
+  // Filtering invalid fields would shift the preprocessor or authorization into the program slot.
+  return ifcHeaderProgram(Array.isArray(names) && names.length === 7 && names.every((n) => typeof n === "string") ? names : []);
 }
 
 type Related = (item: ItemData, relation: string) => ItemData[];

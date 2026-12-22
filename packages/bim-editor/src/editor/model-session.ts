@@ -1918,15 +1918,22 @@ export class ModelSession {
     let problem: string | null = null
     let authoringTool: string | null = null
     try {
-      ;[properties, authoringTool] = await Promise.all([
-        this.viewer.referenceProperties(pick.referenceId, pick.localId),
-        this.viewer.referenceAuthoringTool(pick.referenceId),
-      ])
+      properties = await this.viewer.referenceProperties(pick.referenceId, pick.localId)
     } catch (err) {
       console.error('[ModelSession] reading linked element properties failed', { referenceId: pick.referenceId, localId: pick.localId, err })
       problem = "This element's properties couldn't be read. Select it again; if it keeps happening, reload the page."
     }
     if (token !== this.selectionToken) return pick
+    // Older viewers need not provide authoring metadata. A failed hint must
+    // not hide the element's attributes, GlobalId or linked Revit parameters.
+    if (properties && !properties.groups.length && !hasRevit) {
+      try {
+        authoringTool = await this.viewer.referenceAuthoringTool?.(pick.referenceId) ?? null
+      } catch {
+        authoringTool = null
+      }
+      if (this.disposed || token !== this.selectionToken) return pick
+    }
     const globalId = properties?.attributes.find((a) => a.name === 'GlobalId')?.value ?? null
     const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null, authoringTool } as const
     if (!hasRevit || !ref || !properties) {

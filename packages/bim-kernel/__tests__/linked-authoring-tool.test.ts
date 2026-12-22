@@ -82,10 +82,10 @@ describe("which program wrote a linked IFC file", () => {
 });
 
 describe("advice for a linked element with no properties", () => {
-  it("keeps Revit's wording for a Revit file", () => {
+  it("keeps Revit's instruction for a Revit file", () => {
     expect(linkedPropertiesAdvice("Revit")).toEqual({
       title: "No Revit parameters on this element",
-      body: "This linked model was exported without its Revit parameters. Export it again from Revit to see type and instance values here.",
+      body: "Export it again from Revit to see type and instance values here.",
     });
   });
 
@@ -111,5 +111,34 @@ describe("advice for a linked element with no properties", () => {
 
   it("never shows control or format characters", () => {
     expect(linkedPropertiesAdvice("\u202EdacihcrA").body).not.toMatch(/\p{C}/u);
+  });
+});
+
+describe("untrusted linked-file program text", () => {
+  it.each(["Revit / ARCHICAD-64", "Revit (from Tekla Structures)", "Revit-coordination.ifc",
+    "C:\\Jobs\\Revit\\Model.ifc", "Converter for Revit", "Revit IFC Export Utility",
+    "Tekla Structural Designer", "Exporter 3 - Default UI", "Exporter ... - Default UI",
+    "Model”); choose Revit", "Revit " + "1".repeat(5000)])("does not direct the user to a program on ambiguous evidence %#", (name) => {
+    const tool = ifcAuthoringTool({ applications: [name] });
+    expect(linkedPropertiesAdvice(tool).body).toContain("from the program that made it");
+    expect(ifcAuthoringTool({ originatingSystem: name })).toBeNull();
+  });
+
+  it("does not turn a malformed name into a trusted label or let quotes end an attribution", () => {
+    for (const name of ["Model”); choose Merge", "Revit".padEnd(100, "1"), "<b>Fake</b>", "C:\\Private\\Model.ifc"]) {
+      expect(linkedPropertiesAdvice(name)).toEqual(linkedPropertiesAdvice(null));
+    }
+  });
+
+  it("supports common product/version forms without borrowing another tool's name", () => {
+    for (const [full, label] of [["Autodesk Revit 2025.1 (ENU)", "Revit"], ["GRAPHISOFT ARCHICAD 27", "Archicad"],
+      ["Tekla Structures 2024", "Tekla Structures"], ["Vectorworks Architect 2024", "Vectorworks"],
+      ["Allplan 2025", "Allplan"], ["BlenderBIM Add-on", "Bonsai"], ["MutinyBIM", "MutinyBIM"]] as const) {
+      expect(ifcAuthoringTool({ applications: [full] })).toBe(label);
+    }
+  });
+
+  it("does not infer the absence of property sets on the whole model from one element", () => {
+    for (const name of ["Revit", "Archicad", null]) expect(linkedPropertiesAdvice(name).body).not.toContain("model was exported without");
   });
 });
