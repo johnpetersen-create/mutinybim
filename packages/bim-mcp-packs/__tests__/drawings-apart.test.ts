@@ -125,6 +125,7 @@ describe("the opt-in drawing tools, apart", () => {
 
   it("hands nothing over when the caller's access ended while it was drawn", async () => {
     const drawings: SavedDrawings = {
+      ...savedDrawingsHere,
       image: async (...args) => {
         const drawn = await savedDrawingsHere.image(...args);
         drop?.();

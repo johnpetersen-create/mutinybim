@@ -38,6 +38,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setSection`](#buildingsetsection): Re-section existing columns or beams in place (`PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section name) and keeps its id, mark, placement, phase and construction stage — no delete and redraw.
 - [`building.rebarMat`](#buildingrebarmat): Draw independent straight reinforcing bars (struct.rebar) in two perpendicular sets centered on the supplied point. xCount bars parallel to X have cut length xLength, and likewise for Y.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.).
+- [`building.foundationType`](#buildingfoundationtype): Creates a foundation construction type (`family`: pad, continuous, pedestal or pier) with its `mark`, size and reinforcement exactly as typed, and returns `{ id, mark }`.
+- [`building.assignFoundationType`](#buildingassignfoundationtype): Gives footings, pedestals or piers a foundation type, so they print its mark and share its schedule row.
+- [`building.duplicateFoundationType`](#buildingduplicatefoundationtype): Copies a foundation type under the next alternate mark (F5.0 becomes F5.0A, then F5.0B) and returns `{ id, mark }`.
+- [`building.renameFoundationType`](#buildingrenamefoundationtype): Renames a foundation type's mark.
+- [`building.previewFoundationTypes`](#buildingpreviewfoundationtypes): Reads the model and returns the foundation types its untyped footings, pedestals and piers would get (mark, family, size, the marks they print today and the elements).
 - [`building.joinFootings`](#buildingjoinfootings): Joins two or more footings into one whose footprint is the exact union of theirs (an L stays an L, never a bounding rectangle).
 - [`building.buttFooting`](#buildingbuttfooting): Links a strip footing to the pad footings it runs into (`struct.footing_butts_to`).
 - [`building.unbuttFooting`](#buildingunbuttfooting): Releases a strip footing from some or all of the pads it butts to (`from`; all when omitted).
@@ -79,7 +84,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setOpeningSill`](#buildingsetopeningsill): Give a door, window or opening its own sill above its wall's base, stored as `opening.sill_mm` (the only sill key any reader takes; a value such as `architecture.sill_height` is no sill). null clears it, so the opening takes its type's sill again, else the default (0 for a door, 900 mm otherwise).
 - [`building.glazingDividers`](#buildingglazingdividers): Read the horizontal and vertical divider positions of a glazed single swing door, including values inherited from its type.
 - [`building.setGlazingDividers`](#buildingsetglazingdividers): Divide the glass in a glazed single swing door.
-- [`building.sectionalDoor`](#buildingsectionaldoor): Create a sectional overhead door, a persisted element type with derived fixed headroom, backroom, sideroom, and operator service zones, then return the hosted door id.
+- [`building.sectionalDoor`](#buildingsectionaldoor): Create a sectional door and return its id.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
 - [`building.opening`](#buildingopening): Place a cased passage with jambs and head trim and no door leaf.
@@ -91,6 +96,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
+- [`building.zoneCeilingAssembly`](#buildingzoneceilingassembly): Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points.
 - [`building.previewSpaceDelete`](#buildingpreviewspacedelete): Rehearses deletion of one saved native space by exact ID.
 - [`building.previewSpaceRejoin`](#buildingpreviewspacerejoin): Rehearses the native rejoin of one saved split by exact parent ID.
 - [`building.passageBottleneckEvidence`](#buildingpassagebottleneckevidence): Compare up to 32 explicitly selected plan sections by modeled width.
@@ -109,7 +115,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.reviewHostedFinish`](#buildingreviewhostedfinish): Review a strictly interior flat rectangular cloud finish in an exact saved native space, under one uncut native rectangular slab on the next story.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure for a dashed plan boundary with no board in 3D or IFC) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there.
 - [`building.setCeilingThickness`](#buildingsetceilingthickness): Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before.
-- [`building.layers`](#buildinglayers): A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie).
+- [`building.layers`](#buildinglayers): A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie).
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
 - [`building.copyToLevels`](#buildingcopytolevels): Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels).
 - [`building.thermalShellFromLink`](#buildingthermalshellfromlink): Turns a linked IFC's walls, doors, windows and rooms on one level into a native analytical thermal shell, for a model whose architecture is only a link: `building.spaceBoundaries`, `thermal.compileEpJson` and `mechanical.designDayLoads` then have closed rooms to read.
@@ -132,6 +138,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.loadTemplates`](#buildingloadtemplates): Lists all `load_template` definitions with live per-instance quantities, per-service breakdown, linked `load_point` count, and rolled-up building totals.
 - [`building.placeTemplateLoads`](#buildingplacetemplateloads): Instantiates or updates synced `load_point` instances linked to a `load_template` across run ends, spaces, zones, points, parts, or logical sources (projecting to each instance's service).
 - [`building.deleteLoadTemplate`](#buildingdeleteloadtemplate): Deletes an unused `load_template` from the service catalog (refused if linked load points still reference it).
+- [`building.roomAssemblyProvenance`](#buildingroomassemblyprovenance): Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it.
 - [`building.lockableCategories`](#buildinglockablecategories): List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
 - [`building.inspectAssembly`](#buildinginspectassembly): Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id and its R/U from its layers, `boundary.condition` override). `effective` is the U/R EnergyPlus gets and where it came from (authored, layer set, material, default); `incompleteFields` names every missing piece in words, including each layer-set layer with no conductivity, and is empty only when nothing is missing.
 
@@ -1606,6 +1613,143 @@ export default defineScript({
 
 </details>
 
+## building.foundationType
+
+Creates a foundation construction type (`family`: pad, continuous, pedestal or pier) with its `mark`, size and reinforcement exactly as typed, and returns `{ id, mark }`. A schedule row is one type however many footings name it. Leave `mark` out for the compact default (`F5.0` for a square pad, `CF5.0-2.5` for a strip, the next `PD#` or `P#`, the next free alternate such as `F5.0A` when taken); a mark another type already has is refused. `width` is a pad's length, a strip's width, a pedestal's width or a pier's diameter; `thickness` is a footing's depth; `height` and `penetration` are for pedestals and piers. Include element_type in reads.kinds to check marks. Omit undecided values.
+
+```ts
+foundationType(ctx: ScriptContext, spec: FoundationTypeSpec): { readonly id: string; readonly mark: string }
+```
+
+Topics: foundation type, footing type, pad footing schedule, continuous footing schedule, pier schedule, pedestal schedule, footing mark, F5.0, CF5.0-2.5, top reinforcement, bottom reinforcement, alternate type, concrete quantity summary, struct.foundation_type, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["element_type", "component"] },
+  parameters: {},
+  run(ctx) {
+    const f5 = building.foundationType(ctx, { family: "pad", width: units.ft(5), depth: units.ft(5), thickness: units.in(18), topReinf: "(2) #5 T&B EW" });
+    const alt = building.duplicateFoundationType(ctx, f5.id);
+    ctx.report("Types", { first: f5.mark, alternate: alt.mark });
+  },
+});
+```
+
+</details>
+
+## building.assignFoundationType
+
+Gives footings, pedestals or piers a foundation type, so they print its mark and share its schedule row. Keeps existing dimensions. Types can supply missing dimensions. Add the Check field to see differences.
+
+```ts
+assignFoundationType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string): void
+```
+
+Topics: assign foundation type, footing type, foundation type, footing mark, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["element_type", "component"] },
+  parameters: {},
+  run(ctx) {
+    const f = building.footing(ctx, { level: "L1", at: { x: units.ft(0), y: units.ft(0) }, width: units.ft(5), depth: units.ft(5), thickness: units.in(18) });
+    const t = building.foundationType(ctx, { family: "pad", width: units.ft(5), depth: units.ft(5), thickness: units.in(18) });
+    building.assignFoundationType(ctx, f, t.id);
+  },
+});
+```
+
+</details>
+
+## building.duplicateFoundationType
+
+Copies a foundation type under the next alternate mark (F5.0 becomes F5.0A, then F5.0B) and returns `{ id, mark }`. The original and the elements that name it are unchanged; change the copy, then assign it.
+
+```ts
+duplicateFoundationType(ctx: ScriptContext, typeId: string): { readonly id: string; readonly mark: string }
+```
+
+Topics: duplicate foundation type, alternate footing type, F5.0A, foundation type, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["element_type", "component"] },
+  parameters: {},
+  run(ctx) {
+    const f5 = building.foundationType(ctx, { family: "pad", width: units.ft(5), depth: units.ft(5), thickness: units.in(18) });
+    const alt = building.duplicateFoundationType(ctx, f5.id);
+  },
+});
+```
+
+</details>
+
+## building.renameFoundationType
+
+Renames a foundation type's mark. Every plan tag that reads the type follows. A mark another type of the same schedule already has is refused.
+
+```ts
+renameFoundationType(ctx: ScriptContext, typeId: string, mark: string): void
+```
+
+Topics: rename foundation type, footing mark, foundation type, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["element_type", "component"] },
+  parameters: {},
+  run(ctx) {
+    const t = building.foundationType(ctx, { family: "pad", width: units.ft(5), depth: units.ft(5), thickness: units.in(18) });
+    building.renameFoundationType(ctx, t.id, "F5.5");
+  },
+});
+```
+
+</details>
+
+## building.previewFoundationTypes
+
+Reads the model and returns the foundation types its untyped footings, pedestals and piers would get (mark, family, size, the marks they print today and the elements). Include component and element_type in reads.kinds. Preview only.
+
+```ts
+previewFoundationTypes(ctx: ScriptContext): readonly FoundationTypeProposal[]
+```
+
+Topics: preview foundation types, migrate footing marks, legacy footing marks, foundation type, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const proposals = building.previewFoundationTypes(ctx);
+    ctx.report("Proposed types", { count: proposals.length });
+  },
+});
+```
+
+</details>
+
 ## building.joinFootings
 
 Joins two or more footings into one whose footprint is the exact union of theirs (an L stays an L, never a bounding rectangle). Explicit only: footings that overlap are never merged on their own, and a join states nothing about structural continuity. Tops must match within `tolerance` (default 1 mm, at most 50 mm). Footings of the same thickness join into one thickness. Footings of different thickness at the same top join into ONE footing with a stepped bottom (`struct.footing_steps`): each depth covers the area that is at least that deep, the overlap is counted once at the deeper depth, depths within the tolerance are one depth, and a deeper stretch that would enclose a hole is refused; section, 3D, schedule and takeoff follow the steps, and no single thickness is invented. A different class, type or material refuses unless `onConflict: "keepSurvivor"`, which keeps the survivor's and lists what it overrode. Tags and dimensions on a footing that goes away: `annotations: "retarget"` (default) moves each tag to the survivor (it then reads the survivor's mark, and the result says so) and each dimension reference whose footing has the survivor's very same position, and refuses, naming each and changing nothing, when any other can't be kept truthfully; `"drop"` also deletes just those; `"detach"` leaves them orphaned in place; `"refuse"` refuses if there are any. Footings that don't overlap or share an edge, meet only at a corner, or would enclose a hole are refused. The survivor (the first, or `survivor`) keeps its id, mark, type, class, material and schedule row; the others are deleted, their marks recorded in `struct.footing_joined_from`, and undo restores them. Release linked cuts first with `building.unbuttFooting`. Read `levels`, `component`, `drawing_item` and `dimension`, plus `view` and `sheet` for annotation owners. Returns `{ id, absorbed, areaMm2, volumeMm3, corners, depthsMm, overridden, droppedAnnotations, retargetedAnnotations, detachedAnnotations }`; the volume counts the concrete once. A footing with a stepped bottom exports to IFC as stacked solids and comes back linked, not native.
@@ -2538,13 +2682,13 @@ export default defineScript({
 
 ## building.moveWallEnd
 
-Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
+Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`. A straight trim or extension keeps wall-face parts in place and refuses a cut through a mount or its recess. See trim-wall-at-device.
 
 ```ts
 moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void
 ```
 
-Topics: wall, stretch, endpoint, corner, join, architecture
+Topics: wall, stretch, endpoint, corner, join, architecture, trim wall, extend wall, wall start, hosted device, receptacle
 
 <details><summary>Example script</summary>
 
@@ -2987,7 +3131,7 @@ export default defineScript({
 
 ## building.sectionalDoor
 
-Create a sectional overhead door, a persisted element type with derived fixed headroom, backroom, sideroom, and operator service zones, then return the hosted door id. Its generic clearances need project review against the selected manufacturer.
+Create a sectional door and return its id. Edit the type to change panels, track, lift or operator on doors without overrides. Older doors may have copies. Clear their matching overrides with null to inherit. Verify the fixed clearance zones against manufacturer data after edits.
 
 ```ts
 sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string
@@ -3330,6 +3474,33 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.space(ctx, { level: "L1", number: "101", name: "Conference", use: "conference_meeting", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], ceilingHeight: units.ft(9) });
+  },
+});
+```
+
+</details>
+
+## building.zoneCeilingAssembly
+
+Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points. Pins room, level, host, type and declared material/layer reference owners. Missing and ambiguous sources, partial agreement and known disagreement stay distinct. No floor, finish or assembly equivalence is inferred.
+
+```ts
+zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport
+```
+
+Topics: room, zone, ceiling, assembly, zone ceiling, ceiling evidence, material references, authored source
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // On a complete saved model with this native member-spaces zone:
+    ctx.report("Zone ceiling evidence", building.zoneCeilingAssembly(ctx, { zoneId: "thermal-east" }));
   },
 });
 ```
@@ -4247,15 +4418,15 @@ export default defineScript({
 
 ## building.layers
 
-A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.
+A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie). Its own layer set, else its type's; null when it names none.
 
 ```ts
 layers(ctx: ScriptContext, elementId: string): ElementLayers | null
 ```
 
-Topics: layers, material layers, layer set, assembly, build-up, ifc import, ifc export, exterior side, wall layers, slab layers
+Topics: layers, material layers, layer set, assembly, build-up, ifc import, ifc export, exterior side, wall layers, slab layers, material colour, ifc colours
 
-Search phrases: what layers does this wall have, read wall build-up, layers from ifc
+Search phrases: what layers does this wall have, read wall build-up, layers from ifc, what colour did this ifc material come in
 
 <details><summary>Example script</summary>
 
@@ -4267,7 +4438,9 @@ Search phrases: what layers does this wall have, read wall build-up, layers from
  * An IFC import brings in a wall's, slab's or roof's layer build-up when the
  * file places it (IfcMaterialLayerSetUsage) and it fits the element: each
  * layer's material, thickness and order, and for a wall the face its first
- * layer is on. Layers that would contradict the element are left off, with a
+ * layer is on. A material it makes has the surface colour and transparency the
+ * file states, or neutral grey (#a6a6a6) when the file states no one colour;
+ * a material this model already has keeps its own. Layers that would contradict the element are left off, with a
  * note in the import report. `building.layers` reads them back, exterior (or
  * top) layer first, and says whether they add up to the element's thickness
  * (`fits`), the same check the import and the IFC export make.
@@ -4292,6 +4465,7 @@ export default defineScript({
         layerSet: layers.name ?? layers.layerSet,
         firstLayerOn: layers.exteriorSide ?? (el.kind === "wall" ? "not set" : "top"),
         layers: layers.layers.map((l) => `${l.material ?? l.materialId} ${l.thicknessMm} mm${l.function ? ` (${l.function})` : ""}`),
+        colors: layers.layers.map((l) => `${l.color ?? "unknown"}${l.opacity !== null && l.opacity < 1 ? ` at ${Math.round(l.opacity * 100)} % opaque` : ""}`),
         totalMm: layers.totalMm,
         thicknessMm: layers.thicknessMm,
         fits: layers.fits,
@@ -5145,6 +5319,43 @@ export default defineScript({
   run(ctx) {
     building.loadTemplate(ctx, { key: "TEMP-UNIT", name: "Temp Unit", items: [{ service: "power", values: { va: 5000 } }] });
     building.deleteLoadTemplate(ctx, "TEMP-UNIT");
+  },
+});
+```
+
+</details>
+
+## building.roomAssemblyProvenance
+
+Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it. Read the source and level IDs, and the type IDs for inherited values. Slabs are section context, not room ownership. Only a ceiling with this space as its stored host and covering the point is measured. Give `floorFinishId` to read a placed floor finish over the point, with its own material source. Read ordered layers and total thickness from a loaded pack (`registered`) or a saved model entry (`project`, with `projectRecordId`). Partial reads include saved project layer sets. `finishLayerCatalogue` can supply a matching external library entry with its source. It cannot replace a registered or project set. Each read record says if it is native or a copy from a linked model (link, element, version). Absent, unread and detached sources are distinct. No linked geometry, room-wide assembly, offset or sloped slab, and no finish inferred from a slab or ceiling.
+
+```ts
+roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport
+```
+
+Topics: room assembly, layer sets, finish layers, layer catalogue, room provenance, ceiling height, floor slab, structure above, room materials, source provenance, room finish, floor finish, linked copy
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lower = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const upper = building.level(ctx, { name: "Upper floor", elevation: units.m(3.3) });
+    const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+    const outline = [at(0, 0), at(5, 0), at(5, 4), at(0, 4)];
+    const spaceId = building.space(ctx, { level: lower, name: "Meeting room", number: "101", outline, ceilingHeight: units.m(2.6) });
+    const floorSlabId = building.floor(ctx, { level: lower, points: outline, thickness: units.m(0.18) });
+    const structureSlabId = building.floor(ctx, { level: upper, points: outline, thickness: units.m(0.30) });
+    const ceilingId = building.ceiling(ctx, { level: lower, space: spaceId, outline, height: units.m(2.7), material: "architecture.act_ceiling" });
+    const floorFinishId = ctx.id("finish");
+    ctx.edit({ type: "create_element", elementId: floorFinishId, levelId: lower, kind: "component", category: "floor_finish", label: "Sheet vinyl", values: { "material.id": "architecture.sheet_vinyl", "material.layer_set": "sample:finish-a" }, placement: { kind: "point", position: { x: 2500, y: 2000 } }, size: { widthMm: 5000, depthMm: 4000 } });
+    // The statement is 2.6 m above the level, the ceiling is drawn at 2.7 m, and the slab underside is at 3.0 m.
+    ctx.report("Room assembly at the probe", building.roomAssemblyProvenance(ctx, { spaceId, at: at(2, 2), floorSlabId, ceilingId, structureSlabId, floorFinishId, finishLayerCatalogue: { source: "Example finishes, revision 1", entry: { id: "sample:finish-a", layers: [{ materialId: "architecture.sheet_vinyl", thicknessMm: 3, function: "finish" }] } } }));
   },
 });
 ```

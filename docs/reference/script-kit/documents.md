@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
 - [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
+- [`documents.gridHeads`](#documentsgridheads): Controls how a plan prints its grid heads (the bubbles).
 - [`documents.structuralAnnotation`](#documentsstructuralannotation): Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel.
 - [`documents.previewPublicationMetadata`](#documentspreviewpublicationmetadata): Review client correspondence address, physical site location, official contact, contract ID and drawing code as separate sourced facts.
 - [`documents.stagePublicationMetadata`](#documentsstagepublicationmetadata): Stage the exact reviewed registry and an optional fresh native paper draft for ordinary model approval.
@@ -30,7 +31,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.sheets`](#documentssheets): Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock` (the one it prints with: a library title block's name, else the built-in id), `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`) for every live sheet.
 - [`documents.planView`](#documentsplanview): A floor plan of one level (discipline, scale, `viewTopRef`: "level_above" | "associated_level" | "unlimited", `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detailLevel, symbolScale, showLineCodes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (wall-clear stacked-run offsets & chase tags), `showReferenceDisciplines`, per-category/service overrides incl. singleLineBelow, `hideDrafting`); returns the view id.
 - [`documents.planPicks`](#documentsplanpicks): Lists the authored elements a saved floor or reflected ceiling plan's drawing can pick at a model point, best first, using its crop and visibility.
-- [`documents.setView`](#documentssetview): Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed.
+- [`documents.setView`](#documentssetview): Stagger overlapping grid bubbles with `gridHeadOffsets` (grid IDs to signed paper lengths, e.g. { g: units.mm(6) }, both ends, positive to the right looking along the grid, {} resets).
 - [`documents.hideLinkedElements`](#documentshidelinkedelements): Hides linked IFC elements in one view, one by one, by GlobalId: an old rooftop unit modelled as an IfcBuildingElementProxy goes, while the trees, trim and gutters of that same category still draw.
 - [`documents.showLinkedElements`](#documentsshowlinkedelements): Shows linked IFC elements a view hides one by one (`documents.hideLinkedElements`) again: name them in `globalIds`, or leave it out to show every one of that link.
 - [`documents.viewTemplate`](#documentsviewtemplate): Creates or updates a reusable first-class view template (`kind: "view_template"`) locking any combination of `view_range`, `category_overrides`, `detail_level`, `visual_style`, `discipline`, `annotations`, and pack-owned `pack_props` (such as `circuitGraphics`). `hideDrafting` is copied onto bound views when `category_overrides` is locked; `"tags"` hides every tag (placed ones included; `"explicit_tags"` hides only the placed ones), and enlarged-plan callouts stay until `"callouts"` is listed.
@@ -274,6 +275,35 @@ export default defineScript({
       conditions: { ...conditions, ambient: { value: -20, unit: "degC" } }, metrics: ["heating_output"],
     });
     ctx.report("Outside the tested extent", colder);
+  },
+});
+```
+
+</details>
+
+## documents.gridHeads
+
+Controls how a plan prints its grid heads (the bubbles). New plans jog overlapping bubbles automatically. Older plans keep their original layout until you set `auto: true`. Only the drawing changes: the grid lines, names, ids and dimensions never move, and the same model and view always print the same jogs. `place` puts a head where you want it (the grid's id or name, the `end` of the grid line, and `offset`, the signed paper length from the line in paper millimetres, within 60); a placed head is never moved by the automatic layout. `clear` restores paired `setView` offsets if present, otherwise the view layout (grid names, or "all"). `auto: false` disables automatic jogging without clearing manual placements. Offsets are paper millimetres, so they hold when the plan's scale changes. Only this view changes.
+
+```ts
+gridHeads(ctx: ScriptContext, viewId: string, spec: GridHeadsSpec): void
+```
+
+Topics: grid, grid head, grid bubble, jog, jogged grid, overlapping bubbles, grid labels, plan annotation, view properties, drafting, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["grid", "view"] },
+  parameters: {},
+  run(ctx) {
+    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
+    building.grid(ctx, { level: "L1", label: "J", from: { x: units.ft(0), y: units.ft(-6) }, to: { x: units.ft(0), y: units.ft(26) } });
+    building.grid(ctx, { level: "L1", label: "K", from: { x: units.ft(1), y: units.ft(-6) }, to: { x: units.ft(1), y: units.ft(26) } });
+    documents.gridHeads(ctx, plan, { place: [{ grid: "K", end: "start", offset: units.mm(-12) }] });
   },
 });
 ```
@@ -1208,7 +1238,7 @@ export default defineScript({
 
 ## documents.setView
 
-Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example). `references` sets how linked models draw in the view, per link (`linkedPlacementId ?? linkedModelId`): `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }` hides that IFC category; each link named replaces its display, `null` resets it, links left out keep theirs. An option setView doesn't read is refused with the closest real one, never saved as an empty edit.
+Stagger overlapping grid bubbles with `gridHeadOffsets` (grid IDs to signed paper lengths, e.g. { g: units.mm(6) }, both ends, positive to the right looking along the grid, {} resets). Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup`, `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example). `references` sets how linked models draw in the view, per link (`linkedPlacementId ?? linkedModelId`): `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }` hides that IFC category; each link named replaces its display, `null` resets it, links left out keep theirs. An option setView doesn't read is refused with the closest real one, never saved as an empty edit.
 
 ```ts
 setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void
@@ -3254,13 +3284,13 @@ export default defineScript({
 
 ## documents.exportModel
 
-Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
+Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Also queues a 3D mesh, BIM, or AutoCAD CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary AutoCAD R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a paper-space sheet (`{ sheet }`). An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
 
 ```ts
 exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 ```
 
-Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, autocad, sketchup, blender, rhino, cad, mesh, part, download, pdf time limit, export_note
+Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, autocad, sketchup, blender, rhino, cad, mesh, part, download, pdf time limit, export_note, export ifc, ifc 4.3, skipped, left out
 
 <details><summary>Example script</summary>
 

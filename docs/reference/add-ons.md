@@ -114,9 +114,9 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 5 |
-| Block tables | 6 |
+| Block tables | 7 |
 | Built-in part types | 41 |
-| Calculations | 16 |
+| Calculations | 18 |
 | Clearance purposes | 1 |
 | Commands | 6 |
 | Connector end types | 6 |
@@ -200,18 +200,18 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 9 |
+| Add-on library rows | 14 |
 | Block dependencies | 1 |
 | Bodies by class | 10 |
 | Calculation sheets | 2 |
-| Calculations | 5 |
+| Calculations | 6 |
 | Catalog record types | 1 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
-| Element classes | 17 |
+| Element classes | 18 |
 | Element kinds | 1 |
 | Field providers | 2 |
-| Field resolvers | 2 |
+| Field resolvers | 3 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 11 |
@@ -228,7 +228,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
 | Symbols | 17 |
-| Tag style presets | 3 |
+| Tag style presets | 4 |
 | View graphics | 1 |
 | Zone purposes | 1 |
 

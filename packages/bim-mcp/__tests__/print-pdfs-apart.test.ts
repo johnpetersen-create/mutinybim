@@ -299,6 +299,94 @@ export default defineScript({ kind: "layout", reads: { kinds: ["sheet"] }, param
   });
 });
 
+describe("whole sets, with a stand-in for the renderer", () => {
+  const model = withSheets("sets", "a", "b", "c", "d");
+  const pools: ViewRenderers[] = [];
+  const children: ChildProcess[] = [];
+  /** Draws a set titled "quick" at once, dies on one titled "crash" or "killed", and never finishes any other. */
+  const pool = (limits: ConstructorParameters<typeof ViewRenderers>[0]) => {
+    const made = new ViewRenderers(limits, () => {
+      const child = spawn(process.execPath, ["-e", `
+        let title;
+        process.on("message", (m) => {
+          if (m.job) title = m.job.task.drawingSet?.set.title ?? (m.job.task.digests.sheetIds[0] === "slow" ? "slow" : "digests");
+          if (m.draw && title === "crash") process.exit(7);
+          if (m.draw && title === "killed") process.kill(process.pid, "SIGKILL");
+          if (m.draw && title === "digests") process.send({ digests: [], index: 0 }, () => process.send({ done: true }));
+          if (m.draw && title === "quick") process.send({ drawnSet: { set: { pdf: { bytes: new Uint8Array([37]), pages: [] }, sheets: [], references: [], printNotes: [], sheetPdfs: [] }, digests: [] }, index: 0 }, () => process.send({ done: true }));
+        });
+        process.on("disconnect", () => process.exit(0));
+      `], { stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced" });
+      children.push(child);
+      return child;
+    });
+    pools.push(made);
+    return made;
+  };
+  const set = (title: string, sheets: readonly string[]) => ({ purpose: "print", fontDir: "", set: { title, sheets, projectName: "", renderer: "r", snapshotSha256: "x" } }) as const;
+
+  afterEach(() => {
+    for (const p of pools.splice(0)) p.close();
+    for (const c of children.splice(0)) c.kill("SIGKILL");
+  });
+
+  it("gives a bigger set more time, up to a most", async () => {
+    const renderers = pool({ printTimeoutMs: 200, printSheets: 1, printSheetMs: 200, printMaxMs: 500 });
+    for (const [sheets, words] of [[["a"], "0.2 s"], [["a", "b"], "0.4 s"], [["a", "b", "c", "d"], "0.5 s"]] as const) {
+      await expect(renderers.drawingSet(model, set("slow", sheets), {})).rejects.toThrow(`Printing the set ran past ${words} and was stopped. Nothing was printed. Choose fewer sheets at a time, or give the 3D views on them a tighter crop box.`);
+    }
+    // The whole Showcase (175 sheets) has taken 67 s on the slowest machine measured.
+    const { printTimeoutMs, printSheets, printSheetMs, printMaxMs } = VIEW_RENDER_LIMITS;
+    expect(printTimeoutMs + (175 - printSheets) * printSheetMs).toBeGreaterThan(67_000 * 5);
+    expect(printMaxMs).toBeGreaterThan(printTimeoutMs);
+  });
+
+  it("names the job it stopped, and what that left undone", async () => {
+    const renderers = pool({ printTimeoutMs: 300, printMaxMs: 300 });
+    const smaller = "Choose fewer sheets at a time, or give the 3D views on them a tighter crop box.";
+    await expect(renderers.drawingSet(model, { ...set("slow", ["a"]), purpose: "issue" }, {})).rejects.toThrow(`Drawing the set to issue ran past 0.3 s and was stopped. Nothing was written. ${smaller}`);
+    await expect(renderers.drawingSet(model, set("killed", ["a"]), {})).rejects.toThrow(`The system stopped the view renderer (SIGKILL), possibly because of memory pressure. Nothing was printed. ${smaller}`);
+    await expect(renderers.drawingSet(model, set("crash", ["a"]), {})).rejects.toThrow("The view renderer stopped early (exit 7). Nothing was printed.");
+    // The stand-in never answers a check of a sheet called "slow".
+    await expect(renderers.sheetDigests(model, { sheetIds: ["slow"], sheet: { projectName: "" } }, {})).rejects.toThrow(`Checking how the sheets draw now ran past 0.3 s and was stopped. ${smaller}`);
+    const gone = new AbortController();
+    const waiting = renderers.drawingSet(model, set("slow", ["a"]), { signal: gone.signal });
+    await until(() => renderers.stats().running === 1);
+    gone.abort();
+    await expect(waiting).rejects.toThrow("Printing the set was stopped: nobody was waiting for it any more. Nothing was printed.");
+  });
+
+  it("waits out other drawings for an approved issue, whose own time starts with its turn, and refuses a print in words", async () => {
+    const renderers = pool({ printTimeoutMs: 1000, printMaxMs: 1000, maxQueued: 0 });
+    const ahead = renderers.drawingSet(model, set("slow", ["a"]), {}).catch((err: Error) => err.message);
+    await until(() => renderers.stats().running === 1);
+    await expect(renderers.drawingSet(model, set("quick", ["a"]), {})).rejects.toThrow("The server is making 1 other drawings and 0 more are waiting, as many as it takes. Nothing was printed. Try again in a minute.");
+    const first = renderers.drawingSet(model, set("slow", ["a"]), { approved: true }).catch((err: Error) => err.message);
+    const second = renderers.drawingSet(model, set("quick", ["a"]), { approved: true });
+    expect(await ahead).toContain("ran past 1 s");
+    // Two seconds after it was asked for, past its own one.
+    expect(await first).toContain("ran past 1 s");
+    expect((await second).set.pdf.bytes).toHaveLength(1);
+    expect(renderers.stats()).toMatchObject({ running: 0, waiting: 0 });
+  });
+
+  it("keeps approved issue checks queued across a crashed worker and lets the next job run", async () => {
+    const renderers = pool({ maxQueued: 0 });
+    const failed = renderers.drawingSet(model, set("crash", ["a"]), {});
+    const check = { sheetIds: ["a"], sheet: { projectName: "" } };
+    const approved = renderers.sheetDigests(model, check, { approved: true });
+    await expect(renderers.sheetDigests(model, check, {})).rejects.toThrow("as many as it takes");
+    await expect(failed).rejects.toThrow("stopped early (exit 7)");
+    await expect(approved).resolves.toEqual([]);
+    expect((await renderers.drawingSet(model, set("quick", ["a"]), {})).set.pdf.bytes).toHaveLength(1);
+    expect(renderers.stats()).toMatchObject({ running: 0, waiting: 0 });
+  });
+
+  it("refuses an issue whose sheets didn't all come back", async () => {
+    await expect(pool({}).drawingSet(model, { ...set("quick", ["a"]), purpose: "issue" }, {})).rejects.toThrow("The view renderer left a sheet out. Nothing was written. Try again.");
+  });
+});
+
 describe("the renderer itself", () => {
   let model: ModelState;
   const renderers = new ViewRenderers({ timeoutMs: 110_000 });

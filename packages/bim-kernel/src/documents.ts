@@ -15,6 +15,7 @@ import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
 import type { ViewGraphicsHints } from "./layout/view-graphics-point";
+import type { GridHeadSettings } from "./annotation/grid-heads";
 import type { TitleBlockRow } from "./drawing/title-block-definition";
 
 /**
@@ -266,6 +267,9 @@ export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 
+/** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
+export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
+
 /**
  * Peers that store a locked saved 3D view (`ViewProps.locked`) and the notes,
  * tags and dimensions it owns, whose anchors are model points
@@ -315,7 +319,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
   visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceLabels"],
+  annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
@@ -369,6 +373,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "detailSource",
   "showClearanceLabels",
   "hideDeviceMarks",
+  "gridHeads",
   "hiddenDraftingCategories",
   "references",
   "linkedHiddenLines",
@@ -381,6 +386,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "stackedRunSpacingMm",
   "stackedRunCallout",
   "showReferenceDisciplines",
+  "gridHeadOffsetsMm",
   "symbolScale",
   "visualStyle",
   "showHiddenLines",
@@ -611,6 +617,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
+  /**
+   * Plans: how grid heads (the bubbles) print in this view. The grid lines never move: heads that would overlap are jogged
+   * sideways on their own (`auto` is enabled on new plans only), and `manual` keeps a head where a person put it, in paper mm from its line.
+   */
+  readonly gridHeads?: GridHeadSettings;
   /** Drafting categories this view hides (detail lines, hatching, components, insulation…); the model's categories are `hiddenCategories`. */
   readonly hiddenDraftingCategories?: readonly DraftingCategory[];
   /** Per linked model id. Absent: visible, halftone. */
@@ -639,6 +650,8 @@ export interface ViewProps extends ViewGraphicsHints {
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
+  readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Absent: hidden line. */

@@ -1,9 +1,10 @@
-import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
+import { clipPolygonToConvex, convexHullCcw, fineLengthText, assignedMaterialId, isAnalyticalStandIn, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement } from "@permitzip/bim-kernel/types";
 import { deepestOverlap, distance, effectiveRuleParams, engagedInterval, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
-import type { FrameSupportColumn } from "./frame";
+import { sectionNameOf, type FrameSupportColumn } from "./frame";
 import { beamEndColumn, BEARING_SLACK_MM } from "./load-path";
-import { sectionById } from "./sections";
+import { STRUCTURAL_MATERIAL } from "./materials";
+import { isPrecastSection, memberSectionById, sectionById } from "./sections";
 
 /**
  * Structure against structure (#1226): the coordination check's clash rules
@@ -19,7 +20,7 @@ import { sectionById } from "./sections";
  *   the clear span / 180 and 3 in. (ACI 318-19 §16.2.6.2 and Table 16.2.6.2:
  *   minimum bearing for beams and stemmed members such as double tees); and a
  *   beam end that stops short of the column the load path counts under it.
- * - `struct.beam_end_unsupported`: a beam end that bears on nothing (no seat,
+ * - `struct.beam_end_unsupported`: a beam end with no verified support (no seat,
  *   no member it frames into, no column under it). A warning under its own
  *   id, never the bearing rule's: the end may be a cantilever, and a person
  *   who accepts that warning must not also hide a later short seat there.
@@ -293,6 +294,21 @@ function isRolledSteel(el: Extract<BimElement, { kind: "beam" }>): boolean {
   return el.classId === "struct.beam_steel" || sectionById(section) !== null;
 }
 
+/** Review basis for a short seat. A material is no evidence of a framed end. Keep measuring
+ * generic steel shapes, and never let a finish override a precast section. */
+function seatReview(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>): "steel" | "type" | null {
+  if (el.classId === "struct.beam_precast") return null;
+  const elements = ctx.model.elements;
+  // A partial script read can omit the type that supplies the section or material.
+  if (el.typeId && !elements[el.typeId]) return "type";
+  const section = memberSectionById(sectionNameOf(elements, el) ?? "");
+  if (isPrecastSection(section)) return null;
+  const material = assignedMaterialId(elements, el);
+  if (section || isRolledSteel(el) || material === "steel" || material === "architecture.steel" ||
+      material === STRUCTURAL_MATERIAL.steelA992 || material === STRUCTURAL_MATERIAL.steelPrimer) return "steel";
+  return null;
+}
+
 /** Ranges of `f` with axis `k` set to [a, b]. */
 function withRange(f: MemberFrame, k: MemberAxis, a: number, b: number): MemberRanges {
   return f.ranges.map((r, i) => (i === k ? [a, b] : r)) as unknown as MemberRanges;
@@ -351,8 +367,8 @@ type EndSupport =
   | { readonly kind: "framed" }
   /** No seat and no framed end, but the load path counts a column under it, this far from it. */
   | { readonly kind: "column"; readonly columnId: string; readonly gapMm: number }
-  /** Nothing: no seat, no member it frames into, no column. */
-  | { readonly kind: "none" };
+  /** A nearby structural part is a review lead only. It cannot establish a seat or carry a reaction here. */
+  | { readonly kind: "none"; readonly nearbyPartId?: string };
 
 interface BeamEnd {
   readonly end: "start" | "end";
@@ -374,8 +390,8 @@ const SEAT_PARAMS = {
 } as const satisfies NonNullable<RuleDef["params"]>;
 
 const BEARING_PARAMS = {
-  min_bearing_in: { type: "number", default: 3, unit: "in", min: 0, max: 24, description: "Least seat length along the member. 3 in. for beams and stemmed members (double tees); set 2 in. for solid or hollow-core slab members." },
-  span_ratio: { type: "number", default: 180, unit: "ratio", min: 0, max: 1000, description: "The seat must also be at least the clear span divided by this. 0 turns the span test off." },
+  min_bearing_in: { type: "number", default: 3, unit: "in", min: 0, max: 24, description: "Minimum precast seat length along the member. Use 3 in. for beams and stemmed members (double tees), 2 in. for solid or hollow-core slabs. For steel, a short overlap triggers connection review (subject steel_connection:start or steel_connection:end)." },
+  span_ratio: { type: "number", default: 180, unit: "ratio", min: 0, max: 1000, description: "Divide clear span by this ratio and use the larger of that length and the fixed minimum. For steel this only screens for review. It does not establish capacity. Set 0 to turn off the span test." },
   ...SEAT_PARAMS,
 } as const satisfies NonNullable<RuleDef["params"]>;
 
@@ -409,15 +425,44 @@ function beamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>): 
   return measured;
 }
 
+/** Intersect the seat zone with structural part solids in the member's own
+ * frame. A rotated part's world box can cover a completely empty corner.
+ * Keep one stable reference for review. No part enters the support list. */
+function nearbyFramePart(f: MemberFrame, end: "start" | "end", parts: readonly BodyRecord[], s: SeatSettings): string | undefined {
+  if (!parts.length) return undefined;
+  const [[lo, hi], width, [bottom]] = f.ranges;
+  const zone = Math.min(hi - lo, Math.max(s.endZoneMm, END_INSET_MM));
+  const probe = frameBox(f, [end === "start" ? [lo, lo + zone] : [hi - zone, hi], width, [bottom - s.seatGapMm - EPS_MM * 2, bottom + EPS_MM * 2]]);
+  let found: string | undefined;
+  for (const part of parts) {
+    const id = part.elementId;
+    if (id && (!found || id < found) && deepestOverlap(probe, part.pieces()) > EPS_MM) found = id;
+  }
+  return found;
+}
+
 function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>, s: SeatSettings): BeamEnds | null {
   const me = memberOf(ctx, el.id);
   const f = me?.frame;
   if (!me || !f) return null;
   const measureSeats = s.checkSteel || !isRolledSteel(el);
   const supports: Member[] = [];
+  const frameParts: BodyRecord[] = [];
+  // This measurement can be requested by either rule first. Use the same
+  // session/firm/project settings in both, without changing a body's role.
+  const candidates = ctx.once("struct.beam_end_candidate_parts", () => {
+    const ids = ctx.config.rule_overrides?.[BEAM_END_UNSUPPORTED_RULE_ID]?.params?.["candidate_part_ids"];
+    return new Set<string>(Array.isArray(ids) ? ids : []);
+  });
   for (const near of ctx.obstaclesNear(growAabb(me.body.box, s.seatGapMm + s.tolMm))) {
     const id = near.elementId;
     if (!id || id === el.id || !comparable(me.body, near)) continue;
+    const item = ctx.model.elements[id];
+    if (item?.kind === "part") {
+      const type = candidates.has(id) ? ctx.model.elements[item.typeId] : undefined;
+      if ((near.kind === "structure" || (type?.kind === "part_type" && type.definition.category === "generic")) && ctx.coexists(el.id, id)) frameParts.push(near);
+      continue;
+    }
     const m = memberOf(ctx, id);
     if (m && m.kind !== "slab") supports.push(m);
   }
@@ -436,7 +481,10 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     if (seat) return { end, at, support: { kind: "seat", ...seat } };
     if (supports.some((support) => framedInto(f, end, support, s.tolMm, s.endZoneMm))) return { end, at, support: { kind: "framed" } };
     const column = beamEndColumn(ctx.model, el.id, end);
-    if (!column) return { end, at, support: { kind: "none" } };
+    if (!column) {
+      const nearbyPartId = nearbyFramePart(f, end, frameParts, s);
+      return { end, at, support: nearbyPartId ? { kind: "none", nearbyPartId } : { kind: "none" } };
+    }
     const columnMember = memberOf(ctx, column.id);
     return { end, at, support: { kind: "column", columnId: column.id, gapMm: columnMember ? gapTo(f, end, columnMember.pieces, s.endZoneMm) : 0 } };
   };
@@ -458,19 +506,34 @@ function runBearingLength(ctx: RuleContext, el: BimElement): void {
   for (const { end, support, at } of measured.ends) {
     if (support.kind === "seat") {
       if (support.lengthMm >= required - EPS_MM) continue;
+      const review = seatReview(ctx, el);
+      // Bare end keys used to cover seats, steel connections and even gaps.
+      // Existing acceptances cannot tell which was reviewed. Give each a
+      // separate subject so an old decision cannot silence a new condition.
+      const basisId = review === "steel" ? "steel_connection" : review === "type" ? "beam_type" : "bearing_seat";
+      const subject = `${basisId}:${end}`;
+      const supportName = nameOf(ctx, support.supportId);
+      // Bound the names, keeping the measured contact and next action visible.
+      const contact = `${review ? clip(name, 24) : name} bears ${depthText(support.lengthMm, units)} on ${review ? clip(supportName, 24) : supportName} at its ${end}`;
+      const threshold = depthText(required, units, "up");
       const short = lengthText(required - support.lengthMm, units, { round: "up" });
       const basis = ratio > 0 ? ` (clear span/${ratio}, at least ${depthText(minMm, units)})` : "";
       ctx.emit({
-        rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, support.supportId], at, subject: end,
-        message: clip(`${name} bears ${depthText(support.lengthMm, units)} on ${nameOf(ctx, support.supportId)} at its ${end}; it needs ${depthText(required, units, "up")}${basis}`),
-        fix: { tool: "bim_run_script", hint: clip(`lengthen ${name} or widen its seat by at least ${short}`, 120) },
+        rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, support.supportId], at, subject,
+        message: clip(review
+          ? `${contact}. Below screening threshold ${threshold}. ${review === "steel" ? "Review the steel connection." : "Verify the beam type."}`
+          : `${contact}; it needs ${threshold}${basis}`),
+        fix: { tool: "bim_run_script", hint: review === "steel"
+          ? "Verify the steel connection and load path against its detail. The precast criterion cannot size this seat."
+          : review === "type" ? "Check the beam type before changing its seat. Include element_type in reads.kinds."
+          : clip(`lengthen ${name} or widen its seat by at least ${short}`, 120) },
       });
       continue;
     }
     // An end on nothing at all is struct.beam_end_unsupported's warning, under its own id.
     if (support.kind !== "column" || support.gapMm <= tolMm) continue;
     ctx.emit({
-      rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, support.columnId], at, subject: end,
+      rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, support.columnId], at, subject: `support_gap:${end}`,
       message: clip(`${name} stops ${depthText(support.gapMm, units)} short of ${nameOf(ctx, support.columnId)} at its ${end}: the load path counts it, but nothing carries it`),
       fix: { tool: "bim_run_script", hint: clip(`extend ${name} onto ${nameOf(ctx, support.columnId)}, or add a corbel or seat under it`, 120) },
     });
@@ -484,10 +547,16 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
   const name = nameOf(ctx, el.id);
   for (const { end, support, at } of measured.ends) {
     if (support.kind !== "none") continue;
+    const part = support.nearbyPartId;
+    const issue = `${clip(name, 20)} has no verified support at its ${end}.`;
     ctx.emit({
       rule: BEAM_END_UNSUPPORTED_RULE_ID, severity: "warning", elementIds: [el.id], at, subject: end,
-      message: clip(`${name} bears on nothing at its ${end}: no seat, no member it frames into, no column under it`),
-      fix: { tool: "bim_run_script", hint: clip(`seat ${name} on a column, beam ledge, corbel or wall; accept this warning if it is a cantilever`, 120) },
+      message: part
+        ? `${issue} Candidate part ${clip(nameOf(ctx, part), 20)} is near the underside. Verify the connection and load path.`
+        : `${issue} Check for a missing seat, connection or cantilever.`,
+      fix: { tool: "bim_run_script", hint: part
+        ? "Check the connection detail and reaction capacity. Proximity alone does not establish bearing."
+        : "Verify the seat or framing connection. Accept this warning only for a confirmed cantilever." },
     });
   }
 }
@@ -610,6 +679,7 @@ export function bearingLengthRule(pack: string): RuleDef {
     scope: "element",
     kinds: ["beam"],
     params: BEARING_PARAMS,
+    limits: "The ACI criterion is for precast seats. A short overlap on a steel member calls for connection review. The threshold does not establish steel connection capacity.",
     partialReadIssue: membersReadIssue(BEARING_LENGTH_RULE_ID),
     run: runBearingLength,
   };
@@ -625,10 +695,16 @@ export function beamEndUnsupportedRule(pack: string): RuleDef {
     pairsOnly: true,
     pairObstacles: SUPPORT_OBSTACLES,
     severity: "warning",
-    title: "Beam end bearing on nothing: no seat, no member it frames into and no column the load path finds under it (it may be a cantilever)",
+    title: "Beam end with no verified support. Check the seat, framing connection or cantilever",
     scope: "element",
     kinds: ["beam"],
-    limits: `What counts as a seat or a framed end is set on ${BEARING_LENGTH_RULE_ID} (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Turn this rule off to stop reporting free ends.`,
+    params: {
+      candidate_part_ids: {
+        type: "string_list", default: [],
+        description: "Also review these generic part instance IDs at unresolved beam ends. No change to classes, clash roles, support or capacity.",
+      },
+    },
+    limits: `What counts as a seat or a framed end is set on ${BEARING_LENGTH_RULE_ID} (seat_gap_in, end_zone_in, check_steel) with the check's clash tolerance, so both rules read each beam end alike. Include part and part_type in script reads to identify structural parts or selected generic instances near the underside. Proximity does not establish bearing or capacity.`,
     partialReadIssue: membersReadIssue(BEAM_END_UNSUPPORTED_RULE_ID),
     run: runBeamEndUnsupported,
   };

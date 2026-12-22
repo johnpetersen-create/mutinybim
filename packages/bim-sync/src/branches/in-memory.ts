@@ -204,10 +204,10 @@ export class InMemoryBranchHost {
 
   /** Every edit decided so far on Main and on each open copy is saved (rejects when one could not be). */
   async drain(): Promise<void> {
-    await this.main.sequencer.exportSnapshot();
+    await this.main.sequencer.settled();
     for (const opening of [...this.branches.values()]) {
       const served = await opening.catch(() => null);
-      if (served) await served.sequencer.exportSnapshot();
+      if (served) await served.sequencer.settled();
     }
   }
 

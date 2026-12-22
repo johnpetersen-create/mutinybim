@@ -1,3 +1,4 @@
+import { hubChangeOrderMoves } from '../contracts/bim/change-orders/model'
 import type {
   EditorChangeOrdersPort,
   EditorCostSourcePort,
@@ -481,13 +482,13 @@ function memoryResponsibilities(seedShowcase = false): EditorResponsibilitiesPor
       }),
     name: async () => jsonAnswer({ id: `resp-${Date.now()}` }),
     take: async () => jsonAnswer({ id: `resp-${Date.now()}`, outcome: 'taken', signoffSeq: 3, already: false, sentTo: [] }),
-    decideRequest: async () => jsonAnswer({ ok: true }),
-    remove: async () => jsonAnswer({ ok: true }),
-    accept: async () => jsonAnswer({ ok: true, signoffSeq: 4 }),
+    decideRequest: async ({ id, input }) => jsonAnswer({ id, granted: (input as { grant?: unknown } | null)?.grant === true }),
+    remove: async ({ id }) => jsonAnswer({ id }),
+    accept: async ({ id }) => jsonAnswer({ id, acceptedAt: new Date().toISOString(), signoffSeq: 4 }),
     merges: async ({ projectId }) => jsonAnswer({ modelId: projectId, viewerId, powers, proposals: [] }),
-    proposeMerge: async () => jsonAnswer({ id: `proposal-${Date.now()}` }),
-    decideMergePart: async () => jsonAnswer({ ok: true }),
-    recordLanded: async () => jsonAnswer({ ok: true }),
+    proposeMerge: async () => jsonAnswer({ id: `proposal-${Date.now()}`, refreshed: false }),
+    decideMergePart: async () => jsonAnswer({ error: 'There are no merge proposals to review on this computer.' }, 404),
+    recordLanded: async () => jsonAnswer({ error: 'There are no merge proposals to review on this computer.' }, 404),
   }
 }
 
@@ -497,7 +498,7 @@ function memoryResponsibilities(seedShowcase = false): EditorResponsibilitiesPor
  */
 function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
   const viewerId = 'local-owner-1'
-  const orders: Array<Record<string, unknown>> = seedShowcase
+  const sampleOrders: Array<Record<string, unknown>> = seedShowcase
     ? [
     {
       id: 'pco-campus-001',
@@ -570,7 +571,7 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
     },
   ]
     : []
-  const eventsByOrder = new Map<string, Array<Record<string, unknown>>>(
+  const sampleEvents = new Map<string, Array<Record<string, unknown>>>(
     seedShowcase
       ? [
           [
@@ -589,6 +590,31 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
         ]
       : [],
   )
+  const companies = seedShowcase
+    ? [
+        { kind: 'organization', id: '00000000-0000-4000-8000-000000000002', label: 'Apex Critical Infrastructure (GC Bid A)', detail: 'General Contractor' },
+        { kind: 'organization', id: '00000000-0000-4000-8000-000000000003', label: 'Summit Mission Critical (GC Bid B)', detail: 'General Contractor' },
+      ]
+    : []
+  // One local host can open several projects, including the same sample ids in each.
+  const projects = new Map<string, { orders: typeof sampleOrders; eventsByOrder: typeof sampleEvents }>()
+  function project(projectId: string) {
+    let data = projects.get(projectId)
+    if (!data) {
+      const orders = sampleOrders.map((order) => ({ ...order }))
+      const eventsByOrder = new Map([...sampleEvents].map(([id, events]) => [id, [...events]]))
+      data = { orders, eventsByOrder }
+      projects.set(projectId, data)
+    }
+    return data
+  }
+
+  // The sample orders and a new order's request don't name the model: it is always the open project's.
+  const forProject = (order: Record<string, unknown>, projectId: string) => ({
+    ...order,
+    target: { ...(order.target as object), modelId: projectId },
+    canReviewScope: order.contractTrack === 'construction_co',
+  })
   return {
     significance: async ({ projectId }) => jsonAnswer({ modelId: projectId, viewerId, current: [], mine: [] }),
     classify: async () => jsonAnswer({ id: `sig-${Date.now()}`, targetKey: 'local', kind: 'design_change' }),
@@ -596,14 +622,17 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
       jsonAnswer({
         modelId: projectId,
         powers: { canOpen: true, canInvite: false, onProject: true },
-        orders,
+        orders: project(projectId).orders.map((o) => forProject(o, projectId)),
       }),
-    read: async ({ id }) => {
+    read: async ({ projectId, id }) => {
+      const { orders, eventsByOrder } = project(projectId)
       const order = orders.find((o) => o.id === id)
-      return order ? jsonAnswer({ order, events: eventsByOrder.get(id) ?? [] }) : jsonAnswer({ error: 'Change order not found.' }, 404)
+      return order ? jsonAnswer({ order: forProject(order, projectId), events: eventsByOrder.get(id) ?? [] }) : jsonAnswer({ error: 'Change order not found.' }, 404)
     },
-    open: async ({ body }) => {
+    open: async ({ projectId, body }) => {
+      const { orders, eventsByOrder } = project(projectId)
       const b = body as Record<string, unknown>
+      const addressee = b.addressee as { readonly id?: string } | undefined
       const track = b.contractTrack === 'design_asr' ? 'design_asr' : 'construction_co'
       const prefix = track === 'design_asr' ? 'ASR' : 'PCO'
       const num = String(orders.length + 1).padStart(3, '0')
@@ -623,7 +652,10 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
         targetWords: typeof b.targetWords === 'string' && b.targetWords.trim() ? b.targetWords.trim() : 'Working revision range',
         title: String(b.title ?? `${prefix}-${num} — New Change Order`),
         description: typeof b.description === 'string' ? b.description : null,
-        addressee: (b.addressee as Record<string, unknown>) ?? { kind: 'organization', id: '00000000-0000-4000-8000-000000000001', label: 'Owner / Developer' },
+        // A picked contact or company arrives by id only.
+        addressee: addressee
+          ? { label: companies.find((c) => c.id === addressee.id)?.label ?? 'The addressed party', ...addressee }
+          : { kind: 'organization', id: '00000000-0000-4000-8000-000000000001', label: 'Owner / Developer' },
         status: 'draft',
         statusKnown: 'draft',
         statusWords: 'Draft',
@@ -648,11 +680,19 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
       eventsByOrder.set(id, [{ from: null, to: 'draft', reason: `Opened by ${openedByLabel}`, citation: typeof b.citation === 'string' ? b.citation : null, at: now }])
       return jsonAnswer({ id })
     },
-    setStatus: async ({ id, input }) => {
+    setStatus: async ({ projectId, id, input }) => {
+      const { orders, eventsByOrder } = project(projectId)
       const order = orders.find((o) => o.id === id)
       if (!order) return jsonAnswer({ error: 'Change order not found.' }, 404)
       const body = input as { status: string; reason?: string; citation?: string }
       const prev = String(order.status)
+      const moves = hubChangeOrderMoves({
+        status: prev,
+        iOpenedIt: order.iOpenedIt === true,
+        iAmAddressee: order.iAmAddressee === true,
+        canReviewScope: order.contractTrack === 'construction_co',
+      })
+      if (!moves.some((move) => move === body.status)) return jsonAnswer({ error: 'This action is unavailable. Check the current status of this change order.' }, 409)
       const statusLabels: Record<string, string> = {
         draft: 'Draft',
         sent: 'Submitted · Awaiting EOR review & Owner approval',
@@ -673,18 +713,9 @@ function memoryChangeOrders(seedShowcase = false): EditorChangeOrdersPort {
       const list = eventsByOrder.get(id) ?? []
       list.push({ from: prev, to: body.status, reason: body.reason ?? `Status changed to ${body.status}`, citation: body.citation ?? null, at: now })
       eventsByOrder.set(id, list)
-      return jsonAnswer({ id, status: body.status, order, events: list })
+      return jsonAnswer({ id, status: body.status, order: forProject(order, projectId), events: list })
     },
-    searchAddressees: async () =>
-      jsonAnswer({
-        options: seedShowcase
-          ? [
-              { kind: 'organization', id: '00000000-0000-4000-8000-000000000002', label: 'Apex Critical Infrastructure (GC Bid A)', detail: 'General Contractor' },
-              { kind: 'organization', id: '00000000-0000-4000-8000-000000000003', label: 'Summit Mission Critical (GC Bid B)', detail: 'General Contractor' },
-            ]
-          : [],
-        note: null,
-      }),
+    searchAddressees: async () => jsonAnswer({ options: companies, note: null }),
     invite: async () => refusal(NO_FIRM_LIBRARY),
     linkInvite: async () => refusal(NO_FIRM_LIBRARY),
     forMe: async () => jsonAnswer({ orders: [] }),

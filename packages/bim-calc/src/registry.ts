@@ -286,10 +286,46 @@ function resolveNec(request: CodeRequest): CodeResolution {
   return { ok: false, reason: "Say which NEC edition the project is under (2020 or 2023), or give its state so the adopted edition is used. (Recording the electrical code in the project's Code Study makes this automatic.)" };
 }
 
-const BOOK: Readonly<Record<"plumbing" | "fuel_gas", { readonly model: string; readonly words: string; readonly field: string }>> = {
-  plumbing: { model: "IPC", words: "plumbing code", field: "plumbing_edition" },
-  fuel_gas: { model: "IFGC", words: "fuel gas code", field: "fuel_gas_edition" },
+const BOOK: Readonly<Record<"plumbing" | "fuel_gas", { readonly model: string; readonly title: string; readonly words: string; readonly field: string }>> = {
+  plumbing: { model: "IPC", title: "International Plumbing Code", words: "plumbing code", field: "plumbing_edition" },
+  fuel_gas: { model: "IFGC", title: "International Fuel Gas Code", words: "fuel gas code", field: "fuel_gas_edition" },
 };
+
+/**
+ * Only a named model code or an adoption on file establishes a table family.
+ * Check the typed instrument and any adopting title independently. A matching
+ * publication year by itself cannot turn another standard into this one.
+ */
+function namesModelBook(discipline: keyof typeof BOOK, project: ProjectCodeAdoption, state: string | null): boolean {
+  const book = BOOK[discipline];
+  const year = modelYearFromAdoption(project);
+  const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  const edition = normalize(project.edition);
+  const instrument = normalize(project.instrument ?? "");
+  const code = normalize(project.codeName);
+  // Code of Record decisions store either "instrument edition" or
+  // "adopting title (instrument edition)". Legacy records can be title-only.
+  const base = `${instrument} ${edition}`.trim();
+  const suffix = ` (${base})`;
+  const title = instrument && code.endsWith(suffix) ? code.slice(0, -suffix.length) : code;
+  const matches = (name: string): boolean => {
+    const bare = year ? name.replace(/^(?:19|20)\d{2} | (?:19|20)\d{2}$/g, "") : name;
+    // Code Study also records "Full title (abbreviation)". Keep the pair
+    // together so a different jurisdiction or family cannot borrow its year.
+    const names = (full: string, short: string): boolean => {
+      const title = normalize(full);
+      const abbreviation = normalize(short);
+      return bare === title || bare === abbreviation || bare === `${title} (${abbreviation})`;
+    };
+    if (names(book.title, book.model)) return true;
+    const rows = state ? CODE_ADOPTIONS[state] ?? [] : Object.values(CODE_ADOPTIONS).flat();
+    return rows.some((r) => r.discipline === discipline && r.editionYear === year && names(r.codeName, r.shortName));
+  };
+  if (year && [code, instrument, edition].some((s) => s.match(/\b(?:19|20)\d{2}\b/g)?.some((y) => y !== year))) return false;
+  if (instrument && !matches(instrument)) return false;
+  if (edition && edition !== year && edition !== "current" && !matches(edition)) return false;
+  return (instrument !== "" && title === base) || matches(title);
+}
 
 /**
  * Plumbing (IPC family) and fuel gas (IFGC family) editions: the one asked
@@ -314,6 +350,9 @@ function resolveModelCode(discipline: "plumbing" | "fuel_gas", asked: string | u
     // A matching publication year does not make the Uniform Plumbing Code an IPC adoption.
     if (discipline === "plumbing" && [project.codeName, project.instrument, project.edition].some((s) => s && /\bUPC\b|Uniform Plumbing Code/i.test(s))) {
       return { ok: false, reason: `This project's plumbing code is ${recordedCodeWords(project)}. MutinyBIM has no UPC tables. Give plumbing_edition: "2021" for an explicit IPC comparison.` };
+    }
+    if (!namesModelBook(discipline, project, state)) {
+      return { ok: false, reason: `The recorded ${book.words} (${project.codeName}) does not establish the ${book.model} edition. Verify the base code and local amendments. Give ${book.field}: "2021" for an explicit ${book.model} comparison.` };
     }
     const year = modelYearFromAdoption(project);
     if (year && !supported(year)) return refuseYear(year, `This project's ${book.words} (${recordedCodeWords(project)})`);

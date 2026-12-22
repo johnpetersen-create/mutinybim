@@ -63,6 +63,8 @@ import {
   elementsAabb,
   elementsLinkedToDetail,
   elementsOfKind,
+  GRID_HEAD_MAX_LATERAL_MM,
+  gridHeadSettings,
   compareSheetNumbers,
   compareSheetReportOrder,
   enlargedPlanCommands,
@@ -1588,6 +1590,8 @@ export interface CeilingViewSpec extends PlanViewSpec {
 }
 
 export interface ViewChanges {
+  /** Replace grid bubble offsets in this plan by grid ID. Signed paper lengths up to 50 mm. Positive is right looking from start to end. Pass {} to reset. */
+  readonly gridHeadOffsets?: Readonly<Record<string, Measure>>;
   /** Bind a `view_template` (id or name) or pass `null` to detach. */
   readonly viewTemplate?: string | null;
   /** The discipline id it is drawn for (`"structure"`, `"mechanical"`, …), or `null` for every discipline. */
@@ -1661,6 +1665,7 @@ export interface ViewChanges {
 }
 
 const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
+  gridHeadOffsets: true,
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, siteImagery: true, detailLevel: true, visualStyle: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
@@ -2695,7 +2700,7 @@ export interface ViewSettingsReport {
 export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model; `metadata.skipped` lists what it left out and why), `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
   readonly format?: string;
   /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space DWG/DXF or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
@@ -2859,6 +2864,16 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
 }
 
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
+/** How a plan prints its grid heads, as `documents.gridHeads` takes it. */
+export interface GridHeadsSpec {
+  /** Jog overlapping heads on their own (the default on new plans). `false` disables automatic jogging without clearing manual placements. */
+  readonly auto?: boolean;
+  /** Put heads where you want them: the grid (its id or its name), the end ("start" or "end" of the grid line) and the sideways offset from the line in paper millimetres (positive turns left of the way out). Other heads stay as they were. */
+  readonly place?: readonly { readonly grid: string; readonly end: "start" | "end"; readonly offset: Measure }[];
+  /** Hand a head back to automatic jogging: the grids (ids or names) whose placed heads are cleared, or "all". */
+  readonly clear?: readonly string[] | "all";
+}
 
 /** A framing plan's structural annotation, as `documents.structuralAnnotation` takes it. */
 export interface StructuralAnnotationSpec {
@@ -3174,6 +3189,42 @@ export const documents = {
     const record = { ...(spec.notation ? { notation: spec.notation } : {}), ...(spec.references ? { references } : {}) };
     if (Object.keys(record).length === 0) throw new ScriptRunError("documents.structuralAnnotation: give a notation, references, or both.");
     ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } } as never);
+  },
+  /**
+   * How a plan prints its grid heads (`view.props.gridHeads`). New plans jog overlapping bubbles apart in the
+   * drawing only: the grid lines, names and dimensions never move. `place` puts a head where you want it (a sideways
+   * offset from its line in paper mm) and the automatic layout then leaves it alone; `clear` hands heads back to the
+   * paired offset or automatic layout. `auto: false` disables automatic jogging without clearing manual placements. Offsets are paper millimetres, so they hold when the scale changes.
+   */
+  gridHeads(ctx: ScriptContext, viewId: string, spec: GridHeadsSpec): void {
+    const { view, grids } = onWorking(ctx, "documents.gridHeads", (model) => ({
+      view: model.elements[viewId],
+      grids: elementsOfKind(model.elements, "grid"),
+    }));
+    if (!view || view.kind !== "view" || view.deleted) throw new ScriptRunError(`documents.gridHeads: ${viewId} isn't a view the script reads. Give its id and include views in reads.kinds.`);
+    if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") throw new ScriptRunError("documents.gridHeads: choose a floor or ceiling plan.");
+    const find = (name: string): string => {
+      const direct = grids.find((g) => g.id === name);
+      if (direct) return direct.id;
+      const hits = grids.filter((g) => g.label === name);
+      if (!hits[0]) throw new ScriptRunError(`documents.gridHeads: no grid named ${name} in what the script reads. Include grids in reads.kinds.`);
+      if (hits.length > 1) throw new ScriptRunError(`documents.gridHeads: ${hits.length} grids are named ${name}. Give the grid's id instead (${hits.map((g) => g.id).join(", ")}).`);
+      return hits[0].id;
+    };
+    const current = view.props?.gridHeads;
+    const manual: Record<string, { a?: number; b?: number }> = {};
+    for (const [id, o] of Object.entries(current?.manual ?? {})) manual[id] = { ...o };
+    if (spec.clear === "all") for (const id of Object.keys(manual)) delete manual[id];
+    else for (const name of spec.clear ?? []) delete manual[find(name)];
+    for (const p of spec.place ?? []) {
+      if (p.end !== "start" && p.end !== "end") throw new ScriptRunError("documents.gridHeads: choose start or end.");
+      const offset = mm(p.offset, "Grid head paper offset");
+      if (!Number.isFinite(offset) || Math.abs(offset) > GRID_HEAD_MAX_LATERAL_MM) throw new ScriptRunError(`documents.gridHeads: the offset for ${p.grid} must be within ${GRID_HEAD_MAX_LATERAL_MM} paper mm of its line.`);
+      const id = find(p.grid);
+      manual[id] = { ...manual[id], [p.end === "start" ? "a" : "b"]: offset };
+    }
+    const auto = spec.auto ?? current?.auto ?? false;
+    ctx.edit({ type: "set_view_properties", viewId, props: { gridHeads: gridHeadSettings(auto, manual) } });
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
@@ -3552,6 +3603,9 @@ export const documents = {
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
         ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
         ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
+        ...(changes.gridHeadOffsets !== undefined ? {
+          gridHeadOffsetsMm: Object.fromEntries(Object.entries(changes.gridHeadOffsets).map(([id, value]) => [id, mm(value, "Grid head paper offset")])),
+        } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),

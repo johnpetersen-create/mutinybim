@@ -478,7 +478,11 @@ export class LintEngine {
       for (const id of this.documentTargets(model, scope)) {
         const el = model.elements[id];
         if (!el) continue;
-        for (const r of docRules) if (!r.kinds || r.kinds.includes(el.kind)) r.run(ctx, el);
+        for (const r of docRules) {
+          if (r.kinds && !r.kinds.includes(el.kind)) continue;
+          if (r.documentTarget && !r.documentTarget(model, el)) continue;
+          r.run(ctx, el);
+        }
         tick();
       }
     }

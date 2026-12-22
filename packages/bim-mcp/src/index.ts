@@ -18,7 +18,7 @@ export { APPLY_ANSWER_MS, createApplyLedger, type ApplyLedger } from "./scripts/
 export { renderScriptRequests, type RenderScriptRequestsOptions } from "./scripts/render-images";
 export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
 export { VIEW_RENDER_LIMITS, ViewRenderers, printPdfsApart, renderViewsApart, savedDrawingsApart, type RenderViewsOptions, type ViewRenderLimits } from "./render/views";
-export { savedDrawingsHere, type DrawOptions, type DrawnImage, type DrawnPdf, type ImageDrawing, type SavedDrawings, type SheetImageDrawing, type ViewImageDrawing, type ViewPdfDrawing } from "./render/saved-drawings";
+export { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED, savedDrawingsHere, type DrawOptions, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type SavedDrawings, type SetDrawing, type SetDrawOptions, type SheetDigestsDrawing, type SheetImageDrawing, type SheetPdfDrawing, type ViewImageDrawing, type ViewPdfDrawing } from "./render/saved-drawings";
 export { RENDER_DEFAULT_DPI, RENDER_DEFAULT_MAX_PX, RENDER_MAX_DPI, RENDER_MAX_PX, highlightInView, highlightOnSheet, padBox, rasterizeSceneImage, unionBoxes, type PaperBox, type RenderedImage, type SceneImageOptions } from "./render/scene-image";
 export { printPdfsHere, type PdfPrintJob, type PdfPrinter, type PrintPdfsOptions } from "./scripts/print-pdf";
 export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";

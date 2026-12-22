@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import { buildSheetSceneFor, buildViewScene, canonicalJson, modelToPaper, withCategoryRegistry, type CategoryRegistry, type ModelState, type SheetDrawOptions, type SheetReference, type Vec2 } from "@permitzip/bim-kernel";
+import type { RenderSetOptions, RenderedDrawingSet, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
+import { RenderJobError } from "./words";
 import { loadResvg } from "../scripts/render-images";
 import { highlightInView, highlightOnSheet, padBox, rasterizeSceneImage, unionBoxes, type PaperBox, type RenderedImage, type SceneImageOptions } from "./scene-image";
 
 /**
  * What the opt-in drawing tools draw from a saved model: a picture of a view
- * or a sheet, and one view's PDF. The tools find the view and read what the
- * caller may see (linked plans, the firm's classes, the title block), then ask
- * here for the drawing, which needs nothing but what it is given. So a server
- * can draw in a process of its own (`savedDrawingsApart` in `views.ts`) and
- * get the same bytes.
+ * or a sheet, the PDF of a view, a sheet or a whole set, and the digests that
+ * say whether a sheet still draws as it was printed. The tools find the sheets
+ * and read what the caller may see (linked plans, the firm's classes, the
+ * title block), then ask here for the drawing, which needs nothing but what it
+ * is given. So a server can draw in a process of its own (`savedDrawingsApart`
+ * in `views.ts`) and get the same bytes. Storing, recording and issuing stay
+ * with the tools.
  */
+
+/** What a print or a check that nobody is waiting for says, stopped while it draws or before it is stored. */
+export const SHEET_PRINT_STOPPED = "Printing the sheet was stopped: nobody was waiting for it any more. Nothing was printed.";
+export const SET_PRINT_STOPPED = "Printing the set was stopped: nobody was waiting for it any more. Nothing was printed.";
+export const SET_CHECK_STOPPED = "Checking how the sheets draw now was stopped: nobody was waiting for it any more.";
 
 const FT = 304.8;
 
@@ -69,17 +78,77 @@ export interface DrawnPdf {
   readonly paper: Vec2;
 }
 
-export interface DrawOptions {
-  /** The categories to draw with: the built-in ones, or a firm library's. */
-  readonly categories: CategoryRegistry;
+export interface SheetPdfDrawing {
+  readonly sheetId: string;
+  readonly title: string;
+  readonly sheet: SheetDrawOptions;
+  readonly snapshotSha256: string;
+  readonly renderer: string;
+  readonly fontDir: string;
+}
+
+export interface DrawnSheetPdf {
+  readonly bytes: Uint8Array;
+  /** What printed differently from the screen or off the drawing area (`sheetPrintNotes`). */
+  readonly notes: readonly string[];
+}
+
+export interface SheetDigestsDrawing {
+  readonly sheetIds: readonly string[];
+  readonly sheet: SheetDrawOptions;
+}
+
+export interface SetDrawing {
+  /**
+   * A print also needs each sheet's digest, to compare an issue with later.
+   * An issue also needs each sheet's own PDF, to record its fingerprint.
+   */
+  readonly purpose: "print" | "issue";
+  /** The set, its sheets named in order. */
+  readonly set: Omit<RenderSetOptions, "sheets" | "noteFonts" | "images" | "resolveDocumentUrl"> & { readonly sheets: readonly string[] };
+  readonly fontDir: string;
+}
+
+export interface DrawnSet {
+  /** `sheetPdfs` is empty for a print. */
+  readonly set: RenderedDrawingSet;
+  /** Empty for an issue. */
+  readonly digests: readonly SheetDigest[];
+}
+
+interface WaitOptions {
   /** Aborts when nobody waits for the drawing any more. */
   readonly signal?: AbortSignal;
 }
+
+export interface DrawOptions extends WaitOptions {
+  /** The categories to draw with: the built-in ones, or a firm library's. */
+  readonly categories: CategoryRegistry;
+}
+
+interface ImageOptions {
+  /** Loads a picture placed on a sheet, always in the calling process, as the caller. Absent: a sheet with one is refused. */
+  readonly images?: SheetImageSource;
+}
+
+interface SetWaitOptions extends WaitOptions {
+  /**
+   * An issue a person approved, whose revision row may already be saved: it is
+   * never refused because others are drawing, and only its own drawing counts
+   * against its time.
+   */
+  readonly approved?: boolean;
+}
+
+export type SetDrawOptions = SetWaitOptions & ImageOptions;
 
 /** Who draws for the opt-in drawing tools. */
 export interface SavedDrawings {
   image(model: ModelState, drawing: ImageDrawing, opts: DrawOptions): Promise<DrawnImage>;
   viewPdf(model: ModelState, drawing: ViewPdfDrawing, opts: DrawOptions): Promise<DrawnPdf>;
+  sheetPdf(model: ModelState, drawing: SheetPdfDrawing, opts: DrawOptions & ImageOptions): Promise<DrawnSheetPdf>;
+  drawingSet(model: ModelState, drawing: SetDrawing, opts: SetDrawOptions): Promise<DrawnSet>;
+  sheetDigests(model: ModelState, drawing: SheetDigestsDrawing, opts: SetWaitOptions): Promise<readonly SheetDigest[]>;
 }
 
 /** Grow a box about its centre to at least `mm` each way, so a zoom keeps some context. */
@@ -141,5 +210,28 @@ export const savedDrawingsHere: SavedDrawings = {
     const snapshotSha256 = createHash("sha256").update(canonicalJson({ modelId: model.modelId, revision: model.revision, viewId })).digest("hex");
     const pdf = await renderSheetPdf(scene, { title, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp" }, nodeNoteFonts(fontDir));
     return { bytes: pdf.bytes, paper: scene.paper };
+  },
+  async sheetPdf(model, { sheetId, title, sheet, snapshotSha256, renderer, fontDir }, { categories, images }) {
+    const { nodeNoteFonts, renderSheetPdf, sheetPrintNotes } = await import("@permitzip/bim-sheets");
+    const scene = withCategoryRegistry(categories, () => buildSheetSceneFor(model, sheetId, sheet));
+    const pdf = await renderSheetPdf(scene, { title, modelRevision: model.revision, snapshotSha256, renderer }, nodeNoteFonts(fontDir), images ?? null);
+    const on = model.elements[sheetId];
+    return { bytes: pdf.bytes, notes: sheetPrintNotes(model, sheetId, on?.kind === "sheet" ? on.number : sheetId, pdf) };
+  },
+  async drawingSet(model, { purpose, set, fontDir }, { images }) {
+    // Verify the shareable snapshot after the worker reassembles the model.
+    // A regular print only carries a revision key, never an issue snapshot.
+    if (purpose === "issue" && createHash("sha256").update(canonicalJson(model)).digest("hex") !== set.snapshotSha256) {
+      throw new RenderJobError("The drawing does not match the captured model. Nothing was issued. Try again.");
+    }
+    const { nodeNoteFonts, renderDrawingSet, setDrawOptions, sheetDigests } = await import("@permitzip/bim-sheets");
+    const drawn = await renderDrawingSet(model, { ...set, noteFonts: nodeNoteFonts(fontDir), ...(images ? { images } : {}) });
+    return purpose === "issue"
+      ? { set: drawn, digests: [] }
+      : { set: { ...drawn, sheetPdfs: [] }, digests: sheetDigests(model, set.sheets, setDrawOptions(set)) };
+  },
+  async sheetDigests(model, { sheetIds, sheet }) {
+    const { sheetDigests } = await import("@permitzip/bim-sheets");
+    return sheetDigests(model, sheetIds, sheet);
   },
 };

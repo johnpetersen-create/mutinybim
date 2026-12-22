@@ -57,7 +57,7 @@ export function startRenderThread(workerData: unknown, options: { readonly trans
 }
 
 /** What a render process may read of this server's environment: never its secrets. */
-const PROCESS_ENV = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SystemRoot", "LANG", "NODE_ENV", "TSX_TSCONFIG_PATH", "MUTINYBIM_OPT_IN_ADDONS"] as const;
+const PROCESS_ENV = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SystemRoot", "LANG", "NODE_ENV", "TSX_TSCONFIG_PATH", "NODE_EXTRA_CA_CERTS", "MUTINYBIM_OPT_IN_ADDONS"] as const;
 
 /**
  * Starts the view renderer (`view-worker.ts`) as a process of its own. A

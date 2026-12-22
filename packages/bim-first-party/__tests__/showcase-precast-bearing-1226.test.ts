@@ -19,7 +19,7 @@ import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 
 const model = createShowcaseDemoModel("showcase-1226");
 
-const free = (mark: string) => [`${mark} bears on nothing at its end: no seat, no member it frames into, no column under it`, `${mark} bears on nothing at its start: no seat, no member it frames into, no column under it`];
+const free = (mark: string) => [`${mark} has no verified support at its end. Check for a missing seat, connection or cantilever.`, `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`];
 /**
  * Beam ends the free-end check reports elsewhere on the Showcase, each a warning under its own rule id:
  * S-202's ramp (#1208) draws sloped framing only, its tees and spandrels alike, and S-501's face-hung
@@ -30,7 +30,7 @@ const free = (mark: string) => [`${mark} bears on nothing at its end: no seat, n
 // On S-522 both joist ends meet the girder geometrically. The starts and the two
 // girder ends are free. This check can see the crossing, unlike the gravity load path.
 const S522_IDS = new Set<string>(Object.values(BEAM_END_STRETCH_IDS));
-const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} bears on nothing at its start: no seat, no member it frames into, no column under it`)];
+const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`)];
 const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1")].sort();
 /**
  * S-501 (#1223) starts its three 62 ft 12DT30s at LB-1's web face, so each sits the whole 6 in. ledge. The check

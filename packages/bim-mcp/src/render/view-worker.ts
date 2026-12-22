@@ -7,11 +7,12 @@ import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elemen
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
+import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
 import { installLocalOptInAddOns } from "../local/opt-in";
 import { printPdf, type PdfPrintJob } from "../scripts/print-pdf";
 import { renderScriptRequests } from "../scripts/render-images";
-import { savedDrawingsHere, type DrawnImage, type DrawnPdf, type ImageDrawing, type ViewPdfDrawing } from "./saved-drawings";
+import { savedDrawingsHere, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type SetDrawing, type SheetDigestsDrawing, type SheetPdfDrawing, type ViewPdfDrawing } from "./saved-drawings";
 import { solidEngineFor } from "./solid-engine";
 
 /**
@@ -33,7 +34,10 @@ export type RenderTask =
   | { readonly pdfs: readonly PdfPrintJob[]; readonly backgrounds: readonly (ViewBackgrounds | undefined)[] }
   /** `classes`: every class of a firm's library. Absent: the built-in categories. */
   | { readonly drawing: ImageDrawing; readonly classes?: readonly ObjectClass[] }
-  | { readonly viewPdf: ViewPdfDrawing; readonly classes?: readonly ObjectClass[] };
+  | { readonly viewPdf: ViewPdfDrawing; readonly classes?: readonly ObjectClass[] }
+  | { readonly sheetPdf: SheetPdfDrawing; readonly classes?: readonly ObjectClass[] }
+  | { readonly drawingSet: SetDrawing }
+  | { readonly digests: SheetDigestsDrawing };
 
 /** Server to renderer. A model comes as `job`, any number of pieces, then `draw`. */
 export type ViewRenderInput =
@@ -46,13 +50,18 @@ export type ViewRenderInput =
         readonly linked: readonly Omit<LinkedSurfaceSource, "elements">[];
         /** Add-ons the server draws this model with, `id@version`. */
         readonly addOns: readonly string[];
+        /** Whether the server loads pictures placed on sheets (`picture` below). */
+        readonly loadsPictures: boolean;
       };
     }
   | { readonly elements: readonly BimElement[] }
   | { readonly linkedElements: readonly LinkedSurfaceElement[]; readonly source: number }
   /** A mesh file the model names and the server has loaded: it lives beside the model, not in it. */
   | { readonly meshFile: Uint8Array; readonly digest: string }
-  | { readonly draw: true };
+  | { readonly draw: true }
+  /** The placed picture asked for (`picture` below), or why the server couldn't load it. */
+  | { readonly picture: number; readonly bytes: Uint8Array }
+  | { readonly picture: number; readonly missing: string };
 
 /** Renderer to server. */
 export type ViewRenderAnswer =
@@ -60,6 +69,13 @@ export type ViewRenderAnswer =
   | { readonly pdf: ExportedArtifact; readonly index: number }
   | { readonly drawn: DrawnImage; readonly index: number }
   | { readonly drawnPdf: DrawnPdf; readonly index: number }
+  | { readonly drawnSheet: DrawnSheetPdf; readonly index: number }
+  /** An issue's `sheetPdfs` go ahead one by one (`sheetFile`), so no one message is the whole set twice. */
+  | { readonly drawnSet: DrawnSet; readonly index: number }
+  | { readonly sheetFile: RenderedSheetPdf; readonly index: number }
+  | { readonly digests: readonly SheetDigest[]; readonly index: number }
+  /** A picture placed on a sheet, by its file id: only the server may read it, as its caller. */
+  | { readonly picture: number; readonly fileId: string }
   /** This part was refused, or there is nothing of that id to draw (no words). */
   | { readonly index: number; readonly refused?: string }
   | { readonly done: true }
@@ -86,6 +102,16 @@ let job: Extract<ViewRenderInput, { job: unknown }>["job"] | undefined;
 let rows: BimElement[] = [];
 let linked: LinkedSurfaceElement[][] = [];
 
+const pictures = new Map<number, { readonly resolve: (bytes: Uint8Array) => void; readonly reject: (err: Error) => void }>();
+let asked = 0;
+/** Pictures placed on sheets, asked of the server as the drawing meets them. */
+const serverPictures: SheetImageSource = {
+  load: (fileId) => new Promise((resolve, reject) => {
+    pictures.set(++asked, { resolve, reject });
+    void answer({ picture: asked, fileId });
+  }),
+};
+
 /** The categories a firm's library draws with, rebuilt from its classes over the built-in ones. */
 function categoriesOf(classes: readonly ObjectClass[] | undefined): CategoryRegistry {
   if (!classes) return builtinCategoryRegistry();
@@ -101,6 +127,7 @@ function categoriesOf(classes: readonly ObjectClass[] | undefined): CategoryRegi
 async function draw(): Promise<void> {
   if (!job) return;
   const { task, addOns, keys } = job;
+  const images = job.loadsPictures ? { images: serverPictures } : {};
   // Named first in the model's own order: the spreads after fill the values in without moving a key.
   const inOrder = Object.fromEntries(keys.map((key) => [key, undefined]));
   const model: ModelState = { ...inOrder, ...job.model, elements: elementsFromRows(rows) };
@@ -132,10 +159,18 @@ async function draw(): Promise<void> {
     }
   } else {
     try {
-      const categories = categoriesOf(task.classes);
-      await answer("drawing" in task
-        ? { drawn: await savedDrawingsHere.image(model, task.drawing, { categories }), index: 0 }
-        : { drawnPdf: await savedDrawingsHere.viewPdf(model, task.viewPdf, { categories }), index: 0 });
+      if ("drawingSet" in task) {
+        const { set, digests } = await savedDrawingsHere.drawingSet(model, task.drawingSet, images);
+        for (const sheetFile of set.sheetPdfs) await answer({ sheetFile, index: 0 });
+        await answer({ drawnSet: { set: { ...set, sheetPdfs: [] }, digests }, index: 0 });
+      } else if ("digests" in task) {
+        await answer({ digests: await savedDrawingsHere.sheetDigests(model, task.digests, {}), index: 0 });
+      } else {
+        const categories = categoriesOf(task.classes);
+        if ("drawing" in task) await answer({ drawn: await savedDrawingsHere.image(model, task.drawing, { categories }), index: 0 });
+        else if ("viewPdf" in task) await answer({ drawnPdf: await savedDrawingsHere.viewPdf(model, task.viewPdf, { categories }), index: 0 });
+        else await answer({ drawnSheet: await savedDrawingsHere.sheetPdf(model, task.sheetPdf, { categories, ...images }), index: 0 });
+      }
     } catch (err) {
       await answer({ index: 0, refused: words(err) });
     }
@@ -157,6 +192,11 @@ process.on("message", (message: ViewRenderInput) => {
     // One it can't read is drawn as any other that isn't loaded: the part says so.
     const why = meshFileBodies.add(message.digest, message.meshFile);
     if (why) console.error(`[bim-mcp] the view renderer can't read mesh file ${message.digest}: ${why}`);
+  } else if ("picture" in message) {
+    const waiting = pictures.get(message.picture);
+    pictures.delete(message.picture);
+    if ("missing" in message) waiting?.reject(new Error(message.missing));
+    else waiting?.resolve(message.bytes);
   } else {
     draw().catch((err: unknown) => answer({ failed: words(err) }));
   }

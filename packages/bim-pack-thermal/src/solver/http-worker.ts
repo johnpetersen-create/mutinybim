@@ -226,6 +226,7 @@ export class HttpThermalSolver implements ThermalSolver {
         spaces: parsed.spaces,
         ...(nativeReceipt ? { nativeDesignDayReceipt: nativeReceipt } : {}),
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
+        ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,

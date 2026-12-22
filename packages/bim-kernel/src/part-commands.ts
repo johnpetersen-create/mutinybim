@@ -63,7 +63,7 @@ import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { elementCoreWritable, peerReads } from "./elements/feature";
-import { documentIndex } from "./commands/views";
+import { documentIndex, documentRestoreRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
 import { boundScheduleViewRenames } from "./schedules/bound-view-name";
@@ -1427,7 +1427,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
       }
       continue;
     }
-    reader.find(id);
+    const refusal = documentRestoreRefusal(prior, reader.find(id));
+    if (refusal) refuse("undo_refused", refusal, [id]);
     working[id] = prior;
     restored.push(id);
   }

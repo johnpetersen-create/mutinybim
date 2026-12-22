@@ -186,6 +186,7 @@ import type { SaveLabel } from './PartProperties'
 import { LoadingLine } from './LoadingLine'
 import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
+import { useRoofOff } from './use-roof-off'
 import { useRouteDefaultsFrom } from './use-route-defaults'
 import { routeInsulationChoice } from './route-design'
 import { axisLockHint, type AxisLock } from './route-axis'
@@ -209,6 +210,7 @@ import { pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds,
 import { ConnectionStatusChip } from './connection-status/ConnectionStatusChip'
 import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
+import { placeStandardNoteSet } from './views-sheets/notes/place-standard-notes'
 import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
 import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
@@ -1504,22 +1506,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (modelOpen) void sessionRef.current?.viewer?.isolateLevel(level === 'all' ? null : level)
   }, [level, modelOpen])
 
-  useEffect(() => {
-    const viewer = sessionRef.current?.viewer
-    if (!viewer) return
-    if (!sectionOn) {
-      viewer.setSectionBox(null)
-      return
-    }
-    // Lift the roof off: cut just above the new ductwork (or one storey up) around the work area.
-    void viewer.workBox().then((box) => {
-      const work = viewer.authoredBox()
-      const cut = box.clone()
-      cut.max.y = work.isEmpty() ? box.min.y + 3.6 : work.max.y + 0.9
-      viewer.setSectionBox(cut)
-      void viewer.frame(cut)
-    })
-  }, [sectionOn])
+  useRoofOff(sessionRef, sectionOn, setSectionOn)
 
   const referenceLevels = useMemo(() => {
     const names = new Set<string>()
@@ -2158,8 +2145,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [arbiter, viewer])
   const [orbitClicks] = useState(() => new OrbitPointClicks())
 
-  const orbitPointClicked = useCallback((hit: ViewerPick | null) => {
-    orbitClicks.clicked(sessionRef.current?.viewer, hit, { tool, planOpen })
+  const orbitPointClicked = useCallback((hit: ViewerPick | null | undefined) => {
+    orbitClicks.clicked(sessionRef.current?.viewer, hit ?? null, { tool, planOpen })
   }, [orbitClicks, tool, planOpen])
 
   // Off the canvas, the hover hint no longer describes anything (it named the duct last hovered while the pointer sat on Properties).
@@ -2351,6 +2338,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (tool === 'route' && offsetArmed) {
       setOffsetArmed(false)
       void session.offsetAround(e.clientX, e.clientY).then((hint) => {
+        if (toolRef.current !== 'route') return
         setToolHint(hint)
         setRoutePoints(session.routePointCount())
       })
@@ -3641,6 +3629,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     choosePlace: () => chooseTool('place'),
     routeAs,
     previewParts: previewProposal,
+    ...(live3dOpen && viewer && !scheduleGridOpen ? { view3d: viewer } : {}),
     setScalarHeatmap: setViewerScalarHeatmap,
     setLightEmitters: setViewerLightEmitters,
     setLightingPreset: applyLightingPreset,
@@ -3798,29 +3787,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const placeStandardNotes = standardNotesOwnerId
     ? {
         disabledReason: editBlocked,
-        run: (setId: string) => {
-          const isSheet = drawingOpen === 'sheet'
-          const ownerId = standardNotesOwnerId
-          // Dynamic import keeps @permitzip/bim-library (~252 KB) off the editor's first chunk.
-          void import('@permitzip/bim-library').then(({ getStandardNoteSet, standardNoteParagraphs }) => {
-            const set = getStandardNoteSet(setId)
-            if (!set) return
-            const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
-            const refusal = submitWithUndo(
-              {
-                type: 'create_text_note',
-                itemId: newId('note'),
-                ownerId,
-                at,
-                width: isSheet ? 170 : 120,
-                paragraphs: standardNoteParagraphs(setId),
-              },
-              `place ${set.title.toLowerCase()}`,
-            )
-            if (refusal) toast.error(refusal)
-            else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
-          })
-        },
+        run: (setId: string) => void placeStandardNoteSet(setId, { id: standardNotesOwnerId, isSheet: drawingOpen === 'sheet' }, submitWithUndo),
       }
     : null
 
@@ -4837,7 +4804,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const rect = e.currentTarget.getBoundingClientRect()
               const at = { x: e.clientX - rect.left, y: e.clientY - rect.top, scope: menuScope }
               if (selection) setContextMenu(at)
-              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then(() => setContextMenu(at))
+              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then((hit) => {
+                if (hit !== undefined) setContextMenu(at)
+              })
             }}
             onWheelCapture={(e) => {
               // Right-button + scroll adjusts walk speed while walking: release must not open the right-click menu.
@@ -6477,6 +6446,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {(shown) =>
             shown && (
               <SheetFigureDialog
+                key={JSON.stringify([projectId, shown.modelId, openSheet.id, figureDialog])}
+                canEdit={canEdit}
                 mode={figureDialog}
                 sheet={openSheet}
                 model={shown}

@@ -1,5 +1,7 @@
 /** @jest-environment node */
 // @mutinybim-bare-kernel
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { Linter } from "eslint";
 import { API } from "@typescript/native/sync";
 import config from "../../eslint.config.mjs";
@@ -90,4 +92,33 @@ it("checks side-effect imports and resolves the viewer's stylesheets by name", (
   expect(resolve("@permitzip/bim-grid/grid.css")).toBeDefined();
   expect(resolve("@permitzip/bim-schedules-ui/schedules.css")).toBeDefined();
   expect(resolve("@permitzip/bim-grid/gird.css")).toBeUndefined();
+});
+
+it("keeps host code out of the kernel and closed packages out of add-ons", () => {
+  const kernel = resolve("packages/bim-kernel/src/model.ts");
+  const civil = resolve("packages/bim-pack-civil/src/site.ts");
+  expect(lint(kernel, 'import "./types";')).toEqual([]);
+  expect(lint(civil, 'import "@permitzip/bim-kernel";')).toEqual([]);
+  expect(lint(kernel, 'import "@/lib/code-study";'))
+    .toContainEqual(["permitzip-mutinybim-proprietary/no-proprietary-in-kernel", 2]);
+  expect(lint(civil, 'import "@permitzip/private";'))
+    .toContainEqual(["permitzip-mutinybim-oss/no-closed-or-copyleft-import", 2]);
+});
+
+it("triggers every local ESLint rule on an invalid source file", () => {
+  const directory = resolve(__dirname, "../plugins");
+  const local = new Set(readdirSync(directory).filter(file => file.endsWith(".mjs"))
+    .map(file => require(resolve(directory, file)).default).filter(plugin => plugin?.rules));
+  const rules = config.flatMap(({ plugins }) => Object.entries(plugins ?? {})
+    .filter(([, plugin]) => local.has(plugin))
+    .flatMap(([name, plugin]) => Object.keys(plugin.rules ?? {}).map(rule => `${name}/${rule}`)));
+  expect(rules.length).toBeGreaterThan(0);
+  const findings = lint(resolve("packages/bim-lint/src/rules/packs/example.ts"), `
+    import "@/lib/code-study";
+    import "@permitzip/private";
+    async function read(res: Response) { return (await res.json()) as Thing; }
+    function run(ctx, el) { try { ctx.emit(check(el)); } catch { return; } }
+  `);
+  const missing = rules.filter(rule => !findings.some(([id]) => id === rule));
+  if (missing.length) throw new Error(`Add invalid source to this test that triggers ${missing.join(", ")}.`);
 });

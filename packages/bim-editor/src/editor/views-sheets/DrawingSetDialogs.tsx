@@ -343,13 +343,14 @@ function PrePrintQualityGate({
   const { errors, warnings } = computed
   const total = errors.length + warnings.length
   const top = [...errors, ...warnings].slice(0, 8)
-  const copyReport = () => {
-    const text = formatPrePrintQualityReport(computed)
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1800)
-      })
+  const copyReport = async () => {
+    try {
+      await navigator.clipboard.writeText(formatPrePrintQualityReport(computed))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch (err) {
+      console.error('[PrePrintQualityGate] copying the report failed', err)
+      toast.error("Couldn't copy: your browser blocked the clipboard. Allow it for this site and try again, or choose Review to read the findings here.")
     }
   }
   return (
@@ -381,7 +382,7 @@ function PrePrintQualityGate({
               variant="link"
               size="xs"
               className="h-auto p-0 text-[11px] text-current"
-              onClick={copyReport}
+              onClick={() => void copyReport()}
               data-testid="preprint-copy-report"
             >
               {copied ? 'Copied' : 'Copy report'}

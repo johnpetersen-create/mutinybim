@@ -1,34 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * How much supply air each room needs, and what a unit's real supply air does
- * to it.
+ * Compare room airflows at two assumed supply temperatures.
  *
- * A room's airflow comes from the room's own load: its sensible cooling or
- * heat loss over the supply air difference, and never less than its outdoor
- * air. The outdoor air's load is on the coil. It is in `coolingSensibleBtuh`
- * and not in `roomCoolingSensibleBtuh`, so it adds to the unit's size and not
- * to the room's airflow. Each is at its own peak: the coil when its total load
- * is highest, the room when its sensible load is. So a room with little outdoor
- * air can read a little higher than its coil.
+ * Each room's airflow follows its own sensible load or heat loss, with
+ * ventilation as a floor. The ventilation allowance in coolingSensibleBtuh
+ * assumes untreated outdoor air. It is excluded from roomCoolingSensibleBtuh.
+ * The two values can peak at different times. Neither proves which coil
+ * conditions the outdoor air.
  *
- * `mechanical.designDayLoads` assumes 55 °F supply air into a 75 °F room
- * unless told otherwise. Packaged units often deliver air at 60 to 62 °F,
- * which needs more of it for the same room. The script works both, then runs
- * the ASHRAE 62.1 multiple-zone check with each set of airflows.
+ * The ventilation trial treats each room requiring outdoor air as a zone.
+ * M-301 uses the model's actual zone groups. Verify the intake path, fan
+ * and equipment data before selection. A simultaneous room peak alone
+ * cannot establish a unit load.
  *
- * The script reads the model it runs on and changes nothing. On Showcase it
- * works the rooms of sheet M-301. To save the loads, add `apply: true`.
+ * This example reads the rooms of M-301 on Showcase and makes no edits.
  * Run it: `npm run example -- room-airflow --showcase`.
  */
 import { defineScript, mechanical, type DesignDayLoadsResult } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "route",
-  notes: { publicNote: "Compared each room's supply airflow at the assumed supply air temperature and at the unit's own, and the outdoor air the system needs with each." },
+  notes: { publicNote: "Compared two supply temperatures and estimated intake assuming one zone per ventilated room. Check the modeled zones and outdoor air path before selection." },
   reads: { all: true, calc: ["mech.thermal_design_day_loads", "mech.ventilation_multi_zone"] },
   parameters: {
     room_f: { type: "number", label: "Room temperature in cooling, °F", default: 75 },
-    supply_f: { type: "number", label: "The unit's supply air temperature in cooling, °F", default: 60 },
+    supply_f: { type: "number", label: "Trial supply air temperature in cooling, °F", default: 60 },
   },
   run(ctx, { room_f, supply_f }) {
     ctx.label("Room airflow from room loads");
@@ -43,6 +39,11 @@ export default defineScript({
     }
     const selected = mechanical.designDayLoads(ctx, { ...rooms, supplyDeltaTF: room_f - supply_f });
 
+    if (!selected.ok || selected.spaces.length !== assumed.spaces.length) {
+      ctx.report("Trial airflow unavailable", { issues: selected.issues });
+      return;
+    }
+
     const systemOutdoorAir = (label: string, loads: DesignDayLoadsResult) => {
       const zones = loads.spaces
         .filter((s) => Number(s.oaCfm) > 0)
@@ -55,7 +56,7 @@ export default defineScript({
       "Room airflow",
       assumed.spaces.map((s, i) => ({
         room: `${s.number} ${s.name}`,
-        coilSensibleBtuh: Math.round(Number(s.coolingSensibleBtuh)),
+        sensibleWithRawOutdoorAirBtuh: Math.round(Number(s.coolingSensibleBtuh)),
         roomSensibleBtuh: Math.round(Number(s.roomCoolingSensibleBtuh)),
         roomHeatLossBtuh: Math.round(Number(s.roomHeatingBtuh)),
         outdoorAirCfm: Math.round(Number(s.oaCfm)),
@@ -64,10 +65,31 @@ export default defineScript({
         cfmSelected: Math.round(Number(selected.spaces[i]?.supplyCfm)),
       })),
     );
-    ctx.report("System", {
+    ctx.report("Ventilation trial with one zone per ventilated room", {
       assumed: { supplyAirF: room_f - assumed.supplyDeltaTF, ...systemOutdoorAir("Assumed supply air", assumed) },
-      selected: { supplyAirF: supply_f, ...systemOutdoorAir("Unit's supply air", selected) },
-      note: "The coil load is the same in both. Only the airflow moves.",
+      selected: { supplyAirF: supply_f, ...systemOutdoorAir("Trial supply air", selected) },
+      note: "This trial can differ from the grouped zones on M-301. Equipment results use the first temperature.",
     });
+    for (const unit of assumed.units) {
+      ctx.report(`${unit.mark} at its own peak hour`, {
+        when: `${unit.conditionId}, hour ${unit.hour}`,
+        roomsBtuh: Math.round(unit.roomSensibleBtuh + unit.roomLatentBtuh),
+        outdoorAirBtuh: Math.round(unit.outdoorAirSensibleBtuh + unit.outdoorAirLatentBtuh),
+        fanHeatBtuh: Math.round(unit.fanHeatBtuh),
+        grossLoadBtuh: Math.round(unit.totalBtuh),
+        ratingBasis: unit.ratedFrom,
+        fanAssumed: unit.fanAssumed,
+        ratedBtuh: unit.ratedBtuh === null ? null : Math.round(unit.ratedBtuh),
+        sumOfRoomPeaksBtuh: Math.round(unit.sumOfRoomPeaksBtuh),
+        note: "Check actual coil capacity at design conditions. The rating may be net or nominal.",
+      });
+    }
+    for (const unit of assumed.incompleteUnits) {
+      ctx.report(`${unit.mark} equipment check incomplete`, {
+        reason: unit.reason,
+        roomPeak: unit.roomPeak,
+        note: "The room peak excludes outdoor air and fan heat. Equipment capacity is unverified.",
+      });
+    }
   },
 });

@@ -90,7 +90,7 @@ export function localLinkedStoreys(models: readonly LinkedModelStoreys[] = []): 
   return async () => models;
 }
 
-/** Keep sets and images as separate disk roots: either directory may point to another volume. */
+/** Sets drawn in a process apart. Keep sets and images as separate disk roots: either directory may point to another volume. */
 export function localDrawingSetToolsHost(
   dir: string,
   { link, ...overrides }: Partial<DrawingSetToolsHost> & { readonly link?: DrawingSetLink } = {},
@@ -103,6 +103,7 @@ export function localDrawingSetToolsHost(
     blockSnapshots: localBlockSnapshots(),
     issueCheck: noIssueApprovalChecks,
     questionNotices: noQuestionNotices,
+    drawings: savedDrawingsApart,
     ...overrides,
   };
 }

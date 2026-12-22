@@ -144,6 +144,8 @@ export interface DrawingSetToolsHost {
   readonly verify?: IssuedSheetRecorderFor;
   readonly issueCheck: IssueApprovalCheck;
   readonly questionNotices: QuestionNotices;
+  /** Who draws the sets: `savedDrawingsApart` for a server that has other people to answer. Absent: the calling thread. */
+  readonly drawings?: SavedDrawings;
 }
 
 /** Everything the picture and view-PDF tools need from their host. */

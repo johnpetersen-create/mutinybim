@@ -371,6 +371,7 @@ Contract version: **1.15.0**
 - `type ElementKindItem`
 - `type ElementKindShapeFace`
 - `type ElementKindValue`
+- `emitNotChecked`
 - `END_INVERT_KEY`
 - `type EndCleanup`
 - `endCleanupsOf`

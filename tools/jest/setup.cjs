@@ -40,6 +40,9 @@ afterEach(() => {
 // A test that proves the bare kernel opts out with the marker @mutinybim-bare-kernel.
 {
   const testPath = expect.getState().testPath;
+  const suite = testPath && path.relative(path.resolve(__dirname, "../.."), testPath).split(path.sep).join("/");
+  const examples = globalThis.ruleExamples[suite];
+  if (examples) require("./watch-rule-examples.js").watchRuleExamples(examples);
   if (testPath && !fs.readFileSync(testPath, "utf8").includes("@mutinybim-bare-kernel")) {
     require(path.resolve(__dirname, "../../packages/bim-first-party/src/index.ts")).installFirstPartyAddOns();
   }

@@ -6,10 +6,12 @@ import { builtinCategoryRegistry, elementEntries, encodeMeshFile, meshFileBodies
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
+import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
 import { PDF_STOPPED, printBackgrounds, type PdfPrintJob, type PdfPrinter, type PrintPdfsOptions } from "../scripts/print-pdf";
 import { renderBackgrounds, type RenderScriptRequestsOptions } from "../scripts/render-images";
-import type { DrawOptions, DrawnImage, DrawnPdf, ImageDrawing, SavedDrawings, ViewPdfDrawing } from "./saved-drawings";
+import { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED } from "./saved-drawings";
+import type { DrawOptions, DrawnImage, DrawnPdf, DrawnSet, DrawnSheetPdf, ImageDrawing, SavedDrawings, SetDrawing, SetDrawOptions, SheetDigestsDrawing, SheetPdfDrawing, ViewPdfDrawing } from "./saved-drawings";
 import { startRenderProcess } from "./thread";
 import type { RenderTask, ViewRenderAnswer, ViewRenderInput } from "./view-worker";
 import { viewStderr } from "./view-stderr";
@@ -17,16 +19,18 @@ import { RenderJobError } from "./words";
 
 /**
  * Sheets and views drawn for a server that has other people to answer: a
- * script's pictures (`render`), its PDFs (`print`) and the opt-in drawing
- * tools' pictures and view PDFs (`image`, `viewPdf`). The drawing (hidden
+ * script's pictures (`render`), its PDFs (`print`) and what the opt-in drawing
+ * tools draw (`SavedDrawings`: pictures, view and sheet PDFs, whole sets to
+ * print or issue). The drawing (hidden
  * lines, then the native rasterizer or the PDF writer) runs in a process of
  * its own with a time limit and a memory limit, a few at once, and stops when
  * its caller goes away. Whatever one drawing does, the server keeps answering.
  *
  * All of them share the same renderers, so the memory they can take together
  * stays `maxRunning` × `memoryMb`. PDFs differ in time only: a whole set takes
- * longer than a tool call may, so it gets `printTimeoutMs`, and one print at
- * most draws at once, so pictures always have a turn of their own.
+ * longer than a tool call may, so it gets `printTimeoutMs`, more past
+ * `printSheets` sheets, and one print at most draws at once, so pictures
+ * always have a turn of their own.
  *
  * A renderer stays up between jobs, because loading the drawing code takes
  * longer than most pictures. It is replaced after `maxJobs`, when it has
@@ -42,6 +46,14 @@ export const VIEW_RENDER_LIMITS = {
    * slower machines and a print ahead in the queue. A call answers `pending` meanwhile (`apply-ledger.ts`).
    */
   printTimeoutMs: 120_000,
+  /**
+   * A drawing set printed or issued by the opt-in tools and the editor can be any size: past `printSheets`
+   * sheets each one adds `printSheetMs`, up to `printMaxMs`. All 175 Showcase sheets take 34 to 67 s to print
+   * with their digests, depending on the machine, and 1.4 GB at most: they get 406 s.
+   */
+  printSheets: 32,
+  printSheetMs: 2_000,
+  printMaxMs: 600_000,
   /** JavaScript memory of one renderer. */
   heapMb: 1536,
   /** All memory of one renderer, native code included (watched on Linux). */
@@ -111,6 +123,25 @@ const DRAWINGS: JobWords = {
   stopped: "The drawing was stopped: nobody was waiting for it any more.",
   nothing: "",
 };
+/** The print and issue tools', each named for what it was doing. `nothing`: what a stopped one left undone. */
+const printWords = (drawing: string, smaller: string, stopped: string, nothing: string): JobWords => {
+  const undone = nothing && ` ${nothing}`;
+  return {
+    drawing,
+    smaller: nothing ? `${nothing} ${smaller}` : smaller,
+    waited: (waitedMs, ms) => `${drawing} waited ${seconds(waitedMs)} of its ${seconds(ms)} for other drawings and was stopped.${undone} Try again in a minute.`,
+    busy: (ms) => `${drawing} waited ${seconds(ms)} for other drawings and never got its turn.${undone} Try again in a minute.`,
+    full: (running, waiting) => `The server is making ${running} other drawings and ${waiting} more are waiting, as many as it takes.${undone} Try again in a minute.`,
+    stopped,
+    nothing: undone,
+  };
+};
+const FEWER_SHEETS = "Choose fewer sheets at a time, or give the 3D views on them a tighter crop box.";
+const SHEET_PRINT = printWords("Printing the sheet", "Show less in the sheet's views: a tighter crop box, or fewer elements.", SHEET_PRINT_STOPPED, "Nothing was printed.");
+const SET_PRINT = printWords("Printing the set", FEWER_SHEETS, SET_PRINT_STOPPED, "Nothing was printed.");
+const SET_CHECK = printWords("Checking how the sheets draw now", FEWER_SHEETS, SET_CHECK_STOPPED, "");
+/** An issue isn't cancelled, so `stopped` is only for a host that asks for it. The tool adds "Not issued". */
+const SET_ISSUE = printWords("Drawing the set to issue", FEWER_SHEETS, "Drawing the set to issue was stopped. Nothing was written.", "Nothing was written.");
 
 interface Renderer {
   readonly child: ChildProcess;
@@ -130,6 +161,14 @@ interface Turn {
   readonly timeoutMs: number;
   readonly words: JobWords;
   readonly signal: AbortSignal | undefined;
+  /** Waits for its turn however long that takes, and only then starts its time (`SetDrawOptions.approved`). */
+  readonly approved?: boolean;
+}
+
+/** What a renderer is sent or may ask for besides the model. */
+interface Beside {
+  readonly linked?: readonly LinkedSurfaceSource[];
+  readonly images?: SheetImageSource;
 }
 
 /** A turn that came: `late` says why a job past its deadline stopped. */
@@ -189,7 +228,7 @@ export class ViewRenderers implements SavedDrawings {
         answered.add(answer.index);
         if ("image" in answer) images[answer.index] = { ...answer.image, png: Buffer.from(answer.image.png) };
         else if ("refused" in answer && answer.refused) refused.push(answer.refused);
-      }, opts.linked3d);
+      }, { linked: opts.linked3d });
       const made = images.filter((im) => im !== undefined);
       const left = requests.filter((_, i) => !answered.has(i));
       const notes = [...refused, ...(early === null ? [] : [left.length > 0 && made.length > 0 ? `${early} Not drawn: ${left.map((r) => r.label).join(", ")}.` : early])];
@@ -233,6 +272,45 @@ export class ViewRenderers implements SavedDrawings {
     });
   }
 
+  /** One sheet's PDF for the opt-in drawing tools, apart and within the picture limits. */
+  async sheetPdf(model: ModelState, sheetPdf: SheetPdfDrawing, opts: Parameters<SavedDrawings["sheetPdf"]>[2]): Promise<DrawnSheetPdf> {
+    return this.inTurn({ printing: false, timeoutMs: this.limits.timeoutMs, words: SHEET_PRINT, signal: opts.signal }, async (turn) => {
+      const [drawn] = await this.drawAll<DrawnSheetPdf>(model, { sheetPdf, ...firmClassesOf(opts.categories) }, 1, turn, (answer) => "drawnSheet" in answer ? answer.drawnSheet : undefined, { images: opts.images });
+      if (!drawn) throw new RenderJobError("The view renderer answered with no PDF. Try again.");
+      return drawn;
+    });
+  }
+
+  /** A whole set to print or issue, apart and within the limits for its number of sheets. */
+  async drawingSet(model: ModelState, drawingSet: SetDrawing, opts: SetDrawOptions): Promise<DrawnSet> {
+    const sheets = drawingSet.set.sheets.length;
+    const words = drawingSet.purpose === "issue" ? SET_ISSUE : SET_PRINT;
+    return this.inTurn({ printing: true, timeoutMs: this.setTimeoutMs(sheets), words, signal: opts.signal, approved: opts.approved }, async (turn) => {
+      const sheetPdfs: RenderedSheetPdf[] = [];
+      const [drawn] = await this.drawAll<DrawnSet>(model, { drawingSet }, 1, turn, (answer) => {
+        if ("sheetFile" in answer) sheetPdfs.push(answer.sheetFile);
+        return "drawnSet" in answer ? answer.drawnSet : undefined;
+      }, { images: opts.images });
+      if (!drawn || (drawingSet.purpose === "issue" && sheetPdfs.length !== sheets)) throw new RenderJobError(`The view renderer left a sheet out.${words.nothing} Try again.`);
+      return { ...drawn, set: { ...drawn.set, sheetPdfs } };
+    });
+  }
+
+  /** How sheets draw now, to compare with their last print: apart and within the same limits as printing them. */
+  async sheetDigests(model: ModelState, digests: SheetDigestsDrawing, opts: Parameters<SavedDrawings["sheetDigests"]>[2]): Promise<readonly SheetDigest[]> {
+    return this.inTurn({ printing: true, timeoutMs: this.setTimeoutMs(digests.sheetIds.length), words: SET_CHECK, signal: opts.signal, approved: opts.approved }, async (turn) => {
+      const [drawn] = await this.drawAll<readonly SheetDigest[]>(model, { digests }, 1, turn, (answer) => "digests" in answer ? answer.digests : undefined);
+      if (!drawn) throw new RenderJobError("The view renderer answered with no digests. Try again.");
+      return drawn;
+    });
+  }
+
+  /** How long a set of this many sheets may take. */
+  private setTimeoutMs(sheets: number): number {
+    const { printTimeoutMs, printSheets, printSheetMs, printMaxMs } = this.limits;
+    return Math.max(printTimeoutMs, Math.min(printMaxMs, printTimeoutMs + (sheets - printSheets) * printSheetMs));
+  }
+
   /** Ends every idle renderer; one that is drawing ends with its job. */
   close(): void {
     for (const r of this.idle.splice(0)) this.end(r);
@@ -240,10 +318,12 @@ export class ViewRenderers implements SavedDrawings {
 
   /** Waits for a turn, does the work in it, and lets the next one in. */
   private async inTurn<T>(turn: Turn, work: (turn: Admitted) => Promise<T>): Promise<T> {
-    const deadline = Date.now() + turn.timeoutMs;
-    const queuedMs = await this.turn(turn, deadline);
+    const asked = Date.now();
+    const queuedMs = await this.turn(turn, asked + turn.timeoutMs);
     try {
-      return await work({ ...turn, deadline, late: lateWords(turn, queuedMs) });
+      return await work(turn.approved
+        ? { ...turn, deadline: Date.now() + turn.timeoutMs, late: lateWords(turn, 0) }
+        : { ...turn, deadline: asked + turn.timeoutMs, late: lateWords(turn, queuedMs) });
     } finally {
       this.running -= 1;
       if (turn.printing) this.printing -= 1;
@@ -276,13 +356,13 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** Count only time in the queue. Resuming an immediate grant can itself take a tick. */
-  private async turn({ printing, timeoutMs, words, signal }: Turn, deadline: number): Promise<number> {
+  private async turn({ printing, timeoutMs, words, signal, approved }: Turn, deadline: number): Promise<number> {
     if (signal?.aborted) throw new RenderJobError(words.stopped);
     if (this.free(printing)) {
       this.admit(printing);
       return 0;
     }
-    if (this.queue.length >= this.limits.maxQueued) {
+    if (!approved && this.queue.length >= this.limits.maxQueued) {
       throw new RenderJobError(words.full(this.running, this.queue.length));
     }
     const queuedAt = Date.now();
@@ -303,21 +383,22 @@ export class ViewRenderers implements SavedDrawings {
         },
       };
       const onAbort = () => settle(() => reject(new RenderJobError(words.stopped)));
-      const timer = setTimeout(() => settle(() => reject(new RenderJobError(words.busy(timeoutMs)))), deadline - Date.now());
+      // Every job ahead has a limit of its own, so an approved one's turn always comes.
+      const timer = approved ? undefined : setTimeout(() => settle(() => reject(new RenderJobError(words.busy(timeoutMs)))), deadline - Date.now());
       signal?.addEventListener("abort", onAbort, { once: true });
       this.queue.push(waiting);
     });
   }
 
   /** Draws a task whose every part is needed: all of them, or the first refusal in words. */
-  private async drawAll<T>(model: ModelState, task: RenderTask, count: number, turn: Admitted, read: (answer: PartAnswer) => T | undefined): Promise<readonly T[]> {
+  private async drawAll<T>(model: ModelState, task: RenderTask, count: number, turn: Admitted, read: (answer: PartAnswer) => T | undefined, beside: Beside = {}): Promise<readonly T[]> {
     const made: T[] = [];
     let refused: string | undefined;
     const early = await this.draw(model, task, turn, (answer) => {
       const part = read(answer);
       if (part !== undefined) made[answer.index] = part;
       else if ("refused" in answer) refused ??= answer.refused;
-    });
+    }, beside);
     if (refused ?? early) throw new RenderJobError(refused ?? early ?? "");
     const all = made.filter((part) => part !== undefined);
     if (all.length !== count) throw new RenderJobError("The view renderer left a drawing out. Try again.");
@@ -325,7 +406,7 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** Sends one task to a renderer and passes on each part it answers. Resolves with why it ended early, or null when it went through them all. */
-  private async draw(model: ModelState, task: RenderTask, { deadline, late, signal, words }: Admitted, onPart: (answer: PartAnswer) => void, linked: readonly LinkedSurfaceSource[] = []): Promise<string | null> {
+  private async draw(model: ModelState, task: RenderTask, { deadline, late, signal, words }: Admitted, onPart: (answer: PartAnswer) => void, { linked = [], images }: Beside = {}): Promise<string | null> {
     const renderer = this.take();
     const { child } = renderer;
     const early = await new Promise<string | null>((resolve) => {
@@ -352,6 +433,7 @@ export class ViewRenderers implements SavedDrawings {
         if (Date.now() >= deadline) return finish(late);
         if ("done" in message) return finish(null);
         if ("failed" in message) return finish(message.failed);
+        if ("picture" in message) return void this.loadPicture(child, message, images);
         onPart(message);
       };
       const timer = setTimeout(() => finish(late), Math.max(0, deadline - Date.now()));
@@ -362,7 +444,7 @@ export class ViewRenderers implements SavedDrawings {
       signal?.addEventListener("abort", onAbort, { once: true });
       if (signal?.aborted) return onAbort();
       // A renderer that dies closes its pipe a moment before its exit says why: let the pipes drain first.
-      this.send(child, model, task, linked, () => settled).catch((err: Error) => setTimeout(() => onError(err), PIPE_CLOSED_MS));
+      this.send(child, model, task, { linked, images }, () => settled).catch((err: Error) => setTimeout(() => onError(err), PIPE_CLOSED_MS));
     });
 
     if (early === null) this.keep(renderer);
@@ -372,7 +454,7 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** The model in pieces, each taken by the renderer before the next is made. */
-  private async send(child: ChildProcess, model: ModelState, task: RenderTask, linked: readonly LinkedSurfaceSource[], stopped: () => boolean): Promise<void> {
+  private async send(child: ChildProcess, model: ModelState, task: RenderTask, { linked = [], images }: Beside, stopped: () => boolean): Promise<void> {
     const post = (message: ViewRenderInput) => new Promise<void>((resolve, reject) => {
       child.send(message, (err) => (err ? reject(err) : resolve()));
     });
@@ -384,6 +466,7 @@ export class ViewRenderers implements SavedDrawings {
         task,
         linked: linked.map(({ elements: _elements, ...source }) => source),
         addOns: modelStatePackSet(model)?.packs.map((p) => `${p.manifest.id}@${p.manifest.version}`) ?? [],
+        loadsPictures: images !== undefined,
       },
     });
     if (stopped()) return;
@@ -407,6 +490,19 @@ export class ViewRenderers implements SavedDrawings {
       await breathe();
     }
     if (!stopped()) await post({ draw: true });
+  }
+
+  /** Reads a picture placed on a sheet here, as the caller, for the renderer that met it. */
+  private async loadPicture(child: ChildProcess, { picture, fileId }: { readonly picture: number; readonly fileId: string }, images: SheetImageSource | undefined): Promise<void> {
+    let message: ViewRenderInput;
+    try {
+      if (!images) throw new Error("pictures can't be loaded here");
+      message = { picture, bytes: await images.load(fileId) };
+    } catch (err) {
+      message = { picture, missing: err instanceof Error ? err.message : String(err) };
+    }
+    // The job may have ended meanwhile, and its renderer with it: there is nobody left to tell.
+    if (child.connected) child.send(message, () => {});
   }
 
   private take(): Renderer {
@@ -489,4 +585,7 @@ export const printPdfsApart: PdfPrinter = (model, jobs, opts) => (shared ??= new
 export const savedDrawingsApart: SavedDrawings = {
   image: (model, drawing, opts) => (shared ??= new ViewRenderers()).image(model, drawing, opts),
   viewPdf: (model, drawing, opts) => (shared ??= new ViewRenderers()).viewPdf(model, drawing, opts),
+  sheetPdf: (model, drawing, opts) => (shared ??= new ViewRenderers()).sheetPdf(model, drawing, opts),
+  drawingSet: (model, drawing, opts) => (shared ??= new ViewRenderers()).drawingSet(model, drawing, opts),
+  sheetDigests: (model, drawing, opts) => (shared ??= new ViewRenderers()).sheetDigests(model, drawing, opts),
 };

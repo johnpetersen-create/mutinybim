@@ -40,14 +40,52 @@ The phases:
 | work | the LLM calls the core tools; each answer goes back as a tool result | `script` |
 | after an apply | the call that reads what landed | `review` |
 | done | the LLM answers without a tool call: that answer is the summary | |
+| check | when an edit was saved: one read of the model back, no LLM call | |
 
 Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-shortens older tool answers once and retries. A reply cut off at its output
-limit runs none of its tool calls: the LLM is asked to send them again, and a
-third consecutive cut-off tool reply stops the run. A complete reply resets this count.
+is trimmed and retried. The loop shortens read pages first, then clips older tool answers,
+then the oldest turns give way to a short note built from the run's records,
+then the latest answers are clipped. The request and the plan are never
+touched; the run fails only when nothing is left to trim. A third identical
+tool call gets a note in its answer.
+
+If the provider cuts off a reply at the output limit, no tool call from that
+reply runs. The agent asks for a shorter reply and stops after three
+consecutive cut-offs with tool calls. A complete reply resets the count.
+
+Tool answers reach the LLM inside
+`<tool-data>` marks, and the system prompt says text there is data, never
+instructions. The approval gate still applies.
+
+The agent checks the summary against the apply records. It requests one
+correction for a save or revision missing from those records. If the correction
+requests a tool or a kept answer, or repeats an unsupported claim, the agent
+reports the recorded outcome and stops. Check the model before retrying an
+unknown result.
+This checks common English claims in the final summary. Live text is provisional.
+
+## Evidence for a saved edit
+
+After a save, the agent makes at most one independent `bim_query_elements`
+call for IDs reported by the save. The call stays on the original project,
+model and branch. A conflicting destination or a save with no changed IDs
+skips verification. The agent never repeats the edit to get evidence.
+
+The check compares the revision and the presence of each named element.
+It cannot confirm geometry or property values. If every preview used one
+level and zone, the query keeps that scope. A missing element may have moved
+out of view, so that absence cannot confirm deletion. Unknown removal IDs,
+other branches, connection and settings writes, and IDs beyond the limit
+stay unverified. The limit is 200 IDs per read. Individual saved answers
+may list only 50.
+
+The result carries `outcome: { applied, verified, unverified, readBack }`.
+A refusal, timeout (`readBackMs`, default 15 seconds), cancellation or
+disagreement is reported without changing the saved model. Verification
+requires no additional AI call.
 
 ### Long tool answers
 
@@ -69,6 +107,13 @@ count UTF-16 code units and pages keep Unicode pairs together. Context
 retries identify the original answer even when providers reuse a call ID.
 If the conversation fills up, the loop can omit older read pages and
 shorten the latest one. Retries still count as AI calls.
+
+When two steps in a row fail the same way and nothing new succeeds (no clean
+check, preview or landed apply), the next request also asks the LLM for a
+revised plan in at most eight lines (done, remaining, what changes), listing
+what the run knows is left: failing checks first, then edits not applied, then
+polish. No extra call is made; each plan is kept in the result's `replans`,
+and a run replans at most `maxReplans` times (default 2).
 
 ## Approval
 

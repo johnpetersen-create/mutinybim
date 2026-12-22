@@ -46,6 +46,20 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
     example: `import { defineScript, structural } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true, kinds: ["service_catalog", "determination", "slab", "architecture.roof"] },\n  parameters: {},\n  run(ctx) {\n    const criteria = structural.loadCriteria(ctx);\n    ctx.report("Structural load criteria and recorded loading standard", criteria);\n  },\n});\n`,
   },
   {
+    name: "structural.equipmentMass",
+    summary: "Read the effective operating mass of one modeled part using the structural frame's parameter rules. Read both part and part_type. Missing inputs or an invalid mass return null. Confirm which extras are already included before using this as the base for equipmentWeight.",
+    topics: ["structural", "equipment", "operating mass", "base weight", "RTU", "instance"],
+    signature: "equipmentMass(ctx: ScriptContext, partId: string): Measure | null",
+    example: kitExampleSource("structural-equipment-weight"),
+  },
+  {
+    name: "structural.equipmentWeight",
+    summary: "Unfactored rooftop equipment gravity load. Supply distinct operating base, curb and accessory masses, plus net concrete fill area after voids, depth and density. Explicit zero masses for absent extras and 'none' for no fill. Use null for unknowns to hold the total. No reactions, capacity checks or model changes.",
+    topics: ["structural", "equipment weight", "rooftop unit", "RTU load", "curb weight", "net concrete fill", "accessories", "gravity load", "dead weight"],
+    signature: "equipmentWeight(input: EquipmentWeightInput): EquipmentWeightResult",
+    example: kitExampleSource("structural-equipment-weight"),
+  },
+  {
     name: "structural.simpleBeamFromCriteria",
     summary: "After an explicit user/agent request, read one saved level criterion and a supported horizontal model beam, convert psf to plf using the required explicit tributary width, require an explicit simply-supported assertion, and call the existing `struct.simple_beam` calc. Optional E and I must be supplied together; absent stiffness yields statics only. No load combination, self-weight, other criterion, automatic assignment or model mutation is performed. Refuses unset/mismatched criteria, unsupported geometry, equipment allowances and incomplete stiffness. The read scope must include levels, beam, service_catalog and determination.",
     topics: ["structural", "simple beam", "load criteria", "ASCE 7", "tributary width", "statics", "beam span", "E", "I", "explicit calculation", "read only", "no load combinations"],
@@ -150,7 +164,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   {
     name: "thermal.runEnergyPlus",
     searchPhrases: ["infiltration", "air changes per hour", "ACH", "run energyplus", "energyplus infiltration", "envelope infiltration", "latent load from energyplus", "native loads zone or coil", "outdoor air in energyplus loads", "writeback skipped"],
-    summary: "Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with optional `hvacMode` (`\"ideal_loads\" | \"auto\" | \"detailed\"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`). The result's summary says what each space's loads cover: `loadBasis: \"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `\"zone\"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example.",
+    summary: "Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with optional `hvacMode` (`\"ideal_loads\" | \"auto\" | \"detailed\"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`). The result's summary says what each space's loads cover: `loadBasis: \"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `\"zone\"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: \"auto\"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance.",
     topics: ["thermal", "energyplus", "run", "simulate", "hvac", "hvacMode", "annual", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather", "latent", "outdoor air", "loadBasis", "coil load", "unavailable"],
     signature: "runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });\n  },\n});\n`,
@@ -1326,8 +1340,8 @@ export function kitNamespaceCatalog(maxTopics = 5): readonly KitNamespaceSummary
 export function formatKitNamespaceLine(summary: KitNamespaceSummary): string {
   if (!summary.namespace) return summary.names.join(",");
   return summary.topics.length > 0
-    ? `${summary.namespace} (${summary.count}): ${summary.topics.join(", ")}`
-    : `${summary.namespace} (${summary.count}): ${summary.names.slice(0, 5).join(", ")}`;
+    ? `${summary.namespace} (${summary.count}): ${summary.topics.join(",")}`
+    : `${summary.namespace} (${summary.count}): ${summary.names.slice(0, 5).join(",")}`;
 }
 
 /** Namespaces closest to a misspelled namespace guess. */
@@ -1538,7 +1552,15 @@ export function searchReference(query: string, requestedLimit?: number): readonl
   if (q.length === 0 && !nsPrefix) return [];
   const hits: { hit: ReferenceHit; score: number }[] = [];
   const recipes = allKitRecipes();
+  // When the query names a recipe, prefer the helpers that recipe uses
+  // over equally tagged functions that only mention the same subject.
+  // Match after removing filler words, never on a single broad noun.
+  const recipeName = q.length > 1 && !nsPrefix ? q.join(" ") : "";
+  const recipeUses = new Set<string>();
   for (const r of recipes) {
+    if (recipeName && words(r.name).join(" ") === recipeName) {
+      for (const name of r.uses) recipeUses.add(name);
+    }
     const s = score(q, phrase, [{ text: r.topics.join(" "), weight: 4 }, { text: r.task, weight: 4 }, { text: r.name, weight: 3 }, { text: r.summary, weight: 1 }]);
     if (s > 0) hits.push({ hit: { kind: "recipe", name: r.name, task: r.task, summary: r.summary, steps: r.steps, uses: r.uses, example: r.example }, score: s + 1 });
   }
@@ -1551,7 +1573,8 @@ export function searchReference(query: string, requestedLimit?: number): readonl
     const inNs = nsPrefix !== null && e.name.toLowerCase().startsWith(nsPrefix);
     const options = kitOptions(e);
     const baseScore = score(q, phrase, [{ text: searchTopics(e, phrase), weight: 3 }, { text: e.name, weight: 3 }, { text: e.summary, weight: 1 }, { text: options.join(" "), weight: 2 }]);
-    const s = baseScore + (inNs ? 25 : 0);
+    const directTopic = recipeUses.has(e.name) && e.topics.some((topic) => words(topic).join(" ") === recipeName);
+    const s = baseScore + (inNs ? 25 : 0) + (directTopic ? 4 : 0);
     if (inNs) nsMatches += 1;
     const matched = matchedOptions(q, options);
     if (s > 0) hits.push({ hit: { kind: "function", name: e.name, summary: e.summary, signature: e.signature, example: e.example, ...(matched.length > 0 ? { options: matched } : {}) }, score: s });
@@ -1593,6 +1616,28 @@ export interface HvacRatings {
   readonly heating: "heat_pump" | "electric_resistance" | "gas" | "hot_water" | "none";
   readonly coolingBtuh?: number; readonly heatingBtuh?: number; readonly supplementalHeatKw?: number; readonly airflowCfm?: number; readonly outdoorAirCfm?: number;
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
+}
+/** One published capacity point. Sensible may be zero or negative only in a reheat mode. */
+export interface CoolingCapacityRow {
+  readonly airflowCfm: number;
+  /** Entering wet bulb, entering dry bulb and outdoor dry bulb, °F. */
+  readonly ewbF: number; readonly edbF: number; readonly odbF: number;
+  readonly totalBtuh: number; readonly sensibleBtuh: number; readonly compressorKw?: number;
+}
+/** A reheat mode's table: evaporator and reheat coil together. \`indoorFanW\` as on the stage, for a net table. */
+export interface CoolingModeTableSpec { readonly rows: readonly CoolingCapacityRow[]; readonly indoorFanW?: number | Readonly<Record<number, number>> }
+export interface CoolingCapacityStageSpec extends CoolingModeTableSpec {
+  /** Supply airflow while this stage runs. */
+  readonly airflowCfm: number;
+  readonly subcooling?: CoolingModeTableSpec;
+  readonly hotGasReheat?: CoolingModeTableSpec;
+}
+export interface CoolingCapacityTableSpec {
+  readonly basis: "gross" | "net";
+  /** The submittal, table and date the numbers come from. */
+  readonly source: string;
+  /** Lowest stage first. */
+  readonly stages: readonly CoolingCapacityStageSpec[];
 }
 /** A part's air pressure drop on its type: inches of water at the airflow it is rated at, or a loss coefficient C. The manufacturer's or the engineer's value. */
 export interface AirPressureDrop { readonly inWc?: number; readonly atCfm?: number; readonly lossCoefficient?: number }
@@ -1763,6 +1808,32 @@ export interface StructuralLoadCriteriaReadResult {
     readonly levelId: string; readonly classification: "floor" | "roof"; readonly values: StructuralLoadCriteriaLevel["values"];
   }[];
 }
+export interface EquipmentWeightInput {
+  /** Operating mass. Exclude items counted below. */
+  readonly base: Measure | null;
+  /** Additional masses. Supply explicit zero only for confirmed exclusions. */
+  readonly curb: Measure | null;
+  readonly accessories: Measure | null;
+  /** Uniform depth over actual filled area after openings and voids. */
+  readonly fill: "none" | {
+    readonly netArea: Measure | null;
+    readonly depth: Measure | null;
+    readonly density: Measure | null;
+  } | null;
+}
+
+export interface EquipmentWeightResult {
+  readonly status: "hold" | "weight_only";
+  readonly missing: readonly string[];
+  readonly base: Measure | null;
+  readonly curb: Measure | null;
+  readonly accessories: Measure | null;
+  readonly fillVolume: Measure | null;
+  readonly fillMass: Measure | null;
+  readonly totalMass: Measure | null;
+  readonly gravityForce: Measure | null;
+}
+
 export interface StructuralSimpleBeamFromCriteriaResult {
   readonly calc: "struct.simple_beam"; readonly beamId: string; readonly levelId: string; readonly levelName: string;
   readonly criterion: Exclude<StructuralLoadCriterionKey, "equipmentAllowance">; readonly criterionSource: string | null;
@@ -2016,6 +2087,20 @@ export interface BeamAnnotationSpec {
 export interface ColumnAnnotationSpec {
   readonly footing?: string | null; readonly basePlate?: string | null; readonly basePlateSize?: string | null; readonly note?: string | null; readonly gradeNote?: string | null;
 }
+export interface GridHeadsSpec {
+  readonly auto?: boolean;
+  readonly place?: readonly { readonly grid: string; readonly end: "start" | "end"; readonly offset: Measure }[];
+  readonly clear?: readonly string[] | "all";
+}
+export interface FoundationTypeSpec {
+  readonly family: "pad" | "continuous" | "pedestal" | "pier"; readonly mark?: string;
+  readonly width?: Measure; readonly depth?: Measure; readonly thickness?: Measure; readonly height?: Measure; readonly penetration?: Measure;
+  readonly topReinf?: string; readonly bottomReinf?: string; readonly vertReinf?: string; readonly ties?: string; readonly notes?: string; readonly id?: string;
+}
+export interface FoundationTypeProposal {
+  readonly family: "pad" | "continuous" | "pedestal" | "pier"; readonly mark: string; readonly values: Readonly<Record<string, string | number>>;
+  readonly instanceIds: readonly string[]; readonly currentMarks: readonly string[];
+}
 export interface StructuralAnnotationSpec {
   readonly notation?: "compact" | "legacy";
   readonly references?: readonly {
@@ -2213,6 +2298,27 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface ZoneCeilingAssemblySpec { readonly zoneId: string; readonly expected?: { readonly modelId: string; readonly revision: number } }
+export interface ZoneAssemblySource { readonly id: string; readonly version: number; readonly kind: string }
+export type ZoneAssemblyFact<T> = RoomAssemblyUnavailable | { readonly status: "read"; readonly source: ZoneAssemblySource; readonly value: T };
+export type ZoneCeilingAssemblyRoom =
+  | { readonly status: "missing" | "ambiguous" | "not_checked"; readonly roomId: string; readonly room?: ZoneAssemblySource;
+      readonly reason: string; readonly ceilingCandidates?: { readonly total: number; readonly shown: readonly ZoneAssemblySource[] } }
+  | { readonly status: "read_at_seed"; readonly roomId: string; readonly room: ZoneAssemblySource; readonly level: ZoneAssemblySource;
+      readonly ceiling: ZoneAssemblySource; readonly at: PlanPoint; readonly heightAboveLevel: Measure; readonly statedHeight: ZoneAssemblyFact<Measure>;
+      readonly statementComparison: "agrees_at_seed" | "differs_at_seed" | "not_read"; readonly ceilingType: ZoneAssemblyFact<string>;
+      readonly material: ZoneAssemblyFact<string>; readonly layerSet: ZoneAssemblyFact<string> };
+export interface ZoneAssemblyComparison<T> {
+  readonly status: "agrees" | "disagrees" | "partial" | "not_read";
+  readonly groups: readonly { readonly value: T; readonly roomIds: readonly string[] }[]; readonly notReadRoomIds: readonly string[];
+}
+export type ZoneCeilingAssemblyReport =
+  | { readonly status: "not_checked"; readonly message: string }
+  | { readonly status: "reviewed"; readonly scope: "saved_zone_member_ceiling_seed_evidence";
+      readonly snapshot: { readonly modelId: string; readonly revision: number }; readonly zone: ZoneAssemblySource & { readonly purpose: string };
+      readonly rooms: readonly ZoneCeilingAssemblyRoom[]; readonly heightAboveLevel: ZoneAssemblyComparison<Measure>;
+      readonly ceilingType: ZoneAssemblyComparison<string>; readonly materialReference: ZoneAssemblyComparison<string>;
+      readonly layerSetReference: ZoneAssemblyComparison<string> };
 /** What a component's plan position follows (\`building.anchor\`): \`free\`, one \`element\` by id, the \`centroid\` of elements, a \`grid_intersection\` of two grid lines, or a \`grid_offset\` along one. \`dx\`/\`dy\`: an eccentric offset in the model's x and y. */
 export type AnchorSpec =
   | { readonly kind: "free" }
@@ -2383,6 +2489,73 @@ export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regio
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+export interface RoomAssemblySpec {
+  readonly spaceId: string;
+  readonly at: PlanPoint;
+  readonly floorSlabId?: string;
+  readonly ceilingId?: string;
+  readonly structureSlabId?: string;
+  readonly floorFinishId?: string;
+  readonly finishLayerCatalogue?: { readonly source: string; readonly entry: unknown };
+}
+export type RoomAssemblyOrigin =
+  | { readonly kind: "native" }
+  | { readonly kind: "linked_copy"; readonly linkId: string; readonly globalId: string; readonly version: string }
+  | { readonly kind: "unreadable_link_stamp"; readonly reason: string };
+export interface RoomAssemblyUnavailable {
+  readonly status: "unread" | "missing" | "not_requested" | "detached" | "not_checked" | "not_stored" | "not_registered";
+  readonly sourceId?: string;
+  readonly reason: string;
+}
+export interface RoomAssemblyValue<T> { readonly status: "read"; readonly sourceId: string; readonly value: T }
+export type RoomAssemblySurface =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "measured";
+      readonly sourceId: string;
+      readonly levelId: string;
+      readonly sourceKind: "slab" | "ceiling";
+      readonly relation: "section_context" | "authored_space_host";
+      readonly elevation: Measure;
+      readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layers: RoomAssemblyLayers;
+      readonly origin: RoomAssemblyOrigin;
+    };
+export interface RoomAssemblyLayer { readonly materialId: string; readonly thickness: Measure; readonly function?: string }
+export type RoomAssemblyLayers = RoomAssemblyUnavailable
+  | { readonly status: "registered"; readonly layerSetId: string; readonly sourceId: string; readonly name?: string;
+      readonly totalThickness: Measure; readonly layers: readonly RoomAssemblyLayer[] }
+  | { readonly status: "matched_supplied_catalogue"; readonly layerSetId: string; readonly sourceId: string; readonly catalogueSource: string;
+      readonly layers: readonly RoomAssemblyLayer[]; readonly unknownFunctions: readonly string[] };
+export type RoomAssemblyFinish =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "placed_at_point";
+      readonly sourceId: string;
+      readonly levelId: string;
+      readonly category: "floor_finish";
+      readonly typeName: string;
+      readonly material: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layerSet: RoomAssemblyValue<string> | RoomAssemblyUnavailable;
+      readonly layers: RoomAssemblyLayers;
+      readonly origin: RoomAssemblyOrigin;
+    };
+export type RoomAssemblyReport =
+  | RoomAssemblyUnavailable
+  | {
+      readonly status: "read_at_point";
+      readonly spaceId: string;
+      readonly point: PlanPoint;
+      readonly planArea: RoomAssemblyValue<Measure>;
+      readonly levelDatum: RoomAssemblyValue<Measure>;
+      readonly statedCeilingHeight: RoomAssemblyValue<Measure> | RoomAssemblyUnavailable;
+      readonly statedSlabToSlabHeight: RoomAssemblyValue<Measure> | RoomAssemblyUnavailable;
+      readonly floorSlab: RoomAssemblySurface;
+      readonly ceiling: RoomAssemblySurface;
+      readonly structureSlab: RoomAssemblySurface;
+      readonly roomFinish: RoomAssemblyFinish;
+    };
 export interface StoreyWallFacePartCopySpec {
   readonly circuit?: { readonly sourceLinkId: string; readonly copyLinkId: string; readonly panelId: string; readonly position: number };
   readonly sourcePartId: string;
@@ -2512,6 +2685,37 @@ export type AcousticConfiguration = { product: string; role: "absorber" | "refle
 export type AcousticBands = [number | null, number | null, number | null, number | null, number | null, number | null];
 export type AcousticReport = AcousticConfiguration & { source: string; revision: string; basis: "catalog" | "lab" | "assumed"; backing: string; gapMm: number; bands: AcousticBands };
 export type AcousticPanelSpec = Omit<AcousticConfiguration, "thicknessMm"> & { width: Measure; length: Measure; thickness: Measure; reports?: AcousticReport[] };
+export type ReflectionStudy = { speakerId: string; listenerId: string; height: Measure; panelIds: readonly string[] };
+export type ReflectionPointMm = { x: number; y: number; z: number };
+export type ReflectionResult = { status: "Not proven"; reason: string } | {
+  status: "Geometry only"; scope: "Selected panels only"; speakerMm: ReflectionPointMm; listenerMm: ReflectionPointMm;
+  direct: { length: Measure; blockedBy: string[] };
+  reflections: { panelId: string; mark: string; role: string; product: string; evidence: string; hitMm: ReflectionPointMm; length: Measure; extra: Measure; blockedBy: string[] }[];
+};
+export type RoomResponse = { status: "Not proven"; reason: string } | {
+  status: "Simulation"; setup: string; speedMps: number; directMs: number; bandsHz: readonly number[];
+  positions: { speakerId: string; listenerId: string; speakerMm: ReflectionPointMm; listenerMm: ReflectionPointMm };
+  arrivals: { panelId: string; mark: string; basis: string; delayMs: number; gains: (number | null)[] | null }[];
+};
+export type ListeningStudy = { seatIds: readonly string[]; panelIds: readonly string[]; height: Measure };
+export type ListeningMap = { status: "Not proven"; reason: string } | {
+  status: "Listening map"; pairs: { from: string; to: string; response: RoomResponse }[];
+};
+export type ListeningComparison = { status: "Not proven"; reason: string } | {
+  status: "Compared"; directions: { changed: number; same: number; seatChanged: number; unknown: number };
+  pairs: { from: string; to: string; change: "Not proven" | "Seat changed" | "Same" | "Changed" }[];
+};
+export type ReadingReview = { status: "Not proven"; reason: string } | {
+  status: "Same setup"; revision: number; source: string; air: string;
+} | {
+  status: "Timing only"; revision: number; source: string; air: string; panelId: string;
+  markedMs: number; predictedMs: number; differenceMs: number; sampleMs: number; shared: boolean;
+};
+export type DecayDifference = { status: "Not proven"; reason: string } | {
+  status: "Reported B minus A"; source: string; air: string; changes: OctaveDecay[];
+};
+export type OctaveDecay = { bandHz: number; edtSeconds: number | null; t20Seconds: number | null; t30Seconds: number | null };
+export type EarlyTrace = { directSample: number; rateHz: number; binMs: number; peaks: (number | null)[] };
 export type AcousticCut = { widthMm: number; lengthMm: number; thicknessMm: number };
 export type AcousticTakeoff = {
   rows: { id: string; mark: string; typeId: string; product: string; role: string; cut: AcousticCut; mountId: string | null; gapMm: number | null; backing: string | null; basis: string; bands: AcousticBands | null; reports: AcousticReport[] }[];
@@ -2734,7 +2938,7 @@ export type ScheduleEditStep = Extract<EditCommand, { type: "edit_schedule" }>["
 /** The kernel's refusal code and named element IDs (scriptRefusalOf). */
 export interface ScriptRefusal { readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair_hint?: ScriptRepairHint }
 /** One fixed next step from what the script could see. The revision is the run's saved starting point. Nothing retries for you. */
-export interface ScriptRepairHint { readonly action: "use_fresh_id" | "add_to_reads" | "check_id"; readonly element_ids: readonly string[]; readonly revision: number; readonly text: string }
+export interface ScriptRepairHint { readonly action: "use_fresh_id" | "add_to_reads" | "check_id"; readonly element_ids: readonly string[]; readonly revision: number; readonly text: string; /** The kit call or argument that fixes it (the next convention). */ readonly next: string }
 /** A device an add-on's proposer would place (not in the model yet), with the requirement it meets. Positions are plan mm. */
 export interface GhostPlacement { readonly key: string; readonly roomId: string; readonly hostId?: string; readonly typeId: string; readonly position: { readonly x: number; readonly y: number }; readonly levelId?: string; readonly heightMm: number; readonly rotationDeg: number; readonly requirementId?: string; readonly reason: string; readonly cite?: string }
 export interface ProposerRequest { readonly typeId: string; readonly roomIds: readonly string[]; readonly options?: Readonly<Record<string, unknown>> }
@@ -2925,7 +3129,7 @@ export interface RegisteredSystemKind { readonly id: string; readonly label: str
 /** A linked reference-model element involved in a coordination finding (read-only). */
 export interface LinkedRef { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }
 /** A coordination finding: the rule, the elements, where, and what to do. */
-export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
+export interface Finding { readonly id: string; readonly rule: string; readonly subject?: string; readonly fix?: { readonly tool: string; readonly hint: string }; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
 export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; linkedRevisions?: string[]; pullRequests?: true | string; linkedPoints?: { xMm: number; yMm: number }[]; undo?: number | true }
@@ -3207,6 +3411,9 @@ export interface ElementLayers {
     readonly materialId: string;
     /** The material's name; null when this model doesn't have it. */
     readonly material: string | null;
+    /** Its surface colour, \`#rrggbb\` (one an IFC import made has the file's), and opacity, 0 to 1. Null with \`material\`. */
+    readonly color: string | null;
+    readonly opacity: number | null;
     readonly thicknessMm: number;
     readonly function: string | null;
   }[];
@@ -3328,6 +3535,8 @@ export interface CeilingViewSpec extends PlanViewSpec {
 }
 type ViewLinkDisplay = NonNullable<Extract<EditCommand, { type: "create_3d_view" }>["references"]>[string];
 export interface ViewChanges {
+  /** Replace grid bubble offsets in this plan by grid ID. Signed paper lengths up to 50 mm. Positive is right looking from start to end. Pass {} to reset. */
+  gridHeadOffsets?: Readonly<Record<string, Measure>>;
   /** Replace only the named placements. A null entry restores the default display. */
   readonly references?: Readonly<Record<string, (Omit<ViewLinkDisplay, "hiddenElements"> & { readonly hiddenElements?: readonly string[] }) | null>>;
   viewTemplate?: string | null;
@@ -3650,6 +3859,7 @@ export interface SiteClimateRef {
 }
 export interface SiteDesignConditionSpec {
   readonly id: string; readonly label: string; readonly season: "summer" | "winter" | (string & {});
+  readonly basis?: "cooling_dry_bulb" | "peak_enthalpy" | "peak_dew_point" | "peak_wet_bulb" | "heating_dry_bulb" | "custom" | (string & {});
   readonly dryBulb: Measure | number; readonly wetBulb?: Measure | number; readonly dailyRange?: Measure | number;
   readonly month?: number; readonly day?: number; readonly windSpeed?: Measure | number;
   readonly windDirectionDeg?: number; readonly skyClearness?: number;
@@ -4064,7 +4274,7 @@ export interface ClashCheckSpec {
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
 }
-/** checks.doorClearance: the landing's code basis and size, and which doors' findings to return. */
+/** checks.doorClearance: screen beams, services and components against door landings and swings. Include beam in reads.kinds for framing. */
 export interface DoorClearanceSpec {
   /** "IRC R311.3" (36 in. landing, exterior doors; default) or "IBC 1010.1.5" (44 in. under the 2021 code). "IBC 1010.1.5 Exception" (36 in.) is its exception for Groups R-3 and U and within individual R-2 units. Legacy "IBC 1010.1.6" also uses 44 in. */
   readonly codeBasis?: "IRC R311.3" | "IBC 1010.1.5" | "IBC 1010.1.5 Exception" | "IBC 1010.1.6";
@@ -4405,7 +4615,7 @@ export interface ScriptExportRequest {
   readonly upAxis?: "y" | "z";
 }
 export interface ExportModelSpec {
-  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. */
+  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3; the file's metadata.skipped lists what it left out and why. */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
   readonly label?: string;
@@ -5620,6 +5830,113 @@ export type PsychrometricsSpec =
   | (PsychrometricPressureInput & { readonly op: "mix"; readonly streams: readonly (PsychrometricAirInput & { readonly label?: string; readonly airflow: Measure | number })[] })
   | (PsychrometricPressureInput & { readonly op: "coil"; readonly entering: PsychrometricAirInput; readonly leaving: PsychrometricAirInput; readonly airflow: Measure | number })
   | (PsychrometricPressureInput & { readonly op: "erv"; readonly outdoor: PsychrometricAirInput; readonly exhaust: PsychrometricAirInput; readonly airflow: Measure | number; readonly sensibleEffectiveness: number; readonly latentEffectiveness?: number });
+/** \`mechanical.selectUnit\`: a unit with published cooling capacity tables and the design load it must carry. */
+export interface UnitSelectionSpec {
+  /** The placed unit's id or mark, or a part type id. */
+  readonly unit: string;
+  /** Outdoor cooling condition. Omit to use the site's cooling design condition (dry bulb with its wet bulb). */
+  readonly outdoor?: { readonly dryBulb: Measure; readonly wetBulb: Measure };
+  readonly room: {
+    readonly dryBulb: Measure;
+    readonly relativeHumidityPct: number;
+    /** The highest room humidity the design accepts. Without it, too little moisture removal fails. */
+    readonly maxRelativeHumidityPct?: number;
+    /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: \`maxRelativeHumidityPct\`, else \`relativeHumidityPct\`. */
+    readonly humiditySetpointPct?: number;
+    /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
+    readonly uaBtuhPerF?: number;
+  };
+  /** Outdoor airflow (\`flow_air\` measure or cfm). */
+  readonly outdoorAir: Measure | number;
+  /** The room's own loads (\`thermal_power\` measures or Btu/h): no outdoor air, plenum or fan heat. */
+  readonly roomLoad: { readonly sensible: Measure | number; readonly latent: Measure | number };
+  /** Heat the return air picks up in a ceiling plenum (\`thermal_power\` measure or Btu/h). */
+  readonly plenumHeat?: Measure | number;
+  /** Indoor fan power into the airstream at full airflow, W, and which side of the cooling coil it is on. */
+  readonly fan: {
+    readonly watts: number;
+    readonly position: "blow_through" | "draw_through";
+    /** Project fan heat in watts at other published stages. */
+    readonly stageWatts?: readonly { readonly stage: number; readonly watts: number }[];
+  };
+  /** Published pressure range of this exact capacity table. Supply already corrected capacities where required. */
+  readonly tablePressure?: { readonly minPa: number; readonly maxPa: number; readonly source: string };
+  readonly heating?: {
+    /** Omit to use the site's heating design condition. */
+    readonly outdoorDryBulb?: Measure;
+    readonly roomDryBulb: Measure;
+    /** The room's heat loss without outdoor air (\`thermal_power\` measure or Btu/h). */
+    readonly roomLoss: Measure | number;
+    /** The heating coil's output at this outdoor temperature (\`thermal_power\` measure or Btu/h). */
+    readonly capacity: Measure | number;
+    readonly outdoorAir?: Measure | number;
+    readonly airflow?: Measure | number;
+  };
+}
+
+export type UnitSelectionStatus = "pass" | "fail" | "not_verified";
+
+export interface UnitSelectionReport {
+  /** False when the check could not run (\`summary\` says why). */
+  readonly ok: boolean;
+  readonly verdict: UnitSelectionStatus;
+  readonly summary: string;
+  readonly source: string | null;
+  readonly checks: readonly {
+    readonly id: "cooling_total" | "cooling_sensible" | "cooling_latent" | "heating";
+    readonly label: string;
+    readonly status: UnitSelectionStatus;
+    readonly requiredBtuh: number;
+    readonly availableBtuh: number | null;
+    /** Negative is the shortfall. */
+    readonly marginBtuh: number | null;
+    readonly marginPct: number | null;
+    readonly note?: string;
+  }[];
+  readonly states: readonly {
+    readonly point: string;
+    readonly label: string;
+    readonly airflowCfm: number;
+    readonly dryBulbF: number;
+    readonly wetBulbF: number;
+    readonly relativeHumidityPct: number;
+    readonly humidityRatio: number;
+    readonly enthalpyKJPerKg: number;
+  }[];
+  readonly stages: readonly {
+    readonly stage: number;
+    readonly airflowCfm: number;
+    readonly requiredTotalBtuh: number | null;
+    readonly requiredSensibleBtuh: number | null;
+    readonly requiredLatentBtuh: number | null;
+    readonly availableTotalBtuh: number | null;
+    readonly availableSensibleBtuh: number | null;
+    readonly availableLatentBtuh: number | null;
+    readonly reason?: string;
+  }[];
+  readonly balance: { readonly runtimeFraction: number | null; readonly roomRelativeHumidityPct: number | null; readonly note: string } | null;
+  /** A unit with published subcooling or hot gas reheat capacity: how long each mode runs, the air leaving it, and the room temperature drift. */
+  readonly dehumidification: {
+    readonly setpointPct: number;
+    readonly called: boolean;
+    readonly holdsBoth: boolean;
+    readonly roomDrift: { readonly dryBulbF: number; readonly driftF: number } | null;
+    readonly note: string;
+    readonly modes: readonly {
+      readonly mode: "cooling" | "subcooling" | "hot_gas_reheat";
+      readonly label: string;
+      readonly totalBtuh: number | null;
+      /** Negative: the mode heats the air. */
+      readonly sensibleBtuh: number | null;
+      readonly latentBtuh: number | null;
+      readonly leaving: { readonly dryBulbF: number; readonly wetBulbF: number; readonly relativeHumidityPct: number } | null;
+      readonly runShare: number | null;
+      readonly reason?: string;
+    }[];
+  } | null;
+  readonly heating: { readonly mixedDryBulbF: number; readonly riseF: number; readonly leavingDryBulbF: number; readonly requiredLeavingDryBulbF: number } | null;
+  readonly issues: readonly string[];
+}
 export interface PsychrometricsResult {
   readonly ok: boolean;
   readonly op: PsychrometricsSpec["op"];
@@ -5800,6 +6117,47 @@ export interface DesignDayLoadsSpec {
   readonly includeUnconditioned?: boolean;
   readonly apply?: boolean;
 }
+/** One unit's cooling load at its own peak hour: its rooms at the same hour, its outdoor air after energy recovery and its fan's heat. */
+export interface UnitPeakLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  /** The design day and the solar hour (0 to 24) of the peak. */
+  readonly conditionId: string;
+  readonly hour: number;
+  readonly roomSensibleBtuh: number;
+  readonly roomLatentBtuh: number;
+  readonly outdoorAirSensibleBtuh: number;
+  readonly outdoorAirLatentBtuh: number;
+  readonly fanHeatBtuh: number;
+  readonly sensibleBtuh: number;
+  readonly latentBtuh: number;
+  /** Estimated gross coil load, including supply fan heat. */
+  readonly totalBtuh: number;
+  /** Sum of each room’s individual peak. These may occur at different hours. */
+  readonly sumOfRoomPeaksBtuh: number;
+  readonly supplyCfm: number;
+  readonly outdoorAirCfm: number;
+  /** Published net or nominal rating for reference. Verify capacity at actual design conditions. */
+  readonly ratedBtuh: number | null;
+  readonly ratedFrom: "net_rating" | "nominal_tons" | null;
+  /** True when at least one fan input uses a default (600 Pa or 62% efficiency). */
+  readonly fanAssumed: boolean;
+}
+export interface IncompleteUnitLoad {
+  readonly unitId: string;
+  readonly mark: string;
+  readonly spaceIds: readonly string[];
+  readonly reason: string;
+  /** Simultaneous room demand, excluding outdoor air and fan heat, when all served rooms are known. */
+  readonly roomPeak: {
+    readonly conditionId: string;
+    readonly hour: number;
+    readonly sensibleBtuh: number;
+    readonly latentBtuh: number;
+    readonly totalBtuh: number;
+  } | null;
+}
 export interface DesignDayLoadsResult {
   readonly ok: boolean;
   readonly coolingTotalBtuh: number;
@@ -5815,9 +6173,109 @@ export interface DesignDayLoadsResult {
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
   readonly spaces: readonly Record<string, unknown>[];
+  /** Preliminary estimates at each unit's peak hour. */
+  readonly units: readonly UnitPeakLoad[];
+  /** Units that could not be evaluated, with a reason for each. */
+  readonly incompleteUnits: readonly IncompleteUnitLoad[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: CalcRun;
+}
+/** Options for \`mechanical.loadCalculationReport(ctx, spec?)\`. */
+export interface LoadCalculationReportSpec {
+  /** Report one level or one zone, by id. The whole building when neither is given. */
+  readonly levelId?: string;
+  readonly zoneId?: string;
+  /** Report only these rooms. */
+  readonly spaceIds?: readonly string[];
+  readonly indoorCoolingF?: number;
+  readonly indoorHeatingF?: number;
+  readonly indoorRhPct?: number;
+  /** Room air less supply air in cooling (°F). Default 20. */
+  readonly supplyDeltaTF?: number;
+  /** Supply air less room air in heating (°F). Default 34. */
+  readonly heatingSupplyDeltaTF?: number;
+}
+
+/** Room-only peaks exclude ventilation and fan heat. The separate design-day reference includes untreated outdoor air. */
+export interface LoadReportRoom {
+  readonly spaceId: string;
+  readonly label: string;
+  readonly zoneName: string | null;
+  readonly unitMarks: readonly string[];
+  readonly floorAreaFt2: number;
+  /** Room load at its own peak hour, before outdoor air and fan heat. */
+  readonly roomCoolingPeak: IncompleteUnitLoad["roomPeak"];
+  readonly roomHeatingBtuh: number;
+  /** Design-day reference values with untreated outdoor air, for comparison with saved loads. */
+  readonly coolingSensibleBtuh: number;
+  readonly coolingLatentBtuh: number;
+  readonly coolingTotalBtuh: number;
+  readonly heatingTotalBtuh: number;
+  readonly supplyCfm: number;
+  readonly airflowGovernedBy: "cooling" | "heating" | "ventilation";
+  readonly oaCfm: number;
+  /** The loads saved on the room, or null when none are. */
+  readonly savedCoolingBtuh: number | null;
+  readonly savedHeatingBtuh: number | null;
+}
+
+/** What \`mechanical.loadCalculationReport\` returns: the numbers the load report sheet tables print. */
+export interface LoadCalculationReportResult {
+  readonly ok: boolean;
+  /** Why there is no report, in words. Null when \`ok\`. */
+  readonly problem: string | null;
+  readonly scopeLabel: string;
+  readonly building: {
+    readonly roomCount: number;
+    readonly floorAreaFt2: number;
+    /** Noncoincident sum of room-only peaks, before ventilation and fan heat. */
+    readonly roomOnly: {
+      readonly sensibleBtuh: number | null;
+      readonly latentBtuh: number | null;
+      readonly coolingBtuh: number | null;
+      readonly heatingBtuh: number;
+    };
+    /** Reference sum with untreated outdoor air at each room’s own peak. */
+    readonly sumOfRoomPeaksBtuh: number;
+    readonly sensibleBtuh: number;
+    readonly latentBtuh: number;
+    readonly heatingBtuh: number;
+    readonly supplyCfm: number;
+    readonly outdoorAirCfm: number;
+    readonly coolingBtuhPerFt2: number | null;
+    readonly heatingBtuhPerFt2: number | null;
+    readonly ft2PerTon: number | null;
+  } | null;
+  /** Each unit's coil load at its own peak hour, for units whose outdoor air path is known. Check product data before selecting. */
+  readonly units: readonly UnitPeakLoad[];
+  /** Units whose coil load can't be worked, with the reason and what their rooms need at one hour. */
+  readonly incompleteUnits: readonly IncompleteUnitLoad[];
+  readonly rooms: readonly LoadReportRoom[];
+  /** What makes up the reference peaks including untreated outdoor air. */
+  readonly parts: readonly { readonly part: string; readonly coolingBtuh: number | null; readonly heatingBtuh: number | null }[];
+  /** Whether the loads saved in the model agree with this calculation. */
+  readonly savedLoads: { readonly status: "agree" | "differ" | "incomplete" | "not_saved" | "another_engine"; readonly message: string } | null;
+  /** Every input the model does not state, and everything left out, with the rooms or units it touches. Show it to the engineer. */
+  readonly toConfirm: readonly { readonly topic: string; readonly message: string; readonly where: readonly string[] }[];
+  /** How many sheet tables each list needs, for \`placeLoadReport\` \`page\`. */
+  readonly pages: { readonly rooms: number; readonly assumptions: number };
+  readonly raw: CalcRun;
+}
+
+/** Options for \`mechanical.placeLoadReport(ctx, sheetRef, options)\`. */
+export interface PlaceLoadReportOptions {
+  /** Paper position from the sheet's top-left corner. */
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  readonly section: "summary" | "rooms" | "assumptions";
+  /** Which page of a long list, from 1. \`loadCalculationReport().pages\` says how many there are. */
+  readonly page?: number;
+  readonly levelId?: string;
+  readonly zoneId?: string;
+  readonly title?: string;
+  readonly textSize?: Measure;
+  readonly graphics?: SheetTableGraphics;
+  readonly id?: string;
 }
 /** EnergyPlus compiler basis only. No run or professional approval is implied. */
 interface ThermalEvidenceQuantity<K extends string, U extends string> {
@@ -6537,6 +6995,20 @@ export interface HvacTopologyOptions {
 }
 /** Where a size came from: the unit's ratings, the model's diffusers, EnergyPlus autosizing, or a default the data does not state. */
 export interface HvacSizingRow { readonly source: "product_data" | "design_data" | "autosized" | "assumed"; readonly detail: string }
+export interface HvacCoolingTableRow {
+  readonly source: string; readonly basis: "gross" | "net";
+  readonly stages: readonly {
+    readonly stage: number; readonly mode: "cooling" | "subcooling" | "hot_gas_reheat"; readonly airflowCfm: number;
+    readonly referenceAt: { readonly edbF: number; readonly ewbF: number; readonly odbF: number };
+    readonly referenceGrossTotalBtuh: number; readonly referenceSensibleHeatRatio: number; readonly referenceCop: number | null;
+    /** Published points where the unit heats the air; EnergyPlus holds them at zero sensible. */
+    readonly pointsBelowZeroSensible: number;
+    /** The fit's error over every published point. In a reheat mode the sensible error is a percent of the published total. */
+    readonly residual: { readonly points: number; readonly totalMaxPct: number; readonly totalMeanPct: number; readonly sensibleMaxPct: number; readonly sensibleMeanPct: number; readonly worstAt: { readonly airflowCfm: number; readonly ewbF: number; readonly edbF: number; readonly odbF: number } };
+  }[];
+  /** \`limits\` says what EnergyPlus's reheat coil leaves out, or why the modes are not simulated. */
+  readonly dehumidification?: { readonly modes: readonly ("subcooling" | "hot_gas_reheat")[]; readonly simulated: boolean; readonly setpointRhPct: number | null; readonly setpointFrom: string; readonly limits: readonly string[] };
+}
 export interface HvacEquipmentRow {
   readonly equipmentId: string; readonly equipmentMark: string;
   /** \`ptac\` / \`pthp\` by the unit's stated heating; \`ptu\`: a packaged terminal unit whose heating is not stated. */
@@ -6548,6 +7020,8 @@ export interface HvacEquipmentRow {
   readonly controlZone?: string; readonly controlZoneBasis?: "thermostat" | "largest_design_cooling_load" | "largest_floor_area" | "only_zone"; readonly controlZoneDetail?: string;
   readonly heating?: { readonly type: HvacRatings["heating"]; readonly from: string };
   readonly sizing?: { readonly coolingCapacity?: HvacSizingRow; readonly heatingCapacity?: HvacSizingRow; readonly airflow: HvacSizingRow; readonly coolingEfficiency?: HvacSizingRow; readonly heatingEfficiency?: HvacSizingRow };
+  /** Present when the coil runs from the type's published capacity tables. */
+  readonly coolingTable?: HvacCoolingTableRow;
   readonly outdoorAir?: string;
 }
 export interface HvacTopologySummary {
@@ -6985,6 +7459,8 @@ export interface RenderingMaterialInfo {
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
   readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
   readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true: the colour is only how it looks, not a measured surface (an IFC import's material). */
+  readonly displayColorOnly?: true;
   /** true for a material saved in this model (rendering.defineMaterial). */
   readonly project?: true;
 }
@@ -7011,6 +7487,8 @@ export interface RenderingProjectMaterialSpec {
   readonly rPerInch?: number;
   readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
   readonly reflectance?: number; readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true: the colour is only how it looks, not a measured surface; light reads keep standard values. Leave it out to clear it. */
+  readonly displayColorOnly?: true;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number;
   readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
   readonly provenance?: RenderingAssetProvenance;

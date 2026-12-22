@@ -272,6 +272,8 @@ export async function exportScriptRequests(
         ...(render ? render.metadata : {}),
         ...(artifact.row.meshManifest ? { mesh_manifest: artifact.row.meshManifest } : {}),
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),
+        // What the writer left out of the file, by kind, with why (IFC: views, sheets, types, decisions...).
+        ...(artifact.row.skipped && artifact.row.skipped.length > 0 ? { skipped: artifact.row.skipped } : {}),
       },
     });
   }

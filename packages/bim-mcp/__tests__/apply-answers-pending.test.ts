@@ -85,7 +85,10 @@ describe("an apply that ended before anyone was told it was pending", () => {
     await other.answer(callWith(saved));
     for (const denied of [async () => false, async () => { throw new Error("Unavailable"); }]) {
       const hidden = await other.answer(callWith(saved, denied));
-      expect(JSON.parse((hidden.content[0] as { text: string }).text)).toMatchObject({ status: "refused", nothing_changed: true });
+      // A refusal says what this retry did. The original edit may have landed.
+      expect(JSON.parse((hidden.content[0] as { text: string }).text)).toMatchObject({
+        status: "refused", nothing_changed: true, message: expect.stringMatching(/This retry changed nothing\. .*may already have saved/),
+      });
     }
     expect(await other.answer(callWith(saved))).toEqual(result("saved"));
     expect(saved).toHaveBeenCalledTimes(1);
@@ -185,7 +188,10 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     const host: BimToolHost = {
       ...base,
       approvals: options.approvals,
-      applyAnswerMs: ANSWER_MS,
+      // Shorten the window only when this fixture deliberately holds a save or an
+      // approval open. A normal save must exercise the host's immediate receipt path
+      // even when a loaded test runner needs more than 150 ms.
+      ...(options.slowEdit !== undefined || options.approvals.mode === "elicitation" ? { applyAnswerMs: ANSWER_MS } : {}),
       ...(options.grant ? { canReadApplyResult: options.grant } : {}),
       async authorize(extra, request) {
         if (options.permissions?.script === false) return { ok: false, reason: "Scripts are no longer allowed." };
@@ -372,6 +378,7 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     const { call, args, edits } = await connect({ grant: async () => allowed, approvals: { mode: "auto", decide: async () => ({ approved: true, by: "auto" }) } });
     const saved = await call("bim_apply_output", args);
     expect(saved.status).toBe("saved");
+    expect(saved).not.toHaveProperty("apply_id");
     allowed = false;
     const hidden = await call("bim_apply_output", args);
     expect(hidden).toMatchObject({ status: "refused", nothing_changed: true });

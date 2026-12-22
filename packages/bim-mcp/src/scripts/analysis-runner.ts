@@ -438,6 +438,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           ...(s.peakHeatingAt !== undefined ? { peakHeatingAt: s.peakHeatingAt } : {}),
           ...(s.unavailable !== undefined ? { unavailable: s.unavailable } : {}),
         })),
+        // Each packaged unit's coil load, published capacity, air states and unmet hours, as EnergyPlus reported them.
+        ...(solved.hvacSystems ? { hvacSystems: solved.hvacSystems } : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
         writebackSkipped: writebackPlan.skipped,

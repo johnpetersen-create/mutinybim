@@ -427,11 +427,17 @@ function* sourceBatches(model: ModelState, changedIds: readonly string[] | null,
   try {
     const { findings, note } = yield* clashFindings(model, present, maxClash, options.reuse ?? new ProposalCheckReuse());
     collect("clash", findings, note);
-  } catch (err) { failed("clash", err); }
+  } catch (err) {
+    // not skipped: the report says these checks couldn't run
+    failed("clash", err);
+  }
   yield;
   try {
     collect("validation", changed.size ? validationFindings(model, changed) : []);
-  } catch (err) { failed("validation", err); }
+  } catch (err) {
+    // not skipped: the report says these checks couldn't run
+    failed("validation", err);
+  }
   yield;
 
   const numbers: string[] = [];
@@ -446,7 +452,10 @@ function* sourceBatches(model: ModelState, changedIds: readonly string[] | null,
       collect("sheet", read.findings);
     }
     collect("sheet", [], numbers.length < ids.length ? `Proofed ${numbers.length} of ${ids.length} changed sheets.` : undefined);
-  } catch (err) { failed("sheet", err); }
+  } catch (err) {
+    // not skipped: the report says these checks couldn't run
+    failed("sheet", err);
+  }
 
   const counts = { error: 0, warning: 0, info: 0 };
   for (const kind of MERGE_CHECK_KINDS) {

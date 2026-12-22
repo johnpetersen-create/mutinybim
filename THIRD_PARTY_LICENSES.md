@@ -561,6 +561,8 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | @jridgewell/gen-mapping | 0.3.13 | MIT | https://github.com/jridgewell/sourcemaps |
 | @keyv/bigmap | 1.3.1 | MIT | https://github.com/jaredwray/keyv |
 | @keyv/serialize | 1.1.1 | MIT | https://github.com/jaredwray/keyv |
+| @oxlint-tsgolint/darwin-arm64 | 7.1.2000 | MIT | https://github.com/oxc-project/tsgolint |
+| @oxlint/binding-darwin-arm64 | 1.99.0 | MIT | https://github.com/oxc-project/oxc |
 | @parcel/watcher | 2.6.0 | MIT | https://github.com/parcel-bundler/watcher |
 | @parcel/watcher-darwin-arm64 | 2.6.0 | MIT | https://github.com/parcel-bundler/watcher |
 | @pkgr/core | 0.3.6 | MIT | https://github.com/un-ts/pkgr |
@@ -818,6 +820,8 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | obug | 3.0.0 | MIT | https://github.com/sxzz/obug |
 | onetime | 5.1.2 | MIT | https://github.com/sindresorhus/onetime |
 | optionator | 0.9.4 | MIT | https://github.com/gkz/optionator |
+| oxlint | 1.99.0 | MIT | https://github.com/oxc-project/oxc |
+| oxlint-tsgolint | 7.1.2000 | MIT | https://github.com/oxc-project/tsgolint |
 | p-limit | 2.3.0 | MIT | https://github.com/sindresorhus/p-limit |
 | p-limit | 2.3.0 | MIT | https://github.com/sindresorhus/p-limit |
 | p-limit | 3.1.0 | MIT | https://github.com/sindresorhus/p-limit |

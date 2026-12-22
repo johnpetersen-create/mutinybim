@@ -49,6 +49,7 @@ import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackNam
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
+import { applyConsequences, type ApplyConsequences } from "./consequences";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
@@ -262,6 +263,18 @@ export interface ScriptContext {
    * apply. If the run stops, what it reported so far is in the message.
    */
   report(label: string, value: unknown): void;
+  /**
+   * What applying this run's edits so far would do, read from the staged
+   * steps and the working copy, never from the label: added, changed and
+   * deleted elements grouped by family (delete, export, sign-off, geometry,
+   * property, create, revert) with a bounded before → after sample, and
+   * flags for deletes, file exports and bulk changes. The same summary the
+   * preview (`consequences`) and the person's approval show; covers what
+   * the script's reads brought in. The run's work note, recorded when the
+   * output is built, shows in the preview only. A deferred branch discard
+   * requires the host preview and cannot be summarized inside this run.
+   */
+  consequences(): ApplyConsequences;
   /** Use the exact-input model action review. File exports are listed but never written by this run. */
   reviewActions(): void;
   /**
@@ -806,6 +819,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reports.push(entry);
       reportBytes += bytes;
     },
+    consequences() {
+      if (steps[0]?.type === "discard_branch_changes") {
+        throw new ScriptRunError("The branch base is available only to the host. Omit ctx.consequences() for a discard and review the host preview for deletions and restorations.");
+      }
+      return applyConsequences({ before: initialModel, after: working, operations: steps.map((step) => step.type), exports: exportsList });
+    },
     reviewActions() {
       readsOnly("ctx.reviewActions");
       if (kind === "part") throw new ScriptRunError("ctx.reviewActions is for model scripts. A part script uses the library approval workflow.");
@@ -1043,7 +1062,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
           ? requestedId : undefined;
         const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
-        const site = { revision: input.slice.revision, duplicateId, outsideReadIds };
+        const missingInputIds = missingInputsOf(result.error)?.map(input => input.id);
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds, missingInputIds };
         if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);

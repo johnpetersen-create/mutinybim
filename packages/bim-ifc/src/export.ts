@@ -8,6 +8,7 @@ import {
   classSolidsOf,
   componentBaseMm,
   componentHeightMm,
+  rectCorners,
   keepsOwnHeight,
   drawnWidth,
   tradeSizeEnvelope,
@@ -42,8 +43,11 @@ import {
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
+  SOLID_COMPONENTS,
+  isProjectAssetRef,
   materialIn,
   materialOf,
+  type MaterialDef,
   layerSetOf,
   MATERIAL_EXTERIOR_SIDE_KEY,
   resolveElementMaterial,
@@ -123,6 +127,7 @@ import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttri
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
+import { StyledMaterialWriter } from "./material-style";
 import { MaterialLayerWriter, flatLayerPlace, wallLayerPlace, type LayerPlace } from "./material-layers";
 
 /**
@@ -223,6 +228,42 @@ function isProductKind(kind: string): boolean {
   if (DRAWING_AID_KINDS.has(kind)) return false;
   const row = kindRowOf(kind);
   return row !== undefined && kindNatureOf(row) === "physical";
+}
+
+/** One kind of record the file left out: how many, and why, in the words a person reads. */
+export interface IfcSkippedKind {
+  readonly kind: string;
+  readonly label: string;
+  readonly count: number;
+  readonly reason: string;
+}
+
+const NATURE_REASONS: Readonly<Record<string, string>> = {
+  document: "A drawing or document (a view, a sheet, a schedule), not a built thing. Issue sheets as PDFs.",
+  record: "A record (a type, a decision, a finding), not a built thing.",
+  intent: "A design intent with no body (a constraint, a program area), not a built thing.",
+};
+
+/**
+ * Why `exportIfc` left each kind in `report.skipped` out of the file, by the same rule it skipped them with: a
+ * drawing aid, a ceiling open to structure, a kind whose row calls it a document, record or intent, or a kind no
+ * row names. Read inside the model's pack set (as `exportTo` runs a writer), so a pack's own kinds are named.
+ * Most first, then by kind.
+ */
+export function skippedKinds(skipped: Readonly<Record<string, number>>): IfcSkippedKind[] {
+  return Object.entries(skipped)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => {
+      const row = kindRowOf(kind);
+      const nature = row ? kindNatureOf(row) : undefined;
+      const reason = DRAWING_AID_KINDS.has(kind) ? "A drawing aid parts are placed on, not a built thing."
+        : kind === "ceiling" ? "Open to structure: there is no ceiling to build."
+        : !row ? "No kind row says what this record is or where it sits."
+        : nature && NATURE_REASONS[nature] ? NATURE_REASONS[nature]
+        : `Its kind is ${nature ?? "unknown"}, not a physical building element.`;
+      return { kind, label: row?.label ?? kind, count, reason };
+    })
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
 }
 
 /** A run's section as a swept profile: a rectangle for rect and oval duct, a circle for round duct, pipe and conduit. */
@@ -1153,7 +1194,16 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     materialRefs.set(name, ref);
     return ref;
   };
-  const layerWriter = new MaterialLayerWriter(g, materialRef, (id) => materialIn(els, id)?.name ?? id);
+  const styledMaterials = new StyledMaterialWriter(g, bodyContext, str255);
+  /** The model's own material of an id, which goes out with its colour. An add-on's goes out by name, as it reads back. */
+  const ownMaterial = (id: unknown): MaterialDef | null => {
+    const def = typeof id === "string" ? materialIn(els, id) : null;
+    return def && isProjectAssetRef(def.id) ? def : null;
+  };
+  const layerWriter = new MaterialLayerWriter(g, (id) => {
+    const own = ownMaterial(id);
+    return own ? styledMaterials.ref(own) : materialRef(materialIn(els, id)?.name ?? id);
+  });
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
     const c = contained.get(structureKey) ?? { structure, structureGuid, items: [] };
@@ -1858,6 +1908,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (parts) {
           body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
           if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
+          // Without a class solid, only the sample footprint is known. Its
+          // placement carries the turn and elevation. Keep the face open.
+          if ([el.size.x, el.size.y].every((span) => Number.isFinite(span) && span >= 0.01)) {
+            const corners = rectCorners({ x: 0, y: 0 }, el.size);
+            body = geo.mesh(corners.flatMap(({ x, y }) => [x, y, 0]), [0, 1, 2, 0, 2, 3], false);
+          } else warn(`${el.id}: its finish footprint has no usable dimensions. The file keeps the component without a body.`);
         }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
@@ -1891,7 +1948,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       materialName = spec?.materialId === material.id ? spec.name : material.label;
     } else if (cls.entity === "IfcCovering" && cls.predefinedType === "INSULATION") {
       materialName = resolveElementMaterial(model, el)?.name;
-    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && (el.category === "footing" || el.category === "pile" || el.category === "pedestal"))) {
+    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category))) {
       const materialId = elementTypeValue(els, el, MATERIAL_ID_KEY);
       if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
@@ -1905,6 +1962,15 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const fromIfc = "provenance" in el && typeof el.provenance?.ifcGlobalId === "string";
       layerWriter.add(product.ref, layers, layerThickness, layerPlace, fromIfc);
     }
+    // An element all of one of the model's own materials names it, with its colour.
+    const solid = el.kind === "wall" || el.kind === "slab" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
+    // A column's stated structural material (steel, concrete) is what other programs and the checks read: it stays.
+    const stated = el.kind === "column" && el.material !== "unspecified";
+    const plain = !layers && solid && !stated && schema !== IFC4_ARCHITECTURE_SCHEMA ? elementTypeValue(els, el, MATERIAL_ID_KEY) : undefined;
+    const whole = ownMaterial(plain);
+    if (whole) materialName = undefined;
+    // An add-on's material goes out by name, as a model with that add-on finds it again.
+    else if (materialName === undefined && typeof plain === "string" && plain.trim()) materialName = materialOf(plain)?.name ?? plain;
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
@@ -1917,7 +1983,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       typicalMembers.set(typical.groupId, t);
     } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
     if (groupName) push(groupMembers, groupName, product.ref);
-    if (materialName) push(materialMembers, materialName, product.ref);
+    if (whole) styledMaterials.add(product.ref, whole);
+    else if (materialName) push(materialMembers, materialName, product.ref);
     // The covering shares the same IFC material table as the product it covers.
     for (const c of coverings) if (c.material) push(materialMembers, c.material, c.ref);
   };
@@ -1953,6 +2020,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   for (const [name, members] of materialMembers) {
     g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), materialRef(name)]);
   }
+  styledMaterials.finish((id) => guids.rel("IfcRelAssociatesMaterial", ["material", id]));
   layerWriter.finish((key) => guids.rel("IfcRelAssociatesMaterial", ["layers", key]));
   const { side, shape: shaped, thickness: unequal } = layerWriter.unplaced;
   if (side + shaped + unequal > 0) {
@@ -2654,7 +2722,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const cls = primaryClass(registry, index, link);
     for (const field of cls && fields.getClass(cls.id) ? fields.fieldsFor(cls.id) : []) {
       if (!field.ifc || !field.read) continue;
-      const value = field.read(link, { elements: els });
+      const value = field.read(link, { elements: els, connectorToleranceMm: model.settings.connectorToleranceMm });
       if (typeof value === "number" && Number.isFinite(value)) {
         bag.put(field.ifc, { kind: "number", name: field.label, value, unit: field.unit });
       } else if (typeof value === "boolean") {

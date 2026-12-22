@@ -94,7 +94,30 @@ store, run `docker compose up --build` instead (see the README).
 npm test               # unit tests (Jest)
 npm run typecheck      # TypeScript for everything
 npm run lint           # TypeScript, React Hooks, boundaries and licenses
+npm run lint:types     # Unsafe uses of `any` and unhandled promises
 ```
+
+For a short feedback loop, fetch `origin/main` and run `npm run check:changed`.
+It compares the working tree with the common ancestor of HEAD and
+`origin/main`, including committed, staged, unstaged and untracked files
+that Git does not ignore. It checks the contents on disk. Use
+`npm run check:changed -- --base HEAD` for local edits only, or add
+`--dry-run` after `--` to list the selected suites without running checks.
+
+Jest first counts changed tests and suites related by imports. For up to
+100 suites, the command lints the changed JS and TS files, runs
+`npm run typecheck`, then runs only the listed suites (two workers,
+1 GB idle memory limit per worker). Zero suites skips test execution.
+Types cover the packages, web, thermal worker and model server projects. Files outside
+their TypeScript configurations, such as standalone scripts, can go unchecked.
+
+Jest can miss runtime file reads, subprocesses and dynamic imports.
+Script examples,
+Markdown under `packages/`, `docs/reference/` and `docs/SCRIPTING-COVERAGE.md`
+require full checks. The command names other Markdown files it skips.
+For broad inputs, deletions, renames, manifests, shared configuration or
+more than 100 suites, it exits unsuccessfully with full-check instructions.
+Keep running the full checks and `npm test` before review. CI is unchanged.
 
 Run `npm run check:quality` for the lint and TypeScript checks together.
 Fetch `origin/main` first. Local checks compare with the common ancestor of
@@ -126,6 +149,32 @@ When you remove a violation, run
 decrease. CI rejects increases even if you regenerate the file. Only the pull
 request that adds a rule to `eslint.config.mjs` can record counts for it.
 
+`npm run lint:types` runs the type-aware rules in `.oxlintrc.json` with
+Oxlint. They reject code that uses a value TypeScript has turned into `any`,
+such as the result of `JSON.parse`, because a misspelled field on it compiles.
+They also catch dropped promises and async callbacks where the caller ignores
+the return value. Await the operation or handle its rejection where you can
+report the failure, for example `onClick={() => { save().catch(showError); }}`.
+Use `void` only when the operation already handles its own errors. It marks
+intent and leaves rejections untouched.
+
+Install the model server's packages once with
+`npm ci --prefix services/bim-authority`. Existing findings are counted in
+`typed-lint-suppressions.json` under the same rules as above. After you fix
+one, run `npm run lint:types -- --prune` and commit the lower count. To add a
+type-aware rule, fix what it finds, put it in `.oxlintrc.json` and add a line it
+rejects to `eslint/typed-lint-canary/canary.ts`. Rules apply to all production
+files, so the config takes no `overrides`, and CI rejects removing a rule.
+
+For a new model check, add a test that runs the lint engine on a model with
+the problem. Assert the finding names the right elements and check a nearby
+case that should pass. Add the rule ID under the suite's path in
+`tools/jest/rule-examples.json`. Each suite must produce its listed findings
+when run in full. A check that could not finish does not count.
+
+For a local ESLint rule, add an input that triggers it to the local rule
+test in `eslint/__tests__/product-source.test.ts`.
+
 Run one package's tests while you work, for example:
 
 ```bash
@@ -141,6 +190,11 @@ The merge queue runs the same required checks again on the squashed commit
 it would land. Because the squash folds a pull request into one commit, a
 change that touches both the kernel and a proof pack's code lands the kernel
 change in its own pull request first.
+
+When CI fails on `main`, an issue titled "main is failing" lists the failing
+jobs, file locations and possible merges. Open a job to read its errors.
+The issue closes when CI on `main` passes. Check it first if a test you
+didn't touch fails on your pull request.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
@@ -277,7 +331,7 @@ engineering reports, never to code, models or pull requests (see
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
+   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`, `npm run lint:types`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
    - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.

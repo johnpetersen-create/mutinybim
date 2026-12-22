@@ -72,7 +72,9 @@ export function contextOf(body: Record<string, unknown>): TurnContext {
       const messages = (body.messages ?? []) as { role?: string; content?: unknown }[];
       const last = [...messages].reverse().find((m) => m.role === "tool");
       if (typeof last?.content !== "string") return null;
-      try { return JSON.parse(last.content) as Record<string, unknown>; } catch { return null; }
+      // The loop sends a tool's answer inside <tool-data> marks; the answer is between them.
+      const inside = /^<tool-data[^>]*>\n([\s\S]*)\n<\/tool-data>/.exec(last.content)?.[1] ?? last.content;
+      try { return JSON.parse(inside) as Record<string, unknown>; } catch { return null; }
     },
   };
 }
