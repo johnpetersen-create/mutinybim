@@ -17,6 +17,7 @@ import {
   rolledLineSection,
   hostVoidsOf,
   openingCutOf,
+  openingFillOffsetMm,
   ifcRelationRowsFor,
   kindNatureOf,
   kindRowOf,
@@ -72,6 +73,7 @@ import {
   resolveConnectors,
   resolveGeometry,
   riserWidthAxis,
+  segmentLength3,
   segmentWidthAxis,
   serviceRoutingRules,
   siteMapConversion,
@@ -697,11 +699,12 @@ export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<
   return writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA);
 }
 
-/** A rolled profile's nominal area can include fillets the corner model omits. Keep the two bases explicit. */
+/** A rolled profile's nominal area can include fillets the corner model omits. Keep the two bases explicit, and say when the section was given with the member instead of taken from the catalogue. */
 function recordCatalogue(bag: PropertyBag, profile: NonNullable<ReturnType<typeof catalogueSectionOf>>): void {
-  bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: "Catalogue" });
-  bag.set("MutinyBIM_Placement", { kind: "number", name: "CatalogueSectionArea", value: profile.areaMm2 / 1e6, unit: "m2" });
-  bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: sectionProperties(profile.outline).areaMm2 / 1e6, unit: "m2" });
+  bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: profile.stated ? "Stated" : "Catalogue" });
+  if (profile.areaMm2 !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: profile.stated ? "StatedSectionArea" : "CatalogueSectionArea", value: profile.areaMm2 / 1e6, unit: "m2" });
+  const voidArea = (profile.holes ?? []).reduce((sum, hole) => sum + sectionProperties(hole).areaMm2, 0);
+  bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: (sectionProperties(profile.outline).areaMm2 - voidArea) / 1e6, unit: "m2" });
 }
 
 function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema): IfcExportResult<Schema> {
@@ -1022,8 +1025,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);
-        else if (set.kind === "quantities") staleQuantitySets += 1;
-        else {
+        else if (set.kind === "quantities") {
+          // A straight pipe or duct sweeps its full axis. Recompute its standard
+          // Length after a join or edit. The chord of a flex run is not its length.
+          if (element.kind === "run_segment" && !element.flex &&
+              (entity === "IfcDuctSegment" || entity === "IfcPipeSegment") &&
+              set.name === `Qto_${entity.slice(3)}BaseQuantities` && set.properties.some((p) => p.name === "Length")) {
+            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(element), unit: "mm" });
+            if (set.properties.length === 1) continue;
+          }
+          staleQuantitySets += 1;
+        } else {
           const left = keptSetWithoutSizes(set, sizes);
           if (left) bag.keep(left);
         }
@@ -1537,12 +1549,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const hostBase = hostEl ? wallBase + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
       const angle = line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0;
       const depth = line?.widthMm ?? 0;
+      const offset = openingFillOffsetMm(el);
+      const across = offset ?? 0;
+      const field = offset !== null && cls.classId ? registry.getClass(cls.classId)?.ifc?.import?.options?.fillDepthField : undefined;
+      const measured = typeof field === "string" ? elementTypeValue(els, el, field) : undefined;
+      const fillDepth = typeof measured === "number" && measured > 0 ? measured : depth;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: hostBase + sill }, angle));
       // The hole it cuts: the void's own width and height, through the host's thickness, measured from this placement.
       if (v && depth > 0) {
         const along = v.profile.map((q) => q.x - el.offset);
         const up = v.profile.map((q) => q.y - sill);
-        voidBoxes.set(el.id, { min: { x: Math.min(...along), y: -depth / 2, z: Math.min(...up) }, max: { x: Math.max(...along), y: depth / 2, z: Math.max(...up) } });
+        voidBoxes.set(el.id, { min: { x: Math.min(...along), y: -depth / 2 - across, z: Math.min(...up) }, max: { x: Math.max(...along), y: depth / 2 - across, z: Math.max(...up) } });
       }
       // An opening no class takes is a proxy, which the schema asks to be named: its kind in words ("Cased opening").
       const mark = el.mark.trim() || null;
@@ -1570,7 +1587,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
         }
-        body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });
+        body ??= geo.box({ x: -el.width / 2, y: -fillDepth / 2, z: 0 }, { x: el.width / 2, y: fillDepth / 2, z: el.height });
       }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
         const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"));
@@ -1719,7 +1736,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const body = !(span.heightMm > 0)
         ? null
         : own
-          ? geo.prism(own, 0, span.heightMm)
+          ? geo.prism(own, 0, span.heightMm, catalogue?.holes)
           : el.size.x > 0 && el.size.y > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? catalogue?.name ?? (typeof el.values?.["struct.section"] === "string" ? el.values["struct.section"] : null) ?? el.material;

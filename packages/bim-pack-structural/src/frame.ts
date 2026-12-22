@@ -3,8 +3,9 @@ import { elementsOfKind, kindsWrittenSince, paramValue } from "@permitzip/bim-ke
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, STANDARD_GRAVITY, type Quantity } from "@permitzip/bim-units";
-import { memberSectionById, sectionById, type MemberSection } from "./sections";
+import { memberSectionNamed, sectionById, steelSectionNamed, type MemberSection, type SteelSection } from "./sections";
 import { withFlangeWidth } from "./sections-precast";
+import { SECTION_DEFINITION_KEY } from "./sections-stated";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -21,6 +22,8 @@ import { withFlangeWidth } from "./sections-precast";
 /** Parameter keys the pack reads and writes. */
 export const STRUCT_KEYS = {
   section: "struct.section",
+  /** The dimensions of a wide flange the catalogue lacks, beside its name (`sections-stated.ts`). */
+  sectionDefinition: SECTION_DEFINITION_KEY,
   /** Instance-level explicit support references for the beam's two ends. */
   startSupport: "struct.start_support",
   endSupport: "struct.end_support",
@@ -188,6 +191,18 @@ export function sectionNameOf(elements: Elements, el: BimElement): string | null
   return label;
 }
 
+/** The steel section a member is, by its own or its type's name and definition; null when it names none anybody knows. */
+export function steelSectionOf(elements: Elements, el: BimElement): SteelSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? steelSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
+/** The steel or precast section a member is, before any flange width of its own. */
+export function memberSectionOf(elements: Elements, el: BimElement): MemberSection | null {
+  const name = sectionNameOf(elements, el);
+  return name ? memberSectionNamed(name, elementTypeValue(elements, el, STRUCT_KEYS.sectionDefinition)) : null;
+}
+
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
 
 function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
@@ -320,7 +335,7 @@ function read(elements: Elements): Frame {
       startZMm: at.z0 + p.startOffsetMm,
       endZMm: at.z0 + p.endOffsetMm,
       sectionName,
-      section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
+      section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
       elasticModulus,
       invalidElasticModulus,
       startSupportId: supportId(startRaw),
@@ -337,7 +352,7 @@ function read(elements: Elements): Frame {
       continue;
     }
     const sectionName = sectionNameOf(elements, c) ?? "";
-    columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
+    columns.push({ ...column, sectionName, section: memberSectionOf(elements, c) });
   }
 
   for (const k of elementsOfKind(elements, "component")) {

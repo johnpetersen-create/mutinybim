@@ -14,6 +14,7 @@ import {
   type Space,
   type Vec2,
   type Wall,
+  spaceRoleOf,
 } from "@permitzip/bim-kernel";
 import { DEG, sampleCandelaDirection, sampleTiltFactor } from "./ies-parser";
 import {
@@ -632,6 +633,8 @@ export function collectModelSpaces(
     }
     if (space.origin.kind === "from_room") coveredRoomIds.add(space.origin.roomId);
     if (idSet && !idSet.has(space.id)) continue;
+    // A ceiling return plenum is no room to light.
+    if (spaceRoleOf(space) === "plenum") continue;
     const outline = spaceOutline(model, space);
     if (!outline) continue;
     const level = (space.levelId ? levels.byId.get(space.levelId) : undefined) ?? (space.partition?.level ? findLevelByName(levels.all, space.partition.level) : undefined) ?? levels.all[0];

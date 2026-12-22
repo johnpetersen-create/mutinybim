@@ -5,6 +5,7 @@ import { ANCHOR_ASSEMBLY_CLASS, PATTERN_MAX_LENGTH, RODS_MAX_LENGTH } from "./an
 import { BLOCKOUTS_MAX_LENGTH } from "./blockouts";
 import { WIDE_FLANGE_SECTIONS } from "./sections";
 import { PRECAST_SECTIONS } from "./sections-precast";
+import { SECTION_DEFINITION_KEY, SECTION_DEFINITION_MAX_LENGTH } from "./sections-stated";
 
 /**
  * The pack's classes, parameters and service row, as data.
@@ -62,6 +63,21 @@ const DECKS = ["struct.roof_deck", "struct.floor_deck"];
 const ANCHOR = [ANCHOR_ASSEMBLY_CLASS];
 const anchorLength = (key: string, label: string, description: string, property: string): PackParameterSet["parameters"][number] => ({ key, label, classes: ANCHOR, valueType: "quantity", kind: "length", unit: "mm", group: "Anchorage", description, ifc: { pset: "MutinyBIM_Anchorage", property } });
 const anchorText = (key: string, label: string, description: string, property: string, maxLength = 200): PackParameterSet["parameters"][number] => ({ key, label, classes: ANCHOR, valueType: "text", maxLength, group: "Anchorage", description, ifc: { pset: "MutinyBIM_Anchorage", property } });
+const padText = (key: string, label: string, description: string, property: string, maxLength = 120): PackParameterSet["parameters"][number] => ({ key, label, classes: ["struct.footing"], valueType: "text", maxLength, group: "Structural design", description, ifc: { pset: "MutinyBIM_Structural", property } });
+/** What `structural.applyPadFootingAssembly` stores with a pad footing design: a record of the run, never a pass by itself. */
+function padDesignParameters(): PackParameterSet["parameters"] {
+  return [
+    padText("struct.pad_design_id", "Pad design id", "The design id of the struct.pad_footing_assembly run written to this footing.", "PadDesignId", 80),
+    padText("struct.pad_design_revision", "Pad design revision", "The input revision of that run.", "PadDesignRevision", 40),
+    padText("struct.pad_design_status", "Pad design status", "That run's status (PASS, FAIL, INCOMPLETE INPUTS, UNSUPPORTED, UNVERIFIED). It applies only while the design is not stale: any later edit to the footing, its column or its anchor assembly needs a recheck.", "PadDesignStatus", 40),
+    padText("struct.pad_design_fingerprint", "Pad design fingerprint", "sha384 of the calc version and the inputs of that run.", "PadDesignFingerprint", 120),
+    padText("struct.pad_design_calc_version", "Pad design calc version", "Version of struct.pad_footing_assembly that ran.", "PadDesignCalcVersion", 20),
+    padText("struct.pad_design_geometry", "Pad design geometry digest", "sha384 of the footing, column and anchor assembly geometry the design was written for; a different digest now means the design is stale.", "PadDesignGeometry", 120),
+    padText("struct.pad_design_anchor_assembly", "Pad design anchor assembly", "Id of the base plate assembly the design wrote.", "PadDesignAnchorAssembly", 120),
+    padText("struct.pad_design_bars", "Pad design bottom bars", "The bottom bars of the design, as x <count> <size>; y <count> <size>. A note: no rebar elements are made.", "PadDesignBars", 60),
+    padText("struct.pad_design_sizes", "Pad design sizes", "The sizes the design chose, as compact JSON in the input's units (u: units; bx, by footing plan; h thickness; n, b, tp plate; da rod; sn, sb rod spacing; w weld). The pad footing assembly calc sheet compares the model with them and marks the design STALE when they differ.", "PadDesignSizes", 240),
+  ];
+}
 
 /** The assembly's own values: all typed by the modeler, none defaulted, none computed from a load. */
 function anchorParameters(): PackParameterSet["parameters"] {
@@ -78,6 +94,7 @@ function anchorParameters(): PackParameterSet["parameters"] {
     { ...anchorText("struct.supporting_element_id", "Supporting pedestal or footing", "Element id of the concrete the plate bears on (any element id; its class is not read).", "SupportingElement"), copyReference: "elementId" },
     anchorText("struct.plate_material_label", "Plate material (label)", "Free label for the plate material. Not a strength or a grade the program uses.", "PlateMaterial"),
     anchorText("struct.rod_material_label", "Rod material (label)", "Free label for the rod material. Not a strength or a grade the program uses.", "RodMaterial"),
+    { key: "struct.pad_design_weld_mm", label: "Column weld size", classes: ANCHOR, valueType: "quantity", kind: "length", unit: "mm", group: "Anchorage", description: "Fillet weld size, column to base plate, written by a pad footing assembly design.", ifc: { pset: "MutinyBIM_Anchorage", property: "ColumnWeldSize" } },
     anchorText("struct.rod_mark", "Rod mark", "Mark the Anchor Rod Schedule lists these rods under.", "RodMark", 40),
   ];
 }
@@ -92,7 +109,8 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
   id: "struct.framing",
   label: "Structural framing",
   parameters: [
-    { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
+    { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues, or the name of a wide flange given with its own dimensions.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
+    { key: SECTION_DEFINITION_KEY, label: "Section dimensions", classes: MEMBERS, valueType: "text", maxLength: SECTION_DEFINITION_MAX_LENGTH, group: "Structural", description: "The published dimensions, weight and source of a wide flange the catalogue lacks, as compact JSON in mm, N/m, mm², mm⁴ and mm³. It counts only for the section name it carries. Set with building.column, building.beam or building.setSection by giving section as an object.", ifc: { pset: "MutinyBIM_Structural", property: "SectionDefinition" } },
     { key: "struct.flange_width", label: "Flange width", classes: ["struct.beam_precast"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "A double tee's flange width where it is cut down or cast wider than its section's nominal width; the stems stay where they are.", ifc: { pset: "MutinyBIM_Structural", property: "FlangeWidth" } },
     { key: "struct.blockouts", label: "Blockouts", classes: ["struct.beam_precast"], valueType: "text", maxLength: BLOCKOUTS_MAX_LENGTH, group: "Structural", description: "Rectangular cuts down through a precast beam from one side face (a double tee's flange blocked out round a column at a tee joint), as compact JSON in mm: along (start to centre), side (left or right looking from start to end), length and depth. Set with building.beam blockouts or building.setBeamBlockouts.", ifc: { pset: "MutinyBIM_Structural", property: "Blockouts" } },
     { key: "struct.grade", label: "Steel grade", classes: MEMBERS, valueType: "choice", choices: ["A992", "A36", "A572 Gr. 50"], group: "Structural", ifc: { pset: "MutinyBIM_Structural", property: "Grade" } },
@@ -120,6 +138,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     { key: "struct.occupancy", label: "Live load use", classes: DECKS, valueType: "text", group: "Structural", description: "The use the deck's live load comes from (struct.roof_ordinary, office_space).", ifc: { pset: "MutinyBIM_Structural", property: "LiveLoadUse" } },
     ...anchorParameters(),
     { key: "struct.footing_thickness_mm", label: "Footing thickness", classes: ["struct.footing"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Thickness of a concrete footing below its top of footing elevation (a pad footing without one is 18 in.).", ifc: { pset: "MutinyBIM_Structural", property: "FootingThickness" } },
+    ...padDesignParameters(),
     { key: FOOTING_OUTLINE_KEY, label: "Footing outline", classes: ["struct.footing"], valueType: "text", maxLength: OUTLINE_MAX_VERTICES * 40, group: "Structural", description: "A footing's own polygon footprint as compact JSON: a list of [x, y] corners in mm in the footing's frame (relative to its position, before its rotation), a simple polygon, concave allowed. Absent: the footing is its width by depth rectangle. Set by building.footing's outline and building.joinFootings. A footing drawn with an outline has the outline's bounding box as its size; a joined footing's size field keeps the survivor's original rectangle, and every reader (plan, 3D, schedule, takeoff, IFC, load path) takes the extent from the outline instead.", ifc: { pset: "MutinyBIM_Structural", property: "FootingOutline" } },
     { key: FOOTING_STEPS_KEY, label: "Footing steps", classes: ["struct.footing"], valueType: "text", maxLength: STEPS_MAX_CORNERS * 40, group: "Structural", description: "A footing whose bottom steps down, as compact JSON: a list of { thicknessMm, outlines } steps in increasing depth. thicknessMm is the depth below the top of footing in mm; outlines is a list of polygons ([x, y] corners in the footing's frame, like the outline) that are that deep. Each step lies inside the one above, so the first is the whole footprint. Concrete is the sum of the slabs between depths, never a single thickness. Set by building.joinFootings when the footings it joins differ in thickness; struct.footing_thickness_mm is then the deepest depth.", ifc: { pset: "MutinyBIM_Structural", property: "FootingSteps" } },
     { key: FOOTING_BUTTS_KEY, copyReference: { idsIn: "pads" }, label: "Butts to", classes: ["struct.footing"], valueType: "text", maxLength: 1200, group: "Structural", description: "The pad footings a strip footing runs into, as { pads: [element ids], tolMm }. A link, not a merge: each footing keeps its own id, mark and schedule row, and the strip's body and concrete leave out the part under each pad (counted once, in the pad), keeping any part deeper than the pad's bottom. Live: editing a pad moves the strip's end. Set by building.buttFooting; released by building.unbuttFooting. States nothing about structural continuity. Not written to IFC: it names element ids, which a re-import replaces, so the file carries the strip's trimmed body instead and a re-imported strip is that trimmed shape, no longer linked." },

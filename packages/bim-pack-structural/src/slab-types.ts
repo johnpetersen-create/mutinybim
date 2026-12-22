@@ -205,6 +205,32 @@ export function slabLegendSchedule(scope: SlabScheduleScope = {}): ScheduleDefin
   };
 }
 
+/**
+ * The takeoff and the itemized edge detail share quantities and exclusions.
+ * Group by the raw mark so an absent mark stays separate even if someone
+ * names a type "NO TYPE". Total volume already includes turned-down edges.
+ */
+export function slabQuantitySchedule(scope: SlabScheduleScope & { readonly itemize?: boolean } = {}): ScheduleDefinitionV2 {
+  const itemize = scope.itemize ?? false;
+  const defaults = base(itemize ? "SLAB EDGE CONCRETE TAKEOFF" : "SLAB CONCRETE BY TYPE", scope);
+  return {
+    ...defaults,
+    columns: [
+      ...(itemize ? [{ id: "mark", kind: "field" as const, path: "mark", heading: "MARK" }] : []),
+      { id: "slab_type", kind: "field", path: "struct.slab_type_label", heading: "SLAB TYPE" },
+      { id: "thickness", kind: "field", path: "thickness", heading: "SLAB THICKNESS" },
+      { id: "qto.area", kind: "field", path: "qto.area", heading: "AREA", total: true },
+      { id: "qto.volume_edge_thickening", kind: "field", path: "qto.volume_edge_thickening", heading: "EDGE CONCRETE", total: true },
+      { id: "qto.volume", kind: "field", path: "qto.volume", heading: "TOTAL CONCRETE", total: true },
+    ],
+    filters: [...(scope.groupId ? [{ path: "group_id", op: "equals" as const, value: scope.groupId }] : []), { path: "struct.slab_concrete_id", op: "present" }],
+    sort: itemize ? [{ path: "mark", direction: "asc" }] : defaults.sort,
+    groups: itemize ? [] : [{ path: "struct.slab_type", header: false, footer: false, totals: false }],
+    grandTotals: true,
+    itemize,
+  };
+}
+
 const SLAB_FIELD_BY_PATH = new Map(SLAB_TYPE_FIELDS.map((f) => [f.path, f] as const));
 
 /** Lets a tag style print the slab fields (`{struct.slab_tag_note}`); the same readers feed schedules. */

@@ -2,6 +2,7 @@
 
 import { convert } from "@permitzip/bim-units";
 import { assemblyThermalSummary, MATERIAL_LAYER_SET_KEY, type AssemblyThermalSummary } from "../elements/material-layers";
+import { cleanPolygon, clipPolygonToConvex, uncoveredPolygonPieces } from "../drawing/polygon-clip";
 import { elementTypeValue } from "../elements/types";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
@@ -1455,16 +1456,10 @@ export function polygonOverlapAreaMm2(polyA: readonly Vec2[], polyB: readonly Ve
   return totalMm2;
 }
 
-/**
- * Compare outward-facing 3D polygons in a shared local frame. A separation
- * along the normal (e.g. a wall's thickness) is independent of alignment in
- * the plane. The caller establishes adjacency and allowed separation.
- * Return null for degenerate, same-facing or nonparallel faces. An overlap
- * says nothing about which boundary condition applies to the remainder.
- */
-export function opposingFaceOverlap(
-  a: readonly Vec3[], b: readonly Vec3[],
-): { readonly areaM2: number; readonly coversSmaller: boolean } | null {
+function opposingFrame(a: readonly Vec3[], b: readonly Vec3[], toleranceMm: number) {
+  const origin = a[0];
+  const second = b[0];
+  if (!origin || !second) return null;
   const av = polygonVectorAreaMm2(a);
   const bv = polygonVectorAreaMm2(b);
   if (!(dot3(av, bv) < 0)) return null;
@@ -1476,7 +1471,7 @@ export function opposingFaceOverlap(
   const n = unit(sub3(unit(av), unit(bv)));
   for (const face of [a, b]) {
     const from = face[0]!;
-    if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > COPLANAR_TOL_MM)) return null;
+    if (face.some((v) => Math.abs(dot3(sub3(v, from), n)) > toleranceMm)) return null;
   }
   const x = unit(cross3(n, Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
   const y = cross3(n, x);
@@ -1486,6 +1481,54 @@ export function opposingFaceOverlap(
   };
   const pa = a.map(project);
   const pb = b.map(project);
+  const offset = dot3(sub3(second, origin), n);
+  return { pa, pb, offset, x, y, n, origin };
+}
+
+/** Partition two opposing convex faces without moving either plane. All
+ * pieces retain the winding of their source. The caller establishes whether
+ * the gap represents a real host and what happens on the uncovered parts. */
+export function partitionOpposingFaces(a: readonly Vec3[], b: readonly Vec3[]) {
+  const frame = opposingFrame(a, b, LEN_EPS_MM);
+  if (!frame) return null;
+  const { pa, pb, offset, x, y, n, origin } = frame;
+  const reversed = [...pb].reverse();
+  if (!isOutlineConvex(pa) || !isOutlineConvex(reversed)) return null;
+  const shared = cleanPolygon(clipPolygonToConvex(pa, reversed), LEN_EPS_MM);
+  const areaM2 = outlineAreaMm2(shared) / MM2_PER_M2;
+  if (shared.length < 3 || !(areaM2 > 0)) return null;
+  const restA = uncoveredPolygonPieces(pa, [shared]);
+  const restB = uncoveredPolygonPieces(reversed, [shared]);
+  if (!restA || !restB) return null;
+  const side = (rest: Vec2[][], other: boolean) => {
+    const lift = (ring: readonly Vec2[]) => {
+      const verts = ring.map((p): Vec3 => {
+        const coord = (i: 0 | 1 | 2) => origin[i] + p.x * x[i] + p.y * y[i] + (other ? offset * n[i] : 0);
+        return [coord(0), coord(1), coord(2)];
+      });
+      return other ? verts.reverse() : verts;
+    };
+    return {
+      common: lift(shared),
+      remainder: rest.map((piece) => ({ vertices: lift(piece), areaM2: outlineAreaMm2(piece) / MM2_PER_M2 })),
+    };
+  };
+  return { first: side(restA, false), second: side(restB, true), separationMm: offset, areaM2 };
+}
+
+/**
+ * Compare outward-facing 3D polygons in a shared local frame. A separation
+ * along the normal (e.g. a wall's thickness) is independent of alignment in
+ * the plane. The caller establishes adjacency and allowed separation.
+ * Return null for degenerate, same-facing or nonparallel faces. An overlap
+ * says nothing about which boundary condition applies to the remainder.
+ */
+export function opposingFaceOverlap(
+  a: readonly Vec3[], b: readonly Vec3[],
+): { readonly areaM2: number; readonly coversSmaller: boolean } | null {
+  const frame = opposingFrame(a, b, COPLANAR_TOL_MM);
+  if (!frame) return null;
+  const { pa, pb } = frame;
   const smaller = Math.min(outlineAreaMm2(pa), outlineAreaMm2(pb));
   if (!(smaller > 0)) return null;
   const overlap = Math.min(smaller, polygonOverlapAreaMm2(pa, pb));

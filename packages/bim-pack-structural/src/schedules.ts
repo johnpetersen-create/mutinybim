@@ -1,4 +1,5 @@
 import type { LibraryRow, ScheduleColumnDef, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { slabQuantitySchedule } from "./slab-types";
 import { CONCRETE_QUANTITY_SUMMARY, CONTINUOUS_FOOTING_SCHEDULE, FOUNDATION_PEDESTAL_TYPE_SCHEDULE, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE } from "./foundation-types";
 
 /**
@@ -137,5 +138,6 @@ export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("continuous_footing_schedule", CONTINUOUS_FOOTING_SCHEDULE, "One row per continuous (strip) footing type: mark, width, depth, top and bottom reinforcement. Run length comes from the model."),
   template("foundation_pedestal_schedule", FOUNDATION_PEDESTAL_TYPE_SCHEDULE, "One row per pedestal type: mark, L × B, height, vertical reinforcement, ties and notes."),
   template("pier_schedule", PIER_SCHEDULE, "One row per pier type: mark, diameter, penetration, vertical reinforcement and hoop ties. Numbered notes go below the table."),
+  template("slab_quantity_schedule", slabQuantitySchedule(), "Solid concrete slabs by type mark, including a NO TYPE row for unmarked slabs. Total volume includes the edge concrete shown separately."),
   template("concrete_quantity_summary", CONCRETE_QUANTITY_SUMMARY, "Concrete by type: footprint area and gross volume summed over every placed pad footing, continuous footing, pedestal, pier and flagged slab on grade. No deductions."),
 ];

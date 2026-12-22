@@ -28,12 +28,13 @@ beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), "check-changed-"));
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
+  git("config", "user.email", "noreply@github.com");
+  git("remote", "add", "origin", "https://github.com/permitzip/mutinybim.git");
   mkdirSync(join(cwd, "packages"));
   write("packages/old.ts");
   writeFileSync(join(cwd, ".gitignore"), "node_modules/\nignored.ts\n");
   git("add", ".");
-  git("commit", "-qm", "base");
+  git("commit", "-qm", "base (#1)");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
 });
 
@@ -60,14 +61,16 @@ test("lint and Jest get the same branch, staged, working and untracked paths", (
   const files = '"./packages/branch.ts" "./packages/new test.test.ts" "./packages/old.ts" "./packages/staged.tsx"';
   expect(stdout).toContain(`"--" ${files}\n`);
   expect(stdout).toContain(`"--findRelatedTests" ${files}\n`);
-  expect(stdout).toContain('npm "run" "typecheck"');
+  expect(stdout).toMatch(/npm "run" "check:guards"[^]*npm "run" "typecheck"/);
   expect(check("--base", "HEAD").stdout).not.toContain("branch.ts");
 });
 
 test("clean and Markdown-only trees skip work, missing history fails", () => {
   expect(check().stdout).toContain("No changes");
   write("README.md");
-  expect(check().stdout).toContain("Skipping Markdown: README.md");
+  const { stdout } = check();
+  expect(stdout).toContain("Skipping Markdown: README.md");
+  expect(stdout).not.toContain("check:guards");
   const missing = check("--base", "unknown");
   expect(missing.status).toBe(1);
   expect(missing.stderr).toContain("Fetch the base");
@@ -98,7 +101,7 @@ test.each([
   "package.json", "tools/jest/setup.cjs", "packages/types.d.ts", "packages/tsconfig.json", "rename",
   "packages/bim-script/examples/example.ts", "packages/README.md", "docs/reference/topic.md", "docs/SCRIPTING-COVERAGE.md",
 ])(
-  "%s requires full checks even alongside a local edit", file => {
+  "%s requires full checks after the source checks, even alongside a local edit", file => {
     mkdirSync(join(cwd, dirname(file)), { recursive: true });
     write("packages/local.ts");
     if (file === "rename") renameSync(join(cwd, "packages/old.ts"), join(cwd, "packages/new.ts"));
@@ -106,6 +109,7 @@ test.each([
     const result = check();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("npm run check:quality");
+    expect(result.stdout).toContain('npm "run" "check:guards"');
     expect(result.stdout).not.toContain("--findRelatedTests");
   },
 );

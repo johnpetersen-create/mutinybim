@@ -1,18 +1,4 @@
 {
-  "apps/mutinybim-web/client/merges.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
   "apps/mutinybim-web/client/upload.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 3
@@ -1198,17 +1184,6 @@
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 1
-    }
-  },
-  "packages/bim-viewer-3d/src/viewer.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 6
     }
   },
   "packages/bim-viewer-3d/src/visual-assets.ts": {

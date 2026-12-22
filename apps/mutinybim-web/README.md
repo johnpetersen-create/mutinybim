@@ -14,7 +14,7 @@ Every page is drawn with the MutinyBIM primitives and theme the editor uses
 (`packages/bim-ui`), light, dark or the computer's setting.
 
 ```bash
-npm install
+npm ci
 npm run web          # http://127.0.0.1:3100
 ```
 

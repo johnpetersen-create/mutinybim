@@ -600,7 +600,10 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     }
     const zoneNames = Object.keys(auto.epJson["Zone"] ?? {});
     const connected = new Set(Object.values(auto.epJson["ZoneHVAC:EquipmentConnections"] ?? {}).map((c) => (c as { zone_name: string }).zone_name));
-    expect(zoneNames.filter((z) => !connected.has(z))).toEqual([]);
+    // A return plenum has no equipment: its air comes and goes on the unit's return path.
+    const plenums = Object.values(auto.epJson["AirLoopHVAC:ReturnPlenum"] ?? {}).map((p) => (p as { zone_name: string }).zone_name);
+    expect(zoneNames.filter((z) => !connected.has(z))).toEqual(plenums);
+    expect(plenums).toEqual(["Zone_PL-1_sp-pl-1"]);
     expect(validateEpJsonDocument(auto.epJson).ok).toBe(true);
     expect(auto.jsonText).toContain("AirLoopHVAC");
   });

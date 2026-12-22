@@ -118,6 +118,28 @@ describe("problems the agent cannot fix", () => {
     expect(agent.state.decisions).toHaveLength(0);
   });
 
+  it("counts structured script machine failures even when MCP delivers ordinary JSON", async () => {
+    const call = { tool: "bim_run_script", args: { model_id: MODEL, script: { source: LEVEL_SCRIPT } } };
+    const marker = "marker" + 37;
+    const body = { status: "stopped", code: "runner_error", message: `Machine unavailable. token=${marker}`, nothing_changed: true };
+    const tools: AgentTools = { ...agent.tools, call: async () => ({ body, text: JSON.stringify(body), isError: false }) };
+    const { result, replies } = await run([{ text: "I will preview a level." }, call, call, call, { text: "Done." }], tools);
+    expect(result.reason).toBe("problem");
+    expect(result.toolCalls.map((c) => c.ok)).toEqual([false, false, false]);
+    expect(result.applies).toHaveLength(0);
+    expect(JSON.stringify([result, replies.sent])).not.toContain(marker);
+  });
+
+  it("keeps a stopped script with a correctable step refusal available for repair", async () => {
+    const call = { tool: "bim_run_script", args: { model_id: MODEL, script: { source: LEVEL_SCRIPT } } };
+    const body = { status: "stopped", code: "step_refused", message: "Choose a different level.", nothing_changed: true };
+    const tools: AgentTools = { ...agent.tools, call: async () => ({ body, text: JSON.stringify(body), isError: false }) };
+    const { result } = await run([{ text: "I will preview a level." }, call, call, call, { text: "Unable to add a level." }], tools);
+    expect(result.reason).not.toBe("problem");
+    expect(result.toolCalls).toHaveLength(3);
+    expect(result.problems).toEqual([]);
+  });
+
   it("redacts thrown diagnostics in progress and in subsequent requests, including short URL keys", async () => {
     const call = { tool: "bim_run_script", args: { model_id: MODEL } };
     const marker = "marker" + 17;

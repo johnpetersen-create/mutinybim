@@ -8,6 +8,7 @@ import {
   AGENT_TOOL_POINT,
   BLOCK_TABLE_POINT,
   CALC_POINT,
+  CLASS_POINT,
   COMMAND_POINT,
   contribute,
   definePack,
@@ -85,6 +86,9 @@ import { mechanicalConnect, mechanicalSourcesFor } from "./connect/terminals";
 import { AIR_TREE } from "./connections/tree";
 import { translateAir } from "./connections/translate";
 import { MECHANICAL_FIELD_PROVIDER } from "./fields/mechanical";
+import { CONTROL_POINT_CLASS, CONTROL_POINT_KIND_ROW, CONTROL_POINT_PARAMETER_SET, CREATE_CONTROL_POINTS_COMMAND } from "./controls/points";
+import { CONTROL_POINT_FIELD_PROVIDER } from "./controls/fields";
+import { controlPointRules } from "./controls/lint";
 import { VENTILATION_FIELD_PROVIDER } from "./fields/ventilation";
 import { balanceRules } from "./lint/balance";
 import { routeCrossingRules } from "./lint/route-crossings";
@@ -102,6 +106,7 @@ const ADAPTER: NetworkAdapterItem = { id: "mechanical", adapter: mechanicalAdapt
 const FIELDS: readonly FieldProviderRow[] = [
   { id: "mechanical", provider: MECHANICAL_FIELD_PROVIDER, rank: 40 },
   { id: "ventilation", provider: VENTILATION_FIELD_PROVIDER, rank: 80 },
+  { id: "mechanical.control_points", provider: CONTROL_POINT_FIELD_PROVIDER, rank: 90 },
 ];
 
 const TAG_PRESETS: readonly TagStylePresetRow[] = [
@@ -172,12 +177,13 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CLEARANCE_PURPOSE_POINT, MECHANICAL_CLEARANCE_PURPOSES),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(FIELD_PROVIDER_POINT, FIELDS),
-  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET, MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [MECHANICAL_THERMAL_PARAMETER_SET, MECHANICAL_AIR_TERMINAL_PARAMETER_SET, MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET, CONTROL_POINT_PARAMETER_SET]),
+  contribute(CLASS_POINT, [CONTROL_POINT_CLASS]),
   contribute(SPACE_USE_RATE_POINT, THERMAL_SPACE_USE_RATE_TARGETS),
   contribute(SPACE_USE_RATE_VALUE_POINT, THERMAL_SPACE_USE_RATE_VALUES),
   contribute(TAG_STYLE_PRESET_POINT, TAG_PRESETS),
   contribute(TAG_FIELD_ALIAS_POINT, TAG_FIELD_ALIASES),
-  contribute(ELEMENT_KIND_POINT, MECHANICAL_KINDS),
+  contribute(ELEMENT_KIND_POINT, [...MECHANICAL_KINDS, CONTROL_POINT_KIND_ROW]),
   contribute(FITTING_FAMILY_POINT, DUCT_FITTING_FAMILY_ROWS),
   contribute(LINKED_PLAN_DISPLAY_POINT, MECHANICAL_LINKED_PLAN_DISPLAY),
   contribute(LINKED_REFERENCE_POINT, MECHANICAL_LINKED_REFERENCE),
@@ -189,12 +195,12 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(LOAD_SECTION_POINT, [MECHANICAL_AIR_LOAD_SECTION]),
   contribute(CONNECTOR_END_TYPE_POINT, MECHANICAL_END_TYPES),
   contribute(PART_TYPE_POINT, mechanicalStarterPartTypeRows(BUILTIN_LIBRARY_VERSION)),
-  contribute(COMMAND_POINT, [...INSULATION_COMMANDS, TERMINAL_AIRFLOW_COMMAND, ...MECHANICAL_LEGACY_COMMANDS]),
+  contribute(COMMAND_POINT, [...INSULATION_COMMANDS, TERMINAL_AIRFLOW_COMMAND, ...MECHANICAL_LEGACY_COMMANDS, CREATE_CONTROL_POINTS_COMMAND]),
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
   contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
-  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule], BALANCE_LINT_RANK)),
+  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, ...controlPointRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, MECHANICAL_PACK_READS),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),

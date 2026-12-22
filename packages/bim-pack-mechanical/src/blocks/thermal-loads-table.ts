@@ -299,7 +299,9 @@ function scopedSpaceBoundaries(
     }
   }
 
-  const sorted = [...filtered].sort(
+  // A return plenum is an energy-model zone, never a room with a conditioning load.
+  // Keep its floor and volume out of both the schedule and airflow checks.
+  const sorted = filtered.filter((s) => s.spaceRole !== "plenum").sort(
     (a, b) =>
       COLLATOR.compare(a.spaceNumber, b.spaceNumber) ||
       COLLATOR.compare(a.spaceName, b.spaceName) ||

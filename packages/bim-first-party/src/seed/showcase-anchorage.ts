@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ANCHOR_ASSEMBLY_CATEGORY, ANCHOR_ASSEMBLY_CLASS, ANCHOR_KEYS, ANCHOR_ROD_SCHEDULE, BASE_PLATE_SCHEDULE, encodePattern, encodeRods, rectangularPattern, type RodPattern, type RodPoint } from "@permitzip/bim-pack-structural";
+import { EXCLUDE_PAD_STUDIES } from "./showcase-pad-footing";
 import type { Command, ModelState } from "@permitzip/bim-kernel";
 
 /**
@@ -141,8 +142,8 @@ export function showcaseAnchorageSheet(model: ModelState): readonly Command[] {
         section: { start: at(-3, 0.25), end: at(19, 0.25), depthMm: 1 * FT, direction: 1, referencingViewId: ANCHORAGE_PLAN_VIEW, showInDisciplines: ["structure"] },
       },
     },
-    { type: "create_view", viewId: ANCHORAGE_ROD_SCHEDULE_VIEW, name: "Anchor Rod Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: ANCHOR_ROD_SCHEDULE } },
-    { type: "create_view", viewId: ANCHORAGE_PLATE_SCHEDULE_VIEW, name: "Base Plate Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: BASE_PLATE_SCHEDULE } },
+    { type: "create_view", viewId: ANCHORAGE_ROD_SCHEDULE_VIEW, name: "Anchor Rod Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...ANCHOR_ROD_SCHEDULE, filters: [...(ANCHOR_ROD_SCHEDULE.filters ?? []), ...EXCLUDE_PAD_STUDIES] } } },
+    { type: "create_view", viewId: ANCHORAGE_PLATE_SCHEDULE_VIEW, name: "Base Plate Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...BASE_PLATE_SCHEDULE, filters: [...(BASE_PLATE_SCHEDULE.filters ?? []), ...EXCLUDE_PAD_STUDIES] } } },
     { type: "create_sheet", sheetId: ANCHORAGE_SHEET, number: "S-521", name: "BASE PLATES AND ANCHOR RODS", discipline: "structure", group: "Structural", sortOrder: 366 },
     { type: "place_viewport", viewportId: "vp-s521-plan", sheetId: ANCHORAGE_SHEET, viewId: ANCHORAGE_PLAN_VIEW, center: { x: 220, y: 300 } },
     { type: "place_viewport", viewportId: "vp-s521-section", sheetId: ANCHORAGE_SHEET, viewId: ANCHORAGE_SECTION_VIEW, center: { x: 220, y: 120 } },

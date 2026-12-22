@@ -120,6 +120,8 @@ reference that is not there) stops the run (`reason: "problem"`, or `"error"`
 for the AI or `"refused"` for a declined request) instead of retrying until the step limit: the result lists it in
 `problems: [{ kind, what }]` (deduplicated, at most five, keys and tokens cut
 out) and the summary ends with one plain line, "The agent hit a problem: …".
+A script runner failure counts even when the server returns ordinary JSON.
+A refused script step can still be corrected.
 The third failure stops the rest of that batch. Any successful tool call,
 different tool or changed error interrupts the count. Common credentials
 are redacted in diagnostics before they enter the transcript.

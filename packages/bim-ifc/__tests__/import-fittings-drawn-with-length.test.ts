@@ -10,9 +10,10 @@
  * Fails before the fix: every one of these fittings stayed linked as "a kind of fitting that isn't read from the
  * file yet".
  */
-import { landImport, settleDropped, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { keptSetsCurrent, keptSetsOf, landImport, settleDropped, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { exportIfc, readIfcSource } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
-import { fitting as positionedFitting, join, linkedReasons, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
+import { READ, fitting as positionedFitting, join, linkedReasons, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
 
 const SUPPLY = { "System Classification": "Supply Air", "System Name": "Mechanical Supply Air 1" };
 
@@ -140,6 +141,32 @@ describe("fittings the file draws with length", () => {
 });
 
 describe("a proposed join commits only with its fitting", () => {
+  it.each([100, 150])("exports the actual duct length whether the elbow lands or stays linked (second radius %s)", (radius) => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
+    const b = duct(t, "B", [1000, 100, 3000], [1000, 1000, 3000], radius);
+    const elbow = fitting(t, "Elbow", [900, -100, 2900], [1100, 100, 3100], 2);
+    join(t, a.ports[1]!, elbow.ports[0]!);
+    join(t, elbow.ports[1]!, b.ports[0]!);
+    t.pset("Tracking", [a.id], { Reference: "Sample duct A" });
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$,900.,$");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id}),#${set}`);
+    const p = plan(t);
+    const { model } = landImport(hostModel(), p.records);
+    const run = model.elements[segments(p)[0]!.id]!;
+    const extended = radius === 100;
+    expect(run).toMatchObject({ kind: "run_segment", end: { x: extended ? 1000 : 900 } });
+    expect(keptSetsOf(run, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+    expect(keptSetsCurrent(run, model.elements)).toBe(!extended);
+    const out = exportIfc({ model, project: { id: "test", name: "Duct" }, timeStamp: "2026-12-20T00:00:00" });
+    const back = readIfcSource(out.text, READ);
+    const ductA = back.products.find((item) => item.entity === "IfcDuctSegment" && item.geometry.extrusions[0]?.along.x);
+    expect(ductA?.geometry.extrusions[0]?.along.x).toBeCloseTo(extended ? 1000 : 900, 6);
+    expect(ductA?.runLength).toBe(extended ? 1000 : 900);
+    expect(ductA?.properties.Tracking?.Reference).toBe("Sample duct A");
+  });
+
   it.each(["size", "system"])("keeps both ends when the elbow rule refuses its %s", (reason) => {
     const t = start();
     const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);

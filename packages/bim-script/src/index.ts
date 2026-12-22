@@ -76,10 +76,13 @@ export type { WhichChangedGroup, WhichChangedReport, WhichChangedSpec } from "./
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
+export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";
 export * from "./kit-structural";
+export { PAD_DESIGN_KEYS, type PadFootingAssemblyInputSpec, type PadFootingAssemblyDetail, type PadFootingAssemblyResult, type PadFootingFromModelSpec, type PadFootingFromModelResult, type PadFootingApplySpec, type PadFootingApplyResult, type PadFootingStaleResult } from "./kit-pad-footing";
 export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
+export * from "./kit-controls";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";

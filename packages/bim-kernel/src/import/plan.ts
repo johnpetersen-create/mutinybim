@@ -16,6 +16,7 @@ import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelSt
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
+import { samePoint } from "../routing/geometry";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
 import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
@@ -27,6 +28,7 @@ import { importElementId, importedAngledWalls, importedPartPortId, importedUncla
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
@@ -224,11 +226,19 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
   // Where each planned record is, worked out on the first replacement (a file with no joins never builds it).
   let placeOf: Map<string, number> | null = null;
-  /** A planned record with a link added or taken off, in the place of the one with its id. */
+  const changedBodies = new Set<ElementId>();
+  /** A revised record, in the place of the one with its id. */
   const replace = (r: BimElement) => {
     placeOf ??= new Map(records.map((have, i) => [have.id, i]));
     const at = placeOf.get(r.id);
     if (at === undefined) throw new Error(`[bim-kernel/import] ${r.id} isn't a planned record, so it can't be replaced`);
+    // A fitting extension or squaring a run changes its body before kept sets are
+    // stamped. Keep the source measurements as history. A link alone changes no end.
+    const before = records[at];
+    if (before?.kind === "run_segment" && r.kind === "run_segment" && (
+      (before.start !== r.start && !samePoint(before.start, r.start, 0)) ||
+      (before.end !== r.end && !samePoint(before.end, r.end, 0))
+    )) changedBodies.add(r.id);
     records[at] = r;
     byId.set(r.id, r);
   };
@@ -375,7 +385,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const selectedSizes = new Set(opts.reviewedPipeSizeGroups);
   type SizeGroup = { -readonly [K in keyof ImportPipeSizeGroup]: K extends "examples" ? string[] : ImportPipeSizeGroup[K] };
   const sizeGroups = new Map<string, SizeGroup>();
-  const changedBodies = new Set<ElementId>();
   const reviewedPipeSlopeGroups = new Set(opts.reviewedPipeSlopeGroups);
   const slopeReviewGroups: ImportPipeSlopeReviewRow[] = [];
   let slopeGroupCount = 0;
@@ -465,6 +474,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     l.linked.set(reason, (l.linked.get(reason) ?? 0) + count);
   };
 
+  const depthFills = new Map<string, ImportProduct[]>();
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
   // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
   const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
@@ -485,6 +495,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
     if (answer.ok) {
       chosen.push({ product, choice: answer.choice });
+      // A host cannot convert as a solid when its displaced fill has no reproducible cut.
+      if (product.hostId && typeof answer.choice.options.fillDepthField === "string") {
+        const fills = depthFills.get(product.hostId);
+        if (fills) fills.push(product);
+        else depthFills.set(product.hostId, [product]);
+      }
       continue;
     }
     const leave = () => {
@@ -623,6 +639,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       note,
       hostFromShape,
       openingsIn,
+      depthFills: depthFills.get(product.sourceId),
     };
     const proposal = proposals.get(product.sourceId);
     let staged;
@@ -1007,6 +1024,12 @@ function mappedValues(registry: Registry, classId: string, p: ImportProduct, not
     else if (f.valueType === "boolean" && typeof v === "boolean") out[f.key] = v;
     // A choice as the file spells it, when it is one of the field's choices but for letter case.
     else if (f.valueType === "choice" && typeof v === "string" && (!f.choices || f.choices.some((c) => c.toLowerCase() === v.toLowerCase()))) out[f.key] = v;
+  }
+  // A section the file gives with its own dimensions is none of the listed choices, but its catalogue can read it.
+  for (const f of registry.fieldsFor(classId)) {
+    if (!f.key || f.valueType !== "choice" || f.binding !== "instance" || out[f.key] !== undefined || !f.ifc || !("pset" in f.ifc)) continue;
+    const v = p.properties[f.ifc.pset]?.[f.ifc.property];
+    if (typeof v === "string" && namesCatalogueSection(f.key, v, out)) out[f.key] = v;
   }
   // Some classes store a catalogue section in the IFC type or object name. Only an exact choice
   // named by their own field is evidence, never a generic entity or an arbitrary description.

@@ -15,15 +15,16 @@ it("allows the initial baseline and decreases but rejects growth per file and ru
   try {
     git("init", "-q");
     git("config", "user.name", "Lint test");
-    git("config", "user.email", "lint@example.invalid");
+    git("config", "user.email", "noreply@github.com");
+    git("remote", "add", "origin", "https://github.com/permitzip/mutinybim.git");
     const empty = git("write-tree");
     save({ "a.ts": { "no-restricted-syntax": { count: 2 } } });
-    expect(check(empty).status).toBe(0);
+    expect(check(empty)).toMatchObject({ status: 0, stdout: expect.stringContaining("eslint-suppressions.json: not compared") });
     git("add", "eslint-suppressions.json");
     const base = git("write-tree");
-    const start = git("commit-tree", base, "-m", "Initial allowances");
+    const start = git("commit-tree", base, "-m", "Initial allowances (#1)");
     git("update-ref", "HEAD", start);
-    expect(check().stderr).toContain("Fetch origin/main");
+    expect(check().stderr).toContain("origin/main is missing. Run git fetch origin");
     save({});
     git("add", "eslint-suppressions.json");
     const pruned = git("commit-tree", git("write-tree"), "-p", start, "-m", "Prune on main");

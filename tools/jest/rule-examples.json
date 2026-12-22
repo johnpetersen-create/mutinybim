@@ -169,6 +169,9 @@
   "packages/bim-pack-electrical/__tests__/feeder-raceways.test.ts": [
     "feeder-raceway"
   ],
+  "packages/bim-pack-electrical/__tests__/fire-alarm-connectivity.test.ts": [
+    "fire-alarm-connectivity"
+  ],
   "packages/bim-pack-electrical/__tests__/huddle-nov24-electrical.test.ts": [
     "equipment-missing-disconnect"
   ],
@@ -182,6 +185,14 @@
   "packages/bim-pack-electrical/__tests__/wave9-electrical-depth-837.test.ts": [
     "conduit-bend-radius",
     "conduit-size-unlisted"
+  ],
+  "packages/bim-pack-mechanical/__tests__/control-points.test.ts": [
+    "control-device-no-point",
+    "control-interlock-source-missing",
+    "control-object-used-twice",
+    "control-point-no-controller",
+    "control-point-no-device",
+    "control-terminal-used-twice"
   ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
@@ -240,6 +251,9 @@
   ],
   "packages/bim-pack-plumbing/__tests__/sewer-walk-branches.test.ts": [
     "sewer-walk"
+  ],
+  "packages/bim-pack-plumbing/__tests__/vent-roof-terminal.test.ts": [
+    "vent-roof-terminal"
   ],
   "packages/bim-pack-plumbing/__tests__/ws2-plumbing-lint-rules.test.ts": [
     "backflow-protection-insufficient",

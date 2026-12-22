@@ -14,7 +14,7 @@ import type { CategoryView, LoadedReference, ModelViewer3D, Pick, ReferenceItemP
 import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
-import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
+import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, modelArriving, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
 import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
@@ -41,7 +41,11 @@ const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 8000
 /** The server answers every heartbeat (10 s); this long with nothing heard means the line is dead even if the socket never closed (laptop sleep, Wi-Fi change). */
 export const STALE_CONNECTION_MS = 25_000
+/** A slow computer can need longer than that to take in a large model. Each time in a row nothing is heard, the next connection gets twice as long, up to this. */
+export const STALE_CONNECTION_MAX_MS = 400_000
 const LIVENESS_CHECK_MS = 5000
+/** A model that arrives sooner than this opens without a word about loading. */
+const LOADING_SHOWN_AFTER_MS = 2000
 /** On the canvas while the pointer is over what a click handler would take. */
 export const CLICK_TAKEN_CLASS = 'cursor-pointer'
 
@@ -239,7 +243,7 @@ export interface CatalogEntry {
 
 export type DeletePlan =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[] }
+  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it), or left naming what is gone (its control points). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[]; /** True when deleting all of these takes records in `unlinked` too. */ readonly canTakeAll?: boolean }
   | { readonly kind: 'refused'; readonly message: string }
 
 interface UndoEntry {
@@ -600,6 +604,12 @@ export class ModelSession {
    * a hidden tab runs our timers once a minute, so the heartbeat itself only goes out once a minute.
    */
   private askedSince: number | null = null
+  /** How long this connection may stay silent: dropping it starts the model over from its first byte. */
+  private silenceMs = STALE_CONNECTION_MS
+  /** The last check found the line silent for too long. */
+  private wasSilent = false
+  /** When this connection opened. */
+  private openedAt = 0
   private livenessTimer: ReturnType<typeof setInterval> | null = null
   /** The browser says this computer has no network; the line is down whatever the socket says. */
   private deviceOffline = false
@@ -1304,6 +1314,7 @@ export class ModelSession {
     this.unanswered = []
     this.notUnderstood.clear()
     this.askedSince = null
+    this.silenceMs = STALE_CONNECTION_MS
     this.halted = false
     this.attempts = 0
     this.reconnectMs = RECONNECT_MIN_MS
@@ -1337,6 +1348,12 @@ export class ModelSession {
           this.copyCanWrite = canWrite
           this.copyCanManage = canManage
           this.events.onStatus(this.status)
+        },
+        onModelArriving: (share) => {
+          // An already live connection also receives fresh copies after a rebase.
+          if (this.status === 'live' || share === 1) return
+          this.armConnectTimer()
+          if (Date.now() - this.openedAt >= LOADING_SHOWN_AFTER_MS) this.events.onProblem(modelArriving(share))
         },
         onView: (view) => {
           const firstModel = this.view === null
@@ -1506,7 +1523,13 @@ export class ModelSession {
     if (this.disposed || !this.socket || this.socket.readyState !== WebSocket.OPEN) return
     if (this.askedSince === null) return
     const quietMs = Date.now() - this.askedSince
-    if (quietMs <= STALE_CONNECTION_MS) return
+    const silent = quietMs > this.silenceMs
+    // After a long drawing this check runs before the answers that came in meanwhile are read: only a second silent one counts.
+    const again = this.wasSilent
+    this.wasSilent = silent
+    if (!silent || !again) return
+    this.wasSilent = false
+    this.silenceMs = Math.min(this.silenceMs * 2, STALE_CONNECTION_MAX_MS)
     console.error('[building-model] the model server stopped answering; reconnecting', { modelId: this.authority?.modelId, quietMs, status: this.status })
     this.dropSocket('no answer')
   }
@@ -1562,7 +1585,7 @@ export class ModelSession {
       this.connectTimer = null
       if (this.disposed || this.halted || this.status === 'live') return
       // A hidden tab ran this timer in the same late batch as the reconnect: nothing has been tried yet, so it can't be "unreachable".
-      if (this.attempts === attemptsAtArm) {
+      if (this.attempts === attemptsAtArm && this.socket?.readyState !== WebSocket.OPEN) {
         this.armConnectTimer()
         return
       }
@@ -1572,7 +1595,7 @@ export class ModelSession {
         attempts: this.attempts,
         status: this.status,
       })
-      this.events.onProblem(connectionProblem('unreachable'))
+      this.events.onProblem(connectionProblem(this.socket?.readyState === WebSocket.OPEN ? 'waiting' : 'unreachable'))
     }, CONNECT_TIMEOUT_MS)
   }
 
@@ -1618,6 +1641,8 @@ export class ModelSession {
       if (this.socket !== socket) return
       opened = true
       this.askedSince = null
+      this.wasSilent = false
+      this.openedAt = Date.now()
       this.reconnectMs = RECONNECT_MIN_MS
       // A new connection answers only what is sent on it (the client resends waiting edits after welcome).
       this.unanswered = []
@@ -1627,10 +1652,14 @@ export class ModelSession {
     socket.addEventListener('message', (e) => {
       if (this.socket !== socket) return
       this.askedSince = null
+      this.wasSilent = false
+      this.silenceMs = STALE_CONNECTION_MS
       const raw = String(e.data)
       const answered = answeredKey(raw)
       if (answered !== null) this.unanswered = this.unanswered.filter((key) => key !== answered)
       client.receive(raw)
+      // Heartbeats cannot start until the model arrives. Keep checking a stalled transfer.
+      if (client.awaitingModel && this.socket === socket) this.askedSince = Date.now()
       const error = serverErrorText(raw)
       if (error !== null) this.refuseNotUnderstood(client, error)
     })
@@ -5297,12 +5326,14 @@ export class ModelSession {
         return { id, label: el ? describeElement(view, el) : id }
       })
     const cut = kernel.executeCommand(view, { type: 'delete_elements', ids: [...ids], policy: 'disconnect' })
+    const all = cut.ok && dependents.length > 0 ? kernel.executeCommand(view, { type: 'delete_elements', ids: [...ids], policy: 'cascade' }) : null
+    const canTakeAll = all?.ok === true && dependents.every((d) => !all.model.elements[d.id])
     const runLinks = ids.reduce((n, id) => {
       const el = view.elements[id]
       return n + (el ? kernel.linksOf(el).filter(([, link]) => !ids.includes(link.elementId)).length : 0)
     }, 0)
     const connections = runLinks + ids.reduce((n, id) => n + view.connections.filter((c) => c.a.elementId === id || c.b.elementId === id).length, 0)
-    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}) }
+    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}), ...(canTakeAll ? { canTakeAll } : {}) }
   }
 
   deleteElements(ids: readonly string[], policy: 'refuse' | 'disconnect' | 'cascade'): string | null {

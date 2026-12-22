@@ -134,6 +134,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "dry-vent-rise",
   "vent-drain-back",
   "air-admittance-valve-check",
+  "vent-roof-terminal",
   "vent-header-sizing",
   "common-vent",
 ];
@@ -149,12 +150,13 @@ const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => row[0] === "edited-operator-v
 describe("c6x-lint-order", () => {
   it("preserves batch 5c order and metadata with the declared rule revisions", () => {
     const now = activeLintRules()
-      .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
+      .filter((r) => r.id !== "feeder-raceway" && r.id !== "fire-alarm-connectivity") // Project modeling threshold, after the load group (#1158); the fire-alarm model-integrity rule, after it.
       .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_DRAWINGS.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_ANCHOR_ASSEMBLY.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
       .filter((r) => r.id !== DUPLICATE_FOOTPRINT)
       .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
+    expect(activeLintRules().filter((r) => r.id === "fire-alarm-connectivity").map(lintRuleRank)).toEqual([720]);
     // Conduit checks are add-on rules between distribution and shared loads.
     // Keep every baseline row intact and check the new rows in place.
     const firstLoad = WITH_LOST_ANCHOR.findIndex(([id]) => id === "load-unserved");
@@ -168,13 +170,24 @@ describe("c6x-lint-order", () => {
     // without changing the historical fixture or relaxing the other fields.
     const expected = WITH_LOST_ANCHOR.map((row): Row => {
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 5, ["wall", "room", "space"], row[5]];
       if (row[0] === "zero-flow-terminal") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];
       return row;
     });
-    expect(now).toEqual([...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)]);
+    const reads = ["part", "part_type", "service_link", "mechanical.control_point"];
+    const controls: readonly Row[] = [
+      ["control-point-no-device", "error", "systems", 1, reads, "A control point whose device or equipment section is gone"],
+      ["control-point-no-controller", "error", "systems", 1, reads, "A control point with no controller"],
+      ["control-terminal-used-twice", "error", "systems", 1, reads, "Two control points on one controller terminal"],
+      ["control-object-used-twice", "warning", "systems", 1, reads, "Two control points on one network object"],
+      ["control-interlock-source-missing", "error", "systems", 1, reads, "A control point interlocked to a point that is gone"],
+      ["control-device-no-point", "warning", "systems", 1, reads, "A sensor or controlled device with no control point"],
+    ];
+    const ranked = [...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)];
+    expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : [row]));
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });
 

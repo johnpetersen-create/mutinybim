@@ -274,12 +274,17 @@ export class HostedMerges {
   }
 
   private async preview(branchId: string, snapshot: ApprovalSnapshot): Promise<Preview> {
+    return (await this.comparison(branchId, snapshot)).preview;
+  }
+
+  // Keep derived check inputs server-side, outside the approval payload.
+  private async comparison(branchId: string, snapshot: ApprovalSnapshot) {
     const id = branchModelId(this.modelId, branchId);
     await (await this.models.host(this.modelId)).open(id);
     const session = this.sessions.get(id);
     if (!session) throw unavailable();
     const sides = await session.sides();
-    const { branchName, baseRevision, branchHead, mainHead, parts, conflicts } = (await computeMerge(sides, snapshot)).preview;
+    const { branchName, baseRevision, branchHead, mainHead, parts, conflicts, removedOpeningHostIds } = (await computeMerge(sides, snapshot)).preview;
     const parsed = (sides.fork ? forkProposalSchema : proposeSchema).safeParse({ branchId, branchName, baseRevision, branchHead, mainHead, parts, conflicts });
     if (!parsed.success) throw previewRefusal(parsed.error);
     this.conflictDetails.delete(branchId);
@@ -289,7 +294,7 @@ export class HostedMerges {
       const oldest = this.conflictDetails.size > CONFLICT_DETAILS_KEPT ? this.conflictDetails.keys().next().value : undefined;
       if (oldest !== undefined) this.conflictDetails.delete(oldest);
     }
-    return parsed.data;
+    return { preview: parsed.data, removedOpeningHostIds };
   }
 
   /** What conflicts in a comparison, for a detail read: the elements, their
@@ -449,24 +454,24 @@ export class HostedMerges {
 
   /** The comparison and checks of the heads that stand when this returns. */
   private async checkedPreview(branchId: string, owner: string) {
-    const read = () => this.preview(branchId, {
+    const read = () => this.comparison(branchId, {
       responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
     });
-    let preview = await read();
+    let current = await read();
     for (let reads = 1; ; reads += 1) {
-      const checks = await this.checksOf(preview);
+      const checks = await this.checksOf(current.preview, current.removedOpeningHostIds);
       // The checks pause for other work, saves included. Never show an older target's conflicts, or checks of a
       // superseded branch head, as current. A second read is short: the checks of an unchanged branch are kept.
       const latest = await read();
-      if (headsKey(latest) === headsKey(preview)) return { preview: latest, checks };
+      if (headsKey(latest.preview) === headsKey(current.preview)) return { preview: latest.preview, checks };
       if (reads === PREVIEW_READS) throw stale();
-      preview = latest;
+      current = latest;
     }
   }
 
-  private async checksOf(preview: Preview) {
+  private async checksOf(preview: Preview, removedOpeningHostIds?: readonly string[]) {
     const head = await this.sourceHead(preview);
-    const checks = await mergeProposalChecksAsync(this.sharedHead(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview, reuse: this.checkReuse });
+    const checks = await mergeProposalChecksAsync(this.sharedHead(head), preview.parts.flatMap(p => p.elementIds), { comparison: preview, removedOpeningHostIds, reuse: this.checkReuse });
     keepIndexOf(this.checkReuse);
     return checks;
   }

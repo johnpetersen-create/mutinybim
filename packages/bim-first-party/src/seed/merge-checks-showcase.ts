@@ -48,7 +48,8 @@ export function mergeChecksShowcaseCommands(): readonly Command[] {
         paragraph("3. An agent proposes the same branch with branches.proposeMerge(ctx, { summary }) (the merge-proposal-checks example, step \"propose\"). The preview submits nothing. A person approves each apply, which saves the proposal step 2 would, in the same review list, with its checks."),
         paragraph("4. Check the source revision and comparison revisions in Automated checks and each branch’s proposal.checks.scope in branches.list(ctx). Only the source is checked. Rebase and refresh to include target changes."),
         paragraph("5. If the target requires passing checks, fix errors before merging. The hosted branch author or owner can run step \"propose\" again to refresh a stale pull request. Check the discussion version and both revisions before approving the refresh."),
-        paragraph("6. On a hosted model, inspect mergePolicy in the model-pull-requests example. Under Pull requests, the owner can use Branch rules to allow owner merges or name merge admins for a destination. Required reviews and checks still apply."),
+        paragraph("6. On a disposable branch, move a viewport over a sheet edge. Preview the merge and find its sheet in Print Proof. Remove a wall opening around a duct and check the wall for a new clash."),
+        paragraph("7. On a hosted model, inspect mergePolicy in the model-pull-requests example. Under Pull requests, the owner can use Branch rules to allow owner merges or name merge admins for a destination. Required reviews and checks still apply."),
       ],
     },
   ];

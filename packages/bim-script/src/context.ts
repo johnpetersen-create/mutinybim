@@ -11,6 +11,7 @@ import {
   partTravelContact,
   type PartTravelContact,
   dependsOn,
+  describedRecordWords,
   directTouchedIdsOf,
   lastResortFittingWords,
   elementsOfKind,
@@ -20,6 +21,7 @@ import {
   missingInputsOf,
   modelSetupHostPacks,
   proposersFor,
+  recordsDescribing,
   readActiveCodeAdoptions,
   runProposer,
   storybookIndex,
@@ -1111,6 +1113,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       // so the preview shows it rather than the model quietly missing a connection.
       if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
         ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
+      }
+      // Records about something this step deleted, kept or gone with it: said in the preview, never silent.
+      const about = step.type === "delete_elements" ? recordsDescribing(priorElements, new Set(result.removedIds), new Set(step.ids)) : [];
+      if (about.length > 0) {
+        const words = (gone: boolean) => about.filter((el) => (working.elements[el.id] === undefined) === gone).map(describedRecordWords);
+        ctx.report(`Step ${n} (delete_elements): records about what it deleted`, { deletedToo: words(true), keptWithoutIt: words(false) });
       }
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];

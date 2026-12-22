@@ -68,6 +68,7 @@ import {
 } from "./cooling-capacity-table";
 import { known } from "./known";
 import type { HvacReportSystem } from "./hvac-report";
+import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInput, type ReturnZone } from "./return-plenum";
 import { measureIn } from "@permitzip/bim-units";
 import { sectionEconomizer, sectionFanPosition, unitSections } from "./unit-sections";
 
@@ -119,6 +120,8 @@ export interface HvacTopologyScope {
   readonly levelId?: ElementId;
   /** The room humidity the run was asked for, a fraction: the dehumidification setpoint of a unit that states none. */
   readonly indoorRelativeHumidity?: number;
+  /** Ceiling return plenums and the rooms under each. */
+  readonly returnPlenums?: readonly ReturnPlenumInput[];
 }
 
 export type AirLoopKind = "ahu" | "rtu" | "doas" | "vav_ahu";
@@ -269,6 +272,14 @@ export interface HvacTopologyEquipmentSummary {
   readonly outdoorAir?: string;
 }
 
+/** A ceiling plenum in a unit's return path. */
+export interface HvacReturnPlenumSummary {
+  readonly spaceId: ElementId;
+  readonly zoneName: string;
+  readonly airLoopName: string;
+  readonly roomZoneNames: readonly string[];
+}
+
 export interface HvacTopologySummary {
   readonly mode: "detailed" | "hybrid" | "ideal_loads";
   readonly airLoops: readonly HvacTopologyAirLoopSummary[];
@@ -277,6 +288,8 @@ export interface HvacTopologySummary {
   /** Every air handler and zone unit the compiler recognised, with its zones; a unit it could not map is listed with the reason, never left out. */
   readonly equipment: readonly HvacTopologyEquipmentSummary[];
   readonly idealLoadsFallbackZones: readonly string[];
+  /** Ceiling plenums that return air passes through on its way to a unit, with the rooms it comes from. */
+  readonly returnPlenums: readonly HvacReturnPlenumSummary[];
   readonly compiledScheduleNames: readonly string[];
   readonly compiledCurveNames: readonly string[];
   readonly simulationControlOverrides: {
@@ -1010,6 +1023,7 @@ export function compileHvacTopologyToEpJson(
         zoneEquipments,
         equipment: [],
         idealLoadsFallbackZones: fallbackZones,
+        returnPlenums: [],
         compiledScheduleNames: [],
         compiledCurveNames: [],
         simulationControlOverrides: {
@@ -1467,6 +1481,8 @@ export function compileHvacTopologyToEpJson(
   // 3. Emit AirLoopHVAC systems (DOAS first, then primary AHUs/RTUs)
   const airLoopSummaries: HvacTopologyAirLoopSummary[] = [];
   const reportSystems: HvacReportSystem[] = [];
+  const returnPlenums: CompiledReturnPlenum[] = [];
+  const returnPath = createReturnPathWriter(model, scope.returnPlenums ?? [], (type, name, body) => putObj(objects, type, name, body), (m) => warnings.push(m));
   const airLoopNameByPartId = new Map<ElementId, string>();
   const primaryAirLoopServedSpaces = new Set<ElementId>();
 
@@ -2257,7 +2273,7 @@ export function compileHvacTopologyToEpJson(
     const leftText = statedM3s > 0 && sizing.airflowM3s !== undefined ? `the ${cfmText(leftM3s ?? 0)} of ${cfmText(sizing.airflowM3s)} left after the diffusers that state airflow` : sizing.airflowM3s !== undefined ? cfmText(sizing.airflowM3s) : "";
     const terminals: HvacTerminalSummary[] = [];
     const splitterOutlets: Array<{ readonly outlet_node_name: string }> = [];
-    const mixerInlets: Array<{ readonly inlet_node_name: string }> = [];
+    const returnZones: ReturnZone[] = [];
     let controlZoneInlet = "";
     for (const z of servedZones) {
       const termIn = `${loopName}_${z.zoneName}_TermInNode`;
@@ -2265,7 +2281,7 @@ export function compileHvacTopologyToEpJson(
       const zoneRet = `${loopName}_${z.zoneName}_ReturnNode`;
       if (z === control.zone) controlZoneInlet = termOut;
       splitterOutlets.push({ outlet_node_name: termIn });
-      mixerInlets.push({ inlet_node_name: zoneRet });
+      returnZones.push({ spaceId: z.spaceId, zoneName: z.zoneName, returnNode: zoneRet });
       const diffuserCfm = statedCfm(z);
       const termFlow: { readonly v: number | "Autosize"; readonly row: HvacSizingRow } =
         diffuserCfm !== undefined
@@ -2335,11 +2351,8 @@ export function compileHvacTopologyToEpJson(
       supply_air_path_inlet_node_name: demandInletNode,
       components: [{ component_object_type: "AirLoopHVAC:ZoneSplitter", component_name: `${loopName}_ZoneSplitter` }],
     });
-    putObj(objects, "AirLoopHVAC:ZoneMixer", `${loopName}_ZoneMixer`, { outlet_node_name: demandOutletNode, nodes: mixerInlets });
-    putObj(objects, "AirLoopHVAC:ReturnPath", `${loopName}_ReturnPath`, {
-      return_air_path_outlet_node_name: demandOutletNode,
-      components: [{ component_object_type: "AirLoopHVAC:ZoneMixer", component_name: `${loopName}_ZoneMixer` }],
-    });
+    const throughPlenums = returnPath.write(loopName, demandOutletNode, returnZones);
+    returnPlenums.push(...throughPlenums);
     putObj(objects, "AirLoopHVAC", loopName, {
       availability_manager_list_name: `${loopName}_AvailMgrList`,
       design_supply_air_flow_rate: flow(sizing.airflowM3s),
@@ -2404,6 +2417,7 @@ export function compileHvacTopologyToEpJson(
       airLoopName: loopName,
       unitarySystemName: usName,
       zoneNames,
+      ...(throughPlenums.length > 0 ? { returnPlenums: throughPlenums } : {}),
       coolingCoilName: coolCoilName,
       fanName,
       ...(heatCoilName ? { heatingCoilName: heatCoilName } : {}),
@@ -2919,9 +2933,8 @@ export function compileHvacTopologyToEpJson(
     }
 
     const splitterName = `${loopName}_ZoneSplitter`;
-    const mixerName = `${loopName}_ZoneMixer`;
     const splitterOutlets: Array<{ readonly outlet_node_name: string }> = [];
-    const mixerInlets: Array<{ readonly inlet_node_name: string }> = [];
+    const returnZones: ReturnZone[] = [];
     const centralTerminals: HvacTerminalSummary[] = [];
     const autosizedTerminal: HvacSizingRow = { source: "autosized", detail: "autosized from the zone's design load" };
 
@@ -2930,7 +2943,7 @@ export function compileHvacTopologyToEpJson(
       const termOutNode = `${loopName}_${z.zoneName}_TermOutNode`;
       const zoneRetNode = `${loopName}_${z.zoneName}_ReturnNode`;
       splitterOutlets.push({ outlet_node_name: termInNode });
-      mixerInlets.push({ inlet_node_name: zoneRetNode });
+      returnZones.push({ spaceId: z.spaceId, zoneName: z.zoneName, returnNode: zoneRetNode });
 
       const vavEntry = !isDoas ? vavBySpaceId.get(z.spaceId) : undefined;
       const useVavReheat = !isDoas && (vavEntry !== undefined || hasVavTerminals);
@@ -3063,19 +3076,8 @@ export function compileHvacTopologyToEpJson(
         },
       ],
     });
-    putObj(objects, "AirLoopHVAC:ZoneMixer", mixerName, {
-      outlet_node_name: demandOutletNode,
-      nodes: mixerInlets,
-    });
-    putObj(objects, "AirLoopHVAC:ReturnPath", `${loopName}_ReturnPath`, {
-      return_air_path_outlet_node_name: demandOutletNode,
-      components: [
-        {
-          component_object_type: "AirLoopHVAC:ZoneMixer",
-          component_name: mixerName,
-        },
-      ],
-    });
+    // A dedicated outdoor-air unit takes no room air back through the ceiling.
+    returnPlenums.push(...returnPath.write(loopName, demandOutletNode, returnZones, isDoas));
 
     putObj(objects, "AirLoopHVAC", loopName, {
       ...(waterCoilControllers.length > 0 ? { controller_list_name: `${loopName}_Controllers` } : {}),
@@ -4303,6 +4305,7 @@ export function compileHvacTopologyToEpJson(
       zoneEquipments,
       equipment: [...equipmentSummaries].sort((a, b) => byLex(a.equipmentMark || a.equipmentId, b.equipmentMark || b.equipmentId) || byLex(a.equipmentId, b.equipmentId)),
       idealLoadsFallbackZones,
+      returnPlenums: returnPlenums.map((p) => ({ spaceId: p.plenumSpaceId, zoneName: p.zoneName, airLoopName: p.airLoopName, roomZoneNames: p.rooms.map((r) => r.zoneName) })),
       compiledScheduleNames,
       compiledCurveNames,
       simulationControlOverrides: {
