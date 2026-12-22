@@ -47,7 +47,7 @@ const levelsOf = (records: ReturnType<typeof plan>["records"]) => records.flatMa
 
 const MOVE = "This file places its floors 29 m below the heights it states for them. They came in lined up with the linked model. "
   + "To read the stated heights instead, leave this import unmerged, move the linked model up 29 m, and import it again from Main. ";
-const OTHERS = "Move any other linked model of the same site that lines up with it now by the same amount.";
+const OTHERS = "If you move it, move any other linked model of the same site that lines up with it now by the same amount.";
 const BELOW = `${MOVE}${OTHERS}`;
 /** The same, in a model that already has something in it, drawn or imported. */
 const BELOW_WITH_CONTENT = `${MOVE}What is already in this model stays where it is. If it lines up with this file now, leave the linked model where it is, `
@@ -327,7 +327,7 @@ describe("when the project already has levels for these floors", () => {
   it("leaves out another linked model that was moved already, whose import isn't merged", () => {
     // The project doesn't hold that import, and the plan isn't told of other links: the sentence has to be true by itself.
     const [note] = floorNotes(plan(text, metric()));
-    expect(note).toMatch(/ Move any other linked model of the same site that lines up with it now by the same amount\.$/);
+    expect(note).toMatch(/ If you move it, move any other linked model of the same site that lines up with it now by the same amount\.$/);
   });
 
   it("says when it is only some of them", () => {

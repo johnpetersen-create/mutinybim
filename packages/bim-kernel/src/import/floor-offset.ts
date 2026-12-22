@@ -103,6 +103,6 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], before: Floors
     ? ` What is already in this model stays where it is. If it lines up with this file now, leave the linked model where it is, or the two will end up ${distance(now)} apart.`
     : "";
   // Only one that lines up now: another linked model may have been moved already.
-  const otherLinks = " Move any other linked model of the same site that lines up with it now by the same amount.";
+  const otherLinks = " If you move it, move any other linked model of the same site that lines up with it now by the same amount.";
   return { note: note + unless + otherLinks, settledByMove: had.map((h) => h.storey.sourceId) };
 }
