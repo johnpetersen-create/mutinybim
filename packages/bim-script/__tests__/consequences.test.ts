@@ -226,6 +226,19 @@ describe("visible consequences", () => {
   });
 });
 
+it("leaves an import's check value out of a sample, unless it is all that changed", () => {
+  const wall = (level: string, ifcSetsOf: string) => ({ id: "w", version: 1, kind: "wall", partition: { level }, provenance: { source: "file", ifcSetsOf } }) as unknown as BimElement;
+  const read = (after: BimElement) => {
+    const c = applyConsequences({ before: { settings: DEFAULT_SETTINGS, elements: { w: wall("Level 1", "aaaa") } }, after: { settings: DEFAULT_SETTINGS, elements: { w: after } }, operations: ["update_level"] });
+    expect(c.changed).toBe(1);
+    return consequenceLines(c).join("\n");
+  };
+  const renamed = read(wall("Ground floor", "bbbb"));
+  expect(renamed).toContain("partition.level");
+  expect(renamed).not.toMatch(/ifcSetsOf|more/);
+  expect(read(wall("Level 1", "bbbb"))).toContain("provenance.ifcSetsOf");
+});
+
 describe("readable samples", () => {
   const record = (id: string, fields: Record<string, unknown>) => ({ id, version: 1, kind: "wall", ...fields }) as unknown as BimElement;
   const model = (elements: Record<string, BimElement>) => ({ settings: { ...DEFAULT_SETTINGS, unitSystem: "metric" as const }, elements });

@@ -103,4 +103,15 @@ describe("compareModels (discipline-agnostic kernel diff bedrock)", () => {
     expect(diff.counts.total).toBe(0);
     expect(JSON.stringify(diff)).not.toContain("SECRET");
   });
+
+  test("leaves an import's check value out, unless it is all that changed", () => {
+    const wall = (level: string, ifcSetsOf: string, tag = "a") => ({ w: { id: "w", version: 1, kind: "wall", partition: { level }, provenance: { ifcSetsOf }, tag } as unknown as BimElement });
+    const paths = (after: Record<string, BimElement>, maxFieldsPerElement?: number) =>
+      compareModelSnapshots(wall("Level 1", "aaaa"), after, maxFieldsPerElement === undefined ? undefined : { maxFieldsPerElement }).modified.map((m) => m.fields.map((f) => f.path));
+    expect(paths(wall("Ground floor", "bbbb"))).toEqual([["partition.level"]]);
+    // It takes no place from another change where only some fit.
+    expect(paths(wall("Ground floor", "bbbb", "b"), 2)).toEqual([["partition.level", "tag"]]);
+    expect(paths(wall("Ground floor", "bbbb", "b"), 1)).toEqual([["partition.level"]]);
+    expect(paths(wall("Level 1", "bbbb"))).toEqual([["provenance.ifcSetsOf"]]);
+  });
 });

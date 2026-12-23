@@ -1,5 +1,5 @@
 import {
-  canonicalJson, fineLengthText, isLiveElement, lengthText, lineLengthsMm, normalizeAngleDeg, parseLengthText, rigidPlanTurnDeg, unitSystemOf, withoutPrivateNote,
+  canonicalJson, fineLengthText, isLiveElement, lengthText, lineLengthsMm, normalizeAngleDeg, parseLengthText, rigidPlanTurnDeg, unitSystemOf, withoutImportCheckValue, withoutPrivateNote,
   type BimElement, type ModelState, type UnitSystem,
 } from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "./output";
@@ -376,7 +376,7 @@ function pushChanges(out: FieldChange[], path: string, bv: unknown, av: unknown,
 }
 
 /** Fields of a changed element that differ; a nested record (its add-on `values`, its `placement`) is read key by key (`values.cfm`). */
-function changedFields(before: BimElement, after: BimElement): FieldChange[] {
+function changedFields(before: BimElement, after: BimElement): readonly FieldChange[] {
   const b: Record<string, unknown> = Object.fromEntries(Object.entries(before));
   const a: Record<string, unknown> = Object.fromEntries(Object.entries(after));
   const out: FieldChange[] = [];
@@ -384,7 +384,7 @@ function changedFields(before: BimElement, after: BimElement): FieldChange[] {
     if (BOOKKEEPING.has(key) || same(b[key], a[key])) continue;
     pushChanges(out, key, b[key], a[key], 1);
   }
-  return out;
+  return withoutImportCheckValue(out, (c) => c.field);
 }
 
 const SAME_MM = 0.05;
