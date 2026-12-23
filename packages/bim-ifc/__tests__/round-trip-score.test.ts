@@ -352,6 +352,22 @@ describe("scoreIfcRoundTrip: what is left of each object", () => {
     expect(same.notCompared).toMatch(/PredefinedType, ObjectType and Tag.*which type/);
   });
 
+  it("counts a body as lost when only a dangling item or a 2D reference remains", () => {
+    const t = start();
+    const solid = box(t);
+    t.product("Level 1", "IFCMEMBER", "Post", [0, 0, 0], t.body([solid]), ".MEMBER.");
+    const line = t.add("IFCPOLYLINE", `(#${t.pt(0, 0)},#${t.pt(1000, 0)})`);
+    const text = t.text();
+    const shape = `'Body','SweptSolid',(#${solid})`;
+    const as = (replacement: string) => run(text, { exportModel: always(text.replace(shape, replacement)) });
+    const intact = as(`'Body','SweptSolid',(#999999,#${solid})`);
+    expect(intact.counts.bodyLost).toBe(0);
+    for (const score of [as("'Body','SweptSolid',(#999999)"), as(`'Reference','Curve2D',(#${line})`)]) {
+      expect(score.counts.bodyLost).toBe(1);
+      expect(compareIfcRoundTripScores(intact, score).objectsWorse).toEqual([expect.objectContaining({ name: "Post", change: "lost its body" })]);
+    }
+  });
+
   it("counts a body as lost when only a part of the object still has one", () => {
     const t = start();
     const whole = t.product("Level 1", "IFCROOF", "whole", [0, 0, 0], t.body([box(t)]), ".FLAT_ROOF.");
