@@ -5,6 +5,7 @@
  * theirs without a partition, and such a record read as `L1 / Z1 / mechanical`:
  * the level list, pickers, syncs and area loading skipped it, and a merge asked
  * Mechanical to approve it. It is read as global now, without rewriting it.
+ * Part types are the same: loading one area left out the types its parts use.
  *
  * The cases marked "as before", the real differences that must still conflict
  * and the merge of different fields guard what must not change.
@@ -16,6 +17,7 @@ import {
   applyChangeset,
   approvalEvaluator,
   asElementId,
+  builtinPartTypes,
   canonicalJson,
   changesetInInterest,
   coveringResponsibilities,
@@ -38,6 +40,7 @@ import {
   type Level,
   type MergeApprovalRecord,
   type ModelState,
+  type PartTypeElement,
   type Responsibility,
   type SyncStorey,
 } from "../src";
@@ -202,6 +205,42 @@ describe("merging a level stored with and without its partition", () => {
     const out = merge(UPPER, { ...UPPER, name: "Upper floor" }, { ...stated(UPPER), elevationMm: 3650 });
     expect(out.conflicts).toEqual([]);
     expect(out.writes).toMatchObject([{ record: { name: "Upper floor", elevationMm: 3650 } }]);
+  });
+});
+
+describe("a part type stored without a partition", () => {
+  const stated = (t: PartTypeElement): PartTypeElement => ({ ...t, partition: GLOBAL_PARTITION });
+  const TYPE: PartTypeElement = { id: asElementId("imp-type"), kind: "part_type", version: 0, authoredRev: {}, definition: { ...builtinPartTypes()[0]!.definition, category: "furniture", typeName: "Imported" } };
+  const merge = (main: BimElement, branch: BimElement) => threeWayMerge(() => null, () => main, () => branch, [TYPE.id], [TYPE.id]);
+  const model = () => landed(imported(), TYPE);
+
+  it("loads with every area, without being rewritten, and a change to it reaches every area", () => {
+    const m = model();
+    expect(partitionOf(TYPE)).toEqual(GLOBAL_PARTITION);
+    expect(Object.keys(sliceModel(m, { areas: [{ level: "Upper" }] }).elements)).toContain("imp-type");
+    expect(m.elements["imp-type"]).not.toHaveProperty("partition");
+    const renamed = ok(m, { type: "save_part_types", types: [{ typeId: "imp-type", definition: { ...TYPE.definition, typeName: "Renamed" } }] });
+    expect(changesetInInterest(renamed.changeset, { areas: [{ level: "Upper" }] })).toBe(true);
+  });
+
+  it("is no conflict with the same type that states the global partition; a real difference still is", () => {
+    expect(merge(TYPE, stated(TYPE))).toMatchObject({ conflicts: [], writes: [], alreadyOnMain: ["imp-type"] });
+    expect(merge(stated(TYPE), TYPE)).toMatchObject({ conflicts: [], writes: [], alreadyOnMain: ["imp-type"] });
+    const other = { ...TYPE, definition: { ...TYPE.definition, typeName: "Other" } };
+    expect(merge(TYPE, stated(other)).conflicts).toMatchObject([{ elementId: "imp-type", kind: "both_added" }]);
+    expect(merge(stated(other), TYPE).conflicts).toMatchObject([{ elementId: "imp-type", kind: "both_added" }]);
+    expect(merge(TYPE, { ...TYPE, partition: { level: "L1", zone: "Z1", discipline: "mechanical" } }).conflicts).toHaveLength(1);
+  });
+
+  it("is approved by its category's discipline, with or without the partition (as before)", () => {
+    const rows = ["mechanical", "architecture", "plumbing"].map((d): Responsibility => ({ id: d, party: { kind: "person", ref: d, label: d }, discipline: d, acceptedAt: "2026-12-01T00:00:00Z" }));
+    const ctx = modelCoverageContext(model());
+    const who = (t: PartTypeElement) => coveringResponsibilities([t], rows, ctx).map((c) => [c.discipline, c.covering.map((r) => r.id)]);
+    for (const [category, discipline] of [["furniture", "architecture"], ["mechanical_equipment", "mechanical"], ["plumbing_fixture", "plumbing"]] as const) {
+      const t: PartTypeElement = { ...TYPE, definition: { ...TYPE.definition, category } };
+      expect(who(t)).toEqual([[discipline, [discipline]]]);
+      expect(who(stated(t))).toEqual(who(t));
+    }
   });
 });
 

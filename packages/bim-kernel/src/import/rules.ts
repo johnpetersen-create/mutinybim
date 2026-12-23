@@ -2765,7 +2765,7 @@ const part: ImportRuleDef = {
         source: { kind: "ifc", ...(kept ?? { entity: p.entity }), typeName, boundingBoxGeometry: true },
         ...(mesh ? { model: meshFilePartModel(mesh.info), description: MESH_PART_DESCRIPTION } : {}),
       };
-      return { id: ctx.idFor(source, suffix), kind: "part_type", version: 0, authoredRev: {}, definition };
+      return { id: ctx.idFor(source, suffix), kind: "part_type", version: 0, authoredRev: {}, partition: GLOBAL_PARTITION, definition };
     };
     // Its mesh file, before the type that names it: one record and one file however many products and types name it.
     if (mesh) {

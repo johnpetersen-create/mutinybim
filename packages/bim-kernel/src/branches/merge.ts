@@ -289,7 +289,7 @@ function normalizeSchemaForMerge(el: BimElement | null): BimElement | null {
 
 /**
  * A record's content without the per-side bookkeeping (version counters, authored-revision stamps, or quiet schema
- * representation differences). A level stored without a partition reads as one that states the global partition.
+ * representation differences). A level or part type stored without a partition reads as one that states the global partition.
  */
 function content(el: BimElement | null): string {
   const norm = normalizeSchemaForMerge(el);
