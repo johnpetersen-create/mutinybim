@@ -44,7 +44,7 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
   const [, file] = p.positional;
   const basePath = p.named.get("base");
   const target = p.named.get("out");
-  if (!basePath || !target) throw new BaseExportUsage("mutiny export ifc <file> --base <original.ifc> --out <new.ifc> [--base-placement x,y,z,degrees]");
+  if (!basePath || !target) throw new BaseExportUsage("mutiny export ifc <file> --base <original.ifc> --out <new.ifc> [--base-placement x,y,z,degrees] [--keep-original]");
   const fixed = ["schema", "name", "time"].filter((flag) => p.named.has(flag));
   if (fixed.length > 0) throw new BaseExportUsage(`With --base the original file decides its ${fixed.join(" and ")}. Leave out ${fixed.map((flag) => `--${flag}`).join(" and ")}.`);
   const placement = placementOf(p.named.get("base-placement"));
@@ -59,7 +59,7 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
   await bytesAt(io, target);
   let result: ReturnType<typeof exportIfcOntoBase>;
   try {
-    result = exportIfcOntoBase({ model, base, ...(placement ? { placement } : {}) });
+    result = exportIfcOntoBase({ model, base, ...(placement ? { placement } : {}), ...(p.on.has("keep-original") ? { keepOriginal: true } : {}) });
   } catch (error) {
     if (error instanceof StepPatchError) throw new BaseExportRefusal(error.message);
     if (!(error instanceof IfcBaseRefusal)) throw error;

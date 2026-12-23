@@ -37,7 +37,8 @@ Remote checks exit 1 on model issues. Exports download the snapshot and
 write locally. Specify `--server` for remote sheets to distinguish IDs from files.
 
 To write moved objects back onto the IFC file a model was imported from, add
-`--base original.ifc`. See [what it changes and when it stops](../../docs/IFC-INTERCHANGE.md#write-moved-objects-back-onto-the-original-file).
+`--base original.ifc`. Add `--keep-original` to keep the file's own version of what an
+edit can't be told from. See [what it changes and when it stops](../../docs/IFC-INTERCHANGE.md#write-moved-objects-back-onto-the-original-file).
 
 ### Edit a proposal or private option
 

@@ -180,12 +180,31 @@ it.each([
   [["--name", "X", "--time", "2026-01-01T00:00:00Z"], /decides its name and time/],
   [["--base-placement", "1,2,3"], /four numbers/],
   [["--base-placement", "1,2,,3"], /four numbers/],
+  [["--keep-original=yes"], /keep-original/],
   [["--dpi", "3"], /Unsupported export option/],
 ])("%j is a mistake in the command", async (more, said) => {
   const r = await run("same.model.json", ...more);
   expect(r.code).toBe(2);
   expect(r.err).toMatch(said);
   expect(existsSync(at("new.ifc"))).toBe(false);
+});
+
+it("--keep-original: a property set that differs stops without it, and is kept as the file has it and named with it", async () => {
+  const m = imported(file());
+  const other = { id: "imp.v1.mine.ifc_set", kind: "ifc_set", version: 0, authoredRev: {}, set: { name: "Mine", kind: "property", properties: [] } } as unknown as BimElement;
+  save("differs.model.json", { ...m, elements: { ...m.elements, [other.id]: other } });
+  const without = await run("differs.model.json");
+  expect(without.code).toBe(1);
+  expect(without.err).toMatch(/add --keep-original\. No file was written\.\n {2}property set "Mine"/);
+  expect(existsSync(at("new.ifc"))).toBe(false);
+  const kept = await run("differs.model.json", "--keep-original");
+  expect(kept).toMatchObject({ code: 0, err: "" });
+  expect(bytes("new.ifc")).toEqual(bytes("original.ifc"));
+  expect(kept.out).toMatch(/any edit to it isn't in the file: property set "Mine"/);
+  // It lets no edit to an object through.
+  save("bad.model.json", edited(m, () => ({ height: 900 })));
+  expect((await run("bad.model.json", "--keep-original")).err).toMatch(/"Table" \(\w+\): changed: height/);
+  expect((await mutiny("export", "ifc", at("same.model.json"), "--out", at("new.ifc"), "--keep-original")).code).toBe(2);
 });
 
 it("--base-placement without --base, and an original that isn't there", async () => {

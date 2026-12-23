@@ -14,20 +14,26 @@ A [remote export](../packages/bim-cli/README.md#remote-models) uses the same loc
 
 `mutiny export ifc <model> --base <original.ifc> --out <new.ifc>` starts from the IFC file the model was imported from instead of writing a new one. Objects nobody touched keep their bytes. An object that was moved gets a new placement and nothing else. With no change at all the output is the original file, byte for byte.
 
-It imports the original again and compares the imported records with the model. A change to them other than a move stops the export, names the objects and writes no file: a new size, phase, group, type, value or level, a new or copied object, a new or removed connection, an edited material or layer set the imported objects use, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. It can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Doors, windows, furniture and equipment are what it suits today.
+It imports the original again and compares the imported records with the model. A change to them other than a move stops the export, names the objects and writes no file: a new size, phase, group, type, value or level, a new or copied object, a new or removed connection, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. It can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Doors, windows, furniture and equipment are what it suits today.
 
 - A door slides with its own hole. A moved wall takes its doors, windows and holes along, and equipment takes its ports. Anything else placed relative to a moved object stays where it was, and the report names it.
-- An object, level, type, property set or material of the file that isn't in the model stays in the file, with a warning that names it. It was deleted, or the import left it out.
+- An object, level, type, property set or material of the file that isn't in the model stays in the file, with a warning that names it. The import didn't bring it in, or it was deleted since; the model doesn't show which.
 - A level, material or layer set the model had before the import, and that the import used, keeps what it is in the model, and the file keeps its own. The report names those that differ and says how. Whether that was before or after the import can't be told. Renaming or raising such a level after the import stops the export when it changes how the objects on it read.
 - Locks don't stop the export. The report says they aren't in the file.
-- A model whose active phase or group wasn't the default when the file was imported stops, because every object got that phase or group.
+- A model whose active phase or group wasn't the default when the file was imported stops, because every object got that phase or group. `--keep-original` doesn't change that.
 - If the link was moved or turned before the import, give its place with `--base-placement x,y,z,degrees` (metres, then degrees). When every object is off by one shift, the error suggests the numbers. A model where you moved every object by one shift looks the same, so it stops too.
 - `--schema`, `--name` and `--time` aren't allowed with `--base`: the original decides them. Its header and owner history stay as they are.
+
+MutinyBIM's importer changes often, so a model imported a while ago can read differently from its own file now:
+
+- **An object with property sets carries a mark of how it was imported.** When the mark still fits, nobody edited the object. If the file only gives more for it now, such as a material or a room's height, it stays as the file has it and the report names it.
+- **An object you moved or edited that also reads differently now stops the export**, because the edit can't be told apart from the difference. So does an object whose place, level or property sets don't match the file. The mark holds only the level's name, so the level itself is compared too: it has to stand at the height the file gives.
+- **Materials, layer sets, types and shared property sets carry no mark.** When one differs, the export stops and names it. It also stops for an untouched object the file gives another value for, or that this version no longer reads. Add `--keep-original` to keep the original file's version of all of these. The report names them again. **An edit you made to one of them is then not in the new file.** The option lets no other change through.
+- An object with no property sets has no mark, so any difference in it stops the export. Then import the original again into a new model, or export without `--base`.
 
 What it can't tell you:
 
 - **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, nothing in the model shows it. The command prints the original's SHA-384 so you can check which file it was.
-- Another version of MutinyBIM may import the same file differently. The export then stops rather than guess. A model imported before material colours were read stops too: import the original again into a new model, or export without `--base`.
 - The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. Room boundaries and wall connections in the file still describe a moved object where it was.
 

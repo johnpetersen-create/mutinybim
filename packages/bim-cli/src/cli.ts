@@ -98,7 +98,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
   export ifc <file> --out <file.ifc> [--schema IFC4X3_ADD2|IFC4] [--name <project name>] [--time <iso>]
-  export ifc <file> --base <original.ifc> --out <new.ifc> [--base-placement x,y,z,degrees]
+  export ifc <file> --base <original.ifc> --out <new.ifc> [--base-placement x,y,z,degrees] [--keep-original]
                                                 the imported file itself with moved objects moved; other changes stop it
   score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
                                                 how an IFC file comes in, per object: native, redrawn or linked and why, and how
@@ -133,7 +133,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "keep-original"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
@@ -519,8 +519,8 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
-  if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement"]);
-  if (p.named.has("base") || p.named.has("base-placement")) {
+  if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement", "keep-original"]);
+  if (p.named.has("base") || p.named.has("base-placement") || p.on.has("keep-original")) {
     const { BaseExportRefusal, BaseExportUsage, exportOntoBase } = await import("./base-export");
     try {
       return await exportOntoBase(io, p, out, () => remote ?? readModel(io, file));
