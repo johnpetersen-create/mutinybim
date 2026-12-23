@@ -237,6 +237,19 @@ describe("when the project already has levels for these floors", () => {
       }
     });
 
+    it("checks a rounded move against the actual landing heights of the other file", () => {
+      const other = file([{ name: "Lower", at: -29_000 }, { name: "Upper", at: 3550 }]);
+      const empty = metric(hostModel([]));
+      const prior = landImport(empty, plan(other, empty, undefined, "v0").records).model;
+      const incoming = frame([{ name: "Frame 1", at: 0 }, { name: "Frame 2", at: 3610, stated: "3600." }]);
+      // The frame now shares the lower level. Shifting 28,995 mm places the upper floor at
+      // 3,605 mm, 55 mm from the other file's level. The stated 3,600 would be just in range.
+      const now = plan(incoming, prior);
+      expect(levelsOf(now.records)).toEqual([["Frame 2", -25_390]]);
+      expect(levelsOf(plan(incoming, prior, { dz: 28_995 }).records)).toEqual([["Frame 1", -5], ["Frame 2", 3605]]);
+      expect(floorNotes(now)[0]).toContain("won't make them read the stated heights");
+    });
+
     it("suggests the move when it brings more floors onto that file's levels than are on them now", () => {
       // The architecture is where it states; the frame's lowest floor is put at zero, on the wrong level.
       const right = landImport(metric(), plan(file([{ name: "Lower", at: -3000 }, { name: "Entry", at: 0 }, { name: "Upper", at: 3000 }]), metric(), undefined, "v0").records).model;
@@ -282,6 +295,14 @@ describe("when the project already has levels for these floors", () => {
       expect(floorNotes(p)).toEqual([BELOW]);
       expect(levelNotes(p)).toEqual([]);
       expect(plan(named, metric(), { dz: 29_000 }).report.notes).toEqual([]);
+    });
+
+    it("keeps the level warning when the shared move leaves a rounding offset", () => {
+      const rounded = file([{ name: "Level 1", at: 0 }, { name: "Upper", at: 3610, stated: "3600." }], { site: -29_000 });
+      const p = plan(rounded);
+      expect(floorNotes(p)[0]).toContain("move the linked model up 28.995 m");
+      expect(levelNotes(plan(rounded, metric(), { dz: 28_995 }))).toHaveLength(1);
+      expect(levelNotes(p)).toHaveLength(1);
     });
 
     it("still asks when the floor note doesn't suggest the move, in the project's units", () => {

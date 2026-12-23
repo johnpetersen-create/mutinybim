@@ -13,6 +13,8 @@ import type { ImportStorey } from "./types";
 
 /** Stated and placed heights this close are the same height: a file may round its stated heights to the centimetre. */
 const SAME_HEIGHT_MM = 10;
+/** A storey this far or more from the level it matched gets a report note: what stands on it sits off that level. */
+export const LEVEL_OFFSET_NOTE_MM = 1;
 
 /** To the millimetre, in metres: what a linked model's position is typed in, whatever units the project shows; no digit grouping, so it can be typed as shown. */
 const METRES = formatter("length", { ...PROFILE_METRIC_MM, thousands: "" }, { unit: "m", precision: { kind: "decimals", digits: 3 }, trimZeros: true });
@@ -80,16 +82,19 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], before: Floors
   const inPlace = Math.abs(now - own) <= SAME_HEIGHT_MM;
   const moved = `The linked model has been moved, and what came in is lined up with it, ${side(now)} the stated ${heights}.`;
   // Each storey on a level the project had, and whether the move would bring the floor to that level.
-  const after = (storey: ImportStorey) => storey.stated?.elevationMm ?? storey.elevationMm - now;
+  // One translation applies to every floor. Rounded stated heights can differ from
+  // the resulting positions, including at the edge of a level's matching tolerance.
+  const translation = Math.sign(now) * Math.round(Math.abs(now));
+  const after = (storey: ImportStorey) => storey.elevationMm - translation;
   const had = storeys.flatMap((storey) => {
     const level = before.kept(storey);
-    return level ? [{ storey, settled: Math.abs(level.elevationMm - after(storey)) <= SAME_HEIGHT_MM }] : [];
+    return level ? [{ storey, offset: Math.abs(level.elevationMm - after(storey)) }] : [];
   });
   // The other floors can only match by height: those on an earlier import's levels as the file is, and after the move.
   const others = storeys.filter((storey) => !before.kept(storey));
   const matchNow = others.filter((storey) => before.onImportedLevel(storey.elevationMm)).length;
   const matchAfter = others.filter((storey) => before.onImportedLevel(after(storey))).length;
-  const staying = had.filter((h) => !h.settled).length + (matchNow > matchAfter ? matchNow : 0);
+  const staying = had.filter((h) => h.offset > SAME_HEIGHT_MM).length + (matchNow > matchAfter ? matchNow : 0);
   if (staying > 0) {
     const have = storeys.length === 1 ? "a level for this floor at another height. It stays where it is, so moving the linked model won't make it read the stated height"
       : `levels for ${staying === storeys.length ? "these floors" : "some of these floors"} at other heights. They stay where they are, so moving the linked model won't make them read the stated heights`;
@@ -104,5 +109,5 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], before: Floors
     : "";
   // Only one that lines up now: another linked model may have been moved already.
   const otherLinks = " If you move it, move any other linked model of the same site that lines up with it now by the same amount.";
-  return { note: note + unless + otherLinks, settledByMove: had.map((h) => h.storey.sourceId) };
+  return { note: note + unless + otherLinks, settledByMove: had.filter((h) => h.offset < LEVEL_OFFSET_NOTE_MM).map((h) => h.storey.sourceId) };
 }

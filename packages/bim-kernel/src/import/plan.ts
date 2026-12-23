@@ -20,7 +20,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { floorOffsetNote, type FloorsBefore } from "./floor-offset";
+import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
@@ -69,8 +69,6 @@ export interface PlanImportOptions {
 }
 
 const LEVEL_MATCH_MM = 50;
-/** A storey this far or more from the level it matched gets a report note: what stands on it sits off that level. */
-const LEVEL_OFFSET_NOTE_MM = 1;
 /** Group names a report note spells out before "and N more". */
 const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
