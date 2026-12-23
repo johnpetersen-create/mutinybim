@@ -1578,7 +1578,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ownRunValues = readValues(psetsOf.get(e.id) ?? []);
     const typeRunValues = type ? readValues(refs(type.args[5])) : [];
     const system = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g)) ? null : revitSystemOf(ownRunValues, typeRunValues);
-    const madeSystem = system === "conflict" ? null : system;
+    const madeSystem = system === "conflict" || system?.classification === null ? null : system;
     if (madeSystem) {
       const key = revitSystemKey(madeSystem);
       const made = madeSystems.get(key) ?? { system: madeSystem, members: [] };
@@ -1706,6 +1706,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(openings > 0 ? { openings } : {}),
       ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
       ...(system === "conflict" ? { conflictingSystemLabels: true } : {}),
+      ...(system && system !== "conflict" && system.classification === null ? { unresolvedSystemName: system.name } : {}),
       groupIds: [...(groupsOf.get(e.id) ?? []), ...(madeSystem ? [revitSystemKey(madeSystem)] : [])],
       geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null), ...(evidence ? { boxEvidence: evidence } : {}), ...(pieces ? { pieces } : {}), ...(mesh ? { mesh } : {}) },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,

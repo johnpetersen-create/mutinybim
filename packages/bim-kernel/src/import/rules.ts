@@ -1484,24 +1484,31 @@ const NO_SYSTEM_NAME = "Runs in no system";
  */
 function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain): MepSystem | string {
   const near = new Map<string, ImportProduct>();
+  const unresolved = new Set<string>();
   for (const port of p.ports) {
     for (const far of ctx.joinedTo(port)) {
       if (far.product.conflictingSystemLabels) return "what it joins has conflicting system properties";
+      if (far.product.unresolvedSystemName !== undefined) unresolved.add(far.product.unresolvedSystemName);
       // A single adjacent product may belong to multiple systems.
       for (const id of far.product.groupIds) {
         if (systemGroup(ctx, id)) near.set(id, far.product);
       }
     }
   }
-  const [only, ...more] = [...near.values()];
-  if (only && more.length === 0) {
-    const system = systemFor(ctx, only, domain);
+  if (p.unresolvedSystemName !== undefined) return systemOfName(ctx, p.unresolvedSystemName, near, domain);
+  const [only, ...more] = near;
+  if (more.length > 0) return "the file doesn't put it in a system, and what it joins is in more than one";
+  // A neighbour that names another system, its kind unsaid, is evidence against the one the rest are in.
+  const theirs = only && ctx.group(only[0])?.name?.trim();
+  const other = [...unresolved].find((name) => name !== theirs);
+  if (other !== undefined) return `the file doesn't put it in a system, and it joins something in "${other.slice(0, 120)}", whose kind the file doesn't say`;
+  if (only) {
+    const system = systemFor(ctx, only[1], domain);
     if (typeof system !== "string") {
       ctx.note(`Runs the file puts in no system came in in "${system.name}", the one system of what they join; check them`);
       return system;
     }
   }
-  if (more.length > 0) return "the file doesn't put it in a system, and what it joins is in more than one";
   const row = activeServiceRegistry().rows.find((r) => r.id === UNKNOWN_SYSTEM_KIND && r.asSystem && r.connector === connectorDomainOf(domain));
   if (!row) return "the file doesn't put it in a system, and nothing it joins is in one";
   return ctx.shared<MepSystem>(`system:none:${domain}`, () => {
@@ -1519,6 +1526,23 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
       provenance: { source: ctx.provenance(p).source },
     };
   });
+}
+
+/**
+ * The system for a run whose properties name one without saying its kind: the one system of what it joins when that
+ * has the same name, spelled the same. Else why not: another system would be wrong, and the catch-all would lose the name.
+ */
+function systemOfName(ctx: ImportRuleContext, name: string, near: ReadonlyMap<string, ImportProduct>, domain: RunDomain): MepSystem | string {
+  const unsaid = `the file names its system "${name.slice(0, 120)}" but not what kind it is`;
+  const [only, ...more] = near;
+  if (!only) return `${unsaid}, and nothing it joins is in a system`;
+  if (more.length > 0) return `${unsaid}, and what it joins is in more than one system`;
+  const [id, product] = only;
+  const theirs = ctx.group(id)?.name?.trim();
+  if (theirs !== name) return `${unsaid}, and what it joins is in ${theirs ? `"${theirs.slice(0, 120)}"` : "a system with no name"}`;
+  const system = systemFor(ctx, product, domain);
+  if (typeof system !== "string") ctx.note(`Runs the file names "${system.name}" as the system of, without its kind, came in in the system of that name they join; check them`);
+  return system;
 }
 
 /** The system a run's file group becomes: the registered system kind whose IFC home and words match it. A run in no group: `systemOfNeighbours`. */

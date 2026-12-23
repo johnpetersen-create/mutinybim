@@ -226,7 +226,7 @@ export function lyingSweep(geometry: ImportGeometry): StraightSweep | null {
  * on a straight edge dropped (within 0.5 mm), then four corners, square at the second, the fourth where the other
  * three put it (within 0.5 mm), so opposite sides are equal and the four lie in one plane.
  */
-function rectangleCorners(outline: readonly ImportPoint[]): readonly ImportPoint[] | null {
+export function rectangleCorners(outline: readonly ImportPoint[]): readonly ImportPoint[] | null {
   const pts = [...outline];
   const sub = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
   for (let i = 0; pts.length > 4 && i < pts.length; ) {

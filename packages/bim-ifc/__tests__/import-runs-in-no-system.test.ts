@@ -8,6 +8,8 @@
  * - with no such properties, in the one system of what they join;
  * - joined to nothing in a system, a pipe comes in in one shared system of the catch-all kind ("Runs in no system");
  *   a duct, which no catch-all kind carries, stays linked and says why.
+ * A piece whose properties name a system but not its kind is not one in no system: it comes in only with the one system
+ * of that name it joins, else it stays linked and says why.
  * A piece that lists several systems (equipment does, joined by commas) is put in none of them. A plain group (a
  * Revit model group) is no system: a piece in one comes in as if it were in none.
  *
@@ -162,5 +164,102 @@ describe("runs the file puts in no system", () => {
     const p = plan(t);
     expect(linkedReasons(p)).toEqual([]);
     expect(systems(p)).toEqual([{ name: "Mechanical Supply Air 1", systemKind: "supply_air" }]);
+  });
+
+  describe.each(["pipe", "duct"] as const)("a %s whose properties name a system but not its kind", (domain) => {
+    const KIND = domain === "pipe" ? { "System Classification": "Sanitary", "System Name": "Sanitary 1" } : { "System Classification": "Supply Air", "System Name": "Supply 1" };
+    const known = KIND["System Name"];
+    /** Straight runs joined end to end, one per property set, written to the file in the order given. */
+    function chain(properties: readonly (Readonly<Record<string, string>> | null)[], order = properties.map((_, i) => i)) {
+      const t = start();
+      const made = new Map(order.map((i) => {
+        const [from, to] = [[i * 3000, 0, 3000], [(i + 1) * 3000, 0, 3000]] as const;
+        return [i, domain === "pipe" ? segment(t, "IFCPIPESEGMENT", `Run ${i}`, [...from], [...to], { r: 24.13 }) : segment(t, "IFCDUCTSEGMENT", `Run ${i}`, [...from], [...to], { r: 150 })];
+      }));
+      const run = (i: number) => made.get(i)!;
+      for (const i of order) {
+        const own = properties[i];
+        if (own) t.pset("Mechanical", [run(i).id], own);
+        if (i > 0) join(t, run(i - 1).ports[1]!, run(i).ports[0]!);
+      }
+      if (domain === "pipe") material(t, "PVC", order.map((i) => run(i).id));
+      return { t, run };
+    }
+    const at = (p: ReturnType<typeof plan>) => runs(p).map((r) => r.start.x / 3000).sort();
+    const unclassified: readonly Readonly<Record<string, string>>[] = [{ "System Name": "Cold 1" }, { "System Name": "Cold 1", "System Classification": "Undefined" }, { "System Name": " Cold 1 ", "System Classification": "  " }];
+
+    it.each(unclassified.flatMap((own) => [[own, [0, 1]], [own, [1, 0]]] as const))("stays linked beside another system: %j, file order %j", (own, order) => {
+      const p = plan(chain([own, KIND], [...order]).t);
+      expect(at(p)).toEqual([1]);
+      expect(systems(p).map((s) => s.name)).toEqual([known]);
+      expect(linkedReasons(p)).toEqual([`the file names its system "Cold 1" but not what kind it is, and what it joins is in "${known}"`]);
+      expect(p.report.notes.join(" ")).not.toContain("the one system of what they join");
+    });
+
+    it.each([[[0, 1]], [[1, 0]]])("comes in with the one system of that name it joins, file order %j", (order) => {
+      const p = plan(chain([{ "System Name": known, "System Classification": "Undefined" }, KIND], order).t);
+      expect(linkedReasons(p)).toEqual([]);
+      expect(at(p)).toEqual([0, 1]);
+      expect(systems(p).map((s) => s.name)).toEqual([known]);
+      expect(p.report.notes).toContain(`Runs the file names "${known}" as the system of, without its kind, came in in the system of that name they join; check them`);
+      expect(p.report.notes.join(" ")).not.toContain("puts in no system");
+    });
+
+    it("a name that differs only in case is another name, as it is between two classified runs", () => {
+      const p = plan(chain([{ "System Name": known.toUpperCase() }, KIND]).t);
+      expect(at(p)).toEqual([1]);
+      expect(linkedReasons(p)).toEqual([`the file names its system "${known.toUpperCase()}" but not what kind it is, and what it joins is in "${known}"`]);
+    });
+
+    it("stays linked when nothing it joins is in a system, not in the catch-all for runs in none", () => {
+      const p = plan(chain([{ "System Name": "Cold 1" }, { "System Name": "Cold 1" }]).t);
+      expect(runs(p)).toEqual([]);
+      expect(systems(p)).toEqual([]);
+      expect(new Set(linkedReasons(p))).toEqual(new Set(['the file names its system "Cold 1" but not what kind it is, and nothing it joins is in a system']));
+    });
+
+    it("stays linked between two systems, even when one has its name", () => {
+      const p = plan(chain([KIND, { "System Name": known }, { ...KIND, "System Name": "Other 2" }]).t);
+      expect(at(p)).toEqual([0, 2]);
+      expect(linkedReasons(p)).toEqual([`the file names its system "${known}" but not what kind it is, and what it joins is in more than one system`]);
+    });
+
+    it.each([[[0, 1, 2]], [[2, 1, 0]]])("is not passed over by an unnamed run between it and another system, file order %j", (order) => {
+      const p = plan(chain([{ "System Name": "Cold 1" }, null, KIND], order).t);
+      expect(at(p)).toEqual([2]);
+      expect(linkedReasons(p).sort()).toEqual([
+        "the file doesn't put it in a system, and it joins something in \"Cold 1\", whose kind the file doesn't say",
+        "the file names its system \"Cold 1\" but not what kind it is, and nothing it joins is in a system",
+      ]);
+    });
+
+    it("an unnamed run between it and the system of the same name comes in there", () => {
+      const p = plan(chain([{ "System Name": known }, null, KIND]).t);
+      expect(at(p)).toEqual([1, 2]);
+      expect(linkedReasons(p)).toEqual([`the file names its system "${known}" but not what kind it is, and nothing it joins is in a system`]);
+    });
+
+    it.each<Readonly<Record<string, string>> | null>([null, {}, { "System Name": "  " }, { "System Name": "Undefined", "System Classification": "Undefined" }])("control: one that names none (%j) takes the one system it joins", (own) => {
+      for (const order of [[0, 1], [1, 0]]) {
+        const p = plan(chain([own, KIND], order).t);
+        expect(linkedReasons(p)).toEqual([]);
+        expect(at(p)).toEqual([0, 1]);
+        expect(systems(p).map((s) => s.name)).toEqual([known]);
+      }
+    });
+
+    it.each(unclassified)("control: an explicit IFC system wins over the name (%j)", (own) => {
+      for (const order of [[0, 1], [1, 0]]) {
+        const { t, run } = chain([own, KIND], order);
+        const [name, type] = domain === "pipe" ? ["Cold main", "Domestic Cold Water"] : ["Exhaust main", "Exhaust Air"];
+        const system = t.add("IFCSYSTEM", `${t.guid()},$,'${name}',$,'${type}'`);
+        t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${run(0).id}),$,#${system}`);
+        const p = plan(t);
+        expect(linkedReasons(p)).toEqual([]);
+        expect(at(p)).toEqual([0, 1]);
+        expect(systems(p).map((s) => s.name).sort()).toEqual([name, known].sort());
+        expect(new Set(runs(p).map((r) => r.systemId)).size).toBe(2);
+      }
+    });
   });
 });
