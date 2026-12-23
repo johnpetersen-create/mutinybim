@@ -26,14 +26,14 @@ It imports the original again and compares the imported records with the model. 
 
 MutinyBIM's importer changes often, so a model imported a while ago can read differently from its own file now:
 
-- **An object with property sets carries a mark of how it was imported.** When the mark still fits, nobody edited the object. If the file only gives more for it now, such as a material or a room's height, it stays as the file has it and the report names it.
+- **An object with property sets carries a mark of how it was imported.** When the mark still fits, nobody edited the object. If the file only gives more for it now, such as a material or a room's height, it stays as the file has it and the report names it. A wall, slab or room that stood on its level when it was imported and is above or below it in the file stops the export: the file was edited since. When the model doesn't show where the object stood, such as a room imported before rooms kept their height, it needs `--keep-original`.
 - **An object you moved or edited that also reads differently now stops the export**, because the edit can't be told apart from the difference. So does an object whose place, level or property sets don't match the file. The mark holds only the level's name, so the level itself is compared too: it has to stand at the height the file gives.
-- **Materials, layer sets, types and shared property sets carry no mark.** When one differs, the export stops and names it. It also stops for an untouched object the file gives another value for, or that this version no longer reads. Add `--keep-original` to keep the original file's version of all of these. The report names them again. **An edit you made to one of them is then not in the new file.** The option lets no other change through.
+- **Materials, layer sets, types and shared property sets carry no mark.** When one differs, or the objects use one that the file no longer leads to, the export stops and names it. It also stops for an untouched object the file gives another value for, or that this version no longer reads. Add `--keep-original` to keep the original file's version of all of these. The report names them again. **An edit you made to one of them is then not in the new file.** The option lets no other change through.
 - An object with no property sets has no mark, so any difference in it stops the export. Then import the original again into a new model, or export without `--base`.
 
 What it can't tell you:
 
-- **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, nothing in the model shows it. The command prints the original's SHA-384 so you can check which file it was.
+- **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, or an older version converted one and it was deleted from the model, nothing in the model shows it. The command prints the original's SHA-384 so you can check which file it was.
 - The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. Room boundaries and wall connections in the file still describe a moved object where it was.
 

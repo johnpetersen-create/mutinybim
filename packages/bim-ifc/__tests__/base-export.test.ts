@@ -735,7 +735,8 @@ describe("a file another version of MutinyBIM imported", () => {
 
   it("a level raised since isn't hidden by the mark, even where an older import left the place out", () => {
     const placeless = by(older, (e) => (e.kind === "room" ? { ...e, placement: undefined } : e));
-    expect(textFrom(back(placeless, text))).toBe(text);
+    expect(() => back(placeless, text)).toThrow(/add --keep-original/);
+    expect(textFrom(keep(placeless))).toBe(text);
     expect(keepRefusal(run(placeless, { type: "update_level", levelId: "L1", elevationMm: 400 } as Command))).toMatch(/don't read back/);
   });
 

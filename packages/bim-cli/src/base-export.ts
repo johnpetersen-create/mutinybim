@@ -74,7 +74,7 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
     { status: "written", file: target, bytes: bytes.length, base: { file: basePath, digest: sha384 }, report },
     [
       report.moved.length === 0 ? `Wrote ${target}: nothing moved, so it is the original file, byte for byte.` : `Wrote ${target}: the original file with ${report.moved.length} moved (${report.changedRecords} of its records changed, ${report.addedRecords} added).`,
-      `  ${report.unchanged} converted objects are as they were imported. ${report.linked} linked objects were taken from the original as they are, so a change made to them in that file since the import can't be seen.`,
+      `  ${report.unchanged} converted objects are as they were imported. ${report.linked} linked objects were taken from the original as they are, so a change made to them in that file, or an object that was converted then and deleted since, can't be seen.`,
       `  Original: ${sha384}`,
       ...report.warnings.map((w) => `  ${w}`),
     ].join("\n"),
