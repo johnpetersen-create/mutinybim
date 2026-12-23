@@ -56,6 +56,26 @@ describe("struct.member_clash and the studs of a layered wall", () => {
     expect(header.found()).toEqual([]);
   });
 
+  it("still finds one that stands partly in a recess of the wall, and leaves a header that passes through one", () => {
+    // No command writes a recess yet, so the wall is given one directly: 60 mm into its right face.
+    const cut = (w: ReturnType<typeof wall>, over: object) => {
+      const own = w.m.head.elements["wall"];
+      w.m.head = { ...w.m.head, elements: { ...w.m.head.elements, wall: { ...own, cuts: [{ id: "r", kind: "recess", face: "right", fromMm: 4 * FT, toMm: 6 * FT, bottomMm: 600, topMm: 2400, depthMm: 60, ...over }] } } } as never;
+    };
+    for (const over of [{}, { fromMm: 5 * FT, depthMm: 106 }]) {
+      const post = wall(partition(3.5), 4.75);
+      post.post(3);
+      cut(post, over);
+      expect(post.found()).toEqual([expect.stringMatching(OVERLAP)]);
+    }
+    const header = wall(partition(3.5), 4.75);
+    header.beam(3, [3, 0], [9, 0], 7);
+    cut(header, { topMm: 2600, depthMm: 106 });
+    expect(header.found()).toEqual([]);
+    cut(header, { topMm: 7.4 * FT, depthMm: 106 });
+    expect(header.found()).toEqual([expect.stringMatching(OVERLAP)]);
+  });
+
   it("leaves a post alone that fills the studs exactly", () => {
     const w = wall(partition(5.5), 6.75);
     w.post(5.5);
