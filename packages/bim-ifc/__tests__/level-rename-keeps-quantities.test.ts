@@ -6,7 +6,7 @@
  * so does one moved to another level. Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { executeCommand, keptSetsCurrent, keptSetsFingerprint, landImport, rebaseCommands, threeWayMerge, withUpgradePolicy, type BimElement, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, GLOBAL_PARTITION, keptSetsCurrent, keptSetsFingerprint, landImport, modelLevels, rebaseCommands, threeWayMerge, withUpgradePolicy, type BimElement, type Command, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryCommitStore, Sequencer } from "@permitzip/bim-sync";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -15,11 +15,12 @@ beforeAll(() => installFirstPartyAddOns());
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Renamed level", disciplines: ["architecture", "mechanical"] };
 
-/** On Level 1 two walls, one with a door, a floor slab, a pump (a generic part) and a desk; on Level 2 a wall. Each has a quantity set, the first wall also a width in a property set. */
+/** On Level 1 two walls, one with a door, a floor slab, a pump (a generic part) and a desk; on Level 2 a wall, on Level 3 another. Each has a quantity set, the first wall also a width in a property set. */
 function landed(): ModelState {
   const f = IfcText.start();
   f.storey("Level 1", 0);
   f.storey("Level 2", 4000);
+  f.storey("Level 3", 8000);
   const relate = (entity: string, set: string, on: number, values: readonly number[]) =>
     f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${on}),#${f.add(entity, `${f.guid()},$,'${set}',$,${entity === "IFCPROPERTYSET" ? "" : "$,"}(${values.map((v) => `#${v}`).join(",")})`)}`);
   const quantity = (on: number, name: string) => relate("IFCELEMENTQUANTITY", name, on, [f.add("IFCQUANTITYLENGTH", "'Length',$,$,4000.,$")]);
@@ -32,6 +33,7 @@ function landed(): ModelState {
   quantity(f.product("Level 1", "IFCFURNITURE", "Desk", [8000, 6000, 0], f.body([f.extrude(f.rect(1600, 800), 740)]), "$"), "Qto_Desk");
   quantity(f.product("Level 1", "IFCPUMP", "Pump", [8000, 9000, 0], f.body([f.extrude(f.rect(600, 400), 500)]), ".CIRCULATOR."), "Qto_Pump");
   quantity(f.wall("Level 2", "C", [0, 0], 4000, 200, 3000), "Qto_C");
+  quantity(f.wall("Level 3", "D", [0, 0], 4000, 200, 3000), "Qto_D");
   const land = landImport(opts.model, importIfc(f.text(), opts).records);
   expect(land.dropped).toEqual([]);
   // A wall, a door, a native slab, a generic part and a component: the kinds an imported object lands as.
@@ -57,7 +59,7 @@ const carrying = (model: ModelState, set: string): BimElement => {
   if (!found) throw new Error(`nothing keeps ${set}`);
   return found;
 };
-const SETS = ["Qto_A", "Qto_Door", "Qto_B", "Qto_Slab", "Qto_Pump", "Qto_Desk", "Qto_C"] as const;
+const SETS = ["Qto_A", "Qto_Door", "Qto_B", "Qto_Slab", "Qto_Pump", "Qto_Desk", "Qto_C", "Qto_D"] as const;
 /** The quantity sets an ordinary export writes, and whether the width in the property set is written. */
 const written = (model: ModelState) => {
   const { text, report } = exportIfc({ model, project: { id: "8a0c1d2e-3f40-4a5b-9c6d-7e8f90a1b2c3", name: "Renamed level" }, timeStamp: "2026-12-23T00:00:00Z" });
@@ -107,12 +109,21 @@ it("two levels that swap names keep theirs apart", () => {
 });
 
 it("storeys renamed together in the linked model keep theirs too", () => {
-  const model = landed();
-  const storeys = (names: readonly string[]): Command => ({ type: "sync_levels", referenceId: "arch", storeys: names.map((name, i) => ({ storeyId: `s${i}`, name, elevationMm: i * 4000, levelId: `new-${i}` })) });
-  const tied = run(model, storeys(["Level 1", "Level 2"]));
-  const renamed = run(tied, storeys(["Ground floor", "First floor"]));
-  expect([carrying(renamed, "Qto_A").partition?.level, carrying(renamed, "Qto_C").partition?.level]).toEqual(["Ground floor", "First floor"]);
-  expect(written(renamed)).toEqual(ALL);
+  // The model's levels as the app's own commands make them, in the global partition, each tied to its storey.
+  const { elements, ...rest } = landed();
+  const model: ModelState = { ...rest, elements: Object.fromEntries(Object.entries(elements).map(([id, el]) => [id, el.kind === "level" ? { ...el, partition: GLOBAL_PARTITION } : el])) };
+  const tied = modelLevels(model).sort((a, b) => a.elevationMm - b.elevationMm).map((l) => ({ levelId: l.id, storeyId: l.source?.storeyId ?? `own-${l.id}`, elevationMm: l.elevationMm }));
+  expect(tied).toHaveLength(3);
+  const sync = (names: readonly string[]): Command => ({ type: "sync_levels", referenceId: "ref", storeys: tied.map((l, i) => ({ ...l, levelId: `new-${i}`, name: names[i] ?? "" })) });
+  const floors = (m: ModelState) => [modelLevels(m).sort((a, b) => a.elevationMm - b.elevationMm).map((l) => l.name), ["Qto_A", "Qto_C", "Qto_D"].map((set) => carrying(m, set).partition?.level)];
+  // Each takes the name the one below had: no object may follow two of the renames.
+  const down = ["Level 0", "Level 1", "Level 2"];
+  const up = ["Level 1", "Level 2", "Level 3"];
+  const lowered = run(model, sync(up), sync(down));
+  expect(floors(lowered)).toEqual([down, down]);
+  expect(written(lowered)).toEqual(ALL);
+  // One that was edited stays edited, alone.
+  expect(written(run(model, sync(up), moveB(model), sync(down)))).toEqual({ ...ALL, sets: WITHOUT_B, edited: true });
 });
 
 it("an object edited before or after the rename stays edited, alone", () => {
@@ -122,7 +133,7 @@ it("an object edited before or after the rename stays edited, alone", () => {
   expect(written(run(model, rename(model, "Level 1", "Ground floor"), moveB(model)))).toEqual(edited);
   // A door taken out of a wall, then the rename.
   const doorless = run(model, { type: "delete_elements", ids: [carrying(model, "Qto_Door").id], policy: "refuse" }, rename(model, "Level 1", "Ground floor"));
-  expect(written(doorless)).toEqual({ sets: ["Qto_B", "Qto_Slab", "Qto_Pump", "Qto_Desk", "Qto_C"], width: false, note: true, edited: true });
+  expect(written(doorless)).toEqual({ sets: ["Qto_B", "Qto_Slab", "Qto_Pump", "Qto_Desk", "Qto_C", "Qto_D"], width: false, note: true, edited: true });
 });
 
 it("a wall the same command also stretches is edited; one only renamed around isn't", () => {
