@@ -170,6 +170,25 @@ export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = [
   return hash64(canonicalJson(fields));
 }
 
+/**
+ * The element without the group and phases it is filed under. They say nothing of its shape, and an import stamps an
+ * element before it is given any, so a stamp taken then is compared with this.
+ */
+export function withoutGroupAndPhases(el: BimElement): BimElement {
+  if (el.groupId === undefined && el.phaseCreated === undefined && el.phaseDemolished === undefined) return el;
+  const { groupId: _group, phaseCreated: _created, phaseDemolished: _demolished, ...rest } = el;
+  return rest as BimElement;
+}
+
+/**
+ * Whether the element's kept quantity sets, and the sizes among its kept properties, still describe it: it is as it
+ * landed, with the same openings in it, whatever group or phase it is in now. Ask this before showing or writing a
+ * kept quantity. To know whether anything at all was changed on it, ask `keptSetsCurrent`.
+ */
+export function keptQuantitiesHold(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
+  return keptSetsCurrent(withoutGroupAndPhases(el), elements);
+}
+
 /** The kept-set list an element stores, shared sets by reference. */
 function storedEntries(el: BimElement | undefined): readonly IfcKeptSetEntry[] {
   if (!el || !("provenance" in el) || !el.provenance) return [];
@@ -206,8 +225,9 @@ export function keptSetsOf(el: BimElement | undefined, elements?: Readonly<Recor
 }
 
 /**
- * Whether the element still is what it was when it landed, with the same openings in it, so its kept quantity sets
- * (and the sizes among its kept properties) still describe it. `elements` is the model the element is in.
+ * Whether the element still is what it was when it landed, with the same openings in it. `elements` is the model the
+ * element is in. The strict check, for proof that nobody touched it: a change of group or phase counts, and so does a
+ * group or phase it was given on landing. To know whether its kept quantities still describe it, ask `keptQuantitiesHold`.
  */
 export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
   if (!("provenance" in el)) return false;

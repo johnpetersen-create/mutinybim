@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -16,7 +16,7 @@ export interface IfcKeptSetsRead {
   readonly ifcGlobalId: string | null;
   /**
    * True while the element is as it landed with the same openings in it, so its kept quantity sets still describe
-   * it; false once it was edited or had a door or window added or taken out (an IFC export then leaves out its
+   * it, whatever group or phase it is in; false once it was edited or had a door or window added or taken out (an IFC export then leaves out its
    * quantity sets and the lengths, areas and volumes in its property sets). Its sets stay on it either way.
    */
   readonly quantitiesCurrent: boolean;
@@ -104,7 +104,7 @@ export const ifc = {
     const el = elementOf(ctx, "ifc.keptSets", elementId);
     const sets = onWorking(ctx, "ifc.keptSets", (model) => keptSetsOf(el, model.elements));
     const globalId = "provenance" in el ? el.provenance?.ifcGlobalId : undefined;
-    const current = sets.length > 0 && onWorking(ctx, "ifc.keptSets", (model) => keptSetsCurrent(el, model.elements));
+    const current = sets.length > 0 && onWorking(ctx, "ifc.keptSets", (model) => keptQuantitiesHold(el, model.elements));
     return { elementId, ifcGlobalId: typeof globalId === "string" ? globalId : null, quantitiesCurrent: current, sets };
   },
 

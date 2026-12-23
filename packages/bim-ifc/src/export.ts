@@ -108,7 +108,7 @@ import {
   type ServiceRow,
   type Space,
   type Zone,
-  keptSetsCurrent,
+  keptQuantitiesHold,
   keptSetsOf,
   roomBody,
   roomFloorPlacement,
@@ -1020,7 +1020,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const kept = element ? keptSetsOf(element, els) : [];
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
-      const current = keptSetsCurrent(element, els);
+      const current = keptQuantitiesHold(element, els);
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);

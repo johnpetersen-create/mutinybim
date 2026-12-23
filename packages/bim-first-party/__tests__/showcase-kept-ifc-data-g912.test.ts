@@ -4,7 +4,7 @@
  * Showcase G-912: a partition that came in from an IFC file, converted to a native wall, keeps every property set and
  * quantity set the file gave it, and the sheet's table is read from them.
  */
-import { executeCommand, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_PHASE_ID, executeCommand, keptQuantitiesHold, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { KEPT_IFC_DATA_SHOWCASE_SHEET, KEPT_IFC_DATA_WALL_ID } from "../src/seed/showcase-kept-ifc-data";
 
@@ -36,7 +36,17 @@ it("keeps its quantities current when its level is renamed, as the table's note 
   if (!wall) throw new Error("no wall");
   expect(wall.partition?.level).toBe("Ground floor");
   expect(keptSetsCurrent(wall, renamed.model.elements)).toBe(true);
-  expect(JSON.stringify(model.elements["view-g912-kept-ifc-data"])).toContain("Renaming its level is no edit of it.");
+  expect(JSON.stringify(model.elements["view-g912-kept-ifc-data"])).toContain("Renaming its level, or changing its group or phase, is no edit of it.");
+});
+
+it("keeps its quantities when it is given a phase, as the table's note says", () => {
+  const demolished = executeCommand(model, { type: "demolish_elements", ids: [KEPT_IFC_DATA_WALL_ID], phaseId: DEFAULT_PHASE_ID });
+  if (!demolished.ok) throw new Error(JSON.stringify(demolished.error));
+  const wall = demolished.model.elements[KEPT_IFC_DATA_WALL_ID];
+  if (!wall) throw new Error("no wall");
+  expect(keptQuantitiesHold(wall, demolished.model.elements)).toBe(true);
+  // The strict check still sees that something was changed on it.
+  expect(keptSetsCurrent(wall, demolished.model.elements)).toBe(false);
 });
 
 it("puts G-912 in the sheet list with the table of the wall's kept data on it", () => {
