@@ -18,6 +18,7 @@
   "scripts": {
     "demo": "node scripts/devserver.mjs showcase",
     "demo:showcase": "node scripts/devserver.mjs showcase",
+    "demo:blank": "node scripts/devserver.mjs blank",
     "demo:arch": "node scripts/devserver.mjs arch-overhaul",
     "demo:electrical": "node scripts/devserver.mjs electrical-plan",
     "demo:enlarged": "node scripts/devserver.mjs enlarged-plans",

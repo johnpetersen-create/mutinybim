@@ -46,6 +46,11 @@ npm run demo:enlarged    # enlarged plans, sections & elevations with live callo
 npm run demo:mechanical  # legacy mechanical-only rooftop unit & duct fixture (f-a-demo)
 ```
 
+To start without a building, run `npm run demo:blank`. It opens an empty model
+with one level at <http://127.0.0.1:3095/m/blank-demo?view=plan>, ready for you
+to link your own IFC file. The model starts empty every time, but linked files
+stay linked until you unlink them.
+
 ## The full stack, with Docker
 
 You need Docker with Compose v2. Stop the in-memory demo with Ctrl+C first.
