@@ -1,4 +1,5 @@
 import type { ServiceCatalogElement } from "../catalog/types";
+import { LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE, layerToleranceMm } from "../elements/material-layers";
 import { MATERIAL_EXTERIOR_SIDE_KEY, MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, type MaterialDef } from "../materials/contract";
 import {
   MAX_PROJECT_LAYERS,
@@ -34,16 +35,6 @@ import type { ImportMaterialLayer, ImportMaterialLayers, ImportProduct } from ".
  * element converts as it would without them and the plan says why in a note: a build-up that contradicts the body
  * would be a guess.
  */
-
-/** Layers fit an element when they and it differ by at most this, mm… */
-export const LAYER_TOLERANCE_MM = 10;
-/** …or this share of its thickness, whichever is more. */
-export const LAYER_TOLERANCE_SHARE = 0.02;
-
-/** How far an element's layers may be from its body: 10 mm, or 2 % of its thickness when that is more. */
-export function layerToleranceMm(thicknessMm: number): number {
-  return Math.max(LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE * Math.abs(thicknessMm));
-}
 
 /** A direction counts as across a wall (or straight up a slab) to this cosine: about half a degree. */
 const SQUARE = 0.99996;
@@ -105,7 +96,7 @@ const hundredths = (mm: number): number => Math.round(mm * 100) / 100;
 
 /** A layer's role matters even if its material and thickness match another layer. */
 function layerKey(layers: readonly MaterialLayer[]): string {
-  return JSON.stringify(layers.map((l) => [l.materialId, hundredths(l.thicknessMm), l.function]));
+  return JSON.stringify(layers.map((l) => [l.materialId, hundredths(l.thicknessMm), l.function, l.studSpace]));
 }
 
 const IFC_CATEGORY_FUNCTIONS: Readonly<Record<string, string>> = { loadbearing: "structure", insulation: "insulation", finish: "finish" };

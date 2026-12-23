@@ -71,7 +71,8 @@ function loopObjects(objects: EpJsonObjects, airLoopName: string) {
   }
   const child = (field: string): Readonly<Record<string, unknown>> | undefined => take(text(unitary?.[`${field}_object_type`]), text(unitary?.[`${field}_name`]));
   child("supply_fan");
-  const cooling = child("cooling_coil");
+  const dxSystem = found.find((f) => f.type === "CoilSystem:Cooling:DX")?.body;
+  const cooling = child("cooling_coil") ?? (dxSystem ? take(text(dxSystem.cooling_coil_object_type), text(dxSystem.cooling_coil_name)) : undefined);
   const heating = child("heating_coil");
   const supplemental = child("supplemental_heating_coil");
   const performance = objects["Coil:Cooling:DX:CurveFit:Performance"]?.[text(cooling?.performance_object_name)];

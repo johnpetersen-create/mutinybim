@@ -46,7 +46,7 @@ design-day run without an EPW weather file:
 
 The readback does not infer a latent component from a sensible value. It is
 separate from existing thermal writeback and never applies commands. A
-reference solver, annual EPW run, or draft input review is not a native
+quick estimate, annual EPW run, or draft input review is not a native
 design-day receipt. The evidence records what the solver received and
 reported, not whether the assumptions or loads are approved for design.
 

@@ -19,7 +19,8 @@ import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES } from "@permitzip/bim-script";
 import { runMutiny, type MutinyIo } from "../src/cli";
-import { modelIdForPath, parseModelFile } from "../src/model-file";
+import { crossingGridModel } from "../../bim-mcp/testing/crossing-grid";
+import { modelFileText, modelIdForPath, parseModelFile } from "../src/model-file";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 
@@ -292,6 +293,16 @@ describe("mutiny check: an exit code for CI", () => {
   it("refuses a ruleset it doesn't know", async () => {
     expect((await mutiny("check", at("office.model.json"), "--ruleset", "everything")).code).toBe(2);
   });
+
+  it("check lists every finding of a long list with --max, and says how many it left out", async () => {
+    writeFileSync(at("grid.model.json"), modelFileText(crossingGridModel("grid")));
+    const some = await mutiny("check", at("grid.model.json"));
+    expect(some.out.match(/\[clash-hard\]/g)).toHaveLength(50);
+    expect(some.out).toContain("  210 more. List more with --max.");
+    const all = await mutiny("check", at("grid.model.json"), "--max", "300");
+    expect(all.out.match(/\[clash-hard\]/g)).toHaveLength(260);
+    expect(all.out).not.toContain("more. List more");
+  }, 60_000);
 });
 
 describe("mutiny export ifc and render sheet", () => {

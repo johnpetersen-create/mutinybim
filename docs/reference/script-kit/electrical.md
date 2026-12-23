@@ -21,8 +21,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
-- [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
-- [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
+- [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
+- [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit.
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
 
 ## electrical.comparePowerVariants
@@ -480,13 +480,13 @@ export default defineScript({
 
 ## electrical.insertDisconnect
 
-Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
+Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch. The default matches a 120/208 V or 277/480 V three-phase source and covers both the requested rating and any retained breaker. A dedicated feed keeps its design, panel positions and conduit assignments. Supply typeId for other systems. Check visibility, enclosure, route and ratings. Without a source, the equipment connector must match exactly one supported system. Otherwise specify a supply or a compatible type.
 
 ```ts
 insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec?: InsertDisconnectSpec): InsertDisconnectResult
 ```
 
-Topics: disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
+Topics: disconnect, 208 V disconnect, insert-disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
 
 <details><summary>Example script</summary>
 
@@ -510,7 +510,7 @@ export default defineScript({
 
 ## electrical.removeDisconnect
 
-Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
+Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit. Keeps its design, breaker positions and assigned conduit segments. Check the resulting route.
 
 ```ts
 removeDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string): { removedDisconnectId: string; restoredLinkId: string | null }

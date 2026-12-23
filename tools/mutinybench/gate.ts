@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { checkChangeRules } from "./change-preflight";
 import { checkRunFolder } from "./check-run";
 import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, controlWasAttempted, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
 import { parseRequestSet, parseRunArgs, selectRequests, type RunOptions } from "./plan";
@@ -43,7 +44,10 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
   const gateId = parsed.runId ?? `controls-${stamp(new Date())}`;
   const outDir = path.resolve(parsed.out ?? DEFAULT_OUT);
   const requestsFile = physicalPath(parsed.requests ?? DEFAULT_REQUESTS);
-  const selected = selectRequests(parseRequestSet(readFileSync(requestsFile, "utf8")), parsed);
+  const text = readFileSync(requestsFile, "utf8");
+  const bank = parseRequestSet(text);
+  if (!checkChangeRules(text, bank, log)) return 2;
+  const selected = selectRequests(bank, parsed);
   const controlsDir = path.resolve(parsed.controls ?? defaultControlsDir(requestsFile));
   const scriptOf = (id: string) => {
     const file = path.join(controlsDir, `${id}.ts`);

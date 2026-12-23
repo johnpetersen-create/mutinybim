@@ -88,8 +88,14 @@ function isEmptyPatch(p: RowPatch): boolean {
   return p.upserts.length === 0 && p.removes.length === 0 && p.order === undefined && p.totals === undefined && p.groups === undefined;
 }
 
+const refusedInWords = (err: ScheduleDefinitionError): string => `This schedule can't be shown: ${err.problems.map((p) => p.message).join(" ")}`;
+
+function closedBy(err: ScheduleDefinitionError): ScheduleApplyResult {
+  return { kind: "closed", reason: "closed", message: refusedInWords(err) };
+}
+
 function refusal(err: unknown): ScheduleOpenResult {
-  if (err instanceof ScheduleDefinitionError) return { ok: false, reason: "closed", message: `This schedule can't be shown: ${err.problems.map((p) => p.message).join(" ")}` };
+  if (err instanceof ScheduleDefinitionError) return { ok: false, reason: "closed", message: refusedInWords(err) };
   throw err;
 }
 
@@ -133,7 +139,8 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
-            const refresh = readerSettingsChanged(next);
+            const change = mergedScheduleChange(next, changes);
+            const refresh = readerSettingsChanged(next) || session.needsReopen?.(change) === true;
             if (refresh || changes.some((cs) => cs.elements.some((el) => el.id === viewId) || (cs.removedIds ?? []).some((id) => id === viewId))) {
               const again = resolveView(next, viewId);
               if (!again.ok) return { kind: "closed", reason: again.reason, message: again.message };
@@ -141,7 +148,7 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
                 try {
                   session = open(next, again.definition, viewId);
                 } catch (err) {
-                  if (err instanceof ScheduleDefinitionError) return { kind: "closed", reason: "closed", message: `This schedule can't be shown: ${err.problems.map((p) => p.message).join(" ")}` };
+                  if (err instanceof ScheduleDefinitionError) return closedBy(err);
                   throw err;
                 }
                 signature = again.signature;
@@ -149,7 +156,7 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
                 return { kind: "reset" };
               }
             }
-            const patch = session.apply(mergedScheduleChange(next, changes));
+            const patch = session.apply(change);
             return isEmptyPatch(patch) ? { kind: "unchanged" } : { kind: "patch", patch };
           },
         };
@@ -170,12 +177,18 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
-            if (readerSettingsChanged(next)) {
-              session = open(next, raw, viewId);
+            const change = mergedScheduleChange(next, changes);
+            if (readerSettingsChanged(next) || session.needsReopen?.(change)) {
+              try {
+                session = open(next, raw, viewId);
+              } catch (err) {
+                if (err instanceof ScheduleDefinitionError) return closedBy(err);
+                throw err;
+              }
               settings = next.settings;
               return { kind: "reset" };
             }
-            const patch = session.apply(mergedScheduleChange(next, changes));
+            const patch = session.apply(change);
             return isEmptyPatch(patch) ? { kind: "unchanged" } : { kind: "patch", patch };
           },
         },

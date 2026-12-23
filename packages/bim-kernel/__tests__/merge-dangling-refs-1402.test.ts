@@ -84,6 +84,57 @@ describe("merges and the records a removal would strand (#1402)", () => {
     expect(plan.deletes).toEqual([]);
   });
 
+  test.each(["moves", "deletes"])("keeping a wall blocks deletion of its level when the source %s the wall", (action) => {
+    const before = [...base, wall("w", "L6")];
+    const input = {
+      base: reader(before), target: reader(before), source: reader(action === "moves" ? [base[2]!, wall("w", "L1")] : [base[2]!]),
+      changedOnSource: ids("L6", "ROOF", "w"), changedOnTarget: [],
+    };
+    const keepWall = { elementId: asElementId("w"), choose: "ours" } as const;
+    const kept = planBranchMergeInto({ ...input, resolutions: [keepWall] });
+    expect(kept.conflicts).toMatchObject([{ elementId: "L6", kind: "deleted_on_branch", dependentIds: ["w"] }]);
+    expect(kept.deletes).toEqual(["ROOF"]);
+
+    const keepBoth = planBranchMergeInto({ ...input, resolutions: [keepWall, { elementId: asElementId("L6"), choose: "ours" }] });
+    expect(keepBoth.conflicts).toEqual([]);
+    expect(keepBoth.deletes).toEqual(["ROOF"]);
+    const incoming = planBranchMergeInto(input);
+    expect(incoming.conflicts).toEqual([]);
+    expect(incoming.edits).toEqual(action === "moves" ? ["w"] : []);
+    expect(incoming.deletes).toEqual(action === "moves" ? ["L6", "ROOF"] : ["L6", "ROOF", "w"]);
+  });
+
+  test("keeping a hosted record protects the host and its level in one preview", () => {
+    const opening = { id: asElementId("opening"), kind: "opening", hostId: "w", version: 1, authoredRev: {} } as unknown as BimElement;
+    const before = [...base, wall("w", "L6"), opening];
+    const input = {
+      base: reader(before), target: reader(before), source: reader([base[2]!]),
+      changedOnSource: ids("L6", "w", "opening", "ROOF"), changedOnTarget: [],
+    };
+    const plan = planBranchMergeInto({ ...input, resolutions: [{ elementId: opening.id, choose: "ours" }] });
+    expect(plan.conflicts).toMatchObject([
+      { elementId: "w", kind: "deleted_on_branch", dependentIds: ["opening"] },
+      { elementId: "L6", kind: "deleted_on_branch", dependentIds: ["w"] },
+    ]);
+    expect(plan.deletes).toEqual(["ROOF"]);
+    expect([...planBranchMergeInto(input).deletes].sort()).toEqual(["L6", "ROOF", "opening", "w"]);
+  });
+
+  test("a move blocked by omitting its new level retains the wall's original level", () => {
+    const before = [...base, wall("w", "L6")];
+    const plan = planBranchMergeInto({
+      base: reader(before), target: reader(before), source: reader([base[2]!, level("new", "New", 0), wall("w", "new")]),
+      changedOnSource: ids("L6", "ROOF", "w", "new"), changedOnTarget: [],
+      resolutions: [{ elementId: asElementId("new"), choose: "ours" }],
+    });
+    expect(plan.conflicts).toMatchObject([
+      { elementId: "w", kind: "deleted_on_main", dependentIds: ["new"] },
+      { elementId: "L6", kind: "deleted_on_branch", dependentIds: ["w"] },
+    ]);
+    expect(plan.deletes).toEqual(["ROOF"]);
+    expect(plan.edits).toEqual([]);
+  });
+
   test("with nothing on the level, the delete merges cleanly (control)", () => {
     const plan = planBranchMergeInto({ base: reader(base), target: reader([...base, wall("w3", "L1")]), source: reader(source), changedOnSource, changedOnTarget: ids("w3") });
     expect(plan.conflicts).toEqual([]);
@@ -141,5 +192,34 @@ describe("a removal waits for what still stands on it on the receiving side", ()
     const view = rec("v", "view");
     const placed = rec("vp", "viewport", { viewId: "v", sheetId: "s" });
     expect(order([view, placed], { v: { ...view, deleted: true } as unknown as BimElement, vp: { ...placed, deleted: true } as unknown as BimElement })).toEqual({});
+  });
+});
+
+describe("a saved slider and the guide it travels on", () => {
+  const part = (id: string, extra: Record<string, unknown> = {}) => ({ id: asElementId(id), kind: "part", typeId: "block", version: 1, authoredRev: {}, ...extra }) as unknown as BimElement;
+  const slider = (partId: unknown) => ({ straightSlider: { format: "mutiny.straight-slider.v1", parent: { partId, frame: "Axis" }, childFrame: "Axis" } });
+  const guide = part("guide"), loose = part("shoe"), attached = part("shoe", slider("guide"));
+
+  test("a branch can't remove a guide the receiving side has attached a part to", () => {
+    const plan = planBranchMergeInto({ base: reader([guide, loose]), target: reader([guide, attached]), source: reader([loose]), changedOnSource: ids("guide"), changedOnTarget: ids("shoe") });
+    expect(plan.conflicts).toMatchObject([{ elementId: "guide", kind: "deleted_on_branch", dependentIds: ["shoe"] }]);
+    expect(plan.deletes).toEqual([]);
+  });
+
+  test("a branch can't bring a slider whose guide the receiving side removed", () => {
+    const merged = threeWayMerge(reader([guide, loose]), reader([loose]), reader([guide, attached]), ids("shoe"), ids("guide"));
+    expect(merged.conflicts).toMatchObject([{ elementId: "shoe", kind: "deleted_on_main", dependentIds: ["guide"] }]);
+    expect(merged.writes).toEqual([]);
+  });
+
+  test("approved separately, a new slider waits for its guide, and a guide's removal waits for the detach", () => {
+    const order = (main: readonly BimElement[], branch: readonly (readonly [string, BimElement | null])[]) =>
+      Object.fromEntries(mergeDependencies(new Map(branch.map(([id, el]) => [asElementId(id), el])), { connectionsOf: () => [], targetOf: reader(main) }));
+    expect(order([], [["shoe", attached], ["guide", guide]])).toEqual({ shoe: ["guide"] });
+    expect(order([guide, attached], [["guide", null], ["shoe", loose]])).toEqual({ guide: ["shoe"] });
+  });
+
+  test.each([[undefined], [7], [""]])("a damaged guide id (%p) names nothing", (partId) => {
+    expect(mergeReferencedIds(part("shoe", slider(partId)))).toEqual(mergeReferencedIds(loose));
   });
 });

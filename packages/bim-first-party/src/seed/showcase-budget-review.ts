@@ -66,7 +66,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       rate("22 30 00", "qto.count", "ea", 925_000),
       rate("23 74 00", "qto.count", "ea", 2_425_000),
       rate("23 64 26", "qto.length", "ft", 32_000),
-      rate("23 64 26", "qto.count", "ea", 6_800_000),
+      // The code covers the cooling pipe too, which the length rate prices: a count rate is for the machines only.
+      { ...rate("23 64 26", "qto.count", "ea", 6_800_000), classId: "mep.mechanical_equipment" },
       rate("26 24 00", "qto.count", "ea", 8_500_000),
       rate("26 25 00", "qto.length", "ft", 42_000),
       rate("27 05 36", "qto.length", "ft", 16_500),
@@ -215,7 +216,6 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   };
 
   const sheetId = "sheet-g901-budget-review";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   return [
     {
@@ -229,28 +229,26 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
     { type: "create_sheet", sheetId, number: "G-901", name: "CAMPUS 5D BUDGET & LIVE QTO ESTIMATE", discipline: "general", group: "General", sortOrder: 901 },
     { type: "place_viewport", viewportId: "vp-5d-campus-key", sheetId, viewId: "view-5d-campus-key", center: { x: 385, y: 165 } },
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g901-budget-review",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 45, y: 268 },
-      width: 680,
       textSize: 2.35,
-      paragraphs: [
-        p("CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)", true),
-        p("Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing"),
-        ...report.lines.map((row) =>
-          p(
+      block: {
+        title: "CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)",
+        graphics: { maxWidthMm: 380 },
+        template: [
+          "Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing",
+          ...report.lines.map((row) =>
             `${row.category} | ${row.line} | ${fmtUsd(row.budget?.amount.minor)} | ${fmtUsd(row.estimate?.amount.minor)} | ${variance(row)} | ${objCount(row)} cited | ${srcPin(row)} | ${statusLabel[row.status]}`,
           ),
-        ),
-        p("Section: Live 5D Pipeline Governance Summary"),
-        p("Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling"),
-        p(
+          "Section: Live 5D Pipeline Governance Summary",
+          "Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling",
           `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
-        ),
-        p(`Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`),
-        p("INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling."),
-      ],
+          `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
+          "INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling.",
+        ].join("\n"),
+      },
     },
     // Native vector 5D Cost Comparison Bar Chart (Approved Budget vs. Live Priced QTO per trade category)
     ...(() => {

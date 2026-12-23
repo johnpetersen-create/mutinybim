@@ -71,6 +71,10 @@ const FUSED_END: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path
 // mark and leader at the crop edge. Circuit strokes and home runs are unchanged.
 const PLAN_MARKS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/plan-mark-goldens.json"), "utf8"));
 
+// The one ceiling plan here gained 101 thin lines: the wall over each door and window whose head is below the wall's
+// top. Every line it had before is unchanged and in the same order; the round 11 file stays as it was.
+const CEILING_PLAN_HEADERS: Readonly<Record<string, Golden>> = JSON.parse(readFileSync(path.join(__dirname, "fixtures/ceiling-plan-header-goldens.json"), "utf8"));
+
 function expectGolden(key: string, text: string, expected = GOLDENS): void {
   if (WRITE) {
     written[key] = { sha256: sha(text), length: text.length };
@@ -222,7 +226,10 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     const xs = createFullBimModel({ floors: 1, zonesPerFloor: 1, modelId: "xs" });
     const ids = viewIds(xs);
     expectGolden("plans.fullbim_xs.views", JSON.stringify(ids));
-    for (const id of ids) expectGolden(`plans.fullbim_xs.${id}`, scene(xs, id));
+    for (const id of ids) {
+      const key = `plans.fullbim_xs.${id}`;
+      expectGolden(key, scene(xs, id), key in CEILING_PLAN_HEADERS ? CEILING_PLAN_HEADERS : GOLDENS);
+    }
   });
 
   it("plans: a circuited 7903-shaped synthetic distribution", () => {

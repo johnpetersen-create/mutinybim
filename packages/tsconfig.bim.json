@@ -19,6 +19,7 @@
     "noUncheckedSideEffectImports": true,
     "types": ["node", "jest", "@testing-library/jest-dom"],
     "paths": {
+      "@permitzip/bim-kernel/audience": ["./bim-kernel/src/audience.ts"],
       "@permitzip/bim-kernel": ["./bim-kernel/src/index.ts"],
       "@permitzip/bim-kernel/types": ["./bim-kernel/src/types.ts"],
       "@permitzip/bim-kernel/geometry": ["./bim-kernel/src/geometry.ts"],
@@ -108,6 +109,7 @@
       "@permitzip/bim-sync/lineages": ["./bim-sync/src/lineages/index.ts"],
       "@permitzip/bim-sync/import-land": ["./bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-formula": ["./bim-formula/src/index.ts"],
+      "@permitzip/bim-sheets/audience-pdf-surfaces": ["./bim-sheets/src/audience-pdf-surfaces.ts"],
       "@permitzip/bim-sheets": ["./bim-sheets/src/index.ts"],
       "@permitzip/bim-plugin": ["./bim-plugin/src/index.ts"],
       "@permitzip/bim-viewer-3d": ["./bim-viewer-3d/src/index.ts"],

@@ -13,11 +13,15 @@ import {
   kindRowOf,
   slabTop,
   surfaceFaceRow,
+  sampleWallProfileMm,
   wallBaseAtMm,
+  wallBodyProfile,
+  wallSpan,
   flexPoints,
   flexRings,
   hostVoidsOf,
   planHostHoles,
+  inspectPlanRings,
   ringPoint,
   ringBoxRadius,
   runOuterSize,
@@ -28,8 +32,10 @@ import {
   mountPoint,
   lyingConvexPieces,
   partConvexPieces,
+  partHollowPrisms,
+  PartModelError,
   partGeometryReady,
-  partClashPrisms,
+  partClashGeometry,
   partThroughRings,
   partLabelOf,
   partToWorld,
@@ -56,6 +62,7 @@ import {
   type Vec3,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
+import { profiledWallPieces } from "./geometry/wall-pieces";
 import { aabbOfPoints, boxConvex, growAabb, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
@@ -251,11 +258,20 @@ export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[]
   return pieces;
 }
 
-/** A modeled part's solid as placed convex pieces, before connector accessories. Throws when the part doesn't resolve (callers report it). */
-function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] {
+/** A modeled part's solid as placed convex pieces, before connector accessories; null when this process can't build it, so its feature boxes stand in. */
+function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] | null {
+  if (!partGeometryReady()) return null;
   const out: Convex[] = [];
-  // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
-  for (const piece of partConvexPieces(type.definition, el.values, "medium").pieces) {
+  let solid: ReturnType<typeof partConvexPieces>;
+  try {
+    // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
+    solid = partConvexPieces(type.definition, el.values, "medium");
+  } catch (err) {
+    // not skipped: the part's feature boxes are checked instead, and each finding says so. An imported body this process hasn't loaded (a script never has one) must not stop the check of every other part.
+    if (err instanceof PartModelError) return null;
+    throw err;
+  }
+  for (const piece of solid.pieces) {
     const mounted = mountedPositions(piece.positions, el.mount);
     const pts: P3[] = [];
     for (let i = 0; i + 2 < mounted.length; i += 3) {
@@ -268,13 +284,13 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
 }
 
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
-const approximations = new WeakMap<readonly Convex[], "mesh" | "features">();
+const approximations = new WeakMap<readonly Convex[], "mesh" | "features" | "loft envelopes">();
 export function usesMeshHulls(pieces: readonly Convex[]): boolean {
   return approximations.get(pieces) === "mesh";
 }
 export function partApproximation(pieces: readonly Convex[]): string | undefined {
   const source = approximations.get(pieces);
-  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : undefined;
+  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source;
 }
 
 /** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
@@ -285,6 +301,14 @@ export function boreEntries(pieces: readonly Convex[]): readonly (readonly P3[])
 }
 export function isHollowBody(pieces: readonly Convex[]): boolean {
   return hollowBodies.has(pieces);
+}
+
+/** `isHollowBody` of a placed part, read from its profiles: asking builds no solid, which takes milliseconds per type. */
+export function isHollowPart(elements: ModelState["elements"], part: PartInstance): boolean {
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type" || !partHollowPrisms(type.definition, part.values)) return false;
+  const resolved = partPrimitives(type, part);
+  return !("error" in resolved) && resolved.extras.length === 0;
 }
 
 function prismPlacement(part: PartInstance, baseMm: number) {
@@ -414,6 +438,18 @@ function wallBody(elements: Elements, el: Extract<BimElement, { kind: "wall" }>,
   const baseZ = floor + wallBaseAtMm(el, l / 2);
   const height = el.height > 0 ? el.height : DEFAULT_WALL_HEIGHT_MM;
   return { start: el.start, u: { x: dx / l, y: dy / l }, length: l, half: el.thickness / 2, floor, baseZ, topZ: baseZ + height, layer: !hasPlacementLevel && named === null ? { layer: el.partition?.level ?? "" } : {} };
+}
+
+/**
+ * A wall's base and top at a station along it, as elevations. `body` is its
+ * indexed body, whose box runs from the wall's lowest base to its highest
+ * top: a wall under a sloped roof, or with a stepped top, is lower elsewhere.
+ */
+export function wallHeightsAt(wall: Extract<BimElement, { kind: "wall" }>, body: { readonly box: Aabb }, stationMm: number): { readonly baseMm: number; readonly topMm: number } {
+  const { min, max } = body.box;
+  const floor = min.z - wallSpan(wall).base;
+  const { baseMm, topMm } = sampleWallProfileMm(wall, stationMm, max.z - min.z);
+  return { baseMm: floor + baseMm, topMm: floor + topMm };
 }
 
 /** True when the point is in the wall, give or take `PROUD_OF_WALL_MM`. */
@@ -597,8 +633,9 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
  * A placed part's role in coordination. A part that is building structure (a
  * frame column, a base or cap plate, a brace rod, a purlin drawn as part
  * types) is an obstacle, as a native column or beam is: services and equipment
- * are tested against it, and it starts no clash of its own, so standing in a
- * wall or bolting to the next frame piece is not a services clash.
+ * are tested against it, and standing in a wall or bolting to the next frame
+ * piece is not a services clash. It starts a clash of its own only where it
+ * runs out through a roof or an exterior wall (`framingThroughShell`).
  *
  * It is structure exactly when the kernel draws it under the structure
  * category (`elementViewCategory`: its own class, set with
@@ -652,8 +689,16 @@ export function openingVoidBox(elements: Elements, el: BimElement, levelElevatio
   return aabbOfPoints(points);
 }
 
-/** Build the material between the roof's underside and top at each planar facet. */
-function roofShape(elements: Elements, el: BimElement): ElementShape | null {
+/** One convex patch of a roof in plan, on which its underside and top are each one plane. */
+export interface RoofRegion {
+  readonly plan: readonly Vec2[];
+  /** The underside and the top over each corner of `plan`, in the same order. */
+  readonly underside: readonly P3[];
+  readonly top: readonly P3[];
+}
+
+/** A roof's real faces, patch by patch: its slopes, with its cutouts and hosted openings left out. Null for anything that is not a roof. */
+export function roofRegions(elements: Elements, el: BimElement): readonly RoofRegion[] | null {
   const row = surfaceFaceRow(el.kind);
   if (row?.role !== "roof") return null;
   const outer = row.footprint(el, elements);
@@ -663,23 +708,29 @@ function roofShape(elements: Elements, el: BimElement): ElementShape | null {
   const footprint = areaConvexPieces(outer, holes);
   // Split only at changes of roof plane. A gable ridge can be higher than
   // every perimeter corner. Clipping also preserves cutouts and concavities.
-  const regions = facets.length === 1 && facets[0] === outer ? footprint :
+  const plans = facets.length === 1 && facets[0] === outer ? footprint :
     facets.flatMap(facet => areaConvexPieces(facet).flatMap(plane =>
       footprint.map(piece => convexHull2(clipPolygonToConvex(piece, plane)))));
-  const pieces: Convex[] = [];
-  for (const region of regions) {
-    if (region.length < 3) continue;
-    const lower: P3[] = [];
-    const upper: P3[] = [];
-    for (const q of region) {
+  const regions: RoofRegion[] = [];
+  for (const plan of plans) {
+    if (plan.length < 3) continue;
+    const underside: P3[] = [];
+    const top: P3[] = [];
+    for (const q of plan) {
       const face = row.faceAt(el, elements, q);
       if (!face) return null;
-      lower.push(p3(q.x, q.y, face.underside));
-      upper.push(p3(q.x, q.y, face.top));
+      underside.push(p3(q.x, q.y, face.underside));
+      top.push(p3(q.x, q.y, face.top));
     }
-    pieces.push(loftConvex(lower, upper));
+    regions.push({ plan, underside, top });
   }
-  return pieces.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
+  return regions;
+}
+
+/** Build the material between the roof's underside and top at each planar facet. */
+function roofShape(elements: Elements, el: BimElement): ElementShape | null {
+  const pieces = roofRegions(elements, el)?.map(({ underside, top }) => loftConvex(underside, top));
+  return pieces?.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
 }
 
 /** A modelled bend whose port legs have no length. Its body comes from the swept rings. */
@@ -777,16 +828,22 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const role = partBodyRole(elements, el, type);
       return { role, box, pieces: () => {
         if (type.definition.model) {
-          const prisms = partClashPrisms(type.definition, el.values);
-          if (prisms?.length) {
+          const geometry = partClashGeometry(type.definition, el.values);
+          if (geometry) {
+            const prisms = geometry.pieces;
             const pieces = placePrisms(prisms, el, z);
+            if (geometry.kind === "loft envelopes") {
+              approximations.set(pieces, geometry.kind);
+              pieces.push(...partPieces(el, extras, z));
+              return pieces;
+            }
             const bores = partThroughRings(prisms);
             if (bores.length && extras.length === 0) hollowBodies.set(pieces, bores.map(([entry]) => entry.map(prismPlacement(el, z))));
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
-          const mesh = partGeometryReady();
-          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, prims, z);
+          const mesh = modeledPartPieces(type, el, z);
+          const approximate = mesh ?? partPieces(el, prims, z);
           if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
           approximations.set(approximate, mesh ? "mesh" : "features");
           return approximate;
@@ -824,6 +881,18 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         { x: el.end.x - nx, y: el.end.y - ny },
         { x: el.start.x - nx, y: el.start.y - ny },
       ];
+      // A top or base that slopes or steps along the wall is its real shape: a part over the low end is clear of it.
+      const profile = wallBodyProfile(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
+      const first = profile?.[0];
+      if (profile && first && profile.some((q) => q.baseMm !== first.baseMm || q.topMm !== first.topMm)) {
+        const { base, top } = wallSpan(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
+        const plan = (s: number, side: -1 | 1) => ({ x: el.start.x + w.u.x * s + side * nx, y: el.start.y + w.u.y * s + side * ny });
+        return {
+          role: "architecture", ...w.layer,
+          box: aabbOfPoints(outline.flatMap((q) => [p3(q.x, q.y, w.floor + base), p3(q.x, q.y, w.floor + top)])),
+          pieces: () => profiledWallPieces(profile, w.length, w.floor, plan),
+        };
+      }
       const piece = prismConvex(outline, w.baseZ, w.topZ);
       return { role: "architecture", ...w.layer, box: aabbOfPoints(piece.points), pieces: () => [piece] };
     }
@@ -938,15 +1007,15 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
     }
     case "slab": {
-      const outline = el.outline;
-      if (outline.length < 3) return null;
+      const rings = inspectPlanRings(el);
+      if (!rings) return null;
+      const { outline, holes } = rings;
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
       // A sloped floor (a ramp) is the kernel's one plane, its thickness plumb: each piece lofts from its underside to its top.
-      const plane = slabTop(el);
+      const plane = slabTop(outline === el.outline ? el : { ...el, outline });
       const top = floorMm + plane.topMm;
       const tilt = plane.tilt;
       const topAt = (q: Vec2): number => (tilt ? top + tilt.rise.x * (q.x - tilt.at.x) + tilt.rise.y * (q.y - tilt.at.y) : top);
-      const holes = el.placement?.kind === "area" ? (el.placement.holes ?? []).filter((h) => h.length >= 3) : [];
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zLo = Infinity, zHi = -Infinity;
       for (const q of outline) {
         if (q.x < x0) x0 = q.x;

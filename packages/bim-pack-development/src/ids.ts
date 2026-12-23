@@ -41,7 +41,7 @@ export const DEVELOPMENT_VALUE = {
  * applies, and its basis.
  *   rent_per_area_year            per m² of rentable area per year
  *   operating_cost_per_area_year  per m² of gross area per year
- *   cost_per_area                 hard cost per m² of gross area, used when the model has no priced quantities
+ *   cost_per_area                 hard cost per m² of gross area, used unless the caller asks for the priced quantities
  */
 export const FRACTION_ASSUMPTIONS = ["vacancy", "cap_rate", "soft_cost_fraction"] as const;
 export const MONEY_ASSUMPTIONS = ["rent_per_area_year", "operating_cost_per_area_year", "cost_per_area"] as const;

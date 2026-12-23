@@ -11,7 +11,7 @@ export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact,
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";
-export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
+export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES, WOOD_TRUSS_SCHEDULE } from "./schedules";
 export { FLOOR_DECK_PLAN_GRAPHICS, FOOTING_PLAN_GRAPHICS, PAD_FOOTING_PLAN_GRAPHICS, PRECAST_BEAM_PLAN_GRAPHICS, ROOF_DECK_PLAN_GRAPHICS, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 export { FOOTING_BODY, PAD_FOOTING_BODY, PEDESTAL_BODY, PILE_BODY, PILE_CAP_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, convexSections, extrudeProfile, precastBlockoutsOf, precastSectionOf, sweptConvexPieces } from "./bodies";
 export { BLOCKOUTS_KEY, BLOCKOUT_SIDES, MAX_BLOCKOUTS, blockedOutPlanOutline, blockedOutSweep, blockedOutVolumeMm3, blockoutSegments, blockoutsProblem, encodeBlockouts, parseBlockouts, readBlockouts, type Blockout, type BlockoutSegment, type BlockoutSide } from "./blockouts";
@@ -96,6 +96,9 @@ export {
 } from "./prestressed";
 export { PRESTRESSED_MEMBER_CALC, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_CITES, PRESTRESSED_REVIEW_NOTICE, runPrestressedMember } from "./prestressed-calc";
 export { PRESTRESSED_MEMBER_SHEET, PRESTRESSED_MEMBER_SHEET_ID, prestressedMemberSheetSpec } from "./prestressed-sheet";
+export { woodBeam, woodBeamInputSchema, beamStabilityFactor, effectiveLength, temperatureFactors, WOOD_BEAM_CALC_ID, WOOD_BEAM_CALC_VERSION, type WoodBeamInput, type WoodBeamResult } from "./wood-beam";
+export { WOOD_BEAM_CALC, WOOD_BEAM_EXAMPLE, WOOD_BEAM_NOTICE, runWoodBeam } from "./wood-beam-calc";
+export { WOOD_BEAM_SHEET, woodBeamSheetSpec } from "./wood-beam-sheet";
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
 export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckStrips } from "./tributary-zone";
 export { equipmentWeight, type EquipmentWeightInput, type EquipmentWeightResult } from "./equipment-weight";
@@ -124,6 +127,9 @@ export {
 export { STRUCTURAL_READS, LOAD_PATH_READ_ID } from "./reads";
 export { beamSectionUnresolved, BEAM_SECTION_UNRESOLVED_RULE_ID, footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
 export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";
+export { dressedLumber, WOOD_TRUSS_CLASS, WOOD_TRUSS_MAX_PLIES, woodTrussDataSchema, woodTrussSeatMm, woodTrussShape, type WoodTrussBearing, type WoodTrussChord, type WoodTrussData, type WoodTrussMember, type WoodTrussPlate, type WoodTrussResult, type WoodTrussRole, type WoodTrussShape, type WoodTrussWeb } from "./wood-truss";
+export { WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, type WoodTrussConfiguration, type WoodTrussLayout, type WoodTrussShapeInput } from "./wood-truss-shapes";
+export { planWoodTrussRun, readWoodTruss, WOOD_TRUSS_DATA_PARAM, WOOD_TRUSS_IFC_RELATIONS, woodTrussPartType, type WoodTrussRead, type WoodTrussRunInput, type WoodTrussType } from "./wood-truss-part";
 export { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_COMPONENTS, STRUCTURAL_DETAIL_SYMBOLS, BAR_SIZES, barDiameterMm, standardHook, hookCenterline, hatchBox, type StandardHook } from "./detail-components";
 export * from "./annotation-public";
 export { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, containsPoint, outlineProblem, outlineText, perimeter as footingPerimeter, polygonArea, readFootingOutline, unionPolygons, unionRegion, FOOTING_STEPS_KEY, readFootingSteps, stepsText, stepsProblem, stepsVolumeMm3, stepsDeepestMm, type FootingStep, type StepsRead, type OutlineRead, type UnionResult } from "./footing-outline";

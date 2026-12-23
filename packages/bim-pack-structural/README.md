@@ -63,6 +63,16 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
   given, the live load from the gravity load path. Needs licensed review.
+- **A wood beam calc** (`struct.wood_beam`, #2074): a simply supported,
+  horizontal, rectangular header, joist, beam or girder in sawn lumber (one or
+  more plies) or structural composite lumber, by allowable stress design to
+  the 2018 NDS: bending with beam stability (3.3), shear (3.4.2), bearing
+  (3.10.2), live deflection and total deflection with creep (3.5). Statics
+  come from `struct.simple_beam`'s solver. There is no table of species,
+  grades or products: the engineer states Fb, Fv, Fc-perp, E and Emin with
+  their source, and the calc refuses if one is missing. The same check is a
+  live calculation sheet block that reads the span, size and mark from a beam.
+  Needs licensed review.
 
 ## Secondary beams framing into girders
 
@@ -369,6 +379,12 @@ and criteria records.
   sections inside the development length, ledges, bearing, connections or
   handling. Section properties are typed until precast sections are in the
   catalogue (#1209); load factors are plain numbers (no combination engine).
+- `struct.wood_beam`: dead plus one live load, and dead load alone at a load
+  duration factor of 0.9; no other combinations. The full shear at the support
+  is used. No posts or axial load, uplift, notches, holes, connections, ply
+  fastening, bearing under point loads, vibration or fire, and no sloped,
+  continuous or overhanging members. The engineer states CF or CV, CM and the
+  deflection limits. Written to the 2018 NDS, not compared with later editions.
 - Beam ends are network nodes of their own (`<beamId>@start`), because one
   edge factor can't split a beam's loads case by case. Open gaps are listed in
   the internal design note, "Foundation gaps found".

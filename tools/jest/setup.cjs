@@ -39,6 +39,7 @@ afterEach(() => {
 
 // The first createShowcaseDemoModel() of a run builds the Showcase; the rest get exact copies of it.
 require("./shared-showcase.js");
+require("./shared-runner.js");
 
 // Models open with the first-party add-ons installed, as every host does.
 // A test that proves the bare kernel opts out with the marker @mutinybim-bare-kernel.

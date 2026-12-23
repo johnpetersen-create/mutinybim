@@ -168,7 +168,7 @@ function validateVerticesArray(
   }
   const pts: Point3[] = [];
   for (let i = 0; i < rawVertices.length; i++) {
-    const v = rawVertices[i];
+    const v: unknown = rawVertices[i];
     if (!isPlainRecord(v)) {
       errors.push({
         code: "vertex_not_object",

@@ -2,6 +2,7 @@ import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { stairArrivalDependencies } from "./stair-reads";
 import { z } from "zod";
 import { scriptPullRequestSchema, type ScriptPullRequest } from "./pull-requests";
+import { sliceBranchQuestionsSchema, type SliceBranchQuestions } from "./branch-questions";
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
   isProjectAssetRecord,
@@ -160,6 +161,8 @@ export interface ModelSlice {
   readonly branches?: readonly SliceBranchInfo[];
   /** Authorized model review rows, only when explicitly requested and supported by the host. */
   readonly pullRequests?: readonly ScriptPullRequest[];
+  /** `reads.branchQuestions`, as far as the caller may read. Absent on a host without branches or without this read. */
+  readonly branchQuestions?: SliceBranchQuestions;
   /**
    * Optional revision used to seed deterministic `ctx.id(...)` / `ctx.random()` values.
    * When rebasing a previewed script onto a newer disjoint HEAD, passing the preview's
@@ -206,6 +209,8 @@ export interface SliceModelOptions {
   readonly branches?: readonly SliceBranchInfo[];
   /** Authorized model review rows, only when explicitly requested and supported by the host. */
   readonly pullRequests?: readonly ScriptPullRequest[];
+  /** `reads.branchQuestions`: the elements its questions are pinned to that this model has join the slice, so a reply can be pinned to them. */
+  readonly branchQuestions?: SliceBranchQuestions;
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
@@ -364,6 +369,7 @@ export const modelSliceSchema = z.object({
   branch: sliceBranchInfoSchema.nullable().optional(),
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
   pullRequests: z.array(scriptPullRequestSchema).optional(),
+  branchQuestions: sliceBranchQuestionsSchema.optional(),
   seedRevision: z.number().int().min(0).optional(),
   moveLinkInventoryComplete: z.literal(true).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
@@ -462,6 +468,10 @@ export function sliceModel(
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));
   const undo = options.undo;
   if (undo && "history" in undo) for (const cs of undo.history) for (const id of undoTouched(cs)) ids.add(id);
+  for (const q of options.branchQuestions?.questions ?? []) {
+    for (const id of q.elementIds) ids.add(id);
+    if (q.point) ids.add(q.point.levelId);
+  }
   const calcs = modelCalcs(model, reads);
   const whole = reads.all === true || calcs.some((c) => c.modelKinds === undefined);
   const calcKinds = new Set(calcs.flatMap((c) => c.modelKinds ?? []));
@@ -851,6 +861,7 @@ export function sliceModel(
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
     ...(options.branch !== undefined ? { branch: options.branch } : {}),
     ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
+    ...(options.branchQuestions !== undefined ? { branchQuestions: options.branchQuestions } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
     ...(options.moveLinkInventoryComplete ? { moveLinkInventoryComplete: true as const } : {}),

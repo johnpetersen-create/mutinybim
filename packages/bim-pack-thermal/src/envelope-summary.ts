@@ -60,7 +60,9 @@ import {
   type IeccWallClass,
 } from "./code-limits";
 import { glazedWallFenestration } from "./epjson/glazed-wall";
-import { roomGainHours, roomGainSchedules, type RoomGainHours } from "./gain-schedules";
+import { personSensibleW, type ResolvedRoomGainInputs } from "./gain-inputs";
+import type { RoomUseMatch } from "./internal-loads";
+import { roomGainHours, roomGainSchedulesByKind, type RoomGainHours } from "./gain-schedules";
 
 /**
  * ASHRAE 90.1 / 183 / 62.1 Building Envelope & HVAC Load Basis extractor,
@@ -310,8 +312,17 @@ export interface SpaceLoadAssumptionRow {
   readonly oaSource: LoadAssumptionSource;
   readonly coolingSetpointF: number;
   readonly heatingSetpointF: number;
-  /** When its people, lights and equipment run, and whether the room, its unit or nothing says so. */
+  /** When its people, lights and equipment run, and whether the room, its unit or nothing says so. One with its own schedule says so in `gains`. */
   readonly gainHours: RoomGainHours;
+  /** The room's use and the built-in use its defaults follow, or why none matched. Absent when the room has no use. */
+  readonly use?: RoomUseMatch;
+  /** What its people, lights and equipment give off, how it splits, when they run, and where each input came from. */
+  readonly gains: {
+    /** `sensibleW`: of one person's heat at the room's cooling setpoint. The rest is latent. */
+    readonly people: ResolvedRoomGainInputs["people"] & { readonly sensibleW: number; readonly hours: RoomGainHours };
+    readonly lighting: ResolvedRoomGainInputs["lighting"] & { readonly hours: RoomGainHours };
+    readonly equipment: ResolvedRoomGainInputs["equipment"] & { readonly hours: RoomGainHours };
+  };
 }
 
 export interface SolverProvenanceSummary {
@@ -812,7 +823,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
       mode: isNative ? "energyplus_native" : "ashrae_design_day_reference",
       label: isNative
         ? `EnergyPlus ${latest.engineVersion || EPJSON_VERSION} (Native)`
-        : `ASHRAE Design-Day Reference (${latest.engineVersion || "v1"})`,
+        : `Quick estimate, not EnergyPlus (${latest.engineVersion || "v1"})`,
       ...(latest.engineVersion ? { engineVersion: latest.engineVersion } : {}),
       ...(latest.id ? { runId: latest.id } : {}),
       ...(latest.status ? { status: latest.status } : {}),
@@ -832,7 +843,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
   if (thermalLoadPoints.length > 0) {
     return {
       mode: "ashrae_design_day_reference",
-      label: "ASHRAE Design-Day Reference (E+ epJSON Ready)",
+      label: "Quick estimate, not EnergyPlus",
       loadPointCount: thermalLoadPoints.length,
     };
   }
@@ -1091,7 +1102,7 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const surfaceDetails: EnvelopeSurfaceDetailRow[] = [];
   const spaceAssumptions: SpaceLoadAssumptionRow[] = [];
-  const roomGains = roomGainSchedules(model);
+  const roomGains = roomGainSchedulesByKind(model);
   const summer = compiled.designConditions.find((day) => day.season === "summer");
   const coolingDay = { month: summer?.month ?? 7, day: summer?.day ?? 21 };
   const nonConvexSpaceNames: string[] = [];
@@ -1296,7 +1307,13 @@ export function extractThermalEnvelopeAndAssumptions(
         oaSource: loads.sources.outdoorAir,
         coolingSetpointF: reportValue(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
         heatingSetpointF: reportValue(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
-        gainHours: roomGainHours(roomGains, sp.spaceId, coolingDay),
+        gainHours: roomGainHours(roomGains.shared, sp.spaceId, coolingDay),
+        ...(loads.use ? { use: loads.use } : {}),
+        gains: {
+          people: { ...loads.gains.people, sensibleW: roundN(personSensibleW(loads.gains.people.heatW.value, loads.coolingSetpointC ?? defaultCoolingSetpointC, loads.gains.people.sensibleFraction.value), 1), hours: roomGainHours(roomGains.people, sp.spaceId, coolingDay) },
+          lighting: { ...loads.gains.lighting, hours: roomGainHours(roomGains.lighting, sp.spaceId, coolingDay) },
+          equipment: { ...loads.gains.equipment, hours: roomGainHours(roomGains.equipment, sp.spaceId, coolingDay) },
+        },
       });
     }
   }

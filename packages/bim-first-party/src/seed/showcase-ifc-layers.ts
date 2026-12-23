@@ -16,7 +16,8 @@ import { landImport, layerSetOf, materialIn, planIfcImport, type Command, type I
  * - W-3: a wall whose file gives layers 40 mm thinner than its body. It converts as before, without them, and the
  *   import says why.
  *
- * Sheet G-917 holds a plan, a 3D view (in the file's colours when opened; grey on paper) and a table of each
+ * Sheet G-917 holds a plan and a section at fine detail, where each cut wall draws the joints between its layers (W-3,
+ * which has none, stays plain), a 3D view (in the file's colours when opened; grey on paper) and a table of each
  * element's layers, read from the landed model with the same functions `building.layers` uses. Synthetic, in its own group, shown only on G-917.
  */
 
@@ -30,6 +31,7 @@ const Y0 = IFC_LAYERS_Y0;
 export const IFC_LAYERS_GROUP = "group-g917-ifc-layers";
 export const IFC_LAYERS_SHEET = "sheet-g917";
 export const IFC_LAYERS_PLAN_VIEW = "view-g917-plan";
+export const IFC_LAYERS_SECTION_VIEW = "view-g917-section";
 export const IFC_LAYERS_3D_VIEW = "view-g917-3d";
 /** The import's key: every element it lands is `imp.g917.<GlobalId>`. */
 export const IFC_LAYERS_SOURCE_KEY = "g917";
@@ -134,7 +136,19 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       name: "IFC material layers plan",
       viewType: "floor_plan",
       crop: { min: { x: X0 - 1000, y: Y0 - 1000 }, max: { x: X0 + 12_000, y: Y0 + 7000 } },
-      props: { level: "Level 1", scale: 48, discipline: "architecture", groupDisplay: show },
+      props: { level: "Level 1", scale: 48, discipline: "architecture", detailLevel: "fine", groupDisplay: show },
+    },
+    {
+      // Looking west across W-1, W-2 and W-3, south to north: W-1's brick on its left, W-2's on its right.
+      type: "create_view",
+      viewId: IFC_LAYERS_SECTION_VIEW,
+      name: "IFC material layers section",
+      viewType: "section",
+      crop: { min: { x: -100, y: -400 }, max: { x: 8400, y: HEIGHT + 300 } },
+      props: {
+        level: "Level 1", scale: 48, discipline: "architecture", detailLevel: "fine", groupDisplay: show,
+        section: { start: { x: X0 + 3000, y: Y0 - 400 }, end: { x: X0 + 3000, y: Y0 + 6600 }, direction: 1, depthMm: 2000 },
+      },
     },
     {
       // From the south west: W-1's brick on its near face, and W-2's block on its own.
@@ -145,6 +159,7 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
       props: { visualStyle: "shaded_edges", detailLevel: "fine", groupDisplay: show } },
     { type: "create_sheet", sheetId: IFC_LAYERS_SHEET, number: "G-917", name: "IFC MATERIAL LAYERS", discipline: "general", group: "Coordination", sortOrder: 917 },
     { type: "place_viewport", viewportId: "vp-g917-plan", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_PLAN_VIEW, center: { x: 300, y: 330 } },
+    { type: "place_viewport", viewportId: "vp-g917-section", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_SECTION_VIEW, center: { x: 253, y: 495 } },
     { type: "place_viewport", viewportId: "vp-g917-3d", sheetId: IFC_LAYERS_SHEET, viewId: IFC_LAYERS_3D_VIEW, center: { x: 600, y: 330 }, scale: 60 },
     {
       type: "create_text_note",
@@ -171,7 +186,8 @@ export function showcaseIfcLayersSheet(model: ModelState, notes: readonly string
         { runs: [{ text: "2. A NATIVE IFC EXPORT WRITES THEM BACK, SO EXPORT, IMPORT AND EXPORT AGAIN KEEPS THEM. A SCRIPT READS THEM WITH BUILDING.LAYERS." }] },
         { runs: [{ text: "3. EACH MATERIAL HAS THE SURFACE COLOUR THE FILE STATES (OPEN THE VIEW IFC MATERIAL COLOURS 3D; ON THIS SHEET IT PRINTS GREY, AS PAPER DOES): BRICK RED-BROWN, WOOL YELLOW. ONE WITH NO COLOUR IN THE FILE, LIKE THE CAVITY, IS NEUTRAL GREY." }] },
         { runs: [{ text: `4. LAYERS THAT DON'T FIT THEIR ELEMENT ARE LEFT OFF, AND THE ELEMENT COMES IN AS BEFORE. THIS IMPORT SAID: ${leftOff.map((n) => n.toUpperCase()).join(" ") || "NOTHING LEFT OFF."}` }] },
-        { runs: [{ text: "5. SYNTHETIC DEMONSTRATION ELEMENTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "5. THE PLAN AND SECTION ARE AT FINE DETAIL, WHERE A CUT WALL DRAWS A THIN LINE AT EACH JOINT BETWEEN ITS LAYERS (1:50, 1/4 IN = 1 FT, OR LARGER). MEDIUM DETAIL DRAWS THE WALL PLAIN." }] },
+        { runs: [{ text: "6. SYNTHETIC DEMONSTRATION ELEMENTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

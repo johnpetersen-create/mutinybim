@@ -3,7 +3,7 @@ import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSli
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
-import { LEGACY_PART_CONNECTOR_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
+import { LEGACY_PART_CONNECTOR_LIMIT, LEGACY_PART_GEOMETRY_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
@@ -241,6 +241,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     needed: (d) => d.connectors.length > LEGACY_PART_CONNECTOR_LIMIT,
     unchanged: (n, p) => sameJson(n.connectors, p.connectors),
     cant: `stores at most ${LEGACY_PART_CONNECTOR_LIMIT} connectors per part`,
+  },
+  {
+    feature: PARTS_EXTENDED_GEOMETRY_FEATURE,
+    needed: (d) => d.geometry.length > LEGACY_PART_GEOMETRY_LIMIT,
+    unchanged: (n, p) => sameJson(n.geometry, p.geometry),
+    cant: `stores at most ${LEGACY_PART_GEOMETRY_LIMIT} simple solids per part`,
   },
   {
     feature: GEOMETRY_SOLID_PROGRAM_2_FEATURE,

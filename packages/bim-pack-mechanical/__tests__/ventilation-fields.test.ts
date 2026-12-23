@@ -40,7 +40,7 @@ describe("ventilation fields", () => {
 
   it("registers outdoor air, exhaust, Rp, Ra, Ez, governing and basis on spaces and zones, every quantity with a unit its kind allows and every field locked with a reason", () => {
     const paths = (cls: string) => registry.fieldsFor(cls).filter((f) => f.path.startsWith("ventilation.")).map((f) => f.path).sort();
-    expect(paths("gen.space")).toEqual(["ventilation.ashrae_oa_cfm", "ventilation.basis", "ventilation.breathing_zone_cfm", "ventilation.exhaust_cfm", "ventilation.ez", "ventilation.governing", "ventilation.imc_oa_cfm", "ventilation.oa_required_cfm", "ventilation.ra", "ventilation.rp"]);
+    expect(paths("gen.space")).toEqual(["ventilation.ashrae_oa_cfm", "ventilation.basis", "ventilation.breathing_zone_cfm", "ventilation.exhaust_cfm", "ventilation.ez", "ventilation.ez_case", "ventilation.governing", "ventilation.imc_oa_cfm", "ventilation.oa_required_cfm", "ventilation.ra", "ventilation.rp"]);
     expect(paths("gen.zone")).toEqual(["ventilation.ashrae_oa_cfm", "ventilation.basis", "ventilation.exhaust_cfm", "ventilation.governing", "ventilation.imc_oa_cfm", "ventilation.oa_required_cfm", "ventilation.unit_oa_cfm"]);
     for (const f of VENTILATION_FIELD_PROVIDER.fields ?? []) {
       if (f.valueType === "quantity") expect(f.kind && f.unit && unitAllowed(f.kind, f.unit)).toBe(true);

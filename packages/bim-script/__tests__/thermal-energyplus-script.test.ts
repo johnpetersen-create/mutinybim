@@ -306,6 +306,39 @@ describe("Script-first EnergyPlus 26.1 runner and epJSON export (#852)", () => {
     ).rejects.toThrow(ScriptRunError);
   });
 
+  it("does not report or save a design-day response as a weather-file simulation", async () => {
+    const model = buildSampleOfficeModel();
+    const modes: unknown[] = [];
+    let runMode: string | undefined = "design_day";
+    const handler = createEnergyPlusAnalysisHandler({
+      workerUrl: "https://thermal-worker.example.test",
+      fetchImpl: async (_url, init) => {
+        modes.push(JSON.parse(String(init?.body)).options.designDayOnly);
+        return { ok: true, json: async () => ({ status: "succeeded", runMode, summaryJson: { spaces: [] } }) } as Response;
+      },
+    });
+    const run = (options: Record<string, boolean | string>) => handler.execute({
+      extra: {}, projectId: "demo", model, dryRun: false,
+      request: { engine: ENERGYPLUS_NATIVE_ENGINE, options, writeback: true },
+    });
+    const annual = await run({ annual: true });
+    expect(annual.status).toBe("failed");
+    expect(annual.error).toMatch(/weather.file.*design.day/i);
+    expect(annual.writebackCommands).toBeUndefined();
+
+    const conflict = await run({ annual: true, designDayOnly: true });
+    expect(conflict.status).toBe("failed");
+    expect(conflict.error).toMatch(/designDayOnly/);
+    const sizing = await run({ epwText: "weather data", designDayOnly: true });
+    expect(sizing.status).toBe("completed");
+    runMode = undefined;
+    expect((await run({ annual: true })).error).toMatch(/no run mode/);
+    runMode = "weather_file";
+    expect((await run({ designDayOnly: true })).status).toBe("failed");
+    expect((await run({ annual: true })).status).toBe("completed");
+    expect(modes).toEqual([false, true, false, true, false]);
+  });
+
   it("createAnalysisRunner dispatches to mocked EnergyPlus worker with Bearer auth and emits energyplus_native writeback commands", async () => {
     const model = buildSampleOfficeModel(20);
     const seenRequests: Array<{ url: string; auth: string | null; weatherId: string | null; body: Record<string, unknown> }> = [];

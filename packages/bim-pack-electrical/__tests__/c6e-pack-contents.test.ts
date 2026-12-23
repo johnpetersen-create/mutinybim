@@ -102,6 +102,11 @@ describe("c6e: the Electrical add-on's contents", () => {
     const superseded = supersededBuiltinPartTypes().map((t) => t.id);
     expect(superseded).toEqual([
       ...supersededElectricalStarterTypes("v").map((t) => t.id),
+      "builtin:equipment-connection-1p-orbit-industries-4sdb-mko-1p@1",
+      "builtin:equipment-connection-2p-orbit-industries-4sdb-mko-2p@1",
+      "builtin:equipment-connection-3p-orbit-industries-4sdb-mko-3p@1",
+      "builtin:meter-stack-4gang-208-square-d-ezm314125@1",
+      "builtin:meter-stack-6gang-208-square-d-ezm316125@1",
       "builtin:rtu-5-ton@1",
       "builtin:rtu-5-ton@2",
       "builtin:vav-8@1",

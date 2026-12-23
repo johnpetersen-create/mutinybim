@@ -1,4 +1,5 @@
 import { activeServiceRegistry, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { DISCONNECT_STOCK, DISCONNECT_VOLTAGES } from "../library/disconnect-stock";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -274,6 +275,47 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
     return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole: "passthrough" };
   }
   return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
+}
+
+/** A local switch must match the outgoing system, including a transformer’s
+ * secondary. The 600 V nameplate is a rating, distinct from the circuit voltage.
+ * Without a source, only use a stock profile when the same load checks
+ * used for circuiting identify exactly one compatible system. */
+export function disconnectStarter(
+  elements: Elements,
+  sourceId: string | null,
+  ratingA: number,
+  fused = false,
+  equipmentId?: string,
+): { typeId: string } | { refused: string } {
+  let voltage: number;
+  if (sourceId === null) {
+    const load = equipmentId ? elements[equipmentId] : undefined;
+    if (load?.kind !== "part") return { refused: "Include the equipment and its type or choose a supply before selecting a disconnect." };
+    const who = electricalName(elements, load);
+    const ports = electricalConnectorIds(elements, load);
+    if (ports.length > 1) return { refused: `${who} has multiple power connectors. Connect its intended input before inserting a disconnect.` };
+    const demand = ports[0] ? electricalConnectorOf(elements, load, ports[0]) : null;
+    if (!demand || !(demand.voltage > 0)) return { refused: `Check the power connector voltage and poles on ${who} before selecting a disconnect.` };
+    const matches = DISCONNECT_VOLTAGES.filter(v => {
+      const system = voltageSystemFrom(v, 3);
+      return system && !loadRefusal(who, demand, "Starter", system);
+    });
+    const candidate = matches[0];
+    if (!candidate || matches.length !== 1) return { refused: `Cannot select a unique disconnect for ${who} (${ratedVoltageText(demand)} V). Specify a supply or a compatible switch type.` };
+    voltage = candidate;
+  } else {
+    const source = elements[sourceId];
+    const info = source?.kind === "part" ? distributionOf(elements, source) : null;
+    if (!info) return { refused: `Cannot read the supply voltage of "${sourceId}". Include the source and its part type and check its voltage and phases.` };
+    voltage = info.system.lineToLine;
+    if (info.system.phases !== 3 || !DISCONNECT_VOLTAGES.some(v => v === voltage)) {
+      return { refused: `No starter disconnect matches ${voltageSystemLabel(info.system)}. Choose a compatible switch type.` };
+    }
+  }
+  const match = DISCONNECT_STOCK.find(d => d.voltage === voltage && d.fused === fused && d.amps >= ratingA);
+  if (!match) return { refused: `No ${fused ? "fused" : "non-fused"} starter disconnect rated for ${ratingA} A. Choose a compatible switch type.` };
+  return { typeId: match.id };
 }
 
 /** A generator's branch connection serves its own accessories, independent of its output. */

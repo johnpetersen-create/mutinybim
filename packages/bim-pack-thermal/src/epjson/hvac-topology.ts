@@ -4,6 +4,7 @@ import {
   asElementId,
   bagMeasure,
   elementsOfKind,
+  isReadonlyArray,
   leafSpaceIndex,
   leafSpaces,
   loadIndexOf,
@@ -31,6 +32,7 @@ import {
   type Space,
   type Zone,
 } from "@permitzip/bim-kernel";
+import { lookupInLibrary } from "./library";
 import { canonicalizeEpJson } from "./canonicalize";
 import {
   compileOperatingScheduleToEpJson,
@@ -351,15 +353,6 @@ function makeUnique(preferred: string, used: Set<string>): string {
 
 function readNum(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function lookupRecord<T>(
-  source: ReadonlyMap<string, T> | Readonly<Record<string, T>> | undefined,
-  key: string,
-): T | undefined {
-  if (!source) return undefined;
-  if (source instanceof Map) return source.get(key);
-  return (source as Readonly<Record<string, T>>)[key];
 }
 
 function putObj(
@@ -756,7 +749,7 @@ function resolveScheduleFromModel(
     ctx.watchedIds.add(embeddedRec.id);
   }
   const embedded = embeddedRec?.entry.schedule;
-  const fromOpt = lookupRecord(ctx.options.scheduleLibrary, scheduleKey);
+  const fromOpt = lookupInLibrary(ctx.options.scheduleLibrary, scheduleKey);
   const sched = embedded ?? fromOpt;
 
   if (!sched) {
@@ -781,7 +774,7 @@ function lookupCurveByKey(ctx: LibraryResolverContext, key: string): Performance
     }
     return embeddedRec.entry.curve;
   }
-  return lookupRecord(ctx.options.curveLibrary, key);
+  return lookupInLibrary(ctx.options.curveLibrary, key);
 }
 
 /**
@@ -947,8 +940,8 @@ function findSpaceContainingPart(
 function normalizeZoneInputs(
   zones: readonly HvacTopologyZoneInput[] | ReadonlyMap<ElementId, string>,
 ): readonly HvacTopologyZoneInput[] {
-  if (!Array.isArray(zones)) {
-    return [...(zones as ReadonlyMap<ElementId, string>).entries()]
+  if (!isReadonlyArray(zones)) {
+    return [...zones.entries()]
       .map(([spaceId, zoneName]) => ({ spaceId, zoneName }))
       .sort((a, b) => byLex(a.zoneName, b.zoneName));
   }
@@ -2744,13 +2737,24 @@ export function compileHvacTopologyToEpJson(
         low_speed_gross_rated_total_cooling_capacity: "Autosize",
         low_speed_gross_rated_sensible_heat_ratio: "Autosize",
         low_speed_gross_rated_cooling_cop: roundN(cop * 1.08, 3),
-        rated_low_speed_air_flow_rate: "Autosize",
+        low_speed_rated_air_flow_rate: "Autosize",
         low_speed_total_cooling_capacity_function_of_temperature_curve_name: capFt,
         low_speed_energy_input_ratio_function_of_temperature_curve_name: eirFt,
       });
+      // EnergyPlus 26.1 accepts a DX coil system on an air branch. Its sensor
+      // reads the coil outlet where the mixed-air manager sets the temperature.
+      const systemName = `${coilName}_System`;
+      putObj(objects, "CoilSystem:Cooling:DX", systemName, {
+        availability_schedule_name: coolSchedName,
+        dx_cooling_coil_system_inlet_node_name: prevAirNode,
+        dx_cooling_coil_system_outlet_node_name: afterCoolNode,
+        dx_cooling_coil_system_sensor_node_name: afterCoolNode,
+        cooling_coil_object_type: coolingCoilType,
+        cooling_coil_name: coilName,
+      });
       branchComponents.push({
-        component_object_type: "Coil:Cooling:DX:TwoSpeed",
-        component_name: coilName,
+        component_object_type: "CoilSystem:Cooling:DX",
+        component_name: systemName,
         component_inlet_node_name: prevAirNode,
         component_outlet_node_name: afterCoolNode,
       });
@@ -4362,6 +4366,8 @@ function emitIdealLoadsForZone(
   const equipListName = `EquipList_${z.zoneName}`;
   const dsoaName = z.dsoaName ?? `DSOA_${z.zoneName}`;
 
+  const outdoorAirInlet = `${z.zoneName}_OANode`;
+  putObj(objects, "OutdoorAir:Node", outdoorAirInlet, {});
   putObj(objects, "ZoneHVAC:IdealLoadsAirSystem", idealName, {
     zone_supply_air_node_name: supplyNode,
     maximum_heating_supply_air_temperature: 40.0,
@@ -4374,7 +4380,7 @@ function emitIdealLoadsForZone(
     cooling_sensible_heat_ratio: 0.7,
     humidification_control_type: "None",
     design_specification_outdoor_air_object_name: dsoaName,
-    outdoor_air_inlet_node_name: `${z.zoneName}_OANode`,
+    outdoor_air_inlet_node_name: outdoorAirInlet,
     demand_controlled_ventilation_type: "None",
     outdoor_air_economizer_type: "NoEconomizer",
     heat_recovery_type: "None",

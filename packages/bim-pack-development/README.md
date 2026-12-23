@@ -11,6 +11,9 @@ is drawn:
 - **Pro forma** (`development.pro_forma` calc): net operating income, value at the cap rate,
   hard and total cost, margin and yield on cost, worked in the reader's process from the
   records, the model's quantities and the reader's price list. Nothing is stored.
+  Hard cost is the recorded cost per area; pass `hardCostFrom: "priced_quantities"` to use
+  the quantities drawn so far. An input nobody recorded is named, and without rent or an
+  operating cost there is no net operating income.
 
 Each input's confidence is the kernel's one basis (`readBasis`); the pro forma lists every
 record it read so a screen can show it. Built only through the add-on contract. Apache-2.0.

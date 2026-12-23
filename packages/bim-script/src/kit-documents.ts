@@ -1,3 +1,5 @@
+import { withCircuitChamferRadius } from "@permitzip/bim-pack-electrical";
+import { componentFootprintsOf } from "@permitzip/bim-pack-architecture";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import { isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
@@ -25,6 +27,8 @@ import {
   QUESTION_ANSWER_KIND,
   QUESTION_KIND,
   QUESTION_REPLY_KIND,
+  questionAt,
+  questionReplyRef,
   TAG_FIELDS,
   allUnderlays,
   asElementId,
@@ -276,6 +280,7 @@ import {
   scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
+  storedScheduleFields,
   type ActivityStageMap,
   type ColumnValues,
   type NativeStageDateRebaseReview,
@@ -311,6 +316,10 @@ export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from ".
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
+import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
+export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
+import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
+export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -755,6 +764,8 @@ export type TextStyleChanges = Omit<UpdateTextStyle, "type" | "styleId">;
 
 /** Plan-level circuit & control wiring display settings (`ViewProps.circuitGraphics`). */
 export interface CircuitGraphicsSettingsSpec {
+  /** Positive corner radius in paper mm for chamfered wires. Short runs limit the radius. Pass null to restore automatic rounding. */
+  readonly chamferRadiusMm?: number | null;
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
   /** Draw branch power circuits & home runs. Set `false` with `switchLegs: true` for a dedicated controls schematic plan. */
   readonly showCircuits?: boolean;
@@ -1523,7 +1534,7 @@ export interface PlanViewSpec {
   readonly viewBottom?: Measure;
   /** Plans: view depth below `viewBottom`. */
   readonly viewDepth?: Measure;
-  /** Coarse: all runs single-line schematic. Medium: duct double-line, pipe/conduit single-line schematic. Fine: all double-line. */
+  /** Coarse: all runs single-line schematic. Medium: duct double-line, pipe/conduit single-line schematic. Fine: all double-line, and at 1:50 or larger the joints between a cut wall's material layers. */
   readonly detailLevel?: DetailLevel;
   /** Visual style: wireframe, hidden_line, shaded, shaded_edges. */
   readonly visualStyle?: VisualStyle;
@@ -1536,9 +1547,11 @@ export interface PlanViewSpec {
   /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
   readonly stackedRunCallout?: boolean;
   /**
-   * Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan.
+   * Which vertical-view disciplines (`["architecture"]`, …) display their section/elevation callout markers on this plan;
+   * absent or `["all"]`, every one, and `[]`, none.
    * On a plan with a `discipline`, also which other disciplines' members (beams, columns, walls, slabs, footings) print their
    * automatic labels (`["structure"]` prints the beam sizes on a mechanical plan); absent, they print as reference without them.
+   * It also brings back beams, columns and trusses above the plan's cut, which another discipline's plan leaves out.
    */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
@@ -1589,7 +1602,7 @@ export interface ViewChanges {
   readonly viewTop?: Measure | null;
   /** Plans: reference datum for `viewTop` (`"associated_level"`, `"level_above"`, `"unlimited"`, or `null` to reset). */
   readonly viewTopRef?: "associated_level" | "level_above" | "unlimited" | null;
-  /** Optional Project Browser folder/group label (`null` clears). */
+  /** Optional Project Browser folder/group label (`null` clears). Changing only the folder or sort order preserves the placed viewport. */
   readonly browserGroup?: string | null;
   /** Optional numeric sort key for ordering views in the Project Browser (`null` clears). */
   readonly sortOrder?: number | null;
@@ -1802,7 +1815,7 @@ export interface VerticalViewSpec {
   readonly sortOrder?: number;
   /** Optional parent plan view id that owns/references this section or elevation cut. */
   readonly referencingView?: string;
-  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`, or `["all"]`). */
+  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan). */
   readonly showInDisciplines?: readonly string[];
   readonly hide?: ViewProps["hiddenCategories"];
   /** Per-category or per-service overrides in this section/elevation (e.g. `{ pipe: { detailLevel: "fine" } }`). */
@@ -2397,12 +2410,18 @@ function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
   throw new ScriptRunError(`Schedule view "${view.name}" has no definition yet.`);
 }
 
-function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, slice?: ModelSlice) {
+/** True when the script read only part of the model, so a value elements already store can be missing from it. */
+const readsPart = (slice: ModelSlice | undefined): boolean => slice !== undefined && !slice.complete && !slice.reads.all;
+
+function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, slice?: ModelSlice, partial = readsPart(slice)) {
   let session: ReturnType<typeof openScheduleWithFallback>;
   try {
     session = openScheduleWithFallback(model, def, { viewId, revision: model.revision });
   } catch (err) {
-    if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
+    if (err instanceof ScheduleDefinitionError) {
+      const unread = partial && err.problems.some((p) => p.code === "unknown_field") ? " This script reads only part of the model: if elements already store that value, add their kind to reads." : "";
+      throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}${unread}`);
+    }
     throw err;
   }
   const issue = slice ? scheduleReadIssue(slice, def.name, session.reads?.()) : null;
@@ -2865,6 +2884,12 @@ export interface GridHeadsSpec {
   readonly clear?: readonly string[] | "all";
 }
 
+/** Which furniture and casework outlines a floor plan draws, as `documents.componentFootprints` takes it. A switch left out keeps what the plan has. */
+export interface ComponentFootprintsSpec {
+  readonly furniture?: boolean;
+  readonly casework?: boolean;
+}
+
 /** A framing plan's structural annotation, as `documents.structuralAnnotation` takes it. */
 export interface StructuralAnnotationSpec {
   readonly notation?: "compact" | "legacy";
@@ -3215,6 +3240,19 @@ export const documents = {
     }
     const auto = spec.auto ?? current?.auto ?? false;
     ctx.edit({ type: "set_view_properties", viewId, props: { gridHeads: gridHeadSettings(auto, manual) } });
+  },
+  /**
+   * Which furniture and casework outlines a floor plan draws (`view.props.componentFootprints`). A new plan with no
+   * discipline, or for architecture, starts with both; a plan made earlier, or for another discipline, draws none until
+   * asked. A piece wholly above the cut plane (an upper cabinet) draws dashed.
+   */
+  componentFootprints(ctx: ScriptContext, viewId: string, spec: ComponentFootprintsSpec): void {
+    const view = onWorking(ctx, "documents.componentFootprints", (model) => model.elements[viewId]);
+    if (!view || view.kind !== "view" || view.deleted) throw new ScriptRunError(`documents.componentFootprints: ${viewId} isn't a view the script reads. Give its id and include views in reads.kinds.`);
+    if (view.viewType !== "floor_plan") throw new ScriptRunError("documents.componentFootprints: choose a floor plan.");
+    if (spec.furniture === undefined && spec.casework === undefined) throw new ScriptRunError("documents.componentFootprints: say whether to draw furniture, casework or both.");
+    const current = componentFootprintsOf(view.props);
+    ctx.edit({ type: "set_view_properties", viewId, props: { componentFootprints: { furniture: spec.furniture ?? current.furniture, casework: spec.casework ?? current.casework } } });
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
@@ -4033,7 +4071,7 @@ export const documents = {
               ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
             };
           })();
-    if ("classes" in spec || "template" in spec) onWorking(ctx, "documents.schedule", (model) => openRows(model, definition, viewId));
+    if ("classes" in spec || "template" in spec) onWorking(ctx, "documents.schedule", (model) => openRows(model, definition, viewId, undefined, readsPart(sliceOf(ctx))));
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
   },
@@ -4181,6 +4219,53 @@ export const documents = {
       ],
     });
     return questionId;
+  },
+  /**
+   * Reply to a question, here or on another branch. A question on this branch gets the reply on its thread (read
+   * `question`, `question_answer` and `question_reply`). One that `branches.questions` read on another branch isn't
+   * touched: the reply is kept on this branch as an answered question naming the original, and whoever asked reads it
+   * with `branches.questions`. It is pinned to the question's elements that this branch has; pass `elementIds` or
+   * `point` when it has none of them. Returns the id of the question that holds the reply.
+   */
+  replyQuestion(
+    ctx: ScriptContext,
+    spec: { readonly questionId: string; readonly text: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } } },
+  ): string {
+    const text = typeof spec?.text === "string" ? spec.text.trim() : "";
+    if (!text || text.length > 2000) throw new ScriptRunError("Give a reply of 1 to 2000 characters.");
+    const { questionId } = spec;
+    if (onWorking(ctx, "documents.replyQuestion", (m) => questionAt(m.elements, questionId))) {
+      const slice = sliceOf(ctx);
+      if (slice && ![QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND].every((kind) => sliceHoldsAll(slice, kind))) {
+        throw new ScriptReadError('Add "question_answer" and "question_reply" to reads.kinds so the preview can number the reply.');
+      }
+      ctx.edit({ type: "reply_question", questionId, text });
+      return questionId;
+    }
+    const slice = sliceOf(ctx);
+    const asked = slice?.branchQuestions?.questions.find((q) => q.id === questionId);
+    if (!slice || !asked) {
+      throw new ScriptRunError(`No open question ${questionId} was read. For one on this branch add "question" to reads.kinds. For one on another branch set reads.branchQuestions to true, or to that branch's name.`);
+    }
+    const elementIds = (spec.elementIds ?? asked.elementIds).filter((id) => spec.elementIds || slice.elements[id]);
+    const point = spec.point ?? (asked.point && slice.elements[asked.point.levelId] ? asked.point : undefined);
+    if (elementIds.length === 0 && !point) {
+      throw new ScriptRunError(`This branch has none of the elements ${asked.number} is about. Pass elementIds with something here that your reply is about, such as a level.`);
+    }
+    const quoted = `Re ${asked.number} on ${asked.line.name}: ${asked.text}`;
+    const replyId = ctx.id("reply");
+    ctx.edit({
+      type: "add_question",
+      questions: [{
+        questionId: replyId,
+        text: quoted.length > 1000 ? `${quoted.slice(0, 997)}...` : quoted,
+        askOf: asked.line.name.length <= 60 ? asked.line.name : asked.line.id,
+        anchor: { ...(elementIds.length ? { elementIds } : {}), ...(point ? { point } : {}) },
+        externalRefs: [questionReplyRef(asked.line.id, questionId)],
+      }],
+    });
+    ctx.edit({ type: "answer_question", questionId: replyId, answer: text });
+    return replyId;
   },
   /**
    * Record document conflicts as questions: for each, what source A says, what
@@ -4622,10 +4707,11 @@ export const documents = {
       });
     });
   },
-  /** What a schedule can list and show: every class (no argument), or one/more named classes, always including each class's fields and relationships. */
+  /** What a schedule can list and show: every class (no argument), or one/more named classes, always including each class's fields and relationships, and the values this script can read on its elements that no field declares (`values: { "demo.source": "A" }`). */
   scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[] {
-    return onWorking(ctx, "documents.scheduleFields", () => {
+    return onWorking(ctx, "documents.scheduleFields", (model) => {
       const registry = fieldProviderRegistry();
+      const stored = storedScheduleFields(model, registry);
       const requested = typeof classes === "string" ? [classes] : classes;
       const ids = requested && requested.length > 0 ? requested : registry.listClasses().map((c) => c.id);
       return ids.map((id) => {
@@ -4634,7 +4720,10 @@ export const documents = {
         return {
           id,
           label: cls.label,
-          fields: registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })),
+          fields: [
+            ...registry.fieldsFor(id).map((f) => ({ path: f.path, label: f.label, valueType: String(f.valueType), ...(f.kind ? { kind: String(f.kind) } : {}), ...(f.unit ? { unit: String(f.unit) } : {}), ...(f.aggregation && f.aggregation !== "none" ? { totals: String(f.aggregation) } : {}) })),
+            ...stored([id]).map(({ path, label, valueType, kind, unit }) => ({ path, label, valueType, ...(kind ? { kind } : {}), ...(unit ? { unit } : {}) })),
+          ],
           relationships: registry.relationshipsFor(id).map((r) => ({ id: r.id, label: r.label, to: String(r.to) })),
         };
       });
@@ -5279,7 +5368,15 @@ export const documents = {
       ...(settings.hashMarksOn !== undefined ? { hashMarksOn: settings.hashMarksOn } : {}),
       ...(settings.typLabelsOnce !== undefined ? { typLabelsOnce: settings.typLabelsOnce } : {}),
     };
+    if (settings.chamferRadiusMm === null) delete next.chamferRadiusMm;
+    else if (settings.chamferRadiusMm !== undefined) next.chamferRadiusMm = settings.chamferRadiusMm;
     ctx.edit({ type: "set_view_properties", viewId: view.id, props: { circuitGraphics: next } as ViewProps });
+  },
+  /** Set a chamfered wire span's radius in paper mm, or pass null to inherit the plan radius. */
+  setWireChamferRadius(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, radiusMm: number | null): void {
+    const view = onWorking(ctx, "documents.setWireChamferRadius", m => viewIn(m, viewRef, "plan view"));
+    const circuitGraphics = withCircuitChamferRadius(view, hintKey, fromElementId, toElementId, radiusMm);
+    ctx.edit({ type: "set_view_properties", viewId: view.id, props: { circuitGraphics } });
   },
   /**
    * Pins multi-vertex spline/orthogonal waypoints on one circuit or switch-leg wire span in a plan view.
@@ -6788,5 +6885,19 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Open the saved drawing and site before reviewing controls.");
     return underlayControlReview(sliceAsModel(slice), spec);
+  },
+  /** Read the body of a linked vector schedule by source column boundaries. */
+  readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead {
+    return onWorking(ctx, "documents.readDrawingSchedule", model => readDrawingSchedule(model, drawingRef, spec));
+  },
+  /**
+   * Reads tags such as `WC-1` or `LAV-2` from a linked drawing's text (a vector
+   * PDF or CAD plan on a level, calibrated). Each tag comes back with its mark
+   * and where its text sits in the model, and the read counts each mark. Text
+   * that looks like a tag with a prefix not asked for is listed in `notes`.
+   * It places nothing: place what the tags name with `equipment.place`.
+   */
+  readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead {
+    return onWorking(ctx, "documents.readDrawingTags", (model) => readDrawingTags(model, drawingRef, spec));
   },
 };

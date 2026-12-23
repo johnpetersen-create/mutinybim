@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { inspectPlanRings, elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { elementShape, loftConvex, pointInPolygon, prismConvex, verticalSpan, type Aabb, type BodyRecord, type Convex, type P3 } from "@permitzip/bim-lint";
 import { asStair, stairGeometry, stairLayout, STAIR_KIND, type StairLayout, type StairRecord } from "./kinds";
 import { asRailing, railingSpec, RAILING_KIND } from "./railing";
@@ -340,8 +340,7 @@ export function slabTop(elements: Elements, slab: Slab): number | null {
 }
 
 export function slabRings(slab: Slab): { readonly outline: readonly Vec2[]; readonly holes: readonly (readonly Vec2[])[] } {
-  const holes = slab.placement?.kind === "area" ? (slab.placement.holes ?? []).filter((h) => h.length >= 3) : [];
-  return { outline: slab.outline, holes };
+  return inspectPlanRings(slab) ?? { outline: [], holes: [] };
 }
 
 export function insideSlab(slab: Slab, x: number, y: number): boolean {

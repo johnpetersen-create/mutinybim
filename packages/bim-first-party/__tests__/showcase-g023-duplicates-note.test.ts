@@ -17,7 +17,9 @@ it("the G-023 note matches what the duplicate checks find", () => {
   const findings = engine.check({ config: readLintConfig({ ruleset: "coordination" }) });
   const footprints = findings.filter((f) => f.rule === "duplicate-footprint");
   const pipes = findings.filter((f) => f.rule === DUPLICATE_PIPE_RULE.id);
-  const text = JSON.stringify(model.elements["note-g023-duplicates"]);
+  const note = model.elements["note-g023-duplicates"];
+  if (note?.kind !== "drawing_item" || !note.note) throw new Error("Missing duplicate review note");
+  const text = note.note.paragraphs.map(p => p.runs.map(r => r.text).join("")).join("\n");
   // Other sheets can add legitimate candidates. Verify the actual pairs this note names.
   const pairs = footprints.map(f => [...f.elementIds].sort());
   // A base plate and its column deliberately share a center on S-604.
@@ -35,8 +37,8 @@ it("the G-023 note matches what the duplicate checks find", () => {
   }
   expect(text).toContain("south asphalt slab overlaps the east and west mulch islands");
   const pipe = pipes.find(f => f.elementIds.includes("dhw-main-s5") && f.elementIds.includes("dhw-riser-s1"));
-  expect(pipe?.message).toContain("dhw-main-s5 and dhw-riser-s1 overlap for 396 mm");
-  expect(text).toContain("dhw-main-s5 and dhw-riser-s1 run within 150 mm of each other for 396 mm");
+  expect(pipe?.message).toContain(`dhw-main-s5 and dhw-riser-s1 overlap for 1'-3 9/16" within 0'-5 7/8"`);
+  expect(text).toContain(`dhw-main-s5 and dhw-riser-s1 run within 0'-5 7/8" of each other for 1'-3 9/16"`);
 });
 
 it("the G-023 note prints clear of the sheet's other note", () => {

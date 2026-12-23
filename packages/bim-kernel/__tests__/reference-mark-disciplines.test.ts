@@ -1,0 +1,113 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Which sections and elevations a plan shows marks for. The plan lists disciplines in `showReferenceDisciplines`, the
+ * section or elevation lists plans in `showInDisciplines`. In both, "all" is every discipline and a parent covers its
+ * children, as in the same list's other uses (member labels, framing above the cut).
+ */
+import {
+  buildViewScene, DEFAULT_SETTINGS, planReferenceViews, sheetDependsOn,
+  type ModelState, type Revision, type ViewElement,
+} from "../src";
+import { disciplineListCovers } from "../src/disciplines/registry";
+import { Log } from "./a13a-fixtures";
+
+const FT = 304.8;
+type Raw = Parameters<Log["ok"]>[0];
+type Props = Readonly<Record<string, unknown>>;
+const at = (x: number, y: number) => ({ x: x * FT, y: y * FT });
+function run(commands: readonly Raw[]): ModelState {
+  const log = new Log({ modelId: "reference-marks", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  for (const c of commands) log.ok(c);
+  return log.head;
+}
+
+const cut = (viewId: string, viewType: "section" | "elevation", y: number, props: Props = {}, showInDisciplines?: readonly string[]): Raw => ({
+  type: "create_view", viewId, name: viewId, viewType,
+  props: { ...props, section: { start: at(2, y), end: at(18, y), direction: 1, depthMm: 5 * FT, ...(showInDisciplines ? { showInDisciplines } : {}) } },
+});
+const plan = (props: Props): Raw => ({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", crop: { min: at(0, 0), max: at(20, 20) }, props: { level: "Level 1", ...props } });
+const LEVEL: Raw = { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 };
+const MARKED: readonly Raw[] = [
+  LEVEL,
+  cut("building", "section", 4),
+  cut("framing", "section", 8, { discipline: "structure" }),
+  cut("alarm", "elevation", 12, { discipline: "fire_alarm" }),
+];
+
+const marks = (model: ModelState) => planReferenceViews(model, model.elements["plan"] as ViewElement).map((v) => v.id).sort();
+const shown = (props: Props, views = MARKED) => marks(run([...views, plan(props)]));
+
+describe("a plan's showReferenceDisciplines", () => {
+  it("shows every discipline's section and elevation marks for \"all\"", () => {
+    expect(shown({ discipline: "electrical", showReferenceDisciplines: ["all"] })).toEqual(["alarm", "building", "framing"]);
+    expect(shown({ discipline: "electrical", showReferenceDisciplines: ["electrical", "all"] })).toEqual(["alarm", "building", "framing"]);
+    expect(shown({ showReferenceDisciplines: ["all"] })).toEqual(shown({}));
+  });
+
+  it("shows only what is listed otherwise, and none for an empty list", () => {
+    expect(shown({ discipline: "electrical", showReferenceDisciplines: ["structure"] })).toEqual(["framing"]);
+    expect(shown({ discipline: "electrical", showReferenceDisciplines: ["architecture"] })).toEqual(["building"]);
+    expect(shown({ discipline: "electrical", showReferenceDisciplines: [] })).toEqual([]);
+  });
+
+  it("covers a discipline's children, not its parent", () => {
+    expect(shown({ showReferenceDisciplines: ["fire_protection"] })).toEqual(["alarm"]);
+    expect(shown({ showReferenceDisciplines: ["fire_sprinkler"] })).toEqual([]);
+  });
+
+  it("prints them, and reprints the plan's sheet when a marked section moves to another sheet", () => {
+    const model = run([
+      ...MARKED, plan({ discipline: "electrical", showReferenceDisciplines: ["all"] }),
+      { type: "create_sheet", sheetId: "s1", number: "E-101", name: "Plan" },
+      { type: "place_viewport", viewportId: "vp-plan", sheetId: "s1", viewId: "plan", center: { x: 300, y: 300 } },
+      { type: "create_sheet", sheetId: "s2", number: "S-301", name: "Sections" },
+      { type: "place_viewport", viewportId: "vp-framing", sheetId: "s2", viewId: "framing", center: { x: 300, y: 300 } },
+    ]);
+    expect(buildViewScene(model, "plan").scene.primitives.some((p) => p.kind === "text" && p.text === "S-301")).toBe(true);
+    expect(sheetDependsOn(model, "s1")("vp-framing", model.elements["vp-framing"])).toBe(true);
+  });
+
+  it("filters sections and elevations by the discipline locked by their template", () => {
+    const views: readonly Raw[] = [
+      LEVEL,
+      { type: "create_view_template", viewTemplateId: "t1", name: "Framing", locks: ["discipline"], props: { discipline: "structure" } },
+      cut("section", "section", 4, { viewTemplateId: "t1" }),
+      cut("elevation", "elevation", 8, { viewTemplateId: "t1", discipline: "electrical" }),
+    ];
+    expect(shown({ showReferenceDisciplines: ["structure"] }, views)).toEqual(["elevation", "section"]);
+    expect(shown({ showReferenceDisciplines: ["architecture", "electrical"] }, views)).toEqual([]);
+  });
+
+  it("reads the list from the plan's view template", () => {
+    const model = run([
+      ...MARKED,
+      { type: "create_view_template", viewTemplateId: "t1", name: "Coordination", locks: ["discipline"], props: { discipline: "electrical", showReferenceDisciplines: ["all"] } },
+      plan({ discipline: "electrical", showReferenceDisciplines: [], viewTemplateId: "t1" }),
+    ]);
+    expect(marks(model)).toEqual(["alarm", "building", "framing"]);
+  });
+});
+
+describe("a section's showInDisciplines", () => {
+  const only = (list: readonly string[], discipline?: string) => shown(discipline ? { discipline } : {}, [LEVEL, cut("one", "section", 8, {}, list)]);
+
+  it("puts the mark on every discipline's plans for \"all\"", () => {
+    expect(only(["all"], "electrical")).toEqual(["one"]);
+    expect(only(["all"])).toEqual(["one"]);
+  });
+
+  it("puts it on the listed disciplines' plans otherwise, children included", () => {
+    expect(only(["structure"], "electrical")).toEqual([]);
+    expect(only(["electrical"], "electrical")).toEqual(["one"]);
+    expect(only(["fire_protection"], "fire_alarm")).toEqual(["one"]);
+    expect(only([], "electrical")).toEqual(["one"]);
+  });
+});
+
+it("one test answers what a list takes in", () => {
+  expect(disciplineListCovers(["all"], "civil")).toBe(true);
+  expect(disciplineListCovers(["mechanical", "fire_protection"], "fire_alarm")).toBe(true);
+  expect(disciplineListCovers(["fire_alarm"], "fire_protection")).toBe(false);
+  expect(disciplineListCovers([], "civil")).toBe(false);
+});

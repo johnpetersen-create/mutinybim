@@ -4,6 +4,7 @@ import { RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { ContainerScriptRunner } from "@permitzip/bim-script-runner/container";
 import { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost, type LocalHostOptions } from "./local/host";
 import { installLocalOptInAddOns } from "./local/opt-in";
+import { devServerLinkedSurfaces } from "./local/linked-surfaces";
 import { remoteModelServer, startInMemoryModelServer, type LocalModelServer } from "./local/model-server";
 import { renderServiceRenderer } from "./render/service";
 import { LOCAL_SCHEMAS } from "./schemas";
@@ -165,6 +166,15 @@ export interface CliTransportOverrides {
   readonly serveStdio?: typeof serveStdio;
 }
 
+/**
+ * Where a script's linked IFC reads come from: the launcher's own links, else the local dev server's (the files a
+ * person linked in its editor) when the model server is on this computer, else none.
+ */
+export function cliLinkedSurfaces(options: Pick<CliOptions, "modelServer">, given?: GivenModelServer): LocalHostOptions["linkedSurfaces"] {
+  if (given) return given.linkedSurfaces;
+  return options.modelServer ? devServerLinkedSurfaces(options.modelServer) : undefined;
+}
+
 export async function startCli(
   options: CliOptions,
   repoRoot: string,
@@ -199,9 +209,10 @@ async function serveLocal(
   const scriptRunner = cliScriptRunner(options);
   // The secret comes from the environment, never the command line (which other users of the computer can read).
   const renderer = options.renderUrl ? renderServiceRenderer({ url: options.renderUrl, secret: process.env.MUTINYBIM_RENDER_SECRET ?? "", log: (line) => process.stderr.write(`[mutinybim-mcp] ${line}\n`) }) : undefined;
+  const linkedSurfaces = cliLinkedSurfaces(options, given);
   const host = createLocalHost({
     server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
-    ...(given?.linkedSurfaces ? { linkedSurfaces: given.linkedSurfaces } : {}),
+    ...(linkedSurfaces ? { linkedSurfaces } : {}),
     ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}),
     ...(renderer ? { renderer } : {}),
   });

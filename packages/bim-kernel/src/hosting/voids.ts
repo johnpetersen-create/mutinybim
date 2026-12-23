@@ -1,7 +1,8 @@
 import { signedPolygonArea } from "../drawing/polygon-clip";
 import { planRings } from "../placement/plan-rings";
 import { areaConvexPieces } from "../placement/area-pieces";
-import { lineJoinsOf, type LineJoins } from "../joins/solve";
+import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
+import type { PhaseStanding } from "../organization/standing";
 import { wallBaseAtMm, wallBodyProfile } from "../placement/surface-bind";
 import { hostedIds } from "../qto/hosted";
 import type { Tilt } from "../geometry";
@@ -28,20 +29,22 @@ export function openingBottomOffsetMm(opening: Opening, elements: Elements): num
 export const PLAN_CUT_HEIGHT_MM = 1219;
 
 /** Plan cuts through an area host, including both drawn rings and hosted
- * elements. Pass all profiles to areaConvexPieces so overlaps cut only once. */
-export function planHostHoles(elements: Elements, host: BimElement): readonly (readonly Vec2[])[] {
+ * elements. Pass all profiles to areaConvexPieces so overlaps cut only once.
+ * With `standing`, only what is cut in that view's phase. */
+export function planHostHoles(elements: Elements, host: BimElement, standing: PhaseStanding | null = null): readonly (readonly Vec2[])[] {
   const native = planRings(host)?.holes ?? [];
-  const hosted = hostVoidsOf(elements, host.id);
+  const hosted = hostVoidsOf(elements, host.id, standing);
   return hosted.length ? [...native, ...hosted.map(v => v.profile)] : native;
 }
 
-/** The voids cut in `hostId` by the elements hosted on it, in id order. */
-export function hostVoidsOf(elements: Elements, hostId: string): HostVoid[] {
+/** The voids cut in `hostId` by the elements hosted on it, in id order. With `standing`, only those cut in that view's phase. */
+export function hostVoidsOf(elements: Elements, hostId: string, standing: PhaseStanding | null = null): HostVoid[] {
   const host = elements[hostId];
   if (!host) return [];
   const out: HostVoid[] = [];
   for (const id of [...hostedIds(elements, hostId)].sort()) {
     const el = elements[id];
+    if (el && standing && !standing.cuts(host, el)) continue;
     const row = el ? hostVoidRow(el.kind) : null;
     const v = el && row ? row.voidOf(el, host, elements) : null;
     if (v) out.push(v);
@@ -232,16 +235,18 @@ function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height
  * level and always returned: one run of blocks per stretch of the profile,
  * each with its base and top tilted along the host. A void's sill and head
  * stay measured from the base where the void is.
+ *
+ * With `standing`, joined and cut only by what stands in that view's phase.
  */
-export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null): HostBlock[] | null {
-  const j = lineJoinsOf(elements, host.id);
+export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null): HostBlock[] | null {
+  const j = lineJoinsOf(elements, host.id, undefined, standing);
   if (!j) return null;
-  const voids = hostVoidsOf(elements, host.id);
+  const voids = hostVoidsOf(elements, host.id, standing);
   if ((profile && profile.length >= 2) || voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
     const q = v.profile[(i+1) % v.profile.length]!;
     return p.x !== q.x && p.y !== q.y;
   }))) return polygonBlocks(j, host, voids, heightMm, profile);
-  if (voids.length === 0 && j.cleanups.every((c) => c.style === "free")) return null;
+  if (voids.length === 0 && joinsChangeNothing(j)) return null;
   const spans = voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
   const out: HostBlock[] = [];
   const block = (s0: number, s1: number, z0: number, z1: number): void => {
@@ -323,10 +328,66 @@ export function voidAboveWallTop(wall: Wall, hole: HostVoid): boolean {
   return false;
 }
 
-/** Along-the-host ranges a plan shows as gaps: voids that span the cut height. */
-export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM): Array<{ readonly a: number; readonly b: number }> {
+/**
+ * Distances along a wall where the plan cut passes below the base or above the top.
+ * Retain the projected outline there, but omit details of the cut body. Like the
+ * wall solid, extend the end slopes through any joined corner.
+ */
+export function outsideWallCut(wall: Wall, cutMm: number): Array<{ a: number; b: number }> {
+  const profile = wallBodyProfile(wall);
+  if (!profile) return cutMm < 0 || cutMm > wall.height ? [{ a: -Infinity, b: Infinity }] : [];
+  const out: Array<{ a: number; b: number }> = [];
+  for (const st of stretchesOf(profile)) {
+    // The positive part of each linear excess is outside the cut.
+    const outside = (excess: number, rise: number): void => {
+      let { a, b } = st;
+      if (rise > 0) a = Math.max(a, st.ref - excess / rise);
+      else if (rise < 0) b = Math.min(b, st.ref - excess / rise);
+      else if (excess <= 0) return;
+      if (b > a) out.push({ a, b });
+    };
+    outside(st.base - cutMm, st.baseRise);
+    outside(cutMm - st.top, -st.topRise);
+  }
+  return out;
+}
+
+/** Less wall than this over an opening is none: the opening reaches the wall's top. */
+const HEADER_MIN_MM = 0.5;
+
+/**
+ * The stretches of a plan's `gaps` in a wall (`planGapsOf`, at the same `cutMm`) that have wall over them: what a
+ * ceiling plan, looking up, sees between the jambs. Empty where the opening reaches the wall's top. May touch or overlap.
+ */
+export function wallOverGaps(elements: Elements, wall: Wall, cutMm: number, gaps: ReadonlyArray<{ readonly a: number; readonly b: number }>, standing: PhaseStanding | null = null): Array<{ readonly a: number; readonly b: number }> {
+  if (gaps.length === 0) return [];
+  const min = Math.min(...gaps.map((g) => g.a));
+  const max = Math.max(...gaps.map((g) => g.b));
+  const out: Array<{ a: number; b: number }> = [];
+  // A piece is (height, station): keep what stands over the cut, as the stretch it covers.
+  for (const piece of elevationPieces(wall, hostVoidsOf(elements, wall.id, standing), wall.height, min, max, wallBodyProfile(wall))) {
+    const over = piece.flatMap((p, i) => {
+      const q = piece[(i + 1) % piece.length] ?? p;
+      const at = (p.x < cutMm) !== (q.x < cutMm) ? [{ x: cutMm, y: p.y + (q.y - p.y) * (cutMm - p.x) / (q.x - p.x) }] : [];
+      return p.x < cutMm ? at : [p, ...at];
+    });
+    const heights = over.map((p) => p.x);
+    if (over.length < 3 || Math.max(...heights) - Math.min(...heights) < HEADER_MIN_MM) continue;
+    const from = Math.min(...over.map((p) => p.y));
+    const to = Math.max(...over.map((p) => p.y));
+    for (const g of gaps) {
+      const a = Math.max(from, g.a);
+      const b = Math.min(to, g.b);
+      if (b > a) out.push({ a, b });
+    }
+  }
+  return out;
+}
+
+/** Along-the-host ranges a plan shows as gaps: voids that span the cut height, in the view's phase when `standing` is given. */
+export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM, standing: PhaseStanding | null = null): Array<{ readonly a: number; readonly b: number }> {
   const host = elements[hostId];
-  return hostVoidsOf(elements, hostId)
+  return hostVoidsOf(elements, hostId, standing)
     .flatMap((v) => {
       const span = spanOf(v);
       const y = cutMm - (host ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0);

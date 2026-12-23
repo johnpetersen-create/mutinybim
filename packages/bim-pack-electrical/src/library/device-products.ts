@@ -65,6 +65,7 @@ function junction(base: LibraryEntry, equipment: boolean): LibraryEntry {
   outlet.direction = down;
   const suffix = equipment ? " · " + line.poles + "P" : "";
   return productOption(base, {
+    version: base.id.endsWith("@2") ? 2 : 1,
     manufacturer: "Orbit Industries", model: "4SDB-MKO" + suffix, sheet: ORBIT, material: metal, geometry,
     reference: "A9 • 4″ square, 2⅛″ deep welded box, 30.3 in³. Eight ½″ and four multi-size side knockouts. Two of each in back. Wiring points are project selections. Cover and whip by installer.",
     connectors: [line, outlet],
@@ -470,7 +471,8 @@ function wallPack(base: LibraryEntry): LibraryEntry {
 
 export function deviceProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   return bases.flatMap(base => {
-    if (!base.id.startsWith("builtin:") || !base.id.endsWith("@1")) return [];
+    if (!base.id.startsWith("builtin:")) return [];
+    if (!base.id.endsWith("@1") && !/^builtin:equipment-connection-[123]p@2$/.test(base.id)) return [];
     // Manufacturer bodies replace the generic box and its mounting dimensions.
     const typeParams = base.definition.typeParams.filter(p => !p.name.startsWith("wall_recess_"));
     if (typeParams.length !== base.definition.typeParams.length) base = { ...base, definition: { ...base.definition, typeParams } };

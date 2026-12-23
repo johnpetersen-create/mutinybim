@@ -32,6 +32,9 @@ export const STRUCT_KEYS = {
   /** A precast beam's blockouts: compact JSON in mm on the beam itself (`blockouts.ts`). */
   blockouts: "struct.blockouts",
   elasticModulus: "struct.elastic_modulus",
+  /** A beam that states a serviceability limit (L/n, or an absolute length) has asked for its deflection. */
+  relativeDeflectionLimit: "struct.serviceability.relative_deflection_limit",
+  absoluteDeflectionLimit: "struct.serviceability.absolute_deflection_limit",
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
   operatingWeight: "struct.operating_weight",
@@ -74,6 +77,8 @@ export interface FrameBeam {
   readonly elasticModulus: Quantity<"stress"> | null;
   /** True when E was explicitly supplied but was not a finite positive number. */
   readonly invalidElasticModulus: boolean;
+  /** True when the beam or its type states a deflection limit, so its deflection was asked for. Absent E alone is not a request. */
+  readonly deflectionRequested: boolean;
   /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
   readonly startSupportId: string | null;
   readonly endSupportId: string | null;
@@ -323,6 +328,11 @@ function read(elements: Elements): Frame {
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
     const invalidElasticModulus = rawE !== undefined && rawE !== null && elasticModulus === null;
+    const limitStated = (key: string): boolean => {
+      const v = elementTypeValue(elements, b, key);
+      return typeof v === "number" && Number.isFinite(v) && v > 0;
+    };
+    const deflectionRequested = limitStated(STRUCT_KEYS.relativeDeflectionLimit) || limitStated(STRUCT_KEYS.absoluteDeflectionLimit);
     const startRaw = b.values?.[STRUCT_KEYS.startSupport];
     const endRaw = b.values?.[STRUCT_KEYS.endSupport];
     const supportId = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
@@ -338,6 +348,7 @@ function read(elements: Elements): Frame {
       section: sectionAt(memberSectionOf(elements, b), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)),
       elasticModulus,
       invalidElasticModulus,
+      deflectionRequested,
       startSupportId: supportId(startRaw),
       endSupportId: supportId(endRaw),
       invalidStartSupport: startRaw !== undefined && startRaw !== null && typeof startRaw !== "string",

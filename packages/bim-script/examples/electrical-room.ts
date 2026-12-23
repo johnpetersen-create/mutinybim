@@ -57,6 +57,8 @@ export default defineScript({
 
     // A power plan of the unit on its own sheet.
     const plan = documents.planView(ctx, { level, name: "Level 1 - Power", scale: 48, discipline: "electrical" });
+    // Keep a 1.5 mm radius on paper wherever the wire has room to turn.
+    documents.setCircuitGraphics(ctx, plan, { style: "chamfered", chamferRadiusMm: 1.5 });
     const planSheet = documents.sheet(ctx, { number: "E-101", name: "Level 1 power plan" });
     documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(280) });
 

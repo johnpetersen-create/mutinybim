@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { ifcChange, ifcReference, type IfcReference } from "@permitzip/bim-script/model-files";
 import { hostedPlans } from "./ifc-plan-backgrounds";
-import { fragmentReader, hostedSurfaces } from "./ifc-surfaces";
+import { fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 import type { WebRest } from "./db-supabase";
 import type { ManagedFiles } from "./managed-files";
 import type { HostedUploads, Upload } from "./uploads";

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  DEFAULT_SETTINGS, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, builtinPartTypes, executeCommand, materialOf,
+  DEFAULT_SETTINGS, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, builtinPartType, builtinPartTypes, executeCommand, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveConnectors,
   resolveGeometry, serviceById, validateModel, withUpgradePolicy, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -21,6 +21,19 @@ test("manufacturer options retain the original library type and use distinct, tr
     expect(v.reference_notes).toBeTruthy();
     expect(materialOf(String(v.material_id))).toBeTruthy();
   }
+});
+
+test.each(["equipment-connection-1p", "equipment-connection-2p", "equipment-connection-3p",
+  "meter-stack-4gang-208", "meter-stack-6gang-208"])("%s offers the current pair and preserves the original product and starter", slug => {
+  const base = "builtin:" + slug;
+  const current = products.find(row => row.definition.typeValues.reference_type === base + "@2")!;
+  expect(current.id).toMatch(/@2$/);
+  const previous = builtinPartType(current.id.replace(/@2$/, "@1"))!;
+  expect(previous.definition.typeValues.reference_type).toBe(base + "@1");
+  expect(previous.definition.geometry).toEqual(current.definition.geometry);
+  expect(previous.definition.connectors).toEqual(current.definition.connectors);
+  expect(builtinPartType(base + "@1")).toBeDefined();
+  expect(entries.some(row => row.id === previous.id || row.id === base + "@1")).toBe(false);
 });
 
 test.each(products)("resolves and places $id with its registered services", ({ id, definition }) => {
@@ -54,6 +67,38 @@ test.each(products)("resolves and places $id with its registered services", ({ i
     }));
     if (!result.ok) throw new Error(result.error.message);
     expect(validateModel(result.model)).toEqual([]);
+  }
+});
+
+test.each(["nf-30", "nf-60", "fused-60", "fused-100"])("disconnect %s product ports follow the selected system", slug => {
+  for (const voltage of [208, 480]) {
+    const options = products.filter(row => row.definition.typeValues.reference_type === `builtin:disconnect-${slug}-${voltage}@1`);
+    expect(options.length).toBeGreaterThan(0);
+    for (const { definition } of options) {
+      expect(resolveConnectors(definition).map(port => [port.id, port.voltage])).toEqual([["line", voltage], ["load", voltage]]);
+      if (voltage === 208) expect(definition.typeValues.motor_hp_at_480v_three_phase).toBeUndefined();
+    }
+  }
+});
+
+test.each([
+  ["nf-30", "HU361RB", 30, undefined, 20],
+  ["nf-60", "HU362", 60, undefined, 50],
+  ["fused-60", "H362", 60, 40, 30],
+  ["fused-100", "H363RB", 100, 80, 60],
+] as const)("Square D %s matches the project voltage at both ports", (slug, model, amps, fuseA, hp480) => {
+  for (const voltage of [208, 480]) {
+    const ref = `builtin:disconnect-${slug}-${voltage}@1`;
+    const d = products.find(row => row.definition.typeValues.reference_type === ref && row.definition.typeValues.model_number === model)?.definition;
+    if (!d) throw new Error(`Missing ${model} option for ${ref}`);
+    expect(d.typeValues).toMatchObject({ manufacturer: "Square D", voltage, phases: "3", bus_rating: amps });
+    expect(d.typeValues.fuse_rating).toBe(fuseA);
+    expect(d.typeValues.motor_hp_at_480v_three_phase).toBe(voltage === 480 ? hp480 : undefined);
+    expect(d.typeValues.reference_notes).toContain(`600 V maximum, ${voltage} V project use`);
+    expect(resolveConnectors(d)).toMatchObject([
+      { id: "line", voltage, poles: 3, flowDirection: "in" },
+      { id: "load", voltage, poles: 3, flowDirection: "out" },
+    ]);
   }
 });
 

@@ -95,11 +95,11 @@ export interface ProFormaInput {
   readonly uses: Readonly<Record<string, ProFormaUseInput>>;
   /** Net operating income ÷ value, more than 0 and less than 1. */
   readonly capRate: number;
-  /** Share of rent not collected, 0 to 1. Absent: 0. */
+  /** Share of rent not collected, 0 to 1. Absent: 0, with a warning. */
   readonly vacancy?: number;
-  /** Absent: none. */
+  /** Absent: none, with a warning. */
   readonly opex?: ProFormaOpex;
-  /** Soft cost as a share of hard cost (0.25 is 25%). Absent: 0. */
+  /** Soft cost as a share of hard cost (0.25 is 25%). Absent: 0, with a warning. */
   readonly softCostShare?: number;
   /** Land: a total (spread over the columns by floor area) or one amount per column key. Absent: none. */
   readonly land?: MoneyAmount | Readonly<Record<string, MoneyAmount>>;
@@ -136,7 +136,7 @@ export interface ProFormaSource {
 }
 
 export interface ProFormaWarning {
-  readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count";
+  readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost";
   readonly message: string;
   readonly ids?: readonly string[];
 }
@@ -629,6 +629,14 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
   const cap = input.capRate;
   const target = input.targetProfit ?? null;
   if (!target) warnings.push({ code: "no_target_profit", message: "No targetProfit given, so the residual land value leaves no developer profit." });
+  // A cost nobody gave is not a cost of zero: the figures stand, and say what they leave out. A given 0 is an answer.
+  const earning = uses.filter((u) => useOf(u).rent);
+  const named = (list: readonly string[]) => list.map((u) => useOf(u).label ?? u).join(", ");
+  const noOpex = input.opex ? [] : earning.filter((u) => !useOf(u).opex);
+  if (noOpex.length) warnings.push({ code: "no_opex", message: `No opex given for ${named(noOpex)}, so net operating income and value take off no operating cost.` });
+  const noVacancy = input.vacancy !== undefined ? [] : earning.filter((u) => useOf(u).vacancy === undefined);
+  if (noVacancy.length) warnings.push({ code: "no_vacancy", message: `No vacancy given for ${named(noVacancy)}, so all of the rent counts as collected.` });
+  if (input.softCostShare === undefined && uses.some((u) => useOf(u).hardCost)) warnings.push({ code: "no_soft_cost", message: "No softCostShare given, so total development cost has no soft cost." });
   const figures = (lines: readonly ProFormaUseLine[], land: MoneyAmount): ProFormaFigures => {
     const sum = (pick: (l: ProFormaUseLine) => MoneyAmount) => lines.reduce((a, l) => addMoney(a, pick(l)), zeroM);
     const hardCost = sum((l) => l.hardCost);

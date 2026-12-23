@@ -21,6 +21,7 @@ import {
   REBASE_ONTO_MAIN_NESTED,
   type InMemoryBranchHost,
 } from "../src";
+import { clientMessageSchema } from "../src/protocol";
 import { storeHistory } from "../src/branches/history";
 import { attach, avery, expectAnswer, jordan, settle, startHost, type Attached } from "./support/b8-branch-host";
 
@@ -87,6 +88,15 @@ describe("branch from a branch (#1339)", () => {
 });
 
 describe("merge a branch into another branch (#1339)", () => {
+  it("refuses unknown merge options on the wire for both preview and apply", () => {
+    const merge = { type: "branch_merge_into", requestId: "r", source: "a", target: "b" };
+    for (const options of [{ preview: true }, { expect: { sourceHead: 2, targetHead: 3 } }]) {
+      const request = { ...merge, ...options };
+      expect(clientMessageSchema.safeParse(request).success).toBe(true);
+      expect(clientMessageSchema.safeParse({ ...request, onlyIds: ["item-1"] }).success).toBe(false);
+    }
+  });
+
   it("previews creates, edits and deletes without saving, then lands one revision on the target with ids unchanged", async () => {
     const { host, main, a, b, aId, bId, aModel, bModel } = await unifiedSet();
     const step = async (who: Attached, command: Parameters<Attached["client"]["submit"]>[0]) => {
@@ -133,6 +143,94 @@ describe("merge a branch into another branch (#1339)", () => {
     expect(landing!.command).toMatchObject({ type: "merge_branch_part", label: 'Merge "Plumbing" into "Unified construction set": Condensate interface' });
     // Nothing reached Main.
     expect((await host.main.store.head()).revision).toBe(mainBefore);
+  });
+
+  it("allows a compact list only on merge_into and caps expanded choices independently", () => {
+    const ids = Array.from({ length: 4096 }, (_, i) => `record-${i}`);
+    const group = { choose: "ours", elementIds: ids };
+    const merge = { type: "branch_merge_into", requestId: "test", source: "a", target: "b" };
+    const read = (resolutions: unknown) => clientMessageSchema.safeParse({ ...merge, resolutions }).success;
+    expect(read([group])).toBe(true);
+    expect(read([group, { elementId: "extra", choose: "theirs" }])).toBe(false);
+    expect(read([{ ...group, elementIds: ids.slice(1) }, { elementId: "extra", choose: "theirs" }])).toBe(true);
+    expect(read([{ ...group, elementIds: ["record", "record"] }])).toBe(false);
+    expect(clientMessageSchema.safeParse({ type: "branch_rebase", requestId: "test", resolutions: [group] }).success).toBe(false);
+  });
+
+  it("accepts one explicit target group with ordinary conflicts and advances the entire source base", async () => {
+    const { host, main, a, b, aId, bId, aModel } = await unifiedSet();
+    const elementIds = Array.from({ length: 3200 }, (_, i) => `new-${i}`);
+    for (let start = 0; start < elementIds.length; start += 400) {
+      const n = b.outcomes.length;
+      b.client.submit({ type: "batch_edits", label: "Create levels", commands: elementIds.slice(start, start + 400).map((levelId, i) =>
+        ({ type: "create_level", levelId, name: levelId, elevationMm: 100 * (start + i + 1) })) });
+      for (let i = 0; i < 20 && b.outcomes.length === n; i++) await settle();
+      expect(b.outcomes[n]?.status).toBe("committed");
+    }
+    a.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 610 });
+    b.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 640 });
+    await settle();
+    const request = { type: "branch_merge_into" as const, source: bId, target: aId };
+    const resolutions = [{ choose: "ours" as const, elementIds }, { choose: "theirs" as const, elementId: "sd-1" }];
+    const preview = expectAnswer(await main.client.request({ ...request, resolutions, preview: true }), "branch_merge_into_result");
+    expect(preview).toMatchObject({ status: "preview", creates: [], edits: ["sd-1"], conflicts: [] });
+    expect(preview.resolutions?.filter(r => r.outcome === "applied")).toHaveLength(3201);
+    const expectHeads = { sourceHead: preview.sourceHead, targetHead: preview.targetHead };
+    const refused = expectAnswer(await main.client.request({ ...request, resolutions: [{ choose: "ours", elementIds: ["missing"] }, resolutions[1]!], expect: expectHeads }), "request_refused");
+    expect(refused.reason).toMatch(/missing/);
+    const merged = expectAnswer(await main.client.request({ ...request, resolutions, expect: expectHeads }), "branch_merge_into_result");
+    expect(merged.status).toBe("merged");
+    const after = await headOf(host, aModel);
+    expect(after.revision).toBe(preview.targetHead + 1);
+    expect(airflowOf(after.elements["sd-1"])).toBe(640);
+    expect(elementIds.some(id => id in after.elements)).toBe(false);
+    const next = expectAnswer(await main.client.request({ ...request, preview: true }), "branch_merge_into_result");
+    expect(next).toMatchObject({ status: "up_to_date", creates: [], edits: [] });
+  });
+
+  it("refuses to disconnect a grouped target after resolving its record conflict", async () => {
+    const { host, main, a, b, aId, bId, aModel } = await unifiedSet();
+    a.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 610 });
+    b.client.submit({ type: "delete_elements", ids: ["sd-1"], policy: "disconnect" });
+    await settle();
+    expect([a.outcomes[0]?.status, b.outcomes[0]?.status]).toEqual(["committed", "committed"]);
+    const before = await headOf(host, aModel);
+    for (const preview of [true, false]) {
+      const refused = expectAnswer(await main.client.request({
+        type: "branch_merge_into", source: bId, target: aId, preview, resolutions: [{ choose: "ours", elementIds: ["sd-1"] }],
+      }), "request_refused");
+      expect(refused.reason).toMatch(/connection.*sd-1/);
+    }
+    const after = await headOf(host, aModel);
+    expect(after.revision).toBe(before.revision);
+    expect(after.connections).toEqual(before.connections);
+  });
+
+  it("returns MERGE_INTO_STALE before grouped-keep refusals when apply has a stale head pin", async () => {
+    const { main, a, b, aId, bId } = await unifiedSet();
+    b.client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 525 });
+    b.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 430 });
+    await settle();
+    const resolutions = [{ choose: "ours" as const, elementIds: ["sd-2"] }];
+    const preview = expectAnswer(
+      await main.client.request({ type: "branch_merge_into", source: bId, target: aId, preview: true, resolutions }),
+      "branch_merge_into_result",
+    );
+    expect(preview.status).toBe("preview");
+    // Target advances so sd-2 now matches source (making the grouped keep unmatched) and targetHead is stale.
+    a.client.submit({ type: "set_terminal_cfm", terminalId: "sd-2", cfm: 430 });
+    await settle();
+    const stale = expectAnswer(
+      await main.client.request({
+        type: "branch_merge_into",
+        source: bId,
+        target: aId,
+        resolutions,
+        expect: { sourceHead: preview.sourceHead, targetHead: preview.targetHead },
+      }),
+      "request_refused",
+    );
+    expect(stale.reason).toBe(MERGE_INTO_STALE);
   });
 
   it("reports a same-field conflict with element ids and fields, then settles it with resolutions", async () => {

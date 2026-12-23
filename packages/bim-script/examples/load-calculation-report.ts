@@ -15,8 +15,7 @@
  * They follow the model until the sheet is issued. A list longer than 40 rows
  * goes on in the next page, so the script places as many as the report needs.
  *
- * The loads are a design-day reference calculation, not an EnergyPlus run.
- * Confirm them with EnergyPlus before the final equipment selection.
+ * The loads are a quick estimate, not a heat balance. Confirm them with EnergyPlus before the final equipment selection.
  * Showcase has this report on sheet M-310.
  * Run it: `npm run example -- load-calculation-report --showcase`.
  */

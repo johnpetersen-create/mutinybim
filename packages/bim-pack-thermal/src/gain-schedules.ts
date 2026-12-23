@@ -18,7 +18,7 @@ import {
   type ScheduleDayType,
   type SchedulePeriod,
 } from "@permitzip/bim-kernel";
-import { GAIN_SCHEDULE_PARAM, GAINS_ALWAYS_ON } from "./internal-loads";
+import { GAIN_KIND_SCHEDULE_PARAM, GAIN_SCHEDULE_PARAM, GAINS_ALWAYS_ON, type GainKind } from "./internal-loads";
 
 /** When a room's people, lights and equipment run. */
 export interface RoomGainSchedule {
@@ -52,8 +52,11 @@ const isShare = (schedule: OperatingSchedule | undefined): schedule is Operating
  * A room stays at full all day when it states `always_on`, no thermal or
  * ventilation zone names its unit, the unit has no fraction or on/off schedule,
  * or its units disagree. So does one whose stated schedule can't be used, with a warning.
+ *
+ * With a `kind`, a room's own schedule for that kind (`GAIN_KIND_SCHEDULE_PARAM`)
+ * comes before its shared one. `roomGainSchedulesByKind` reads all three.
  */
-export function roomGainSchedules(model: ModelState): RoomGainSchedules {
+export function roomGainSchedules(model: ModelState, kind?: GainKind): RoomGainSchedules {
   const leavesOf = leafSpaceIndex(model.elements);
   const watched = new Set<string>();
   const warnings: string[] = [];
@@ -68,13 +71,17 @@ export function roomGainSchedules(model: ModelState): RoomGainSchedules {
   const unusableAt = new Set<ElementId>();
   const unusable = new Set<ElementId>();
   for (const space of elementsOfKind(model.elements, "space")) {
-    const value = space.values?.[GAIN_SCHEDULE_PARAM];
-    const key = typeof value === "string" ? value.trim() : "";
+    const text = (param: string): string => {
+      const value = space.values?.[param];
+      return typeof value === "string" ? value.trim() : "";
+    };
+    const ownKey = kind ? text(GAIN_KIND_SCHEDULE_PARAM[kind]) : "";
+    const key = ownKey || text(GAIN_SCHEDULE_PARAM);
     if (!key) continue;
     const schedule = key === GAINS_ALWAYS_ON ? null : named(key);
     if (!schedule && key !== GAINS_ALWAYS_ON) {
       unusableAt.add(space.id);
-      warnings.push(`${spaceLabel(space)}: "${key}" is not an operating schedule of shares from 0 to 1 in this model, so its people, lights and equipment run all day. Name one, or enter ${GAINS_ALWAYS_ON}.`);
+      warnings.push(`${spaceLabel(space)}: "${key}" is not an operating schedule of shares from 0 to 1 in this model, so its ${ownKey && kind ? GAIN_KIND_WORD[kind] : "people, lights and equipment"} run all day. Name one, or enter ${GAINS_ALWAYS_ON}.`);
     }
     watched.add(space.id);
     declared.set(space.id, schedule);
@@ -110,6 +117,32 @@ export function roomGainSchedules(model: ModelState): RoomGainSchedules {
     unusable,
     watchedElementIds: [...watched].sort().map(asElementId),
     warnings,
+  };
+}
+
+const GAIN_KIND_WORD: Readonly<Record<GainKind, string>> = { people: "people", lighting: "lights", equipment: "equipment" };
+
+/** A room's hours of people, of lights and of equipment. A kind with no schedule of its own follows `shared`. */
+export interface RoomGainSchedulesByKind extends Readonly<Record<GainKind, RoomGainSchedules>> {
+  readonly shared: RoomGainSchedules;
+  /** Any room follows a schedule, for any of the three. */
+  readonly anyScheduled: boolean;
+  readonly watchedElementIds: readonly ElementId[];
+  readonly warnings: readonly string[];
+}
+
+export function roomGainSchedulesByKind(model: ModelState): RoomGainSchedulesByKind {
+  const shared = roomGainSchedules(model);
+  const spaces = elementsOfKind(model.elements, "space");
+  const read = (kind: GainKind): RoomGainSchedules => (spaces.some((s) => s.values?.[GAIN_KIND_SCHEDULE_PARAM[kind]]) ? roomGainSchedules(model, kind) : shared);
+  const kinds = { people: read("people"), lighting: read("lighting"), equipment: read("equipment") };
+  const all = [...new Set([shared, ...Object.values(kinds)])];
+  return {
+    ...kinds,
+    shared,
+    anyScheduled: all.some((g) => g.bySpace.size > 0),
+    watchedElementIds: [...new Set(all.flatMap((g) => g.watchedElementIds))].sort(),
+    warnings: [...new Set(Object.values(kinds).flatMap((g) => g.warnings))],
   };
 }
 

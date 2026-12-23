@@ -141,6 +141,8 @@ const projectLayerSchema = z
         message: `A layer's function is one of ${KNOWN_MATERIAL_LAYER_FUNCTIONS.join(", ")}, or an add-on's <pack>.<word>`,
       })
       .optional(),
+    /** Framing members with open or insulated space between them (`MaterialLayer.studSpace`). */
+    studSpace: z.boolean("studSpace is true or false").optional(),
   })
   .strict();
 
@@ -222,7 +224,7 @@ export function layerSetOfEntry(entry: Readonly<Record<string, unknown>>): Mater
       if (typeof l !== "object" || l === null) continue;
       const layer = l as Readonly<Record<string, unknown>>;
       if (typeof layer.materialId !== "string" || !finite(layer.thicknessMm) || layer.thicknessMm < 0) continue;
-      layers.push({ materialId: layer.materialId, thicknessMm: layer.thicknessMm, ...(typeof layer.function === "string" ? { function: layer.function } : {}) });
+      layers.push({ materialId: layer.materialId, thicknessMm: layer.thicknessMm, ...(typeof layer.function === "string" ? { function: layer.function } : {}), ...(typeof layer.studSpace === "boolean" ? { studSpace: layer.studSpace } : {}) });
     }
     if (layers.length > 0) set = { id: entry.id, ...(typeof entry.name === "string" ? { name: entry.name } : {}), layers };
   }

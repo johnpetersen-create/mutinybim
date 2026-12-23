@@ -6,10 +6,10 @@
  * to its body, comes in without them and the import says why. The sheet holds a plan, a 3D view and the layers read
  * from the model, with no lint finding and no overlap with the rest.
  */
-import { IMPORTED_MATERIAL_COLOR, buildSheetSceneFor, layerSetOf, materialIn, resolveElementFaceMaterials, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
+import { IMPORTED_MATERIAL_COLOR, buildSheetSceneFor, buildViewScene, layerSetOf, materialIn, paperToModel, resolveElementFaceMaterials, sheetDrawingArea, sheetProof, validateModel, type BimElement, type ModelState, type ParamValue } from "@permitzip/bim-kernel";
 import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
+import { IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW, IFC_LAYERS_SHEET, IFC_LAYERS_X0, IFC_LAYERS_Y0, landIfcLayers } from "../src/seed/showcase-ifc-layers";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g917");
 const el = (id: string): BimElement => {
@@ -57,8 +57,8 @@ it("holds the plan and the layers read from the model on G-917, its labels clear
   const notes = drawn.textBlocks?.filter((b) => b.itemId.startsWith("note-g917-")) ?? [];
   expect(notes).toHaveLength(2);
   for (const note of notes) expect(note.origin.x + note.layout.width).toBeLessThanOrEqual(sheetDrawingArea(sheet).max.x);
-  // The plan, and the 3D view that shows the colours: elsewhere these elements are hidden.
-  expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW]);
+  // The plan, the section, and the 3D view that shows the colours: elsewhere these elements are hidden.
+  expect(Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === IFC_LAYERS_SHEET).map((e) => Reflect.get(e, "viewId")).sort()).toEqual([IFC_LAYERS_3D_VIEW, IFC_LAYERS_PLAN_VIEW, IFC_LAYERS_SECTION_VIEW]);
   // Every element in ink, with edges: a discipline would fade the slab, and a plain shade merges the four on paper.
   const view = model.elements[IFC_LAYERS_3D_VIEW];
   expect(view && Reflect.get(view, "props")).toMatchObject({ visualStyle: "shaded_edges" });
@@ -66,6 +66,23 @@ it("holds the plan and the layers read from the model on G-917, its labels clear
   const scene = JSON.stringify(drawn);
   for (const text of ["G-917", "IFC MATERIAL LAYERS", "FACING BRICK 102.5 MM", "SAND-CEMENT SCREED 50 MM", "W-3: NO LAYERS"]) expect(scene).toContain(text);
   expect(sheetProof(model, IFC_LAYERS_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+});
+
+it("draws the joints between W-1's and W-2's layers in the plan and the section, brick on its own face, and none in W-3", () => {
+  /** Thin lines as long as the walls are in this view (`long`, mm), as distances north of W-1's centre line. */
+  const joints = (viewId: string, along: "x" | "y", across: "x" | "y", origin: number, long: number) => {
+    const { scene, frame } = buildViewScene(model, viewId);
+    const at = scene.primitives.flatMap((p) => {
+      if (p.kind !== "line" || p.pen !== "thin" || p.dash) return [];
+      const [a, b] = [paperToModel(frame, p.a), paperToModel(frame, p.b)];
+      return Math.abs(a[across] - b[across]) < 0.1 && Math.abs(Math.abs(a[along] - b[along]) - long) < 1 ? [Math.round((a[across] - origin) * 10) / 10] : [];
+    });
+    return at.filter((v) => [0, 3000, 6000].some((w) => Math.abs(v - w) < 150)).sort((a, b) => a - b);
+  };
+  // W-1 from its south face: 102.5, 152.5 and 252.5 in. W-2 the same from its north face.
+  const expected = [-47.5, 2.5, 102.5, 2897.5, 2997.5, 3047.5];
+  expect(joints(IFC_LAYERS_PLAN_VIEW, "x", "y", IFC_LAYERS_Y0, 6000)).toEqual(expected);
+  expect(joints(IFC_LAYERS_SECTION_VIEW, "y", "x", 400, 3000)).toEqual(expected);
 });
 
 it("adds no model problems: no lint finding on any G-917 element or the sheet, and nothing invalid", () => {

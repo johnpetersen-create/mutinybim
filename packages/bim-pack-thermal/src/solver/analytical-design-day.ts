@@ -17,7 +17,9 @@ import {
 } from "@permitzip/bim-kernel";
 import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
 import { plenumGeometry } from "../epjson/return-plenum";
-import { coolingDayGainHours, roomGainSchedules, type RoomGainSchedule } from "../gain-schedules";
+import { personSensibleW } from "../gain-inputs";
+import { coolingDayGainHours, roomGainSchedulesByKind, type RoomGainSchedule } from "../gain-schedules";
+import type { GainKind } from "../internal-loads";
 import { resolveSpaceDesignOutdoorAir } from "../internal-loads";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
@@ -36,8 +38,11 @@ import type { RoomCoolingHour } from "./unit-peak";
 import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, roomSupplyAirflow } from "./room-airflow";
 
 /**
- * Deterministic pure-TypeScript ASHRAE steady-state / RTS design-day
- * heat-balance reference solver (`engine: "ashrae_design_day_reference"`).
+ * The built-in quick estimate of design-day loads (`engine: "ashrae_design_day_reference"`,
+ * a name saved results keep). It is not a heat balance: each gain counts in the
+ * room load in the hour it happens, with no radiant share stored in the
+ * building. EnergyPlus is the heat balance load calculation. Both read the
+ * same room inputs (`resolveSpaceInternalLoads`).
  *
  * Uses MutinyBIM's exact #304 3D analytical space boundaries, site elevation
  * ISA barometric pressure, moist-air psychrometrics, ASHRAE Clear-Sky solar
@@ -54,8 +59,6 @@ const H_FG_J_PER_KG = 2_501_000;
 export const roomMoistureKgPerS = (latentW: number): number => latentW / H_FG_J_PER_KG;
 const H_EXTERIOR_W_PER_M2K = 22.7; // ASHRAE summer exterior film coefficient
 const SOLAR_ABSORPTANCE_OPAQUE = 0.7;
-const PEOPLE_SENSIBLE_W_EACH = 73; // ~250 Btu/h seated/light office work
-const PEOPLE_LATENT_W_EACH = 59; // ~200 Btu/h seated/light office work
 
 // Default U-values [W/(m²·K)] when an assembly carries no explicit U/R/layer set.
 const DEFAULT_U_SI: Readonly<Record<AnalyticalSurface["category"], number>> = {
@@ -312,7 +315,7 @@ interface CoolingEval {
   readonly components: ThermalSpaceLoadComponents;
 }
 
-/** Hourly air temperature shared by the room heat balance and outdoor-air studies. */
+/** Hourly air temperature shared by the room estimate and outdoor-air studies. */
 export function coolingDryBulbAtHour(cond: SiteDesignCondition, hour: number): number {
   return cond.dryBulbC - (DAILY_RANGE_FRACTION[hour] ?? 0) * (cond.dailyRangeC ?? 10.5);
 }
@@ -335,7 +338,7 @@ function evaluateSpaceCooling(
   indoorW: number,
   infiltrationAch: number,
   shadingSurfaces: readonly AnalyticalSurface[],
-  gains: RoomGainSchedule | undefined,
+  gains: Readonly<Record<GainKind, RoomGainSchedule | undefined>>,
   fullDay: boolean,
   signedMoistureBalance = false,
 ): { readonly coil: CoolingEval; readonly roomSensibleW: number; readonly hours: readonly RoomCoolingHour[] } {
@@ -346,7 +349,14 @@ function evaluateSpaceCooling(
   const infilM3PerS = hasExteriorEnvelope ? (sp.volumeM3 * infiltrationAch) / 3600 : 0;
 
   // A night shift can peak outside the solar window. Keep all rooms on the same clock for unit loads.
-  const gainHours = coolingDayGainHours(gains, { month, day: cond.day ?? 21 });
+  const day = { month, day: cond.day ?? 21 };
+  const peopleHours = coolingDayGainHours(gains.people, day);
+  const lightingHours = coolingDayGainHours(gains.lighting, day);
+  const equipmentHours = coolingDayGainHours(gains.equipment, day);
+  const { people, equipment } = loads.gains;
+  const personW = personSensibleW(people.heatW.value, indoorTempC, people.sensibleFraction.value);
+  const equipmentLatent = equipment.latentFraction.value;
+  const equipmentSensible = 1 - equipmentLatent - equipment.ventedFraction.value;
   const hoursToCheck = fullDay ? { first: 0, last: 23 } : COOLING_SOLAR_HOURS;
   let best: CoolingEval | null = null;
   // The room's own sensible peak, which sizes its airflow. It can fall at another hour than the coil's.
@@ -386,11 +396,14 @@ function evaluateSpaceCooling(
       }
     }
 
-    const share = gainHours[hour] ?? 1;
-    const peopleSensibleW = share * loads.occupants * PEOPLE_SENSIBLE_W_EACH;
-    const peopleLatentW = share * loads.occupants * PEOPLE_LATENT_W_EACH;
-    const lightingW = share * loads.lightingW;
-    const equipmentW = share * loads.equipmentW;
+    const peopleNow = (peopleHours[hour] ?? 1) * loads.occupants;
+    const peopleSensibleW = peopleNow * personW;
+    const peopleLatentW = peopleNow * (people.heatW.value - personW);
+    // No return air path here, so the lights' return share counts in the room.
+    const lightingW = (lightingHours[hour] ?? 1) * loads.lightingW;
+    const equipmentNowW = (equipmentHours[hour] ?? 1) * loads.equipmentW;
+    const equipmentSensibleW = equipmentNowW * equipmentSensible;
+    const equipmentLatentW = equipmentNowW * equipmentLatent;
 
     const outdoorAirSensibleJPerM3 = rho * CP_AIR_J_PER_KG_K * (outdoorT - indoorTempC);
     // A signed stream study includes drying on a dry day. Preserve the
@@ -403,11 +416,11 @@ function evaluateSpaceCooling(
     const infilSensibleW = rho * CP_AIR_J_PER_KG_K * infilM3PerS * (outdoorT - indoorTempC);
     const infilLatentW = rho * H_FG_J_PER_KG * infilM3PerS * moistureGain;
 
-    const roomSensibleW = envelopeW + glazingSolarW + glazingConductionW + peopleSensibleW + lightingW + equipmentW + infilSensibleW;
+    const roomSensibleW = envelopeW + glazingSolarW + glazingConductionW + peopleSensibleW + lightingW + equipmentSensibleW + infilSensibleW;
     roomPeakSensibleW = Math.max(roomPeakSensibleW, roomSensibleW);
-    hours.push({ conditionId: cond.id, hour, roomSensibleW, roomLatentW: peopleLatentW + infilLatentW, outdoorAirSensibleJPerM3, outdoorAirLatentJPerM3 });
+    hours.push({ conditionId: cond.id, hour, roomSensibleW, roomLatentW: peopleLatentW + equipmentLatentW + infilLatentW, outdoorAirSensibleJPerM3, outdoorAirLatentJPerM3 });
     const sensibleW = Math.max(0, roomSensibleW + ventilationSensibleW);
-    const latentW = Math.max(0, peopleLatentW + ventilationLatentW + infilLatentW);
+    const latentW = Math.max(0, peopleLatentW + equipmentLatentW + ventilationLatentW + infilLatentW);
     const totalW = sensibleW + latentW;
 
     if (!best || totalW > best.totalW) {
@@ -423,7 +436,7 @@ function evaluateSpaceCooling(
           peopleSensibleW: round2(peopleSensibleW),
           peopleLatentW: round2(peopleLatentW),
           lightingW: round2(lightingW),
-          equipmentW: round2(equipmentW),
+          equipmentW: round2(equipmentSensibleW + equipmentLatentW),
           ventilationSensibleW: round2(ventilationSensibleW),
           ventilationLatentW: round2(ventilationLatentW),
           infiltrationW: round2(infilSensibleW + infilLatentW),
@@ -542,7 +555,7 @@ export interface EvaluatedAnalyticalDesignDay {
 }
 
 /**
- * Single-source synchronous ASHRAE steady-state / RTS design-day heat-balance evaluator.
+ * The one evaluator of the built-in quick estimate of design-day loads.
  * Shared by `AnalyticalDesignDaySolver` and `mech.thermal_design_day_loads` so the
  * devserver/editor solver, calc engine, and script helpers produce identical numbers.
  */
@@ -565,7 +578,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
   const indoorW = humidityRatioFromPw(indoorRh * saturationVaporPressurePa(indoorCoolC), barometricPa);
   const rhoIndoor = moistAirDensityKgPerM3(indoorCoolC, indoorW, barometricPa);
 
-  const roomGains = roomGainSchedules(options.model).bySpace;
+  const roomGains = roomGainSchedulesByKind(options.model);
   const spacesOut: AnalyticalSpaceLoadResult[] = [];
 
   for (const sp of boundaries.spaces) {
@@ -611,8 +624,8 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
         spaceIndoorW,
         spaceInfiltrationAch,
         boundaries.shadingSurfaces,
-        roomGains.get(sp.spaceId),
-        roomGains.size > 0,
+        { people: roomGains.people.bySpace.get(sp.spaceId), lighting: roomGains.lighting.bySpace.get(sp.spaceId), equipment: roomGains.equipment.bySpace.get(sp.spaceId) },
+        roomGains.anyScheduled,
         options.signedMoistureBalance,
       );
       roomCoolingSensibleW = Math.max(roomCoolingSensibleW, evaluated.roomSensibleW);
@@ -688,16 +701,19 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
 }
 
 /**
- * Pure-TS ASHRAE steady-state / RTS design-day reference thermal solver.
+ * The built-in quick estimate as a thermal solver. EnergyPlus is the heat balance calculation.
  */
 export class AnalyticalDesignDaySolver implements ThermalSolver {
   readonly id = "thermal.ashrae_design_day_reference";
   readonly engine = "ashrae_design_day_reference";
-  readonly engineVersion = "1.1.0";
+  readonly engineVersion = "1.2.0";
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
+    // The quick estimate has no CO2 in it. It says so instead of leaving the question out.
+    const { ventilation, ...compileOptions } = solveCompileOptions(request);
+    const compiled = compileModelToEpJson(request.model, compileOptions);
+    const warnings = ventilation ? ["The quick estimate does not simulate CO2 or outdoor airflow control. Run EnergyPlus for them.", ...compiled.warnings] : compiled.warnings;
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       engineVersion: this.engineVersion,
@@ -726,7 +742,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
         watchedElementIds: compiled.watchedElementIds,
         spaces: [],
         totals: sumThermalSpaceLoads([], floorAreaBySpace),
-        warnings: compiled.warnings,
+        warnings,
         diagnostics,
         durationMs: Math.max(0, Date.now() - startMs),
         error: `Compiled epJSON failed structural validation (${validation.errors.length} error(s)).`,
@@ -763,7 +779,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       // The hour-by-hour figures stay with the evaluator: a saved run keeps each room's peak.
       spaces: evaluated.spaces.map(({ coolingHours: _hours, ...space }) => space),
       totals: sumThermalSpaceLoads(evaluated.spaces, floorAreaBySpace),
-      warnings: compiled.warnings,
+      warnings,
       diagnostics,
       durationMs: Math.max(0, Date.now() - startMs),
     };

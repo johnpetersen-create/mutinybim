@@ -26,6 +26,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
 | `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9, needs licensed review) |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters, internal areas and bend radii |
+| `electrical.disconnect_plan` | Plan inserting or removing an inline disconnect |
+| `electrical.disconnect_starter` | Local disconnect type for the supply voltage and switch rating |
 | `electrical.element_row_facts` | A circuit's panel, slots and load; the circuit a device is on |
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
@@ -54,5 +56,5 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
 | `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |
-| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column. |
+| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
 | `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |

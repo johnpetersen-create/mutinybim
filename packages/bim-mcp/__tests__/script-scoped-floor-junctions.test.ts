@@ -242,7 +242,7 @@ it("reports the top clearance in touched-scope preview clashes when only the nam
     expect(scoped).toMatchObject({ status: "previewed", clashes: { total: 1, findings: [{
       rule: "wall-top-slab-clearance", elementIds: ["slab", "wall"], message: expect.stringContaining("40 mm too high"),
     }] } });
-    expect((await env.call("bim_run_script", { ...options, level: undefined })).clashes).toEqual(scoped.clashes);
+    expect((await env.call("bim_run_script", { ...options, level: undefined })).clashes).toEqual({ ...(scoped.clashes as object), filtered_by: ["types"] });
   } finally { await env.close(); }
 });
 

@@ -255,7 +255,6 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
   const report = mapConstructionActivities(model, { activitySource, mappingSource, activities, links });
   const stageWindow = new Map<string, string>(constructionStages(model.elements).map((s) => [String(s.id), `${s.stage.plannedStart ?? "TBD"} -> ${s.stage.plannedFinish ?? "TBD"}`]));
   const sheetId = "sheet-g721-activity-map";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   const activityRows = report.activities.flatMap((item) =>
     item.links.length === 0
@@ -299,21 +298,23 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
 
     // Left lower half: structured 4D Master Schedule & Staged QTO tables
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g721-activity-map",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 40, y: 300 },
-      width: 332,
       textSize: 2.1,
-      paragraphs: [
-        p("CAMPUS 4D SCHEDULE & NATIVE MODEL STAGE MAP", true),
-        p("Schedule Activity | Type | Linked Stage | Planned Window | Quantity Basis"),
-        ...activityRows.map((row) => p(row)),
-        p("Section: Native Model Stage Quantity Breakdown"),
-        p("Stage ID | Stage Name | Members | Key Staged Quantities"),
-        ...stageRows.map((row) => p(row)),
-        p(`INFO: Open Manage -> Construction stages in the editor for the interactive 4D Gantt timeline and phase linkage.`),
-      ],
+      block: {
+        title: "CAMPUS 4D SCHEDULE & NATIVE MODEL STAGE MAP",
+        graphics: { maxWidthMm: 220 },
+        template: [
+          "Schedule Activity | Type | Linked Stage | Planned Window | Quantity Basis",
+          ...activityRows,
+          "Section: Native Model Stage Quantity Breakdown",
+          "Stage ID | Stage Name | Members | Key Staged Quantities",
+          ...stageRows,
+          `INFO: Open Manage -> Construction stages in the editor for the interactive 4D Gantt timeline and phase linkage.`,
+        ].join("\n"),
+      },
     },
 
     // Right lower half: native vector 4D Gantt Bar Chart!

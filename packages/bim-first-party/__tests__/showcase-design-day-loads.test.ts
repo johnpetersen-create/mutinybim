@@ -42,7 +42,11 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
 
   it("uses the unit serving the seven loaded rooms and withholds a verdict at excess airflow", () => {
     const coil = block("blk-m301-psych");
-    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,244 / 2,000 | CFM");
+    // By hand, from the 2,244 CFM of the earlier 73 W of sensible heat a person. A person now gives the room 70.0 W at
+    // 75 °F (120 W, EnergyPlus Engineering Reference eq. 17.5), and 68.6 W in 201 (seated and quiet, 108 W).
+    // 201: 18.9 × 4.4 = 83 W less. The other six, 18.08 people at their peak hours × 3 = 54 W less.
+    // 137 W = 467 Btu/h, over 1.05 × 20 °F = 22 CFM less: 2,222 CFM.
+    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,222 / 2,000 | CFM");
     expect(coil).toContain("Vot / Scheduled OA | 306 / 400 | CFM");
     expect(coil).toContain("room airflow exceeds RTU-1 scheduled supply");
     expect(coil).toContain("HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");
@@ -61,7 +65,8 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     expect(block("blk-m301-psych")).not.toContain("out of date");
     const note = model.elements["note-m301-basis"];
     if (note?.kind !== "drawing_item") throw new Error("Missing the M-301 basis note");
-    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 5.12 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
+    // 201 by hand: 18.9 people × 108 W = 2,041 W, with the 2,627 W of sun, lights, plug, envelope and infiltration: 4.67 kW.
+    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 4.67 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
     expect(JSON.stringify(note.note?.paragraphs)).not.toMatch(/at the coil/i);
     expect(JSON.stringify(note.note?.paragraphs)).toMatch(/201 CONFERENCE COOLING AIRFLOW: ROOM SENSIBLE [\d,]+ BTU\/H ÷ \(1\.05 × 20°F\) = \d+ CFM WITH 55°F SUPPLY AIR, OR \d+ CFM WITH 60°F/);
   });

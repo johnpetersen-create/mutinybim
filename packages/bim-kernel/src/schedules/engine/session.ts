@@ -41,7 +41,7 @@ import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, t
 import { compileScheduleFilter, filterValueProblem, type CellPredicate } from "../filter-list";
 import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit, type TypeEditDraft } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
-import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
+import { FieldReaders, resolveStep, storedValueFits, type Elements, type FieldType, type PathReader } from "./fields";
 import { cellAt, rebuildColumn, toColumnValues } from "./column-values";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
 import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
@@ -166,6 +166,13 @@ export interface ScheduleSession {
   rows(): RowSet;
   /** `count` rows from `offset` at the current revision (a scroll fetch); cost is the window, not the schedule. Groups and totals stay whole. */
   window(offset: number, count: number): RowSet;
+  /**
+   * True when this change stores another kind of value than a column was typed
+   * for (text under a name that held only numbers, or the reverse). A patch
+   * can't retype or lock a column, so the host opens the schedule again instead
+   * of applying it. Costs the changed elements.
+   */
+  needsReopen?(change: ScheduleChange): boolean;
   apply(change: ScheduleChange): RowPatch;
   /** The substituted expression behind a formula or aggregate cell ("199 MBH × 1000 = 199,000 Btu/h"), null when it has none. */
   explain(rowKey: RowKey, columnId: ColumnId): string | null;
@@ -261,6 +268,8 @@ class Planner {
   readonly problems: ScheduleProblem[] = [];
   readonly relationships = new Set<string>();
   readonly fieldDeps: Array<NonNullable<PathReader["deps"]>> = [];
+  /** Paths that read values no field declares, typed from the values when the schedule opened. */
+  readonly stored = new Map<string, PathReader>();
   coarse = false;
 
   constructor(
@@ -344,12 +353,13 @@ class Planner {
     if (!r) {
       const where = this.classes.length > 0 ? this.classes.map((c) => this.registry.getClass(c)?.label ?? c).join(", ") : "this schedule";
       const near = this.readers.suggest(this.classes, path);
-      const hint = near.length === 0 ? " Pick one from the field list." : ` Did you mean ${near.map((p) => `"${p}"`).join(" or ")}?`;
+      const hint = near.length === 0 ? " Pick one from the field list, or first store a value under that name on an element it lists." : ` Did you mean ${near.map((p) => `"${p}"`).join(" or ")}?`;
       this.problem("unknown_field", `"${path}" isn't a field of ${where}.${hint}`, columnId);
       return null;
     }
     if (r.coarse) this.coarse = true;
     if (r.deps) this.fieldDeps.push(r.deps);
+    if (r.stored) this.stored.set(path, r);
     for (const s of r.steps) this.relationships.add(s.id);
     return r;
   }
@@ -369,6 +379,7 @@ class Planner {
       const r = this.readers.first(this.classes, f);
       if (r?.coarse) this.coarse = true;
       if (r?.deps) this.fieldDeps.push(r.deps);
+      if (r?.stored) this.stored.set(f, r);
       for (const s of r?.steps ?? []) this.relationships.add(s.id);
     }
     return res.formula;
@@ -681,6 +692,7 @@ class Session implements ScheduleSession {
   private readonly classes: readonly string[];
   private readonly wide: { readonly kinds: ReadonlySet<string>; readonly connections: boolean; readonly any: boolean };
   private readonly sourceKinds: { readonly kinds: ReadonlySet<string>; readonly any: boolean };
+  private readonly stored: ReadonlyMap<string, PathReader>;
   private readonly profile: DisplayProfile;
   private readonly countColumn: number;
 
@@ -789,6 +801,7 @@ class Session implements ScheduleSession {
 
     this.plans = plans;
     this.classes = classes;
+    this.stored = planner.stored;
 
     const kinds = new Set<string>();
     let connections = false;
@@ -851,9 +864,9 @@ class Session implements ScheduleSession {
 
   // ------------------------------------------------------------ membership
 
-  private classFor(el: BimElement): string | null | undefined {
+  private classFor(el: BimElement, elements: Elements = this.elements): string | null | undefined {
     if (this.definition.source.kind !== "classes") return null;
-    for (const cls of this.candidateClasses) if (recognizes(cls, el, this.elements)) return cls.id;
+    for (const cls of this.candidateClasses) if (recognizes(cls, el, elements)) return cls.id;
     // A class with no recognition rule (a pack's struct.beam_precast) is reached only by naming it; the source list already found it that way.
     const named = (el as { readonly classId?: unknown }).classId;
     return typeof named === "string" && this.candidateIds.has(named) ? named : undefined;
@@ -896,15 +909,24 @@ class Session implements ScheduleSession {
   /** Per row class, per path: the reader a cell uses (null: reads empty). Resolved once, not per cell. */
   private readonly cellReaders = new Map<string | null, Map<string, PathReader | null>>();
 
+  private columnReader(path: string, parameter: boolean): PathReader | null {
+    return parameter ? this.readers.parameter(this.classes, path) : this.readers.first(this.classes, path);
+  }
+
+  /** The reader for one row's class. A stored value is typed over the whole schedule, so its rows share the column's reader. */
+  private rowReader(classId: string | null, path: string, parameter: boolean, column: PathReader | null): PathReader | null {
+    return this.readers.get(classId, path) ?? (column?.stored ? column : parameter ? this.readers.parameter(classId ? [classId] : this.classes, path) : null);
+  }
+
   private cellReader(classId: string | null, path: string, parameter = false): PathReader | null {
     let byPath = this.cellReaders.get(classId);
     if (!byPath) this.cellReaders.set(classId, (byPath = new Map<string, PathReader | null>()));
     const cacheKey = parameter ? `${path}\u0001p` : path;
     const known = byPath.get(cacheKey);
     if (known !== undefined) return known;
-    let reader = this.readers.get(classId, path) ?? (parameter ? this.readers.parameter(classId ? [classId] : this.classes, path) : null);
+    const column = this.columnReader(path, parameter);
+    let reader = this.rowReader(classId, path, parameter, column);
     // A class whose same-named field means something else reads empty, never a mistyped value.
-    const column = parameter ? this.readers.parameter(this.classes, path) : this.readers.first(this.classes, path);
     if (reader && column && column !== reader && (storageOf(column.type) !== storageOf(reader.type) || column.type.kind !== reader.type.kind)) reader = null;
     byPath.set(cacheKey, reader);
     return reader;
@@ -1305,6 +1327,17 @@ class Session implements ScheduleSession {
     };
   }
 
+  needsReopen(change: ScheduleChange): boolean {
+    if (this.stored.size === 0) return false;
+    const { elements } = change.model;
+    return change.changedIds.some((id) => {
+      const el = elements[id];
+      if (!el || (el.kind !== "element_type" && this.classFor(el, elements) === undefined)) return false;
+      for (const [path, reader] of this.stored) if (!storedValueFits(reader, path, el, elements)) return true;
+      return false;
+    });
+  }
+
   apply(change: ScheduleChange): RowPatch {
     const fromRevision = this.revision;
     this.elements = change.model.elements;
@@ -1503,9 +1536,10 @@ class Session implements ScheduleSession {
     const first = rows[0];
     if (!first) return { ok: false, reason: "That row isn't in the schedule any more; it may have just changed." };
     const isParam = plan.def.kind === "parameter";
+    const column = this.columnReader(plan.path, isParam);
     let fieldType: FieldType | null = null;
     for (const row of rows) {
-      const r = this.readers.get(row.classId, plan.path) ?? (isParam ? this.readers.parameter(row.classId ? [row.classId] : this.classes, plan.path) : null);
+      const r = this.rowReader(row.classId, plan.path, isParam, column);
       if (r) {
         fieldType = r.type;
         break;
@@ -1566,6 +1600,37 @@ export function openScheduleWithFallback(model: ScheduleModel, definition: Sched
 /** Rebuild from scratch: what `apply` must always equal. */
 export function buildRowSet(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
   return openSchedule(model, definition, ctx).rows();
+}
+
+/** A value elements store that no field declares, as a column a schedule can show. */
+export interface StoredScheduleField {
+  readonly path: string;
+  readonly label: string;
+  readonly valueType: FieldType["valueType"];
+  readonly kind?: Kind;
+  readonly unit?: UnitCode;
+  readonly editable: boolean;
+}
+
+/**
+ * The values elements store under names no field declares (a script's own
+ * `values`), by the classes a schedule lists: what a field list adds from the
+ * model. Ask one lister for every class; each set of classes is read once.
+ */
+export function storedScheduleFields(model: Pick<ScheduleModel, "elements">, registry: Registry = fieldProviderRegistry()): (classes: readonly string[]) => readonly StoredScheduleField[] {
+  const readers = new FieldReaders(registry, () => model.elements);
+  return (classes) => {
+    const known = classes.filter((c) => registry.getClass(c) !== undefined);
+    if (known.length === 0) return [];
+    return readers.storedFields(known).map(({ path, type }) => ({
+      path,
+      label: type.label,
+      valueType: type.valueType,
+      ...(type.kind === undefined ? {} : { kind: type.kind }),
+      ...(type.unit === undefined ? {} : { unit: type.unit }),
+      editable: type.writer !== null,
+    }));
+  };
 }
 
 /** Every problem with a definition, in plain words (empty: it builds). */

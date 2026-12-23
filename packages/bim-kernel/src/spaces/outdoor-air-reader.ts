@@ -35,6 +35,16 @@ export interface VentilationInput<K extends "airflow_per_person" | "airflow_per_
   readonly cite: VentilationCite;
 }
 
+/** Which air a space is being supplied with: Ez differs between them, so the outdoor air does too. */
+export type EzCaseId = "cooling" | "heating";
+
+export interface EzCase {
+  readonly ez: number;
+  /** Why it differs from the default; null when nothing is stored for this case and the default stands. */
+  readonly reason: string | null;
+  readonly voz: Quantity<"flow_air"> | null;
+}
+
 /**
  * One standard's answer for one space. `ok`: every number below is set.
  * `not_required`: the use's row gives no outdoor air rate (toilet rooms: exhaust only).
@@ -53,6 +63,8 @@ export interface SpaceStandardVentilation {
   readonly vbz: Quantity<"flow_air"> | null;
   /** Zone outdoor air, Vbz / Ez. */
   readonly voz: Quantity<"flow_air"> | null;
+  /** Set only when the space stores an Ez for cooling or heating supply: both cases, and which one gives the larger Voz printed above. */
+  readonly ezCases?: { readonly cooling: EzCase; readonly heating: EzCase; readonly governing: EzCaseId };
   /** Required exhaust from the use's area rate; null with `exhaustReason` when the row has none. */
   readonly exhaust: Quantity<"flow_air"> | null;
   readonly exhaustReason: string | null;

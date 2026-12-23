@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type Elemen
 import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
-import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceRole, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -119,6 +119,8 @@ export const serviceLinkCommandSchemas = [
   z.object({
     type: z.literal("add_link_members"),
     linkId: idSchema,
+    /** When replacing the sole endpoint, recompute the role without recreating the link. */
+    inferRoleWhenEmpty: z.boolean().optional().describe("For an empty link, infer its role from the replacement members. Otherwise retain the original role."),
     members: z.array(memberSchema).min(1).max(200),
   }),
   z.object({
@@ -582,9 +584,12 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const role = roleOf(model.elements, ctx.adapter, [...existing, ...incoming], link.role);
-  if (role !== link.role) refuse("invalid_value", `${serviceLinkName(model.elements, link)} is a ${link.role}; it can't take these`, [link.id]);
+  // Reuse the link and its source, design and physical assignments when a
+  // device is inserted or removed inline. Existing callers retain their role.
+  const canChangeRole = command.inferRoleWhenEmpty && existing.length === 0 && isKnownServiceRole(link.role);
+  if (role !== link.role && !canChangeRole) refuse("invalid_value", `${serviceLinkName(model.elements, link)} is a ${link.role}; it can't take these`, [link.id]);
   checkMembers(reader, ctx, link.source.positions, incoming, role);
-  const next: ServiceLink = { ...link, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
+  const next: ServiceLink = { ...link, role, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
   const working = draftElements(model.elements);
   working[link.id] = next;
   for (const m of incoming) {

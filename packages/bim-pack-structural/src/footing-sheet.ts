@@ -88,6 +88,7 @@ function footingFromModel(model: ModelState, footingId: string): { readonly labe
   }
   const column = columnId ? model.elements[columnId] : undefined;
   if (!loads || column?.kind !== "column") return { refused: `No column bears on ${footing.label}, so there is no load to check it for.` };
+  if (!loads.loadCounted) return { refused: `The gravity load path counts no load on ${footing.label}, so there is nothing to check it for. Give its column a section, or model the beams, decks and equipment it carries.` };
   if (Math.hypot(column.position.x - footing.position.x, column.position.y - footing.position.y) > 1e-6) {
     return { refused: `The column on ${footing.label} is off centre. Check eccentric bearing before using a uniform soil pressure.` };
   }

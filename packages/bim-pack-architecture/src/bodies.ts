@@ -1,9 +1,10 @@
 import type { ClassSolidPart, ClassSolidsRow } from "@permitzip/bim-kernel";
+import { CURTAIN_WALL_BODY, inStorefrontFinish } from "./curtain-wall";
 import { box, frame, holeOf, SILL_PROUD_MM, type Hole } from "./opening-body";
-import { isPocketDoor, resolveDoorOperation, WINDOW_PARTITIONING_KEY } from "./graphics";
+import { hasGlazedLeaf, isPocketDoor, resolveDoorOperation, WINDOW_PARTITIONING_KEY } from "./graphics";
 import { BOTTOM_RAIL_MM, DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
-import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY } from "./parameters";
+import { GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { SECTIONAL_DOOR_BODY } from "./sectional-door";
 import { valueOf } from "./values";
@@ -95,7 +96,9 @@ export const DOOR_BODY: ClassSolidsRow = {
     const s0 = h.a + FRAME_FACE_MM;
     const s1 = h.b - FRAME_FACE_MM;
     const top = h.hi - FRAME_FACE_MM;
-    if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && valueOf(el, ctx.elements, GLAZED_LEAF_KEY) === true) {
+    const glazed = hasGlazedLeaf(el, ctx.elements);
+    const leaf = (a: number, b: number) => (glazed ? glazedPanel(h, a, b, (d0 + d1) / 2, top, out) : out.push(box(h, a, b, d0, d1, h.lo, top)));
+    if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && glazed) {
       // Subtracting translated void bounds can round an exact minimum pane below 20 mm.
       const width = el.kind === "opening" ? el.width : h.b - h.a;
       const height = el.kind === "opening" ? el.height : h.hi - h.lo;
@@ -147,19 +150,19 @@ export const DOOR_BODY: ClassSolidsRow = {
       const mul = 40;
       out.push(box(h, split - mul / 2, split + mul / 2, -h.frameMm / 2, h.frameMm / 2, h.lo, top));
       const [actA, actB, fixA, fixB] = op === "SWING_FIXED_LEFT" ? [s0, split - mul / 2, split + mul / 2, s1] : [split + mul / 2, s1, s0, split - mul / 2];
-      out.push(box(h, actA, actB, d0, d1, h.lo, top));
+      leaf(actA, actB);
       if (fixB - fixA > 40) {
         out.push(box(h, fixA, fixB, -GLASS_MM / 2, GLASS_MM / 2, h.lo + 80, top - 40, "glazing"));
         out.push(box(h, fixA, fixB, -LEAF_MM / 2, LEAF_MM / 2, h.lo, h.lo + 80));
       }
     } else if (op.startsWith("DOUBLE_DOOR")) {
       const mid = (s0 + s1) / 2;
-      out.push(box(h, s0, mid - LEAF_GAP_MM / 2, d0, d1, h.lo, top));
-      out.push(box(h, mid + LEAF_GAP_MM / 2, s1, d0, d1, h.lo, top));
+      leaf(s0, mid - LEAF_GAP_MM / 2);
+      leaf(mid + LEAF_GAP_MM / 2, s1);
     } else {
-      out.push(box(h, s0, s1, d0, d1, h.lo, top));
+      leaf(s0, s1);
     }
-    return out;
+    return inStorefrontFinish(el, ctx.elements, out);
   },
 };
 
@@ -208,7 +211,7 @@ export const WINDOW_BODY: ClassSolidsRow = {
         out.push(box(h, s0, s1, -GLASS_MM / 2, GLASS_MM / 2, zBot, zTop, "glazing"));
       }
     }
-    return out;
+    return inStorefrontFinish(el, ctx.elements, out);
   },
 };
 
@@ -220,4 +223,4 @@ export const RAILING_BODY: ClassSolidsRow = {
   },
 };
 
-export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY, SECTIONAL_DOOR_BODY];
+export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [CURTAIN_WALL_BODY, DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY, SECTIONAL_DOOR_BODY];

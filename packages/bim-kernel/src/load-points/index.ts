@@ -6,5 +6,6 @@ export * from "./commands";
 export * from "./findings";
 export * from "./synthetic";
 export * from "./system-fit";
+export { LOAD_SAVE_CHECK_POINT, type LoadSaveCheckDef, type LoadSaveCheckInput } from "./save-check";
 export * from "./starter-types";
 export * from "./template";

@@ -1,4 +1,4 @@
-import { positiveInt, queryOptions, UsageError } from "./options";
+import { parseFlags, positiveInt, queryOptions, targetsServer, UsageError, type Parsed } from "./options";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -6,7 +6,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, compareSheetNumbers, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
-import { extractErrorLineNumber, renderScriptRequests } from "@permitzip/bim-mcp";
+import { extractErrorLineNumber, loadSolidEngine, renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
@@ -131,37 +131,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes"]);
-
-export interface Parsed {
-  readonly positional: readonly string[];
-  readonly named: ReadonlyMap<string, string>;
-  readonly on: ReadonlySet<string>;
-}
-
-function parseFlags(args: readonly string[]): Parsed {
-  const positional: string[] = [];
-  const named = new Map<string, string>();
-  const on = new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i] ?? "";
-    if (!a.startsWith("--")) {
-      positional.push(a);
-      continue;
-    }
-    const name = a.slice(2);
-    if (BOOLEAN_FLAGS.has(name)) {
-      on.add(name);
-      continue;
-    }
-    const value = args[i + 1];
-    if (value === undefined || value.startsWith("--")) throw new UsageError(`--${name} needs a value.`);
-    if (named.has(name) && named.get(name) !== value) throw new UsageError(`Give --${name} a single value.`);
-    named.set(name, value);
-    i++;
-  }
-  return { positional, named, on };
-}
+export { runMutiny } from "./entry";
+export type { Parsed } from "./options";
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -408,8 +379,12 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   if (!(RULESETS as readonly string[]).includes(ruleset)) throw new UsageError(`--ruleset is ${RULESETS.join(", ")}; not ${ruleset}.`);
   const max = positiveInt(p.named.get("max"), "max", 50);
   const strict = p.on.has("strict");
+  // The checks read modeled parts from the solid engine, as the script tools do; without it the findings on them say they are approximate.
+  await loadSolidEngine().catch((err: unknown) => {
+    io.stderr(`The part geometry engine didn't load (${err instanceof Error ? err.message : String(err)}), so findings on modeled parts are approximate.`);
+  });
   const model_checks = validationIssues(model, max);
-  const coordination = evaluateClashReport(model, { ruleset, detail: "compact", maxFindings: Math.min(100, max) });
+  const coordination = evaluateClashReport(model, { ruleset, detail: "compact", maxFindings: max });
   const failing = model_checks.total + coordination.by_severity.error + (strict ? coordination.by_severity.warning : 0);
   const ok = failing === 0;
   const lines = [
@@ -417,6 +392,7 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     ...model_checks.issues.map((i) => `  [${i.code}] ${i.message}`),
     `Coordination (${ruleset}): ${plural(coordination.by_severity.error, "error")}, ${plural(coordination.by_severity.warning, "warning")}, ${coordination.by_severity.info} info`,
     ...(coordination.findings ?? []).map((f) => ("rule" in f ? `  ${f.severity} [${f.rule}] ${f.message}` : "")),
+    ...(coordination.next_offset !== undefined ? [`  ${coordination.total - coordination.next_offset} more. List more with --max.`] : []),
     ok
       ? `PASS: ${file} has no open issues and no coordination errors${strict ? " or warnings" : ""}.`
       : `FAIL: ${plural(failing, "problem")} to fix in ${file}${strict ? " (--strict counts warnings)" : ""}.`,
@@ -615,7 +591,7 @@ function cmdExamples(out: Out): number {
 }
 
 /** Runs one `mutiny` command; resolves with the exit code (0 done, 1 failed or found problems, 2 not understood). */
-export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<number> {
+export async function runModelCommand(argv: readonly string[], io: MutinyIo): Promise<number> {
   const [command, ...rest] = argv;
   if (!command || command === "help" || command === "--help" || command === "-h") {
     (command ? io.stdout : io.stderr)(USAGE);
@@ -647,7 +623,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     const out: Out = (body, text) => io.stdout(json || text === undefined ? JSON.stringify(body, null, 2) : text);
     if (command === "auth" || command === "files" || command === "model" ||
         (["info", "query", "check", "export"].includes(command) && parsed.named.has("model")) ||
-        parsed.named.has("server") || parsed.named.has("branch") || parsed.on.has("main") || parsed.on.has("native") || parsed.on.has("member")) {
+        targetsServer(parsed)) {
       if (!["auth", "files", "model", "info", "query", "check", "run", "render", "export"].includes(command)) throw new UsageError("Unsupported remote command.");
       try {
         const result = await (await import("./remote")).runRemote(command, parsed, io, out, () => readScript(io, parsed));
@@ -722,14 +698,6 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         if (dest) await io.writeFile(dest, encode(result));
         out(receipt, result);
         return receipt.assessment.status === "matches_selected_controls" ? 0 : 1;
-      }
-      case "audience-preflight": {
-        const [request] = parsed.positional;
-        const { runAudiencePreflight, AUDIENCE_PREFLIGHT_USAGE } = await import("./audience-preflight");
-        if (!request || parsed.positional.length !== 1) throw new UsageError(`Use mutiny ${AUDIENCE_PREFLIGHT_USAGE}.`);
-        const result = await runAudiencePreflight(request, parsed.named.get("out"), parsed.named.get("receipt"));
-        out(result, JSON.stringify(result, null, 2));
-        return result.status === "reviewable" ? 0 : 1;
       }
       case "title-block-review": {
         const [original] = parsed.positional, selection = parsed.named.get("expect");

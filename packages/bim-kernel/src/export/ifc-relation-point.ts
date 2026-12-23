@@ -28,6 +28,11 @@ export interface IfcSyntheticObject {
   readonly placement?: { readonly positionMm: { readonly x: number; readonly y: number; readonly z: number }; readonly rotationDeg?: number };
   /** One aggregated part at its owner's origin can carry the owner's representation instead of duplicating it. */
   readonly useOwnerBody?: boolean;
+  /**
+   * Contract 1.18.0. An aggregated piece of a placed part, made of these solids of its part type's `geometry` (0 is the first). When a row's
+   * pieces share out every solid once, each piece carries its own and the part carries none, so nothing is there twice.
+   */
+  readonly ownerSolids?: readonly number[];
   /** Numeric attributes of the entity by schema name (`NumberOfRisers`, `RiserHeight` in mm); others are written empty. */
   readonly attributes?: Readonly<Record<string, number>>;
 }

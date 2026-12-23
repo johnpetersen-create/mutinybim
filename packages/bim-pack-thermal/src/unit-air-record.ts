@@ -11,7 +11,7 @@ import {
 } from "@permitzip/bim-kernel";
 import type { ThermalSolveResult } from "./solver/types";
 import { UNIT_AIR_MODE_LABELS, type UnitAirStatesResult } from "./solver/unit-air-states";
-import { isCalculatedRoomLoad } from "./writeback";
+import { isCalculatedRoomLoad } from "./saved-loads";
 
 /** The saved result a unit's state point and EnergyPlus parts tables read (`analysisResultOf`). */
 export const UNIT_AIR_ANALYSIS = "thermal.unit_air_states";

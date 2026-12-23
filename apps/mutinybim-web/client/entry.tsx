@@ -21,6 +21,7 @@ import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-bounda
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { BuildingModelSurface, type BuildingModelView } from '@permitzip/bim-editor/editor/BuildingModelSurface'
 import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
+import { pageBuildPort } from '../../../packages/bim-editor/demo/page-build'
 import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
 
 registerOptInAddOns()
@@ -86,6 +87,7 @@ const editor = createLocalEditorHost({
   displayName: data.displayName,
   // Export IFC writes the file in this browser from the saved model, as Export 3D does: anyone who can open the model can download it, view-only included.
   ifcExport: editorIfcExport(data.displayName),
+  pageBuild: pageBuildPort,
   token: 'session',
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`

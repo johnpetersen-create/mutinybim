@@ -121,6 +121,8 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
       type: "create_element", kind: "wall", elementId: "wall-1", levelId: "level-1",
       placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { heightMm: 3000, thicknessMm: 150 },
     } as Command]));
+    const line = (itemId: string) => ({ type: "add_drawing_item", itemId, ownerId: "v-detail", shape: "line", points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] }) as Command;
+    await models.seed(seeded("drawn", [{ type: "create_view", viewId: "v-detail", name: "Sample detail", viewType: "detail" } as Command, line("a"), line("b"), line("c")]));
     ({ client, call } = await connect(createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" })));
   }, 120_000);
   afterAll(async () => {
@@ -141,6 +143,23 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     expect(v.previewed_not_landed).toBeUndefined();
     expect(v.landed_not_previewed).toBeUndefined();
     expect(v.summary).toMatch(/^Verified: 1 created, 0 changed, 0 deleted, as previewed; nothing else changed; no new findings\.$/);
+  }, 120_000);
+
+  it("counts deleted drawing items as deleted, the same as the preview's own counts", async () => {
+    const redraw = script([
+      'ctx.label("Redraw the detail");',
+      'ctx.edit({ type: "delete_drawing_item", itemId: "a" });',
+      'ctx.edit({ type: "delete_drawing_item", itemId: "b" });',
+      'ctx.edit({ type: "update_drawing_item", itemId: "c", points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] });',
+      'ctx.edit({ type: "add_drawing_item", itemId: "d", ownerId: "v-detail", shape: "line", points: [{ x: 0, y: 500 }, { x: 1000, y: 500 }] });',
+    ]);
+    const { preview, saved } = await previewAndApply(call, "drawn", redraw);
+    expect(preview.changes).toMatchObject({ creates: 1, edits: 1, deletes: 2 });
+    const v = saved.verification as Verification;
+    expect(v.landed).toEqual({ created: 1, changed: 1, deleted: 2 });
+    expect(v.previewed).toEqual(v.landed);
+    expect(v.verdict).toBe("verified");
+    expect(v.summary).toContain("1 created, 1 changed, 2 deleted, as previewed; nothing else changed");
   }, 120_000);
 
   it("an apply that makes a clash returns verified with new findings, listing only the new clash", async () => {

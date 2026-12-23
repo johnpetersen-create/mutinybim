@@ -29,6 +29,8 @@ export interface SpaceUseRates {
   readonly name: string;
   readonly occupantsPer1000Ft2?: { readonly value: number };
   readonly rates: readonly CodeRate[];
+  /** The built-in use this row stands for, on a row from another library. */
+  readonly builtinUseId?: string;
 }
 
 /** Where a rate key loads: bim-library's SPACE_USE_RATE_TARGETS, restated as the calc's contract. */
@@ -107,6 +109,7 @@ export function pinSpaceUse(libraryId: string, row: SpaceUseRates, targets: Read
     ...(row.occupantsPer1000Ft2 ? { occupantsPerM2: row.occupantsPer1000Ft2.value / M2_PER_1000_FT2 } : {}),
     rates,
     ...(parameterRates.length > 0 ? { parameterRates } : {}),
+    ...(row.builtinUseId ? { builtinUseId: row.builtinUseId } : {}),
   };
 }
 

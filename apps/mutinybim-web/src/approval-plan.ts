@@ -169,6 +169,13 @@ export function standingAllowsApproval(standing: ApprovalStanding): boolean {
   return standing.state === "current" || standing.state === "rebased";
 }
 
+/** What a person reads once a waiting plan can't be approved any more; undefined while it still can. */
+export function outdatedWords(standing: ApprovalStanding): string | undefined {
+  if (standingAllowsApproval(standing)) return undefined;
+  const why = standing.state === "conflict" ? "A later change to the model touched the same items" : "The model changed after this request was made";
+  return `${why}, so this request can't be approved any more. Nothing was saved. Your assistant must send a new preview.`;
+}
+
 /** Compare a waiting plan with what landed since its base revision. `changesSince` reads only the changesets after that revision. */
 export async function approvalStanding(
   review: ApprovalPlanEvidence,

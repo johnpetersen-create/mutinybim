@@ -564,31 +564,34 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   // share untouched records. Restoring a trial must also restore its authority
   // to amend determinations and discard queued outputs referring to the trial.
   let trial: { restore(): void; committedAt?: number } | undefined;
+  const snapshot = () => {
+    const model = working;
+    const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
+    // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
+    const savedReports = reports.slice();
+    const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
+    const superseded = [...supersededInRun];
+    const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
+    return { restore() {
+      working = model;
+      calcKeys.clear();
+      for (const { items, length } of queues) items.length = length;
+      reports.splice(0, reports.length, ...savedReports);
+      for (const { set, saved } of sets) {
+        set.clear();
+        for (const id of saved) set.add(id);
+      }
+      supersededInRun.clear();
+      for (const [from, to] of superseded) supersededInRun.set(from, to);
+      ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
+    } };
+  };
   const history: ScriptContext["history"] = {
     begin() {
       readsOnly("ctx.history.begin");
       if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
       if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
-      const model = working;
-      const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
-      // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
-      const savedReports = reports.slice();
-      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
-      const superseded = [...supersededInRun];
-      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
-      trial = { restore() {
-        working = model;
-        calcKeys.clear();
-        for (const { items, length } of queues) items.length = length;
-        reports.splice(0, reports.length, ...savedReports);
-        for (const { set, saved } of sets) {
-          set.clear();
-          for (const id of saved) set.add(id);
-        }
-        supersededInRun.clear();
-        for (const [from, to] of superseded) supersededInRun.set(from, to);
-        ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
-      } };
+      trial = snapshot();
     },
     commit() {
       readsOnly("ctx.history.commit");
@@ -1145,6 +1148,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
   };
   bindWorking(ctx, {
+    // Reuse the trial snapshot without consuming a script's open or committed undo.
+    withEdits(stage) {
+      const before = snapshot();
+      try {
+        return stage();
+      } catch (error) {
+        before.restore();
+        throw error;
+      }
+    },
     model: () => working, uneditedInput: () => steps.length || types.length || without !== null ? undefined : initialModel,
     comparing: () => without !== null,
     withoutElements(ids, words, read) {

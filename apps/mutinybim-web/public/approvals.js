@@ -10,7 +10,8 @@ const EVERY_MS = 8000;
 let failures = 0;
 let timer = 0;
 
-function show(ids) {
+function show(waiting) {
+  const ids = waiting.map((w) => String(w.id));
   if (count) {
     count.textContent = String(ids.length);
     count.hidden = ids.length === 0;
@@ -18,6 +19,14 @@ function show(ids) {
   if (nav) nav.setAttribute("aria-label", ids.length > 0 ? `Approvals, ${ids.length} waiting for you` : "Approvals");
   document.title = `${ids.length > 0 ? `(${ids.length}) ` : ""}${title}`;
   for (const notice of document.querySelectorAll("[data-approval-notice]")) notice.hidden = !ids.includes(notice.getAttribute("data-approval-notice"));
+  for (const { id, outdated } of waiting) {
+    // The model changed since this page loaded, and the request can't be approved any more.
+    const notice = typeof outdated === "string" ? document.querySelector(`[data-approval-notice="${CSS.escape(String(id))}"]`) : null;
+    const why = notice?.querySelector("[data-approval-why]");
+    if (why) why.textContent = outdated;
+    const decline = notice?.querySelector('button[value="decline"]');
+    if (decline) decline.textContent = "Dismiss";
+  }
   const more = document.querySelector("[data-approval-more]");
   if (more) more.hidden = ids.length <= document.querySelectorAll("[data-approval-notice]").length;
   if (fresh) fresh.hidden = !ids.some((id) => !shown.has(id));
@@ -40,11 +49,10 @@ async function check() {
     }
     if (!response.ok) return failed({ status: response.status });
     const body = await response.json();
-    const ids = Array.isArray(body?.waiting) ? body.waiting.map((w) => String(w.id)) : null;
-    if (!ids) return failed({ body });
+    if (!Array.isArray(body?.waiting)) return failed({ body });
     failures = 0;
     if (problem) problem.hidden = true;
-    show(ids);
+    show(body.waiting);
   } catch (err) {
     failed(err);
   }

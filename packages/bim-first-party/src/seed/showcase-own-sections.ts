@@ -15,6 +15,10 @@ import { sectionDefinitionText, type WideFlangeDefinition } from "@permitzip/bim
  * is length times the weight given. Before, a name the catalogue lacks was
  * refused, so such a member could only be drawn as something it isn't.
  *
+ * A second schedule lists where each member is made, its lead time and
+ * whether it is released: values stored on the members under names of our own
+ * (`demo.source`), which no add-on declares.
+ *
  * Synthetic, far outside the campus, in its own group shown only on S-533.
  */
 
@@ -30,6 +34,7 @@ export const OWN_SECTION_PLAN_VIEW = "view-s533-plan";
 export const OWN_SECTION_FRAMING_VIEW = "view-s533-framing";
 export const OWN_SECTION_ELEVATION_VIEW = "view-s533-section";
 export const OWN_SECTION_SCHEDULE_VIEW = "view-s533-schedule";
+export const OWN_SECTION_DELIVERY_VIEW = "view-s533-delivery";
 export const OWN_SECTION_BEAM_TAG_STYLE = "ts-s533-beam";
 export const OWN_SECTION_COLUMN_TAG_STYLE = "ts-s533-column";
 export const OWN_SECTION_IDS = { "OS-C1": "s533-col-1", "OS-C2": "s533-col-2", "OS-B1": "s533-beam-1" } as const;
@@ -76,6 +81,26 @@ export const OWN_SECTION_SCHEDULE: ScheduleDefinitionV2 = {
   display: { textSizeMm: 2.3, emptyText: "NONE" },
 };
 
+/** Values a script stores on the members under its own names, and the schedule that reads them. */
+const DELIVERY = {
+  "OS-B1": { "demo.source": "Shop A", "demo.lead_weeks": 9.5, "demo.released": false },
+  "OS-C1": { "demo.source": "Shop B", "demo.lead_weeks": 12, "demo.released": true },
+  "OS-C2": { "demo.source": "Shop B", "demo.lead_weeks": 4, "demo.released": true },
+} as const satisfies Record<keyof typeof OWN_SECTION_IDS, object>;
+
+export const OWN_SECTION_DELIVERY_SCHEDULE: ScheduleDefinitionV2 = {
+  ...OWN_SECTION_SCHEDULE,
+  name: "DELIVERY OF THE SAME MEMBERS",
+  columns: [
+    { id: "mark", kind: "field", path: "mark", heading: "MARK" },
+    { id: "demo.source", kind: "field", path: "demo.source" },
+    { id: "demo.lead_weeks", kind: "field", path: "demo.lead_weeks", heading: "LEAD (WEEKS)" },
+    { id: "demo.released", kind: "field", path: "demo.released" },
+  ],
+  sort: [{ path: "demo.lead_weeks", direction: "desc" }],
+  grandTotals: false,
+};
+
 /** The two columns and the beam. OS-C2 is drawn W8X31, then re-sectioned with the edit `building.setSection` sends. */
 export function showcaseOwnSectionMembers(): readonly Command[] {
   const top = { topLevelId: "L2", topOffsetMm: -mm(OWN_SECTIONS.beam.depth) };
@@ -92,6 +117,7 @@ export function showcaseOwnSectionMembers(): readonly Command[] {
       values: { ...sectionValues(OWN_SECTIONS.beam), mark: "OS-B1" },
     },
     { type: "set_element_values", elementIds: [OWN_SECTION_IDS["OS-C2"]], values: { ...sectionValues(OWN_SECTIONS.column), "struct.flange_width": null } },
+    ...Object.entries(DELIVERY).map(([mark, values]): Command => ({ type: "set_element_values", elementIds: [OWN_SECTION_IDS[mark as keyof typeof DELIVERY]], values })),
   ];
 }
 
@@ -137,11 +163,13 @@ export function showcaseOwnSectionSheet(model: ModelState): readonly Command[] {
     { type: "add_drawing_item", itemId: "tag-s533-b1", ownerId: OWN_SECTION_FRAMING_VIEW, shape: "tag", points: [at(10, 1.5)], tag: { elementId: OWN_SECTION_IDS["OS-B1"], template: "auto", leader: false, styleId: OWN_SECTION_BEAM_TAG_STYLE } },
     { type: "add_drawing_item", itemId: "tag-s533-c2", ownerId: OWN_SECTION_PLAN_VIEW, shape: "tag", points: [at(20, 2.5)], tag: { elementId: OWN_SECTION_IDS["OS-C2"], template: "auto", leader: false, styleId: OWN_SECTION_COLUMN_TAG_STYLE } },
     { type: "create_view", viewId: OWN_SECTION_SCHEDULE_VIEW, name: "Members With Their Own Sections", viewType: "schedule", props: { discipline: "structure", scheduleV2: OWN_SECTION_SCHEDULE } },
+    { type: "create_view", viewId: OWN_SECTION_DELIVERY_VIEW, name: "Delivery Of The Same Members", viewType: "schedule", props: { discipline: "structure", scheduleV2: OWN_SECTION_DELIVERY_SCHEDULE } },
     { type: "create_sheet", sheetId: OWN_SECTION_SHEET, number: "S-533", name: "STEEL WITH ITS OWN SECTIONS", discipline: "structure", group: "Structural", sortOrder: 377 },
     { type: "place_viewport", viewportId: "vp-s533-plan", sheetId: OWN_SECTION_SHEET, viewId: OWN_SECTION_PLAN_VIEW, center: { x: 220, y: 300 } },
     { type: "place_viewport", viewportId: "vp-s533-framing", sheetId: OWN_SECTION_SHEET, viewId: OWN_SECTION_FRAMING_VIEW, center: { x: 220, y: 430 } },
     { type: "place_viewport", viewportId: "vp-s533-section", sheetId: OWN_SECTION_SHEET, viewId: OWN_SECTION_ELEVATION_VIEW, center: { x: 220, y: 130 } },
     { type: "place_viewport", viewportId: "vp-s533-schedule", sheetId: OWN_SECTION_SHEET, viewId: OWN_SECTION_SCHEDULE_VIEW, center: { x: 580, y: 300 } },
+    { type: "place_viewport", viewportId: "vp-s533-delivery", sheetId: OWN_SECTION_SHEET, viewId: OWN_SECTION_DELIVERY_VIEW, center: { x: 580, y: 220 } },
     {
       type: "create_text_note",
       itemId: "note-s533-basis",
@@ -154,7 +182,8 @@ export function showcaseOwnSectionSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "1. EACH SECTION WAS GIVEN TO BUILDING.COLUMN, BUILDING.BEAM OR BUILDING.SETSECTION BY NAME WITH ITS OWN DEPTH, FLANGE, WEB, WEIGHT AND SOURCE. OS-C2 WAS DRAWN W8X31 AND RE-SECTIONED." }] },
         { runs: [{ text: "2. THE SHAPE DRAWN, THE TAG, THE SCHEDULE, THE STEEL WEIGHT AND THE IFC FILE ALL READ THAT ONE RECORD." }] },
         { runs: [{ text: "3. NO MOMENT OF INERTIA WAS GIVEN FOR DW15X39. ONCE OS-B1 HAS AN ELASTIC MODULUS, THE LOAD PATH LEAVES ITS DEFLECTION OUT AND NAMES THE MISSING VALUE." }] },
-        { runs: [{ text: "4. UNVERIFIED EXAMPLE. DW13X58 AND DW15X39 ARE MADE UP. DO NOT USE FOR DESIGN OR CONSTRUCTION." }] },
+        { runs: [{ text: "4. SOURCE, LEAD AND RELEASED ARE VALUES A SCRIPT STORED ON THE MEMBERS UNDER ITS OWN NAMES. THE SCHEDULE READS THE MEMBERS, SO IT FOLLOWS A CHANGE." }] },
+        { runs: [{ text: "5. UNVERIFIED EXAMPLE. DW13X58 AND DW15X39 ARE MADE UP. DO NOT USE FOR DESIGN OR CONSTRUCTION." }] },
       ],
     },
   ];

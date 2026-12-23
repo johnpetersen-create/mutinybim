@@ -47,7 +47,7 @@ import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { createUploads } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
-import { hostedSurfaces } from "../src/ifc-surfaces";
+import { hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
@@ -1417,6 +1417,88 @@ async function waitForApplyApproval(client: Client, args: Body): Promise<Body> {
   expect(pending).toMatchObject({ status: "pending", waiting_for: "approval" });
   return pending;
 }
+
+test("a request that goes stale while it waits says so on every notice, and its assistant is told to preview again", async () => {
+  await app?.close();
+  await start(60_000, 400);
+  const owner = await signUp("stale-owner@example.test", "Owner");
+  const modelId = await makeModel(owner, "Shared finish");
+  const access = await signInAssistant(owner);
+  const client = await connect(access);
+  const poller = await connect(access);
+  const wallWithFinish = (wall: string, y: number, color: string | null) => `import { defineScript, rendering } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+      const levelId = ctx.model.levels()[0].id;
+      ${color ? `rendering.defineMaterial(ctx, { id: "project.shared_finish", name: "Shared finish", category: "finish", color: "${color}", roughness: 0.8 });` : ""}
+      ctx.edit({ type: "create_element", kind: "wall", elementId: "${wall}", levelId, placement: { kind: "line", start: { x: 0, y: ${y} }, end: { x: 3000, y: ${y} } }, size: { thicknessMm: 150 } });
+    } });`;
+  const ask = async (source: string) => {
+    const preview = await call(client, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source } });
+    expect(preview).toMatchObject({ status: "previewed" });
+    const args = (preview.apply_with as { args: Body }).args;
+    const pending = await waitForApplyApproval(client, args);
+    return { args, id: String(pending.approval_url).split("/").at(-1)! };
+  };
+  /** Sends the same apply until it ends, as an assistant does. */
+  const ending = async (args: Body) => {
+    let answer = await call(poller, "bim_apply_output", args);
+    for (let i = 0; i < 80 && answer.status === "pending"; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      answer = await call(poller, "bim_apply_output", args);
+    }
+    return answer;
+  };
+  const get = async (url: string) => (await fetch(`${base}${url}`, { headers: { cookie: owner } })).text();
+  const waiting = async () => (JSON.parse(await get("/api/hosted/approvals/waiting")) as { waiting: { id: string; outdated?: string }[] }).waiting;
+  try {
+    // Three previews on one revision: two save the same project material, one doesn't.
+    const first = await ask(wallWithFinish("wall-a", 0, "#cc3333"));
+    const second = await ask(wallWithFinish("wall-b", 1500, "#3333cc"));
+    const apart = await ask(wallWithFinish("wall-c", 3000, null));
+    expect((await waiting()).filter((w) => w.outdated)).toEqual([]);
+    expect(await get("/models")).toContain("Approve or decline it on the review page");
+    await approveOnPage(owner, first.id);
+    expect(await ending(first.args)).toMatchObject({ status: "saved" });
+    const head = (await app!.models.head(modelId))!;
+
+    // The person is told on the notices, the list and the review page.
+    let shown = await waiting();
+    for (let i = 0; i < 50 && !shown.some((w) => w.outdated); i++) { await new Promise((r) => setTimeout(r, 200)); shown = await waiting(); }
+    expect(shown.filter((w) => w.outdated).map((w) => w.id)).toEqual([second.id]);
+    const words = shown.find((w) => w.id === second.id)!.outdated!;
+    expect(words).toMatch(/can't be approved.*Nothing was saved.*new preview/);
+    expect(await get("/approvals")).toContain("Out of date");
+    for (const page of ["/models", "/approvals"]) {
+      const dom = new JSDOM(await get(page));
+      try {
+        const notice = dom.window.document.querySelector(`form[action="/approvals/${second.id}"]`)!.closest('[data-testid="approval-notice"], li')!;
+        expect(notice.textContent).toContain(words.replace(/\s+/g, " "));
+        expect([...notice.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Dismiss"]);
+        expect(notice.querySelector(`a[href="/approvals/${second.id}"]`)).not.toBeNull();
+      } finally { dom.window.close(); }
+    }
+
+    // The assistant reading its pending apply learns it too.
+    expect(await ending(second.args)).toMatchObject({ status: "stale_preview", code: "stale_base", current_revision: head.revision, nothing_changed: true, conflicting_element_ids: ["etype:material:PROJECT.SHARED_FINISH"], message: expect.stringContaining("Run bim_run_script again") });
+    // Sent once more, the script runs again: still stale, and nobody is asked twice.
+    expect(await ending(second.args)).toMatchObject({ status: "stale_preview", nothing_changed: true });
+    expect(await waiting()).toHaveLength(2);
+
+    // Nothing became approvable, and the request that shares nothing still waits and lands.
+    expect((await post(`/approvals/${second.id}`, { decision: "approve" }, owner)).status).toBe(409);
+    expect(await app!.models.head(modelId)).toEqual(head);
+    expect(await call(poller, "bim_apply_output", apart.args)).toMatchObject({ status: "pending", waiting_for: "approval" });
+    expect((await post(`/approvals/${second.id}`, { decision: "decline" }, owner)).status).toBe(200);
+    expect((await waiting()).map((w) => w.id)).toEqual([apart.id]);
+    await approveOnPage(owner, apart.id);
+    expect(await ending(apart.args)).toMatchObject({ status: "saved" });
+    const end = (await app!.models.head(modelId))!;
+    expect([end.elements["wall-a"], end.elements["wall-b"], end.elements["wall-c"]].map(Boolean)).toEqual([true, false, true]);
+  } finally {
+    await client.close();
+    await poller.close();
+  }
+}, 120_000);
 
 test("a fresh transport replays saved creations and edits but checks a distinct branch preview", async () => {
   await app?.close();

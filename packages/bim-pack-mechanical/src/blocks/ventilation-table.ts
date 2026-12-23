@@ -1,6 +1,8 @@
 import { convert, to, type Quantity, type UnitCode, type UnitFor } from "@permitzip/bim-units";
 import {
+  departsFromTable,
   elementsOfKind,
+  occupancyOf,
   registeredVentilationReader,
   spacesOfZone,
   spacesOnLevel,
@@ -14,6 +16,7 @@ import {
   type BlockTableModel,
   type RenderedBlock,
   type Space,
+  type SpaceOccupancy,
   type SpaceVentilation,
   type VentilationReader,
   type VentilationStandardId,
@@ -57,6 +60,11 @@ export interface VentilationTable {
   readonly zones: readonly ZoneVentilation[];
   /** Σ over the spaces. `voz` null when any space is missing (never a partial total). */
   readonly totals: Readonly<Record<VentilationStandardId, VentilationTotals>>;
+  /**
+   * The rooms whose typed count departs from (or can't be compared with) their use's table count, by space id. Each
+   * prints both counts and a footnote with the reason and approval. Absent when there are none.
+   */
+  readonly overrides?: Readonly<Record<string, SpaceOccupancy>>;
   /** Set when there is nothing to show, in words. */
   readonly empty: string | null;
 }
@@ -122,7 +130,13 @@ export function ventilationTableOf(elements: Elements, scope: VentilationScope, 
     }),
   ) as Record<VentilationStandardId, VentilationTotals>;
   const empty = spaces.length > 0 ? null : scope.kind === "zone" ? "This zone has no spaces yet. Add spaces to it in the Spaces panel." : "No spaces yet. Draw, trace or make spaces from rooms in the Spaces panel, then give each a use.";
-  return { scope, governing: spaces[0]?.governing ?? zones[0]?.governing ?? null, spaces, zones, totals, empty };
+  const overrides = Object.fromEntries(
+    spaces.flatMap((s): Array<[string, SpaceOccupancy]> => {
+      const o = occupancyOf(elements, s.spaceId);
+      return o && departsFromTable(o) ? [[s.spaceId, o]] : [];
+    }),
+  );
+  return { scope, governing: spaces[0]?.governing ?? zones[0]?.governing ?? null, spaces, zones, totals, ...(Object.keys(overrides).length > 0 ? { overrides } : {}), empty };
 }
 
 // ------------------------------------------------------------------ text
@@ -167,16 +181,42 @@ const US = ventilationUnits();
 const air = (v: Quantity<"flow_air"> | null | undefined, u: VentilationUnits): string => (v === null || v === undefined ? "—" : n(to(v, u.flow)));
 const SHORT: Readonly<Record<VentilationStandardId, string>> = { imc: "IMC", ashrae_62_1: "62.1" };
 
+/** What a row prints beside its numbers when it has a footnote: the People cell whole, and a mark after Ez. */
+export interface VentilationRowNotes {
+  readonly people?: string;
+  readonly ez?: string;
+}
+
+/** "[2] 103 Gym: ..." for each entered count and stored Ez, numbered down the table. */
+function footnotes(table: VentilationTable, spaces: readonly SpaceVentilation[]): { readonly lines: readonly string[]; readonly of: (r: SpaceVentilation) => VentilationRowNotes } {
+  const lines: string[] = [];
+  const bySpace = new Map<string, VentilationRowNotes>();
+  const add = (r: SpaceVentilation, text: string): string => {
+    const mark = `[${lines.length + 1}]`;
+    lines.push(`${mark} ${r.label}: ${text}`);
+    return ` ${mark}`;
+  };
+  for (const r of spaces) {
+    const o = table.overrides?.[r.spaceId];
+    const cases = r.standards[r.governing.standard].ezCases;
+    const people = o ? `${n(r.occupants)}${o.tablePeople === null ? "" : ` (table ${n(o.tablePeople)})`}${add(r, o.statement)}` : undefined;
+    const one = (name: string, c: { readonly ez: number; readonly reason: string | null }): string => `${name} ${n(c.ez, 2)}${c.reason === null ? " (default)" : ` (${c.reason})`}`;
+    const ez = cases ? add(r, `Ez ${one("cooling", cases.cooling)}, ${one("heating", cases.heating)}. ${cases.cooling.ez === cases.heating.ez ? "Both give the same outdoor air" : `${cases.governing === "heating" ? "Heating" : "Cooling"} supply governs`}.`) : undefined;
+    if (people !== undefined || ez !== undefined) bySpace.set(r.spaceId, { ...(people !== undefined ? { people } : {}), ...(ez !== undefined ? { ez } : {}) });
+  }
+  return { lines, of: (r) => bySpace.get(r.spaceId) ?? {} };
+}
+
 /** One printed line per space: "101 Dining | Restaurant dining rooms | 1,000 ft² | 70 | Rp 7.5 | Ra 0.18 | Vbz 705 | Ez 1 | Voz 705 | Exh — | IMC 705 / 62.1 705". */
-export function ventilationRowText(r: SpaceVentilation, u: VentilationUnits = US): string {
+export function ventilationRowText(r: SpaceVentilation, u: VentilationUnits = US, notes: VentilationRowNotes = {}): string {
   const g = r.standards[r.governing.standard];
   const area = r.areaM2 === null ? null : convert(r.areaM2, "m2", u.area);
-  const head = `${r.label} | ${r.useName ?? "no use"} | ${n(area, u.area === "ft2" ? 0 : 1)} ${u.areaSymbol} | ${n(r.occupants)}`;
+  const head = `${r.label} | ${r.useName ?? "no use"} | ${n(area, u.area === "ft2" ? 0 : 1)} ${u.areaSymbol} | ${notes.people ?? n(r.occupants)}`;
   if (g.status === "missing") return `${head} | can't calculate (${g.label}): ${g.reasons.join(" ")}`;
   const rp = g.rp ? n(to(g.rp.value, u.perPerson), 2) : "—";
   const ra = g.ra ? n(to(g.ra.value, u.perArea), 2) : "—";
   const both = VENTILATION_STANDARD_IDS.map((id) => `${SHORT[id]} ${air(r.standards[id].voz, u)}`).join(" / ");
-  return `${head} | Rp ${rp} | Ra ${ra} | Vbz ${air(g.vbz, u)} | Ez ${n(to(g.ez.value, "1"), 2)} | Voz ${air(g.voz, u)} | Exh ${air(g.exhaust, u)} | ${both}`;
+  return `${head} | Rp ${rp} | Ra ${ra} | Vbz ${air(g.vbz, u)} | Ez ${n(to(g.ez.value, "1"), 2)}${notes.ez ?? ""} | Voz ${air(g.voz, u)} | Exh ${air(g.exhaust, u)} | ${both}`;
 }
 
 export function ventilationZoneText(z: ZoneVentilation, u: VentilationUnits = US): string {
@@ -192,12 +232,14 @@ export function ventilationTableLines(table: VentilationTable, u: VentilationUni
   if (table.empty) return [table.empty];
   const lines = [table.governing?.text ?? "", u.header];
   const shown = table.spaces.slice(0, VENTILATION_TABLE_MAX_ROWS);
-  for (const r of shown) lines.push(ventilationRowText(r, u));
+  const notes = footnotes(table, shown);
+  for (const r of shown) lines.push(ventilationRowText(r, u, notes.of(r)));
   if (table.spaces.length > shown.length) lines.push(`… and ${table.spaces.length - shown.length} more spaces. Use a schedule of spaces for the whole list.`);
   for (const z of table.zones) lines.push(ventilationZoneText(z, u));
   const g = table.governing?.standard ?? "imc";
   const t = table.totals[g];
   lines.push(t.voz === null ? `Total: ${t.missing} space${t.missing === 1 ? "" : "s"} can't be calculated yet, so there is no total.` : `Total outdoor air ${air(t.voz, u)} ${u.word}; exhaust ${air(t.exhaust, u)} ${u.word} (${table.spaces[0]?.standards[g].label ?? ""}).`);
+  lines.push(...notes.lines);
   lines.push("Rates: IMC 2021 Table 403.3.1.1 and ASHRAE 62.1-2019 Table 6-1 via the space-use library (not verified against a code library record).");
   return lines.filter((l) => l !== "");
 }

@@ -18,7 +18,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   COOLING_SOLAR_HOURS,
-  roomGainSchedules,
+  roomGainSchedulesByKind,
   DEFAULT_SUPPLY_FAN,
   extractThermalEnvelopeAndAssumptions,
   type DesignDayBasisRow,
@@ -136,7 +136,7 @@ export const LOAD_REPORT_ROWS_PER_PAGE = 40;
 const pagesFor = (rows: number): number => Math.max(1, Math.ceil(rows / LOAD_REPORT_ROWS_PER_PAGE));
 
 export const LOAD_REPORT_METHOD =
-  `Design-day reference calculation: each hour from ${hourText(COOLING_SOLAR_HOURS.first)} to ${hourText(COOLING_SOLAR_HOURS.last)} solar time on every cooling design day (all 24 hours when any room follows a gain schedule), and the coldest design day for heating with no credit for sun, people or lights. Heat gains count in the hour they occur, with no storage in the building, so a sunny or heavy building can peak lower and later than shown. EnergyPlus models storage: use it to confirm the loads before final equipment selection.`;
+  `Quick estimate, not a heat balance: each hour from ${hourText(COOLING_SOLAR_HOURS.first)} to ${hourText(COOLING_SOLAR_HOURS.last)} solar time on every cooling design day (all 24 hours when any room follows a gain schedule), and the coldest design day for heating with no credit for sun, people or lights. Heat gains count in the hour they occur, with no storage in the building, so a sunny or heavy building can peak lower and later than shown. EnergyPlus is the heat balance load calculation: use it to confirm the loads before final equipment selection.`;
 
 const INDOOR_COOLING_F = 75;
 const INDOOR_HEATING_F = 70;
@@ -308,6 +308,9 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
   assumed("people", (r) => r.occupantSource, "No occupancy is given, so a general office density is assumed.");
   assumed("lighting", (r) => r.lightingSource, "No lighting power is given, so a general office value is assumed.");
   assumed("plug_loads", (r) => r.equipmentSource, "No plug load is given, so a general office value is assumed.");
+  const unrecognized = new Map<string, string[]>();
+  for (const r of env.spaceAssumptions) if (r.use && "problem" in r.use) unrecognized.set(r.use.problem, [...(unrecognized.get(r.use.problem) ?? []), labelOf(r.spaceId)]);
+  for (const [problem, where] of unrecognized) add("rooms", `${problem} General defaults stand in for the people, lights and equipment heat the room doesn't state. Link the use to a built-in one, or state the room's own values.`, where);
   const typical = env.spaceAssumptions.filter((r) => r.equipmentSource === "space_use").map((r) => labelOf(r.spaceId));
   if (typical.length > 0) add("plug_loads", "Equipment heat is the typical value for the room's use. Heat from equipment placed in the room, such as server racks or kitchen equipment, isn't counted. Add it to the room.", typical);
   assumed("outdoor_air", (r) => r.oaSource, `No outdoor air rate is given, so ${metric ? "2.4 L/s per person plus 0.3 L/s per m²" : "5 cfm per person plus 0.06 cfm per ft²"} is assumed.`);
@@ -337,7 +340,7 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     ...detail.incompleteUnits.filter((u) => u.roomPeak?.hour === last).map((u) => u.mark),
     ...rooms.filter((r) => r.roomCoolingPeak?.hour === last).map((r) => r.label),
   ];
-  if (atLast.length > 0 && !roomGainSchedules(model).bySpace.size) add("peak_hour", `The cooling peak is at ${hourText(last)} solar time, the last hour worked, so a later peak would not show here. Glass facing west to northwest can do this where evenings stay warm. Check the evening hours in EnergyPlus before you size these.`, atLast);
+  if (atLast.length > 0 && !roomGainSchedulesByKind(model).anyScheduled) add("peak_hour", `The cooling peak is at ${hourText(last)} solar time, the last hour worked, so a later peak would not show here. Glass facing west to northwest can do this where evenings stay warm. Check the evening hours in EnergyPlus before you size these.`, atLast);
   add("outdoor_air", "Room loads exclude outdoor air. With separate delivery, check the supply temperature, humidity and flow where the air enters the room or return. Count it only once.");
   const underPlenum = worked.filter((r) => r.underReturnPlenum).map((r) => labelOf(r.spaceId));
   add("supply_air", "Lighting counts once in the room. This method omits return plenum heat pickup. Check the return path separately in EnergyPlus before sizing.", underPlenum);
@@ -440,9 +443,9 @@ export const loadCalculationReportCalc = defineCalc({
   id: "mech.load_calculation_report",
   version: "1.0.0",
   domain: "mechanical",
-  title: "Load calculation report",
+  title: "Load report (quick estimate)",
   summary:
-    "One report of the building's heating and cooling loads: each unit at its own peak hour, every room, what makes up the load, whether the loads saved in the model still agree, and every input that was assumed. The same numbers as the load report sheet table.",
+    "One quick-estimate report of the building's heating and cooling loads: each unit at its own peak hour, every room, what makes up the load, whether the loads saved in the model still agree, and every input that was assumed. The same numbers as the load report sheet table.",
   codeFamily: null,
   needsModel: true,
   input: reportInput,

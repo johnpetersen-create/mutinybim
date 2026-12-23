@@ -34,11 +34,11 @@ RUN node --import tsx apps/mutinybim-web/src/build-editor.ts
 RUN node --import tsx --input-type=module -e 'import { packagePlanWorker } from "./apps/mutinybim-web/src/ifc-plan-package.ts"; await packagePlanWorker("apps/mutinybim-web/src");' \
   && chmod 0444 apps/mutinybim-web/src/ifc-plan-worker.mjs
 
-# The script runner's two files, root-owned and read-only: the box runs only this copy.
+# The script runner files, root-owned and read-only: the box runs only this copy.
 RUN node --import tsx packages/bim-script-runner/src/build.ts /usr/local/lib/mutinybim/script-runner \
   && chown -R root:root /usr/local/lib/mutinybim \
   && chmod 0755 /usr/local/lib/mutinybim /usr/local/lib/mutinybim/script-runner \
-  && chmod 0644 /usr/local/lib/mutinybim/script-runner/script-runner.cjs /usr/local/lib/mutinybim/script-runner/script-child.cjs
+  && chmod 0644 /usr/local/lib/mutinybim/script-runner/script-runner.cjs /usr/local/lib/mutinybim/script-runner/script-child.cjs*
 
 RUN groupadd --system --gid 10001 mutinybim \
   && useradd --system --uid 10001 --gid 10001 mutinybim \

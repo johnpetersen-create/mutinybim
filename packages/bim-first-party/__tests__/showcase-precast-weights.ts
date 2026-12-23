@@ -60,9 +60,21 @@ const S602_WEIGHT_WARNINGS = [
   ...["SC-1", "SC-2", "SC-3", "SC-4"].map((mark) => `${mark}'s section "" isn't in the catalogue, so its own weight isn't counted`),
 ];
 
+/** A-203's two rectangular beams and their four posts: the check there reads only their shape. */
+const A203_WEIGHT_WARNINGS = [
+  ...[1, 2].map((n) => `B-${n}'s section "Beam" isn't in the catalogue, so its own weight isn't counted`),
+  ...[1, 2, 3, 4].map((n) => `P-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`),
+];
+
+/** A-204's header and post inside its stud wall: the check there reads only their shape. */
+const A204_WEIGHT_WARNINGS = [
+  "HDR-1's section \"Beam\" isn't in the catalogue, so its own weight isn't counted",
+  "BUP-1's section \"\" isn't in the catalogue, so its own weight isn't counted",
+];
+
 /** Every reported problem, so missing warnings and unexpected ones both fail. */
 export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
   ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
-
+  ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS,
 ].sort();

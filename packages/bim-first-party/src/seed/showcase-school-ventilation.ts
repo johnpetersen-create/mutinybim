@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTable } from "./showcase-table";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { partDefinition, type Command, type ElementId, type ModelState, type ParamDef, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
-import { evaluateMultiZoneSystemFromModel, ventilationTableLines, ventilationTableOf, type MultiZoneVentilationResult } from "@permitzip/bim-pack-mechanical";
+import { EZ_COOLING_KEY, EZ_COOLING_REASON_KEY, EZ_HEATING_KEY, EZ_HEATING_REASON_KEY, evaluateMultiZoneSystemFromModel, OCCUPANT_DIVERSITY_KEY, OCCUPANT_DIVERSITY_REASON_KEY, ventilationTableLines, ventilationTableOf, type MultiZoneVentilationResult } from "@permitzip/bim-pack-mechanical";
+import { resolveSpaceInternalLoads } from "@permitzip/bim-pack-thermal";
+import { convert } from "@permitzip/bim-units";
 
 const FT = 304.8;
 // Far outside the campus, north-east of every other study.
@@ -28,6 +31,15 @@ const rect = (xFt: number, yFt: number, wFt: number, dFt: number): Vec2[] => [pt
  * whole-building check reads every room (lighting levels, the envelope, loads),
  * and three bare rooms would fail the campus's own. The sheet prints what the
  * ventilation engine says of them; the `school-ventilation` example draws them.
+ *
+ * "Occupant counts entered by hand" enters two counts in another copy: 30 in
+ * the classroom (table 23) and 12 in the gym (table 35), each with its source
+ * and justification, and stores the gym's Ez for warm air and RTU-S1's
+ * occupant diversity. The gym then needs 20 × 12 + 0.18 × 5,000 = 1,140 cfm,
+ * and still needs approval. The counts and reasons are made up.
+ *
+ * The last table gives the rooms uses from a made-up firm's code table and
+ * reads what their loads take by default (`library-use-loads` example).
  */
 export const SCHOOL_VENTILATION = {
   sheetId: "sheet-m306-school-ventilation",
@@ -38,15 +50,16 @@ export const SCHOOL_VENTILATION = {
   zones: { classroom: "zone-m306-classroom", art: "zone-m306-art", gym: "zone-m306-gym" },
 } as const;
 
+const OCCUPANCY_ZONE = "zone-m306-entered-counts";
 const { sheetId, levelId, unitId, fanId, spaces, zones } = SCHOOL_VENTILATION;
 
 const airflow = (name: string, label: string): ParamDef => ({ name, label, kind: "number", unit: "cfm", min: 0 });
 
 /** A plain box that states its airflows: enough for a zone to be served by it and for the air balance to read it. */
-const statedAirflowType = (typeName: string, size: [number, number, number], params: readonly ParamDef[]) =>
+const statedAirflowType = (typeName: string, size: [number, number, number], params: readonly ParamDef[], category: "generic" | "mechanical_equipment" = "generic") =>
   partDefinition("School ventilation study", {
     typeName,
-    category: "generic",
+    category,
     typeParams: [],
     typeValues: {},
     instanceParams: [...params],
@@ -56,7 +69,7 @@ const statedAirflowType = (typeName: string, size: [number, number, number], par
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: "showcase" },
   });
-const unitType = statedAirflowType("Rooftop unit · stated airflows", [2400, 1500, 1200], [airflow("supply_cfm", "Supply airflow"), airflow("outdoor_cfm", "Outdoor airflow")]);
+const unitType = statedAirflowType("Rooftop unit · stated airflows", [2400, 1500, 1200], [airflow("supply_cfm", "Supply airflow"), airflow("outdoor_cfm", "Outdoor airflow")], "mechanical_equipment");
 const fanType = statedAirflowType("Exhaust fan · stated airflow", [600, 600, 450], [airflow("exhaust_cfm", "Exhaust airflow")]);
 
 /** The rooms, their zones, the unit that serves them and the art room's fan. Run on a copy: see `showcaseSchoolVentilationSheet`. */
@@ -101,6 +114,20 @@ export function schoolVentilationStudy(model: ModelState, run: SeedRunner): { re
   return { asDrawn, fanRaised };
 }
 
+/** The study with two counts entered by hand and their reasons, the gym's Ez for each supply case and the unit's diversity. */
+export function schoolOccupancyStudy(asDrawn: ModelState, run: SeedRunner): ModelState {
+  return run(asDrawn, [
+    { type: "edit_space", spaceId: spaces.classroom, occupants: 30, occupantsBasis: { source: "owner_count", justification: "Two sections share the room for testing", reference: "Owner's program" } },
+    { type: "edit_space", spaceId: spaces.gym, occupants: 12, occupantsBasis: { source: "owner_count", justification: "Classes are limited to 12 people", reference: "Owner's class schedule", approval: { status: "requested", by: "the code official" } } },
+    { type: "set_element_values", elementIds: [spaces.gym], values: { [EZ_COOLING_KEY]: 1, [EZ_COOLING_REASON_KEY]: "Ceiling supply of cool air", [EZ_HEATING_KEY]: 0.8, [EZ_HEATING_REASON_KEY]: "Ceiling supply of warm air, ceiling return" } },
+    { type: "set_element_values", elementIds: [unitId], values: { [OCCUPANT_DIVERSITY_KEY]: 0.8, [OCCUPANT_DIVERSITY_REASON_KEY]: "Gym classes come from the classrooms" } },
+    // 30 people need more supply air than 23 did.
+    { type: "set_element_values", elementIds: [zones.classroom], values: { supply_cfm: 1800 } },
+    { type: "set_parameters", id: unitId, scope: "instance", values: { supply_cfm: 8300 } },
+    { type: "create_zone", zoneId: OCCUPANCY_ZONE, name: "School · Entered counts", purpose: "thermal", spaceIds: [spaces.classroom, spaces.art, spaces.gym] },
+  ]);
+}
+
 const cfm = (value: number | null | undefined): string => (value === null || value === undefined ? "—" : `${Math.round(value).toLocaleString("en-US")} cfm`);
 const multiZone = (model: ModelState): MultiZoneVentilationResult => evaluateMultiZoneSystemFromModel(model.elements, unitId as ElementId, { standard: "imc" });
 
@@ -113,6 +140,30 @@ function recirculationLine(system: MultiZoneVentilationResult): string {
   return `RTU-S1: within the limit. Up to ${(group.share * 100).toFixed(1)}% of its supply air can be air recirculated from the art room (${cfm(group.suppliedCfm)} supplied, less ${cfm(group.exhaustCfm)} of exhaust); the limit is ${group.maxSupplyFraction * 100}%.`;
 }
 
+/** The study's rooms with uses from a made-up firm's code table, which carries its own ids: what their loads take by default. */
+const FIRM_USES = [
+  { room: spaces.classroom, name: "Classrooms (ages 5-8)" },
+  { room: spaces.gym, name: "Gym, stadium, arena (play area)" },
+  { room: spaces.art, name: "Maker space" },
+  { room: spaces.art, name: "Maker space", builtinUseId: "art_classroom" },
+] as const;
+
+/** One line per use: the built-in use it follows, and the heat its people, lights and equipment then give off. */
+export function firmUseLoadLines(asDrawn: ModelState): string[] {
+  const perFt2 = (wPerM2: number): string => convert(wPerM2, "W/m2", "W/ft2").toFixed(2);
+  const from = (source: string): string => (source === "space_use" ? "use" : "general default");
+  return [
+    "Use in the firm's table | Built-in use it follows | Matched by | Heat per person W | Lights W/ft² | Equipment W/ft²",
+    ...FIRM_USES.map(({ room, name, ...link }) => {
+      const space = asDrawn.elements[room];
+      if (space?.kind !== "space") throw new Error(`The school ventilation study has no room ${room}`);
+      const { use, gains, lpdWPerM2, plugLoadWPerM2, sources } = resolveSpaceInternalLoads(asDrawn, { ...space, use: { libraryId: "example-code-table", useId: "example.use", name, rates: [], ...link } }, 100);
+      const matched = use && "matchedBy" in use ? use : null;
+      return [name, matched?.builtinName ?? "None: not recognized", matched ? (matched.matchedBy === "link" ? "Stated link" : "Row name") : "—", `${gains.people.heatW.value} (${from(gains.people.heatW.source)})`, `${perFt2(lpdWPerM2)} (${from(sources.lighting)})`, `${perFt2(plugLoadWPerM2)} (${from(sources.equipment)})`].join(" | ");
+    }),
+  ];
+}
+
 /**
  * The sheet. The study is drawn with `run` in a copy that is thrown away, so the campus keeps its rooms, its
  * lighting levels and its envelope.
@@ -123,7 +174,11 @@ export function showcaseSchoolVentilationSheet(model: ModelState, run: SeedRunne
   const tables = [zones.classroom, zones.art, zones.gym].map((zoneId) => ventilationTableLines(ventilationTableOf(asDrawn.elements, { kind: "zone", zoneId: zoneId as ElementId })));
   // The study is stored words in the units it was drawn in, so the area's unit sits once in the column head, not on every number.
   const heads = (tables[0]?.find((line) => line.startsWith("Space | ")) ?? "").replace(" | Area | ", " | Area ft² | ");
-  const roomLines = tables.map((lines) => (lines.find((line) => /^S10\d /.test(line)) ?? "").replace(/ \| ([\d,]+) ft² \| /, " | $1 | "));
+  const roomLine = (line: string): string => line.replace(/ \| ([\d,]+) ft² \| /, " | $1 | ");
+  const roomLines = tables.map((lines) => roomLine(lines.find((line) => /^S10\d /.test(line)) ?? ""));
+  const entered = schoolOccupancyStudy(asDrawn, run);
+  const enteredLines = ventilationTableLines(ventilationTableOf(entered.elements, { kind: "zone", zoneId: OCCUPANCY_ZONE as ElementId }));
+  const enteredSystem = multiZone(entered);
   const rates = tables[0]?.find((line) => line.startsWith("Rates: ")) ?? "";
   const { catalog } = spaceUseCatalog();
   const art = catalog.get("art_classroom");
@@ -148,7 +203,7 @@ export function showcaseSchoolVentilationSheet(model: ModelState, run: SeedRunne
       "Three rooms of a school wing on rooftop unit RTU-S1 (7,400 cfm supply, 3,000 cfm outdoor air). Each room takes its people, outdoor air and exhaust from its space use: classrooms for ages 5 to 8, art classrooms, and gym play areas. Nothing was typed on a room.",
       "The numbers below are the ventilation engine's, read from the three rooms drawn in a copy of this model when the Showcase was built. The rooms are not saved here: every whole-building check reads every room, and three bare rooms would count against the campus. This sheet does not change when the model does. Run the school-ventilation example to draw the rooms and read the same numbers live.",
     ]),
-    note("rooms", 76, "OUTDOOR AIR AND EXHAUST BY ROOM", [heads, ...roomLines, rates]),
+    showcaseTable(sheetId, "note-m306-rooms", 3.2, 45, 76, 680, "OUTDOOR AIR AND EXHAUST BY ROOM", [heads, ...roomLines, rates].filter(Boolean)),
     note("cites", 124, "WHERE EACH RATE COMES FROM", [
       `S101: ${citeOf("classroom_5_8")}.   S102: ${citeOf("art_classroom")}.   S103: ${citeOf("gym_play_area")}.`,
       art?.recirculation ? `Art classrooms: ${art.recirculation.why} (${art.recirculation.cite.code} ${art.recirculation.cite.edition ?? ""} ${art.recirculation.cite.clause})` : "",
@@ -158,6 +213,24 @@ export function showcaseSchoolVentilationSheet(model: ModelState, run: SeedRunne
       `With EF-S1 at 700 cfm, the exhaust the use requires: ${recirculationLine(before)}`,
       `With EF-S1 raised to 900 cfm: ${recirculationLine(after)}`,
       `RTU-S1 outdoor air: ${cfm(before.unitOutdoorAirCfm)} against a required intake of ${cfm(before.votCfm)} (${before.unitComparison}).`,
+    ]),
+    note("firm-uses", 206, "LOADS WHEN THE USE COMES FROM A FIRM'S OWN CODE TABLE", [
+      "People, lights and equipment heat are kept by built-in use. A use from another library follows a stated link, or the built-in use with the same code table row name. Nothing is guessed from a similar name: an unmatched use keeps the general defaults, and the assumptions report names it. Some built-in uses have no lighting or equipment value yet and take the general default too.",
+    ]),
+    showcaseTable(sheetId, "note-m306-firm-use-loads", 3.2, 45, 226, 680, "LOAD DEFAULTS BY USE", firmUseLoadLines(asDrawn)),
+    note("entered-counts", 282, "OCCUPANT COUNTS ENTERED BY HAND", [
+      "The same three rooms with two counts entered in place of the table's, each with its source and justification. The classroom's supply is raised to 1,800 cfm and RTU-S1's to 8,300 cfm. The table prints both counts, and a footnote carries the reason and any approval still needed. The counts and reasons are made up.",
+    ]),
+    showcaseTable(sheetId, "note-m306-entered-counts-table", 3.2, 45, 300, 680, "OUTDOOR AIR WITH ENTERED COUNTS", [
+      heads,
+      // A field block reads [ ] as an optional group, so the footnote marks are escaped.
+      ...enteredLines.filter((line) => /^S10\d /.test(line)).map((line) => roomLine(line).replace(/[[\]]/g, "\\$&")),
+    ]),
+    note("entered-counts-why", 340, "WHY EACH COUNT STANDS", [
+      ...enteredLines.filter((line) => /^\[\d+\] /.test(line)),
+      ...enteredSystem.steps.filter((step) => step.label === "Occupant diversity (D)" || step.label === "Cooling and heating supply").map((step) => `${step.label}: ${step.detail.replace(/[^.]$/, "$&.")}`),
+      ...enteredSystem.issues.filter((issue) => /credited twice/.test(issue.message)).map((issue) => `Check: ${issue.message}`),
+      `RTU-S1 outdoor air: ${cfm(enteredSystem.unitOutdoorAirCfm)} against a required intake of ${cfm(enteredSystem.votCfm)} (${enteredSystem.unitComparison}).`,
     ]),
   ];
 }

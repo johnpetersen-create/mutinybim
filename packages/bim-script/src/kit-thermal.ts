@@ -22,11 +22,15 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  GAIN_KIND_SCHEDULE_PARAM,
   GAIN_SCHEDULE_PARAM,
   GAINS_ALWAYS_ON,
   RETURN_AIR_PATH_PARAM,
+  SPACE_GAIN_PARAM,
   SPACE_THERMAL_PARAM,
   UNIT_AIR_ANALYSIS,
+  UNIT_VENTILATION_CHART_ID,
+  VentilationControlRefusal,
   buildApplyScenarioCommands,
   compareScenarios,
   compileModelToEpJson,
@@ -34,7 +38,9 @@ import {
   iecc2021EnvelopeLimits,
   ashrae901LimitSet,
   ashrae901LimitsForClimateZone,
+  resolveRoomGainInputs,
   resolveSiteClimate,
+  savedVentilation,
   synthesizeClimateZoneEpw,
   validateEpJsonDocument,
   verifyEquipmentCutSheet,
@@ -64,13 +70,31 @@ import {
   type ScenarioEvaluationEntry,
   type ThermalLoadBasis,
   type ThermalMassMode,
+  type CompiledVentilation,
+  type SavedVentilation,
+  type VentilationChartShows,
+  type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { building, type PlanPoint } from "./kit-building";
+import { documents } from "./kit-documents";
 import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onCompleteWorking, onWorking, onWorkingIfAny } from "./working";
+
+export type {
+  CompiledUnitVentilation,
+  CompiledVentilation,
+  ContaminantRunInput,
+  RoomContaminantInput,
+  SavedVentilation,
+  SavedVentilationDay,
+  UnitVentilationControlInput,
+  VentilationChartShows,
+  VentilationControl,
+  VentilationRunOptions,
+} from "@permitzip/bim-pack-thermal";
 
 export type {
   DesignOutdoorAirSource,
@@ -149,6 +173,11 @@ export interface CompileEpJsonSpec {
   readonly annual?: boolean | CompileEpJsonAnnualSpec;
   /** Indoor design relative humidity, a fraction in `(0, 1)` (default `0.5`): what the ideal-loads systems dehumidify to in a design-day run. */
   readonly indoorRelativeHumidity?: number;
+  /**
+   * Simulate CO2, one other contaminant and each unit's outdoor airflow control. A unit's control comes from its data
+   * (`PartBuilder.ventilationControl`) or its sequence of operation, unless `units` gives a trial for this run.
+   */
+  readonly ventilation?: VentilationRunOptions;
   /** Include the full epJSON document object in the result (default `true`; pass `false` for compact `ctx.report` payloads). */
   readonly includeEpJson?: boolean;
   /** Maximum number of `surfaceThermalAssemblies` entries returned (default `50`, max `500`). */
@@ -206,6 +235,8 @@ export interface CompileEpJsonSummary {
    */
   readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly hvacTopology?: HvacTopologySummary;
+  /** Each unit's outdoor airflow control as compiled, and where it was read, when `ventilation` asked for it. */
+  readonly ventilation?: CompiledVentilation;
   readonly annualRunPeriod?: EpJsonCompileResult["annualRunPeriod"];
   /** The site's climate zone and where it came from; `warning` is set unless it was authored. */
   readonly climate: ResolvedSiteClimate;
@@ -242,6 +273,8 @@ export interface RoomGainScheduleSpec {
   readonly rooms: readonly string[];
   /** An operating schedule's key, `"always_on"` for rooms that run all night, or null to follow the unit that serves them. */
   readonly schedule: string | null;
+  /** Only the people, the lights or the equipment. With null they follow the room's shared hours again. Left out: the shared hours of all three. */
+  readonly only?: "people" | "lighting" | "equipment";
 }
 
 /** A ceiling return plenum over rooms on one level (`thermal.returnPlenum`). */
@@ -260,7 +293,7 @@ export interface ReturnPlenumSpec {
   readonly name?: string;
   /** Rooms under it that return their air in duct instead. */
   readonly ductedRooms?: readonly string[];
-  /** Share of the rooms' lighting heat the return air carries off at the lights, percent, from the light's data. Leave it out when it isn't known: all of it stays in the room. */
+  /** Percent of lighting heat carried off by return air. Omit to keep each room's setting. With its radiant and visible shares, the total must be at most 100%. */
   readonly lightingToReturnPct?: number;
 }
 
@@ -317,6 +350,11 @@ export interface RunEnergyPlusSpec {
   readonly supplyAirHeatingDeltaTC?: number;
   /** Envelope infiltration rate in air changes per hour (ACH). */
   readonly infiltrationAch?: number;
+  /**
+   * Simulate CO2, one other contaminant and each unit's outdoor airflow control, and report them by room and unit
+   * (`summary.ventilation`). With `writeback`, `ventilationResult` reads them from the model. Design-day runs only.
+   */
+  readonly ventilation?: VentilationRunOptions;
   /** Worker request timeout in milliseconds. */
   readonly timeoutMs?: number;
   /**
@@ -325,6 +363,27 @@ export interface RunEnergyPlusSpec {
    * or partly solved space is left as it is and listed in the summary's `writebackSkipped`.
    */
   readonly writeback?: boolean;
+}
+
+/** What `placeVentilationChart` draws. */
+export interface VentilationChartSpec {
+  readonly unit: string | { readonly id: string };
+  /** `co2`: the unit's sensor against its most crowded room. `outdoor_air`: the airflow against what the rooms need. */
+  readonly show: VentilationChartShows;
+  /** A design day from `ventilationResult`. Absent: the one with the most CO2. */
+  readonly designDay?: string;
+  readonly id?: string;
+  readonly title?: string;
+}
+
+/** The model compiled, with missing CO2 or ventilation inputs refused in the kit's own words. */
+function compileOrRefuse(where: string, model: ModelState, options: EpJsonCompileOptions): EpJsonCompileResult {
+  try {
+    return compileModelToEpJson(model, options);
+  } catch (error) {
+    if (error instanceof VentilationControlRefusal) throw new ScriptRunError(`${where}: ${error.message}`);
+    throw error;
+  }
 }
 
 /** The saved EnergyPlus result of one packaged unit. */
@@ -532,6 +591,16 @@ export const thermal = {
         const room = model.elements[asElementId(id)];
         if (room?.kind !== "space") throw new ScriptRunError(`${what}: "${id}" isn't a room this script read or made.`);
         if (spaceRoleOf(room) === "plenum") throw new ScriptRunError(`${what}: "${id}" is already a plenum. Name a room below it.`);
+        if (pct !== undefined) {
+          // Check the complete lighting split before changing any of the rooms or drawing the plenum.
+          const { lightingToReturnPct, lightingRadiantPct, lightingVisiblePct } = SPACE_GAIN_PARAM;
+          const [problem] = resolveRoomGainInputs({
+            [lightingToReturnPct]: pct,
+            [lightingRadiantPct]: room.values?.[lightingRadiantPct],
+            [lightingVisiblePct]: room.values?.[lightingVisiblePct],
+          }, undefined).problems;
+          if (problem) throw new ScriptRunError(`${what}: check room "${id}". Its return, radiant and visible lighting shares must each be from 0 to 100% and total at most 100%.`);
+        }
         const on = room.levelId ? model.elements[room.levelId] : undefined;
         if (on?.kind !== "level") throw new ScriptRunError(`${what}: room "${id}" is on no level.`);
         return on;
@@ -553,8 +622,8 @@ export const thermal = {
   /**
    * Sets when rooms' people, lights and equipment run on a cooling design day
    * and in a weather-file run. Rooms without a setting follow the operating schedule of the unit their
-   * zone names. Use `"always_on"` for a server room. Make a schedule with
-   * `thermal.upsertSchedule`.
+   * zone names. Use `"always_on"` for a server room, and `only` for the hours of
+   * one of the three. Make a schedule with `thermal.upsertSchedule`.
    */
   roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void {
     const what = "thermal.roomGainSchedule";
@@ -567,7 +636,7 @@ export const thermal = {
       const type = organizationOf(model).operatingScheduleByKey.get(key)?.entry.schedule.valueType;
       if (type !== "fraction" && type !== "on_off") throw new ScriptRunError(`${what}: "${key}" isn't an operating schedule of shares from 0 to 1 in this model. Make one with thermal.upsertSchedule, and read it.`);
     });
-    ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [GAIN_SCHEDULE_PARAM]: key ?? null } });
+    ctx.edit({ type: "set_element_values", elementIds: spec.rooms.map(asElementId), values: { [spec.only ? GAIN_KIND_SCHEDULE_PARAM[spec.only] : GAIN_SCHEDULE_PARAM]: key ?? null } });
   },
   /**
    * Pure synchronous in-script EnergyPlus 26.1 epJSON compilation on the script's
@@ -599,8 +668,9 @@ export const thermal = {
         ...(opts.hvacOptions !== undefined ? { hvacOptions: opts.hvacOptions } : {}),
         ...(annualOpts !== undefined ? { annual: annualOpts } : {}),
         ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
+        ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
       };
-      const compiled = compileModelToEpJson(model, compileOpts);
+      const compiled = compileOrRefuse("thermal.compileEpJson", model, compileOpts);
       const validation = validateEpJsonDocument(compiled.epJson);
 
       const maxAssemblies = Math.max(
@@ -662,6 +732,7 @@ export const thermal = {
         openingFits: compiled.openingFits.slice(0, MAX_REPORTED_OPENING_FITS),
         splitRooms: compiled.splitRooms.slice(0, MAX_REPORTED_SPLIT_ROOMS),
         ...(compiled.hvacTopology !== undefined ? { hvacTopology: compiled.hvacTopology } : {}),
+        ...(compiled.ventilation !== undefined ? { ventilation: compiled.ventilation } : {}),
         ...(compiled.annualRunPeriod !== undefined ? { annualRunPeriod: compiled.annualRunPeriod } : {}),
         climate: compiled.climate,
         defaultDesignDays: compiled.defaultDesignDays,
@@ -778,6 +849,7 @@ export const thermal = {
       ...(opts.supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC: opts.supplyAirDeltaTC } : {}),
       ...(opts.supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC: opts.supplyAirHeatingDeltaTC } : {}),
       ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
+      ...(opts.ventilation !== undefined ? { ventilation: opts.ventilation } : {}),
       ...(opts.timeoutMs !== undefined ? { timeoutMs: Math.round(opts.timeoutMs) } : {}),
     };
 
@@ -807,6 +879,28 @@ export const thermal = {
       const saved = analysisResultOf(model.elements, id, UNIT_AIR_ANALYSIS);
       if (!saved) return { status: "not_simulated", run: null, values: [], parts: [], notes: [] };
       return { status: analysisResultStatus(model, saved), run: analysisResultWords(saved), values: saved.values, parts: saved.parts, notes: saved.notes };
+    });
+  },
+
+  /**
+   * The saved CO2 and outdoor airflow of a unit, or the CO2 of a room, by
+   * design day and hour. `runEnergyPlus({ ventilation, writeback: true })` saves them.
+   */
+  ventilationResult(ctx: ScriptContext, unitOrRoom: string | { readonly id: string }): SavedVentilation {
+    return onCompleteWorking(ctx, "thermal.ventilationResult", (model): SavedVentilation => {
+      const id = asElementId((typeof unitOrRoom === "string" ? unitOrRoom : unitOrRoom.id).trim());
+      const kind = model.elements[id]?.kind;
+      if (kind !== "part" && kind !== "space") throw new ScriptRunError(`thermal.ventilationResult: ${id} isn't a placed unit or a room in the model.`);
+      return savedVentilation(model, id);
+    });
+  },
+
+  /** Places a live chart of a unit's saved CO2 or outdoor airflow over a design day. It says so when the model changed after the run. */
+  placeVentilationChart(ctx: ScriptContext, sheet: string, box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure }, spec: VentilationChartSpec): string {
+    return documents.placeChart(ctx, sheet, UNIT_VENTILATION_CHART_ID, box, {
+      ...(spec.id !== undefined ? { id: spec.id } : {}),
+      ...(spec.title !== undefined ? { title: spec.title } : {}),
+      params: { unit: typeof spec.unit === "string" ? spec.unit : spec.unit.id, show: spec.show, ...(spec.designDay !== undefined ? { designDay: spec.designDay } : {}) },
     });
   },
 

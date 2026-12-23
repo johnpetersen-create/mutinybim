@@ -26,6 +26,7 @@ import {
   type ServerMessage,
 } from "../src";
 import { TERMINAL_VIEW, cfmToSi, terminalPlanner, terminalScheduleEvaluator } from "./support/terminal-schedule";
+import { startScheduleWorker, type ScheduleWorkerInbound } from "../src/schedules/local-runner";
 import { airflowOf } from "@permitzip/bim-pack-mechanical";
 
 class Net {
@@ -467,4 +468,17 @@ describe("standalone runner (no model server)", () => {
     expect(evaluator.counts.opens).toBe(1);
     connection.dispose();
   });
+});
+
+it("checks the model envelope before loading a schedule worker", () => {
+  let receive: (event: { data: ScheduleWorkerInbound }) => void;
+  startScheduleWorker({
+    postMessage: jest.fn(),
+    addEventListener: (_, listener) => { receive = listener; },
+  }, terminalScheduleEvaluator());
+  const load = (model: string) => receive({ data: { type: "load", model } });
+  const valid = { modelId: "worker", revision: 0, elements: {}, connections: [], settings: {} };
+  expect(() => load(JSON.stringify({ ...valid, elements: [] }))).toThrow(/schedule worker/i);
+  expect(() => load("{")).toThrow(/schedule worker/i);
+  expect(() => load(JSON.stringify({ ...valid, future: true }))).not.toThrow();
 });

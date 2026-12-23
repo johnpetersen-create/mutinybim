@@ -5,13 +5,30 @@
  * drawing reads. A category switched off is not drawn or picked; one set to
  * halftone draws see-through.
  */
-import { disciplineTone, displayResolver, elementLook, isPlannedDate, leftOutOfDisciplineView, lookTone, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { disciplineTone, displayResolver, elementLook, phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, lookTone, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
-export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string };
+export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string; readonly viewType?: ViewElement["viewType"] };
 
 const SHOWN: ElementDisplay = { visible: true, halftone: false, dashed: false };
 const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false };
+
+function playbackDateOf(ctx: DisplayContext | null): string | null {
+  return ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? ctx.plannedDate : null;
+}
+
+/** The display choices with the phase 4D playback has reached, when it follows the linked phases. */
+function shownContextOf(model: ModelState, ctx: DisplayContext | null): DisplayContext | null {
+  const plannedDate = playbackDateOf(ctx);
+  const playbackPhase = plannedDate && ctx?.followPlannedPhase === true ? plannedPhaseAt(model, plannedDate) : null;
+  return ctx && playbackPhase ? { ...ctx, phaseId: playbackPhase.id } : ctx;
+}
+
+/** What stands in the phase the live model shows, so its walls join and are cut as the printed view's are. Undefined for the free model: everything stands. */
+export function liveStandingOf(model: ModelState, ctx: DisplayContext | null): PhaseStanding | undefined {
+  const shown = shownContextOf(model, ctx);
+  return shown ? phaseStandingOf(model, shown) : undefined;
+}
 
 /**
  * Null when nothing narrows the live model (no open view and no display
@@ -20,9 +37,8 @@ const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false 
  * linked phase only when explicitly selected for this playback session.
  */
 export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
-  const plannedDate = ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? ctx.plannedDate : null;
-  const playbackPhase = plannedDate && ctx?.followPlannedPhase === true ? plannedPhaseAt(model, plannedDate) : null;
-  const shown = ctx && playbackPhase ? { ...ctx, phaseId: playbackPhase.id } : ctx;
+  const plannedDate = playbackDateOf(ctx);
+  const shown = shownContextOf(model, ctx);
   const resolve = shown ? displayResolver(model, shown) : null;
   const lookView = view?.props ? view : null;
   const planned = plannedDate ? plannedStateResolver(model.elements, plannedDate) : null;
@@ -47,13 +63,13 @@ export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, vie
 /**
  * In plan, the live model leaves out what the plan's printed drawing leaves
  * out, by the same tests: work wholly above the view's top or below its
- * bottom (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
+ * bottom, and a roof above its cut (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
  * other disciplines' runs (`leftOutOfDisciplineView`). Null outside plan, or
  * when the view leaves nothing out.
  */
 export function liveViewRangeExcludes(model: ModelState, view: CategoryView | null, planMode: boolean): ((el: BimElement) => boolean) | null {
   if (!planMode || !view?.props) return null;
-  const range = planViewRangeExcludes(model, { viewType: "floor_plan", props: view.props });
+  const range = planViewRangeExcludes(model, { viewType: view.viewType === "ceiling_plan" ? "ceiling_plan" : "floor_plan", props: view.props });
   if (!view.props.discipline) return range;
   return (el) => leftOutOfDisciplineView(view, el) || (range?.(el) ?? false);
 }

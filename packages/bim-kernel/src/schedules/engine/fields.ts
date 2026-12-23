@@ -3,9 +3,13 @@ import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } fr
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
 import type { FieldDef, FieldReadContext, FieldValue, Registry, RelationshipDef } from "../../registry/types";
-import { elementsOfKind } from "../../store";
+import { elementsOfKind, elementValues } from "../../store";
 import type { BimElement, ModelState, ParamValue } from "../../types";
+import { storedOrTypeValue, valuesTypeOf } from "../../fields/pack-parameters";
 import { isRelationshipField, isResolvableFieldPath } from "../../fields/resolver";
+import { FIRST_PARTY_PACK_IDS } from "../../packs/first-party/manifests";
+import { RESERVED_PACK_NAMESPACES } from "../../packs/contract";
+import { buildClassIndex } from "../../registry/recognition";
 import { BASE_FIELDS as LEGACY_BASE_FIELDS, DUCT_FIELDS as LEGACY_DUCT_FIELDS, legacyScheduleRecord, PANEL_FIELDS, PIPE_FIELDS as LEGACY_PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS as LEGACY_SHEET_FIELDS } from "../records";
 import type { CellValue, ColumnWriter, ValueType } from "./types";
 
@@ -17,7 +21,8 @@ import type { CellValue, ColumnWriter, ValueType } from "./types";
  * level, part parameters, duct values and the live electrical fields of
  * `fields/resolver.ts`) reads through `legacyScheduleRecord`, typed with the
  * `PARAM_UNITS` → unit adapter, so every v1 schedule reads into v2 unchanged.
- * Quantities always leave here in canonical SI.
+ * Quantities always leave here in canonical SI. Last, a value elements store
+ * that nothing declares reads under its own key (`FieldReaders.stored`).
  */
 
 export type Elements = ModelState["elements"];
@@ -49,6 +54,8 @@ export interface PathReader {
   readonly deps?: FieldDef["deps"];
   /** The value can reach many elements (needs an aggregate or expand column). */
   readonly many: boolean;
+  /** Reads a value elements store that no field declares: the kind of value they held when it was typed (`FieldReaders.stored`). */
+  readonly stored?: StoredShape;
   /** Depends on model state no read set captures (v1 live electrical fields): every change re-reads it. */
   readonly coarse: boolean;
   /** The registry field's own rule for adding values across rows (`FieldDef.aggregation`); absent: the kind's. */
@@ -368,13 +375,121 @@ export function legacyReader(path: string, elements: Elements, categories?: Read
   return paramPathReader(path, elements, categories);
 }
 
+// ---------------------------------------------------------------- values nothing declares
+
+/** The kind of value elements store under one name; `mixed` when they disagree. */
+export type StoredShape = "text" | "number" | "boolean" | "mixed";
+
+function shapeOf(v: unknown): StoredShape | null {
+  return typeof v === "string" ? "text" : typeof v === "boolean" ? "boolean" : typeof v === "number" ? "number" : null;
+}
+
+/** Every key these elements, or their element types, hold a value under, and what kind of value. One pass; each type is read once. */
+function storedShapes(elements: Elements, of: Iterable<BimElement>): ReadonlyMap<string, StoredShape> {
+  const out = new Map<string, StoredShape>();
+  const types = new Set<BimElement>();
+  const note = (el: BimElement): void => {
+    if (!("values" in el) || !el.values) return;
+    for (const [key, value] of Object.entries(el.values)) {
+      const shape = shapeOf(value);
+      if (!shape) continue;
+      const seen = out.get(key);
+      if (seen !== shape) out.set(key, seen === undefined ? shape : "mixed");
+    }
+  };
+  for (const el of of) {
+    note(el);
+    const type = valuesTypeOf(el, elements);
+    if (type && !types.has(type)) {
+      types.add(type);
+      note(type);
+    }
+  }
+  return out;
+}
+
+/** `demo.pour_date` reads as POUR DATE: the namespace says whose value it is, not what it is. */
+function storedLabel(key: string): string {
+  return key.replace(/^[^.:]*[.:]/, "").replace(/[._:]/g, " ").toUpperCase();
+}
+
+/**
+ * Namespaces the product keeps its own records under without a class or a
+ * field to say so (`opening.cut_above_mm`). A test on the Showcase fails when
+ * one is missing: declare the value as a field, or add its namespace here.
+ */
+const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "space", "structural"];
+
+const namespaceOf = (id: string): string | null => /^([^.:]+)[.:]/.exec(id)?.[1] ?? null;
+
+const namespacesByRegistry = new WeakMap<Registry, ReadonlySet<string>>();
+
+/**
+ * Whether a stored key is the product's or an add-on's record, not a person's
+ * own value: its namespace is one the registry's classes and fields use, or it
+ * has none. Such a value can be shown by name, but isn't offered or typed over.
+ */
+function isRecordKey(registry: Registry, key: string): boolean {
+  const namespace = namespaceOf(key);
+  if (namespace === null) return true;
+  let taken = namespacesByRegistry.get(registry);
+  if (!taken) {
+    const ids = [...registry.listClasses({ includeAbstract: true }).map((c) => c.id), ...registryPathsOf(registry)];
+    namespacesByRegistry.set(registry, (taken = new Set([...RECORD_NAMESPACES, ...ids.flatMap((id) => namespaceOf(id) ?? [])])));
+  }
+  return taken.has(namespace);
+}
+
+/**
+ * A value stored with `set_element_values` under a key no field declares. A
+ * number has no unit on record, so it stays a plain number. Where elements
+ * disagree on the kind of value the column reads as text and is locked, so
+ * typing in it can't turn a stored number into text.
+ */
+function storedReader(key: string, shape: StoredShape, record: boolean): PathReader {
+  const label = storedLabel(key);
+  const written = record ? { writer: null, lockedReason: `${key} is kept by MutinyBIM or an add-on; change it where it is set` } : { writer: { scope: "instance" as const }, target: { kind: "command" as const, command: "set_element_values", argument: key } };
+  const type: FieldType =
+    shape === "number" ? { valueType: "quantity", ...PARAM_UNIT_BINDINGS.none, label, ...written }
+    : shape === "mixed" ? { valueType: "text", label, writer: null, lockedReason: `Elements store different kinds of value as ${key}. Give them all text, all numbers or all yes/no to edit it here` }
+    : { valueType: shape, label, ...written };
+  const read = (el: BimElement, elements: Elements, reads: string[]): CellValue => {
+    reads.push(el.id);
+    const t = typeIdOf(el);
+    if (t) reads.push(t);
+    const v = storedOrTypeValue(el, key, elements);
+    const is = shapeOf(v);
+    if (is === null) return null;
+    if (type.valueType === "text") return typeof v === "boolean" ? (v ? "Yes" : "No") : String(v);
+    return is === shape ? (v as number | boolean) : null;
+  };
+  return { type, steps: [], many: false, coarse: false, stored: shape, deps: { elementKinds: ["element_type"] }, read, readAt: read };
+}
+
+/** False when an element now stores another kind of value than a stored column was typed for, so it has to be opened again to show it, or to lock. */
+export function storedValueFits(reader: PathReader, key: string, el: BimElement, elements: Elements): boolean {
+  if (!reader.stored || reader.stored === "mixed") return true;
+  const shape = shapeOf(storedOrTypeValue(el, key, elements));
+  return shape === null || shape === reader.stored;
+}
+
 // ---------------------------------------------------------------- one reader per (class, path)
+
+const pathsByRegistry = new WeakMap<Registry, ReadonlySet<string>>();
+
+/** Every field path of any class: read once per registry, not once per open schedule. */
+function registryPathsOf(registry: Registry): ReadonlySet<string> {
+  let paths = pathsByRegistry.get(registry);
+  if (!paths) pathsByRegistry.set(registry, (paths = new Set(registry.listClasses({ includeAbstract: true }).flatMap((c) => registry.fieldsFor(c.id).map((f) => f.path)))));
+  return paths;
+}
 
 /** Readers for paths, compiled once per registry, class and path. */
 export class FieldReaders {
   private readonly cache = new Map<string, PathReader | null>();
   private readonly categoriesCache = new Map<string, ReadonlySet<string> | null>();
-  private registryPaths: ReadonlySet<string> | undefined;
+  private readonly shapes = new Map<string, ReadonlyMap<string, StoredShape>>();
+  private readonly storedReaders = new Map<string, PathReader>();
   constructor(
     private readonly registry: Registry,
     private readonly elements: () => Elements,
@@ -409,9 +524,8 @@ export class FieldReaders {
    * it reads empty, never a v1 live value that happens to share the name.
    */
   private registryOwns(path: string): boolean {
-    this.registryPaths ??= new Set(this.registry.listClasses({ includeAbstract: true }).flatMap((c) => this.registry.fieldsFor(c.id).map((f) => f.path)));
     if (!path.includes(".")) return false;
-    if (this.registryPaths.has(path)) return true;
+    if (registryPathsOf(this.registry).has(path)) return true;
     const head = path.split(".")[0];
     return head !== undefined && this.registry.relationship(head)?.resolve !== undefined;
   }
@@ -472,11 +586,48 @@ export class FieldReaders {
     return paramReaderFor(name, type);
   }
 
+  private storedShapes(classes: readonly string[]): ReadonlyMap<string, StoredShape> {
+    const key = classes.join("\u0000");
+    let shapes = this.shapes.get(key);
+    if (!shapes) {
+      const elements = this.elements();
+      const index = classes.length > 0 ? buildClassIndex(this.registry, { elements }) : null;
+      shapes = storedShapes(elements, index ? classes.flatMap((c) => index.elementsOf(c, { includeSubclasses: true })) : elementValues(elements));
+      this.shapes.set(key, shapes);
+    }
+    return shapes;
+  }
+
+  /**
+   * A value the elements of `classes` store under a key no field declares
+   * (`demo.source`, from a script's `values`). Null when none of them has it,
+   * so a misspelt name is still refused, and for a path the registry gives to
+   * other classes. Typed over all of `classes` at once: one column, one type.
+   */
+  private stored(classes: readonly string[], path: string): PathReader | null {
+    if (this.registryOwns(path)) return null;
+    const shape = this.storedShapes(classes).get(path);
+    if (!shape) return null;
+    const key = `${classes.join("\u0000")}\u0001${path}`;
+    let reader = this.storedReaders.get(key);
+    if (!reader) this.storedReaders.set(key, (reader = storedReader(path, shape, isRecordKey(this.registry, path))));
+    return reader;
+  }
+
+  /** What people and scripts store on the elements of `classes` under names of their own, as columns a schedule can show, by path. */
+  storedFields(classes: readonly string[]): { readonly path: string; readonly type: FieldType }[] {
+    return [...this.storedShapes(classes).keys()].filter((path) => !isRecordKey(this.registry, path)).sort().flatMap((path) => {
+      const reader = this.first(classes, path);
+      return reader?.stored ? [{ path, type: reader.type }] : [];
+    });
+  }
+
   /** Up to three field paths on `classes` that look like `path`, closest first (for "did you mean"). */
   suggest(classes: readonly string[], path: string): string[] {
     const candidates = new Set<string>();
     for (const c of classes) for (const f of this.registry.fieldsFor(c)) if (f.read !== undefined) candidates.add(f.path);
     for (const k of Object.keys({ ...LEGACY_BASE_FIELDS, ...LEGACY_QUANTITIES })) candidates.add(k);
+    for (const { path: stored } of this.storedFields(classes)) candidates.add(stored);
     const wanted = path.toLowerCase();
     const tail = wanted.split(".").pop() ?? wanted;
     const scored: { path: string; score: number }[] = [];
@@ -493,13 +644,13 @@ export class FieldReaders {
     return scored.sort((a, b) => a.score - b.score || a.path.localeCompare(b.path)).slice(0, 3).map((s) => s.path);
   }
 
-  /** The first class in `classes` that has a reader for the path. */
+  /** The first class in `classes` that has a reader for the path, else the value their elements store under it. */
   first(classes: readonly string[], path: string): PathReader | null {
     for (const c of classes) {
       const r = this.get(c, path);
       if (r) return r;
     }
-    return classes.length === 0 ? this.get(null, path) : null;
+    return (classes.length === 0 ? this.get(null, path) : null) ?? this.stored(classes, path);
   }
 }
 

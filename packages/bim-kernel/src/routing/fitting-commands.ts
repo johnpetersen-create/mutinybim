@@ -16,6 +16,7 @@ import { branchClearance, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
 import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
+import { shortestStraightMm } from "./pipe/geometry";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
 import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -402,7 +403,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const total = len3(sub3(seg.end, seg.start));
   const dl = len3(d);
   const tol = model.settings.connectorToleranceMm;
-  const minStraight = model.settings.minStraightMm;
+  const minStraight = shortestStraightMm(model.settings, seg.size);
   const len = (mm: number): string => lengthText(mm, unitSystemOf(model));
   if (dl < tol) refuse("invalid_value", "An offset needs a distance");
   const dh = unit3(d);
@@ -415,7 +416,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
   const bend = typeof offsetChoice?.fields.params?.bend_angle_deg === "number" ? offsetChoice.fields.params.bend_angle_deg : 45;
   const along = style === "90" ? 0 : style === "45" ? dl : Math.round(ogeeLength(dl, bend) * 1000) / 1000;
-  if (s < minStraight) refuse("min_straight_length", `The offset starts ${len(s)} into ${name}; leave at least ${lengthText(minStraight, unitSystemOf(model), { round: "up" })} of straight duct before it`, [seg.id]);
+  if (s < minStraight) refuse("min_straight_length", `The offset starts ${len(s)} into ${name}; leave at least ${lengthText(minStraight, unitSystemOf(model), { round: "up" })} of straight ${seg.domain} before it`, [seg.id]);
   const remaining = total - s - along;
   if (remaining < minStraight) refuse("min_straight_length", `The offset needs ${lengthText(along + minStraight, unitSystemOf(model), { round: "up" })} of ${name} past ${len(s)}; there is ${len(total - s)}`, [seg.id]);
   const P = round3(add3(seg.start, scale3(u, s)));

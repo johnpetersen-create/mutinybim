@@ -284,6 +284,9 @@ export function checkOneLineSpec(spec: ElectricalOneLineSpec): string | null {
   if (nodes.length > MAX_ONE_LINE_NODES) return `The one-line has ${nodes.length} pieces of equipment; ${MAX_ONE_LINE_NODES} is the most one drawing takes. Split it.`;
   const seen = new Set<string>();
   for (const n of nodes) {
+    // A script can supply a node without the required name. Report it before
+    // layout measures labels, including child loads and emergency sources.
+    if (typeof n.name !== "string" || !n.name.trim()) return `Give one-line equipment "${n.id}" a non-empty name.`;
     if (seen.has(n.id)) return `Two pieces of equipment have the id "${n.id}"; every id must be different.`;
     seen.add(n.id);
     if (n.emergency && n.kind !== "ats") return `${n.name} has an emergency source, but only an automatic transfer switch (kind "ats") takes one.`;

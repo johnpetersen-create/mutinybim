@@ -56,6 +56,7 @@ export function showcaseDuctRiserTakeoffRuns(): readonly Command[] {
     { type: "route_run", idPrefix: "m203-ea-round", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 12 * IN }, elevationMm: RISER_TAKEOFF_HEIGHT_MM, system, points: [pt(X0 - 5 * FT, Y0 - 4 * FT), pt(X0 - 5 * FT, Y0 + 4 * FT)], capEnd: true },
     { type: "route_run", idPrefix: "m203-ea-saddle", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 6 * IN }, elevationMm: RISER_TAKEOFF_HEIGHT_MM, system,
       from: { kind: "run_branch", segmentId: "m203-ea-round-s1" }, points: [pt(X0 - 5 * FT, Y0), pt(X0 - 2 * FT, Y0)], capEnd: true },
+    { type: "drag_run", elementId: "m203-ea-saddle-s1", reroute: true, delta: { x: 0, y: 0, z: -2 * FT } },
     { type: "route_run", idPrefix: RISER_TAKEOFF_RISER, levelId: "L1", domain: "duct", size: { shape: "rect", width: 8 * IN, height: 8 * IN }, elevationMm: Math.round(2 * FT), system, points: [pt(X0, Y0), { ...pt(X0, Y0), elevationMm: Math.round(11.5 * FT) }] },
     { type: "route_run", idPrefix: "m203-ea-vd-riser", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 6 * IN }, elevationMm: 1500,
       system, points: [pt(X0 + 4 * FT, Y0 + 4 * FT), { ...pt(X0 + 4 * FT, Y0 + 4 * FT), elevationMm: 3500 }] },
@@ -82,7 +83,7 @@ export function showcaseRiserDamper(model: ModelState): readonly Command[] {
 export function showcaseDuctRiserTakeoffSheet(model: ModelState): readonly Command[] {
   const groupId = "group-m203-riser-takeoffs";
   const ids = Object.values(model.elements)
-    .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "part") && /^m203-ea-/.test(el.id))
+    .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "part") && /^(?:m203-ea-|jog-m203-ea-saddle-)/.test(el.id))
     .map((el) => el.id);
   return [
     { type: "create_group", groupId, name: "M-203 Riser Takeoffs", description: "A shaft exhaust riser with opposed unit branches at one height; shown only on M-203.", defaultVisibility: "hide" },
@@ -105,7 +106,7 @@ export function showcaseDuctRiserTakeoffSheet(model: ModelState): readonly Comma
       width: 520,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: OPPOSED TAKEOFFS ON A SHAFT RISER (PLAN BELOW)", bold: true }] },
-        { runs: [{ text: "Left sample. The conical tap seats on a round main twice the branch diameter. Inspect the curved edge in 3D with the M-203 group visible. See the round-duct-saddle example." }] },
+        { runs: [{ text: "Left sample. The conical tap seats on a round main. Inspect the straight piece before the first elbow of the drop in 3D. See the round-duct-saddle example." }] },
         { runs: [{ text: "The two bath exhaust branches leave opposite faces of the square shaft riser at the same height above the ceiling. Unit 1 connects on the north and Unit 2 on the south. On the east face the bellmouth entry is twice the diameter of the round corridor branch. See the plan for branch sizes." }] },
         { runs: [{ text: "The model's minimum branch spacing applies on the same face. Branches on adjacent faces can share a height if they clear the corner. Opposed side takeoffs on a level main trigger the duct-opposed-takeoffs warning." }] },
         { runs: [{ text: "The round riser at upper right carries VD-203. See mechanical.placeDamper in vertical-round-damper. The separate bullhead at lower right shows two banks of double-wall vanes in fine detail." }] },

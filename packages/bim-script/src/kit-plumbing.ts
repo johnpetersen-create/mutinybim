@@ -644,7 +644,9 @@ export interface StackEntrySpec {
   readonly pipeId: string;
   readonly number?: string;
   readonly name?: string;
+  /** The system letter the tag prints ("S"), at most 24 characters; absent: from the pipe system. */
   readonly systemCode?: string;
+  /** The rooms code the tag prints ("K/L/B1/B2/MBR/PWD/LAUND"), at most 60 characters; absent: from the rooms its branches reach. */
   readonly serves?: string;
 }
 

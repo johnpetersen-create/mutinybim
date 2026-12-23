@@ -63,7 +63,9 @@ serializable record.
   links back. An edit reads and writes only the elements it touches. Network
   adapters (from add-ons) walk and total flows, loads and other quantities.
 - **Organization.** Every element is in a group and is built in a phase,
-  optionally demolished in a later one. Locked groups refuse edits.
+  optionally demolished in a later one. Locked groups refuse edits. A view of
+  one phase joins and cuts walls only by what stands in it
+  (`phaseStandingOf`).
 - **Partitions.** Elements fall into partitions (by level and area, plus a
   model-wide one). A client can load only the areas it needs.
 - **Records without geometry.** Site constraints, program areas, questions,

@@ -550,7 +550,7 @@ export function MaterialFinishPanel({
                       {activeMaterial ? activeMaterial.name : 'Default material'}
                     </span>
                     <span className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                      {ownPrimaryId === null ? <span>Type default</span> : <span>Instance override</span>}
+                      <span>{ownPrimaryId !== null ? 'Instance override' : el.kind !== 'run_fitting' ? 'Type default' : activeMaterial ? 'From the runs it joins' : 'System color'}</span>
                       {activeMaterial ? (
                         <>
                           <span>·</span>
@@ -663,7 +663,7 @@ export function MaterialFinishPanel({
                   onClick={() => submitElementValue(MATERIAL_ID_KEY, null, `Reset ${what} material to default`)}
                 >
                   <RotateCcw className="size-3" />
-                  Use type default
+                  {el.kind === 'run_fitting' ? 'Follow the runs it joins' : 'Use type default'}
                 </Button>
               </div>
             </CollapsibleContent>

@@ -37,6 +37,7 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
+import { readRequestBody } from "./request-body";
 import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseMergedParent } from "./showcase-merged-parent";
@@ -298,19 +299,12 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
   if (req.method !== "POST") return json(405, { error: "Use GET to list parts or POST to publish." });
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return json(415, { error: "The publish request must be JSON." });
 
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > 8 * 1024 * 1024) {
-      req.resume();
-      return json(413, { error: "The part definition exceeds the 8 MiB local catalog limit." });
-    }
-    chunks.push(chunk);
-  }
+  const bytes = await readRequestBody(req, 8 * 1024 * 1024);
+  if (bytes === "too large") return json(413, { error: "The part definition exceeds the 8 MiB local catalog limit." });
+  if (bytes === "invalid") return json(400, { error: "The publish request could not be read as JSON." });
   let request: unknown;
   try {
-    request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    request = JSON.parse(bytes.toString("utf8"));
   } catch {
     return json(400, { error: "The publish request could not be read as JSON." });
   }
@@ -364,15 +358,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
     const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
     if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return answer(415, { error: "Use JSON to review a merge." });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > 16 * 1024 * 1024) return answer(413, { error: "The proposal exceeds the local review limit." });
-      chunks.push(chunk);
-    }
+    const bytes = await readRequestBody(req, 16 * 1024 * 1024);
+    if (bytes === "too large") return answer(413, { error: "The proposal exceeds the local review limit." });
+    if (bytes === "invalid") return answer(400, { error: "Could not read the merge request." });
     try {
-      return answer(200, localMerges.handle(JSON.parse(Buffer.concat(chunks).toString("utf8"))));
+      return answer(200, localMerges.handle(JSON.parse(bytes.toString("utf8"))));
     } catch (err) {
       return answer(400, { error: err instanceof Error ? err.message.slice(0, 350) : "Could not review this merge." });
     }
@@ -449,10 +439,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     return send(res, 200, "application/json", JSON.stringify({ proposals }));
   }
   if (url.pathname === "/api/dev/proposals" && req.method === "POST") {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const bytes = await readRequestBody(req);
+    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Partial<EnqueueProposalInput>;
+      const body = JSON.parse(bytes.toString("utf8")) as Partial<EnqueueProposalInput>;
       if (!body.title || !body.agent || !Array.isArray(body.commands) || body.commands.length === 0) {
         return send(res, 400, "application/json", JSON.stringify({ error: "Provide title, agent, and at least one command." }));
       }
@@ -480,12 +470,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
       return send(res, 400, "application/json", JSON.stringify({ error: "Invalid proposal id." }));
     }
     const action = proposalAction[2]!;
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const bytes = await readRequestBody(req);
+    if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
     let body: Record<string, unknown> = {};
-    if (chunks.length > 0) {
+    if (bytes.length > 0) {
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        body = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
       } catch {
         return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
       }
@@ -526,7 +516,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
           if (info.energyPlusAvailable) remoteUrl = "http://127.0.0.1:8090";
         }
       } catch {
-        // No local thermal worker running on :8090 — fall back to built-in ASHRAE design-day reference.
+        // No local thermal worker running on :8090 — fall back to built-in quick estimate.
       }
     }
     if (remoteUrl) {
@@ -537,7 +527,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
 
     const refSolver = new AnalyticalDesignDaySolver();
     const solved = await refSolver.solve({ model: head });
-    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
+    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "This is the built-in quick estimate, not EnergyPlus. Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
   }
   if (req.method === "GET" && url.pathname === "/api/thermal/epjson") {
     const targetModelId = url.searchParams.get("model") ?? mainModelId;
@@ -714,7 +704,7 @@ async function main() {
     }).handler()
     : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err: unknown) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });

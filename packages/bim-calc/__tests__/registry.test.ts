@@ -126,6 +126,7 @@ describe("the catalogue", () => {
       "mech.duct_system_pressure",
       "mech.energy_code_check",
       "mech.heat_pump_electrical",
+      "mech.indoor_air_quality",
       "mech.load_calculation_report",
       "mech.makeup_air_heat",
       "mech.pressurization",
@@ -171,6 +172,7 @@ describe("the catalogue", () => {
       "struct.simple_beam",
       "struct.spread_footing",
       "struct.wall_footing",
+      "struct.wood_beam",
     ]);
     for (const c of list) {
       // The version is fingerprinted into every runKey. The simple-beam

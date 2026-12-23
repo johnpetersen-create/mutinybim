@@ -11,9 +11,19 @@ import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { parts, units } from "@permitzip/bim-script";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
+import { PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g909");
+
+/** Checks with the solid engine loaded, as every process that checks a model does: HB-1's opening is read only from its solid. */
+async function withSolids(check: () => void): Promise<void> {
+  setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  try {
+    check();
+  } finally {
+    setPartMeshProvider(null);
+  }
+}
 
 it("draws the L unit on its side as its L: its solid holds the L's area along its length, not its box's", () => {
   const part = model.elements["g909-l-unit"] as PartInstance;
@@ -33,12 +43,22 @@ it("draws the L unit on its side as its L: its solid holds the L's area along it
   expect([box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z].map(Math.round)).toEqual([2000, 600, 600]);
 });
 
-it("reports no clash for the pipe in the L's open corner", () => {
+it("reports no clash for the pipe in the L's open corner", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
   const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule.startsWith("clash") && f.elementIds.some((id) => id.startsWith("g909-")));
   expect(findings).toEqual([]);
-});
+}), 60_000);
+
+it("reports no clash for the pipe through HB-1's opening when the solid is read, and one marked approximate when only its box is", async () => {
+  const found = () => {
+    const engine = new LintEngine();
+    engine.build(model, []);
+    return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule.startsWith("clash") && f.elementIds.includes(PARTS_ON_SIDE_HOLLOW)).map((f) => f.message);
+  };
+  expect(found()).toEqual([expect.stringContaining("Approximate (feature boxes)")]);
+  await withSolids(() => expect(found()).toEqual([]));
+}, 60_000);
 
 it("picks each part where G-909's section cuts it", () => {
   const index = buildViewPickIndex(model, model.elements[PARTS_ON_SIDE_SECTION_VIEW] as ViewElement);
@@ -97,18 +117,18 @@ it("draws TR-1, a transition between rectangles of different proportions, with f
 
 it("holds the plan, the section and the note on G-909, its labels clear", () => {
   const scene = JSON.stringify(buildSheetSceneFor(model, PARTS_ON_SIDE_SHEET, { projectName: "Showcase" }));
-  for (const text of ["G-909", "PARTS ON THEIR SIDE", "g909-pipe-s1", "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM"]) expect(scene).toContain(text);
+  for (const text of ["G-909", "PARTS ON THEIR SIDE", "g909-pipe-s1", "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM", "7. HB-1: THE PIPE RUNS THROUGH THE OPENING"]) expect(scene).toContain(text);
   expect(sheetProof(model, PARTS_ON_SIDE_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
 });
 
-it("adds no model problems: no lint finding on any G-909 element or the sheet, and nothing invalid", () => {
+it("adds no model problems: no lint finding on any G-909 element or the sheet, and nothing invalid", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
   const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET);
   const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Showcase" }).filter((f) => g909(f.elementIds));
   expect(findings.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   expect(validateModel(model).filter((i) => g909(i.elementIds ?? []))).toEqual([]);
-});
+}), 60_000);
 
 it("sits near the rest of the Showcase and keeps clear of it", () => {
   const near = (p: { x: number; y: number } | undefined) => !!p && typeof p.x === "number" && p.x > PARTS_ON_SIDE_X0 - 3000 && p.x < PARTS_ON_SIDE_X0 + 7000 && p.y > PARTS_ON_SIDE_Y0 - 3000 && p.y < PARTS_ON_SIDE_Y0 + 7000;
