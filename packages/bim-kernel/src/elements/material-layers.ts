@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
+import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -62,6 +62,46 @@ export function layerSetOf(
     }
   }
   return layerSetIn(elements, ref, undefined, catalogue);
+}
+
+/** Layers fit an element when they and it differ by at most this, mm… */
+export const LAYER_TOLERANCE_MM = 10;
+/** …or this share of its thickness, whichever is more. */
+export const LAYER_TOLERANCE_SHARE = 0.02;
+
+/** How far an element's layers may be from its body: 10 mm, or 2 % of its thickness when that is more. */
+export function layerToleranceMm(thicknessMm: number): number {
+  return Math.max(LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE * Math.abs(thicknessMm));
+}
+
+/** Two layer thicknesses this close (mm) are the same. */
+const SAME_THICKNESS_MM = 0.01;
+
+/**
+ * Where a wall's material layers meet, as distances from its centre line, positive to the left of start → end, the
+ * exterior (first) layer's joint first. The one place that says which way a wall's layers run on a drawing: plans
+ * and sections both read it.
+ *
+ * Empty when it can't be said without guessing: the wall names no layer set, the layers don't add up to `widthMm`
+ * (within `layerToleranceMm`, the check IFC import and export make), or neither the wall nor its type says which
+ * face the first layer is on (`material.exterior_side`). Layers that read the same from both faces need no side.
+ */
+export function layerJointOffsetsMm(elements: Readonly<Record<string, BimElement>>, el: BimElement, widthMm: number): readonly number[] {
+  const layers = layerSetOf(elements, el)?.layers.filter((l) => l.thicknessMm > 0) ?? [];
+  if (layers.length < 2) return [];
+  const total = layers.reduce((sum, l) => sum + l.thicknessMm, 0);
+  if (Math.abs(total - widthMm) > layerToleranceMm(widthMm)) return [];
+  const side = elementTypeValue(elements, el, MATERIAL_EXTERIOR_SIDE_KEY);
+  const known = side === "left" || side === "right";
+  const inwards = [...layers].reverse();
+  if (!known && layers.some((l, i) => Math.abs(l.thicknessMm - (inwards[i]?.thicknessMm ?? 0)) > SAME_THICKNESS_MM)) return [];
+  const towards = side === "right" ? -1 : 1;
+  // From the stated face inward; with no side, the layers sit centred, so they read the same either way round.
+  let from = known ? widthMm / 2 : total / 2;
+  return layers.slice(0, -1).map((l) => {
+    from -= l.thicknessMm;
+    return towards * from;
+  }).filter((offset) => Math.abs(offset) < widthMm / 2);
 }
 
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */

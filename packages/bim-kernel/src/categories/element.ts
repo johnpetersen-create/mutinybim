@@ -213,6 +213,18 @@ export function elementSymbolId(elements: Elements, el: BimElement, categories: 
   return null;
 }
 
+/** Whether drawings keep the lines where an element's own solids meet flush (`drawsJoints`), by its class or the nearest one up the line that says. */
+export function elementDrawsJoints(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean {
+  if (!categories.classesPlaceElements) return false;
+  const cls = elementClass(elements, el, categories);
+  if (cls === null) return false;
+  for (const id of categories.classes.ancestors(cls)) {
+    const joints = categories.classes.getClass(id)?.drawsJoints;
+    if (joints !== undefined) return joints;
+  }
+  return false;
+}
+
 const NO_CHAIN: readonly CategoryId[] = [];
 const NO_PROPS: ViewProps = Object.freeze({});
 const HIDDEN_ELEMENT_LOOK: CategoryLook = Object.freeze({ ...DEFAULT_LOOK, visible: false });

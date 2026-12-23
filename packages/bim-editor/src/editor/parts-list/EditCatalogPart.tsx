@@ -4,7 +4,7 @@ import { localShortcut } from '../escape-step'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, Cylinder, PenLine, Scissors, Rotate3D, ZoomIn, ZoomOut, Maximize2, Zap, Wind, Droplets, MousePointer2, GripVertical, Scan, ArrowLeft, ChevronLeft, ChevronRight, Copy, FlipVertical2, Plus, Redo2, RotateCcw, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
 import {
-  CONNECTOR_ROLES, PART_CONNECTOR_LIMIT, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf,
+  CONNECTOR_ROLES, PART_CONNECTOR_LIMIT, PART_GEOMETRY_LIMIT, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveDim, resolveGeometry, routeServiceChoices,
   type Dim, type ParamDef, type PartConnector, type PartPrimitive, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
@@ -521,7 +521,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
     const position: Point = point ? [numberText(point[0]),numberText(point[1]),numberText(point[2])] : [0,0,0]
     const facing: Point = normal ?? (view === 'front' ? [1,0,0] : view === 'side' ? [0,-1,0] : [0,0,1])
     if (id === 'box' || id === 'cylinder') {
-      if (def.geometry.length >= 64) return
+      if (def.geometry.length >= PART_GEOMETRY_LIMIT) return
       const { min,max } = localBounds(resolveGeometry(def))
       const size = Math.max(10, Math.min(100, Math.round(Math.max(...max.map((n,i) => n-min[i]!))/4)))
       if (!point) position[2] = max[2] + size/2
@@ -596,7 +596,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
         <div className="flex min-h-0 min-w-0 flex-col bg-(--mutiny-panel)">
           <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-background px-2 py-1.5">
             <span className="hidden items-center gap-1 px-2 text-muted-foreground xl:flex"><GripVertical className="size-3.5" />Drag or click</span>
-            <Button type="button" variant="outline" size="sm" className="gap-1.5 px-2 text-xs" disabled={!check.extent || def.geometry.length >= 64}
+            <Button type="button" variant="outline" size="sm" className="gap-1.5 px-2 text-xs" disabled={!check.extent || def.geometry.length >= PART_GEOMETRY_LIMIT}
               onClick={() => { setPlacing(false); setDimension(null); setDiscard(false); setProfile('new') }} title="Draw a profile or pick a shape and give it height"><PenLine />Extrude</Button>
             {onOpenSketch && <>
               <Button type="button" variant="ghost" size="sm" disabled={!!check.error} className="gap-1.5 px-2 text-xs" title="Sketch a through cut in a new modeled copy" onClick={() => setFailure(onOpenSketch(def,'cut'))}><Scissors />Cut</Button>
@@ -604,7 +604,7 @@ export function EditCatalogPart({ entry, onClose, onSave, onPlace, placementLabe
             </>}
             {onOpenSketch && <MoreShapes disabled={!!check.error} onChoose={action => setFailure(onOpenSketch(def,action))} />}
             {tools.map(({id,label,icon:Icon},i) => {
-              const full = i < 2 ? def.geometry.length >= 64 : def.connectors.length >= PART_CONNECTOR_LIMIT
+              const full = i < 2 ? def.geometry.length >= PART_GEOMETRY_LIMIT : def.connectors.length >= PART_CONNECTOR_LIMIT
               return <Button type="button" size="sm" variant="ghost" key={id} data-testid={'add-' + id}
                 draggable={!!check.extent && !full} disabled={full || !check.extent} onClick={() => add(id)}
                 title={full ? 'No more space for this component' : 'Drag onto the part or click to add ' + label.toLowerCase()}

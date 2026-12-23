@@ -26,6 +26,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
 | `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9, needs licensed review) |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters, internal areas and bend radii |
+| `electrical.disconnect_plan` | Plan inserting or removing an inline disconnect |
+| `electrical.disconnect_starter` | Local disconnect type for the supply voltage and switch rating |
 | `electrical.element_row_facts` | A circuit's panel, slots and load; the circuit a device is on |
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
@@ -36,9 +38,23 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.planned_row_facts` | A planned part's circuit |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
+| `fire_alarm.battery` | Battery amp-hours a fire-alarm panel's declared load needs for stated standby and alarm hours and margin |
+| `fire_alarm.loads` | Fire-alarm circuit and panel loads from the currents each part declares; incomplete where a part states none |
+| `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |
+| `fire_alarm.voltage_drop` | DC voltage drop to the far end of one fire-alarm circuit, from a stated supply voltage, length and conductor resistance |
+| `mechanical.control_points` | Control points |
+| `mechanical.control_points_list` | Points list schedule |
+| `mechanical.control_starter_points` | Starter control points |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
+| `mechanical.energy_code` | Energy code |
+| `mechanical.outdoor_air_delivery` | Hourly room and return outdoor air delivery |
+| `mechanical.rtu_controls` | Rooftop unit controls, points, airflow and fan proof |
+| `mechanical.rtu_drawings` | Plan Building Automation sheets for one rooftop unit |
+| `mechanical.rtu_simulation` | Offline rooftop sequence, alarm events and trend samples |
+| `mechanical.sequence` | Sequence of operation |
+| `mechanical.sequence_starter` | Starter sequence of operation |
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
 | `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `run_performance` | Duct velocity and friction |
-| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column. |
+| `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
 | `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |

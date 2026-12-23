@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { Cable, CircleDot, Power, ToggleLeft, Unplug, Waypoints } from 'lucide-react'
-import { faultCurrentAt, faultCurrentSummary, electricalConnections, hasPositions, isLocalDisconnectPart, panelSchedule, upstreamLinkOfPart } from '@permitzip/bim-pack-electrical'
-import { builtinPartType, serviceLinkName, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { disconnectStarterProblem, faultCurrentAt, faultCurrentSummary, electricalConnections, hasPositions, isLocalDisconnectPart, planDisconnect, panelSchedule, upstreamLinkOfPart } from '@permitzip/bim-pack-electrical'
+import { serviceLinkName, type ModelState } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Input } from '../../ui/input'
@@ -103,6 +103,7 @@ export function ElectricalProperties({
   readonly onManageTypes: () => void
   readonly onManageProfiles: () => void
 }) {
+  const [disconnectProblem, setDisconnectProblem] = useState<{ id: string; message: string } | null>(null)
   const els = model.elements
   const body = (() => {
     if (target.panels.length === 1 && target.loads.length === 0) {
@@ -188,15 +189,6 @@ export function ElectricalProperties({
         (partType?.kind === 'part_type' &&
           (partType.definition.category === 'mechanical_equipment' || partType.definition.category === 'plumbing_fixture' || partType.definition.category === 'electrical_equipment'))
 
-      type EditStep = Extract<Command, { type: 'batch_edits' }>['commands'][number]
-
-      const nextLinkId = (base: string) => {
-        let id = base
-        let k = 2
-        while (els[id]) id = `${base}-${k++}`
-        return id
-      }
-
       const handleToggleDisconnectExempt = (exempt: boolean) => {
         if (part?.kind !== 'part') return
         submit(
@@ -209,87 +201,22 @@ export function ElectricalProperties({
         )
       }
 
-      const handleAddDisconnect = () => {
-        if (part?.kind !== 'part') return
-        const currentLink = circuit ? els[circuit.linkId] : undefined
-        const ratingA = (currentLink?.kind === 'service_link' ? currentLink.electrical?.ratingA : undefined) ?? 30
-        const typeId = ratingA > 30 ? 'builtin:disconnect-nf-60-480@1' : 'builtin:disconnect-nf-30-480@1'
-        const def = els[typeId]?.kind === 'part_type' ? undefined : builtinPartType(typeId)?.definition
-        const slug = (part.mark.trim() || part.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'eq'
-        let discId = `disc-${slug}`
-        let n = 2
-        while (els[discId]) discId = `disc-${slug}-${n++}`
-        const mark = `SD-${part.mark.trim() || part.id}`
-        const cmds: EditStep[] = [
-          {
-            type: 'place_part',
-            partId: discId,
-            typeId,
-            ...(def ? { partType: def } : {}),
-            levelId: part.levelId,
-            position: { x: Math.round(part.position.x - 900), y: Math.round(part.position.y) },
-            offsetMm: Math.round(part.offsetMm || 1200),
-            mark,
-            values: { panel_name: mark, serves: part.mark.trim() || part.id },
-          },
-          { type: 'set_element_values', elementIds: [part.id], values: { 'electrical.disconnect_required': true, 'electrical.local_disconnect': 'required' } },
-        ]
-        if (currentLink?.kind === 'service_link') {
-          if (currentLink.members.length === 1) {
-            cmds.push({ type: 'delete_elements', ids: [currentLink.id], policy: 'cascade' })
-            cmds.push({
-              type: 'create_service_link',
-              linkId: nextLinkId(`ckt-${currentLink.source.elementId}-to-${discId}`),
-              sourceId: currentLink.source.elementId,
-              ...(currentLink.source.positions.length > 0 ? { positions: [...currentLink.source.positions] } : {}),
-              members: [{ elementId: discId }],
-              ...(currentLink.description ? { description: currentLink.description } : {}),
-              ...(currentLink.electrical ? { electrical: currentLink.electrical } : { electrical: { ratingA } }),
-            })
-          } else {
-            cmds.push({ type: 'remove_link_members', linkId: currentLink.id, elementIds: [part.id] })
-            cmds.push({
-              type: 'create_service_link',
-              linkId: nextLinkId(`ckt-${currentLink.source.elementId}-to-${discId}`),
-              sourceId: currentLink.source.elementId,
-              members: [{ elementId: discId }],
-              description: `${part.mark || part.id} (via ${mark})`,
-              electrical: { ratingA },
-            })
-          }
-        }
-        cmds.push({
-          type: 'create_service_link',
-          linkId: nextLinkId(`ckt-${discId}-to-${slug}`),
-          sourceId: discId,
-          members: [{ elementId: part.id }],
-          description: `${part.mark || part.id} local feed`,
-          electrical: { ratingA },
-        })
-        submit({ type: 'batch_edits', label: `Add local disconnect ${mark}`, commands: cmds }, `add local disconnect ${mark}`)
-      }
+      const preflight = showDisconnectControls && !localDisc && part?.kind === 'part' ? disconnectStarterProblem(model, part) : null
+      const issue = preflight ?? (disconnectProblem?.id === id ? disconnectProblem.message : null)
 
-      const handleRemoveDisconnect = () => {
-        if (part?.kind !== 'part' || !localDisc || !circuit) return
-        const cmds: EditStep[] = [
-          {
-            type: 'delete_elements',
-            ids: [circuit.linkId, localDisc.id, ...(upstreamLink ? [upstreamLink.id] : [])],
-            policy: 'cascade',
-          },
-        ]
-        if (upstreamLink) {
-          cmds.push({
-            type: 'create_service_link',
-            linkId: nextLinkId(`ckt-${upstreamLink.source.elementId}-to-${part.id}`),
-            sourceId: upstreamLink.source.elementId,
-            ...(upstreamLink.source.positions.length > 0 ? { positions: [...upstreamLink.source.positions] } : {}),
-            members: [{ elementId: part.id }],
-            ...(upstreamLink.description ? { description: upstreamLink.description } : {}),
-            ...(upstreamLink.electrical ? { electrical: upstreamLink.electrical } : {}),
-          })
+      const changeDisconnect = (action: 'insert' | 'remove') => {
+        if (part?.kind !== 'part' || editBlocked !== null) return
+        const plan = planDisconnect(model, { action, equipment: part.id })
+        if ('refused' in plan) {
+          setDisconnectProblem({ id, message: plan.refused })
+          return
         }
-        submit({ type: 'batch_edits', label: `Remove local disconnect ${localDisc.mark || localDisc.id}`, commands: cmds }, 'remove local disconnect')
+        const command = plan.command
+        if (action === 'insert') {
+          command.commands.push({ type: 'set_element_values', elementIds: [part.id], values: { 'electrical.disconnect_required': true, 'electrical.local_disconnect': 'required' } })
+        }
+        const problem = submit(command, command.label)
+        setDisconnectProblem(problem ? { id, message: problem } : null)
       }
 
       return (
@@ -337,17 +264,18 @@ export function ElectricalProperties({
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap gap-2">
                 {localDisc ? (
-                  <Button variant="outline" size="sm" onClick={handleRemoveDisconnect} disabled={editBlocked !== null} title={editBlocked ?? undefined} data-testid="electrical-props-remove-disconnect">
+                  <Button variant="outline" size="sm" onClick={() => changeDisconnect('remove')} disabled={editBlocked !== null} title={editBlocked ?? undefined} data-testid="electrical-props-remove-disconnect">
                     <Power data-icon="inline-start" />
                     Remove disconnect
                   </Button>
                 ) : (
-                  <Button variant="outline" size="sm" onClick={handleAddDisconnect} disabled={editBlocked !== null} title={editBlocked ?? undefined} data-testid="electrical-props-add-disconnect">
+                  <Button variant="outline" size="sm" onClick={() => changeDisconnect('insert')} disabled={editBlocked !== null || preflight !== null} title={editBlocked ?? preflight ?? undefined} data-testid="electrical-props-add-disconnect">
                     <Power data-icon="inline-start" />
                     Add local disconnect
                   </Button>
                 )}
               </div>
+              {issue && <p role="alert" className="text-xs text-destructive">{issue}</p>}
               {!localDisc && (
                 <Label className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
                   <Checkbox

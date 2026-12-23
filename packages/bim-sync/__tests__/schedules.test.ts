@@ -26,6 +26,7 @@ import {
   type ServerMessage,
 } from "../src";
 import { TERMINAL_VIEW, cfmToSi, terminalPlanner, terminalScheduleEvaluator } from "./support/terminal-schedule";
+import { startScheduleWorker, type ScheduleWorkerInbound } from "../src/schedules/local-runner";
 import { airflowOf } from "@permitzip/bim-pack-mechanical";
 
 class Net {
@@ -227,6 +228,38 @@ describe("schedule subscriptions", () => {
     expect(rec.of("closed")).toEqual([{ type: "closed", reason: "deleted", message: "This schedule was deleted." }]);
     expect(hub.metrics.schedules?.open).toBe(0);
     a.schedules.dispose();
+  });
+
+  it("shares schedule footer edits and rejects stale or revoked writes", async () => {
+    const { sequencer, hub, net } = await setup();
+    const a = connect(net, hub, human("Priya"), "a");
+    const b = connect(net, hub, human("Avery"), "b");
+    await net.settle();
+    const viewId = "notes";
+    const read = (model: ModelState | null) => {
+      const view = model?.elements[viewId];
+      return view?.kind === "view" ? view.props?.scheduleV2?.footerNotes : undefined;
+    };
+    expect(a.client.submit({ type: "create_view", viewId, name: "Devices", viewType: "schedule",
+      props: { schedule: { category: "air_terminal", columns: [{ field: "mark" }] } } }).ok).toBe(true);
+    await net.settle();
+    const notes = ["Check pressure", "Check airflow"];
+    expect(a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "set_footer_notes", notes, expectedNotes: [] }] }).ok).toBe(true);
+    await net.settle();
+    expect(read(b.client.view())).toEqual(notes);
+    expect(b.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "remove_footer_note", index: 0, expectedNotes: notes }] }).ok).toBe(true);
+    await net.settle();
+    expect(read(a.client.view())).toEqual(["Check airflow"]);
+    const before = await sequencer.head();
+    expect(a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "remove_footer_note", index: 0, expectedNotes: notes }] }).ok).toBe(false);
+    hub.revoke("a", "Your access to this model was removed.");
+    await net.settle();
+    a.client.submit({ type: "edit_schedule", viewId, steps: [{ op: "set_footer_notes", notes: [] }] });
+    await net.settle();
+    expect((await sequencer.head()).revision).toBe(before.revision);
+    expect(read(await sequencer.head())).toEqual(["Check airflow"]);
+    a.schedules.dispose();
+    b.schedules.dispose();
   });
 
   it("losing read access closes the subscription with denied, and no patch follows", async () => {
@@ -435,4 +468,17 @@ describe("standalone runner (no model server)", () => {
     expect(evaluator.counts.opens).toBe(1);
     connection.dispose();
   });
+});
+
+it("checks the model envelope before loading a schedule worker", () => {
+  let receive: (event: { data: ScheduleWorkerInbound }) => void;
+  startScheduleWorker({
+    postMessage: jest.fn(),
+    addEventListener: (_, listener) => { receive = listener; },
+  }, terminalScheduleEvaluator());
+  const load = (model: string) => receive({ data: { type: "load", model } });
+  const valid = { modelId: "worker", revision: 0, elements: {}, connections: [], settings: {} };
+  expect(() => load(JSON.stringify({ ...valid, elements: [] }))).toThrow(/schedule worker/i);
+  expect(() => load("{")).toThrow(/schedule worker/i);
+  expect(() => load(JSON.stringify({ ...valid, future: true }))).not.toThrow();
 });

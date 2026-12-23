@@ -140,6 +140,8 @@ export function FlashMessage({ flash }: { flash: Flash }) {
 }
 
 const NOTICES_SHOWN = 3;
+/** Why a notice has no Approve button while its request can still be approved. */
+export const REVIEW_PAGE_WORDS = "Approve or decline it on the review page, after you see the before and after.";
 
 /** What is waiting for the person's answer, on every signed-in page but Approvals itself (which lists it all). */
 function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval[]; listed: boolean }) {
@@ -151,15 +153,16 @@ function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval
         : waiting.slice(0, NOTICES_SHOWN).map((w) => (
             <Alert key={w.id} role="status" className="border-(--mutiny-selection) bg-(--mutiny-accent-subtle)" data-approval-notice={w.id} data-testid="approval-notice">
               <AlertTitle>
-                {w.assistant} is waiting for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}
+                {w.assistant} {w.outdated ? "asked" : "is waiting"} for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}
               </AlertTitle>
               <AlertDescription className="break-words">{w.title}</AlertDescription>
+              {w.hasPlan ? <AlertDescription data-approval-why="">{w.outdated ?? REVIEW_PAGE_WORDS}</AlertDescription> : null}
               <form method="post" action={w.href} className="mt-1.5 flex flex-wrap items-center gap-2">
                 {!w.hasPlan ? <Button type="submit" name="decision" value="approve" size="sm">Approve</Button> : null}
                 <Button type="submit" name="decision" value="decline" size="sm" variant="outline">
-                  Decline
+                  {w.outdated ? "Dismiss" : "Decline"}
                 </Button>
-                <Button asChild size="sm" variant="ghost"><a href={w.href}>{w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
+                <Button asChild size="sm" variant="ghost"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
               </form>
             </Alert>
           ))}

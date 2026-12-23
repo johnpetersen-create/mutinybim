@@ -22,6 +22,7 @@ import {
   type Space,
   type Vec3,
 } from "@permitzip/bim-kernel";
+import { designHumidity, type DesignHumidity, moistAirBtuPerLb } from "./design-air";
 import { convert } from "@permitzip/bim-units";
 import {
   DEFAULT_COOLING_SETPOINT_C,
@@ -59,6 +60,9 @@ import {
   type IeccWallClass,
 } from "./code-limits";
 import { glazedWallFenestration } from "./epjson/glazed-wall";
+import { personSensibleW, type ResolvedRoomGainInputs } from "./gain-inputs";
+import type { RoomUseMatch } from "./internal-loads";
+import { roomGainHours, roomGainSchedulesByKind, type RoomGainHours } from "./gain-schedules";
 
 /**
  * ASHRAE 90.1 / 183 / 62.1 Building Envelope & HVAC Load Basis extractor,
@@ -308,6 +312,17 @@ export interface SpaceLoadAssumptionRow {
   readonly oaSource: LoadAssumptionSource;
   readonly coolingSetpointF: number;
   readonly heatingSetpointF: number;
+  /** When its people, lights and equipment run, and whether the room, its unit or nothing says so. One with its own schedule says so in `gains`. */
+  readonly gainHours: RoomGainHours;
+  /** The room's use and the built-in use its defaults follow, or why none matched. Absent when the room has no use. */
+  readonly use?: RoomUseMatch;
+  /** What its people, lights and equipment give off, how it splits, when they run, and where each input came from. */
+  readonly gains: {
+    /** `sensibleW`: of one person's heat at the room's cooling setpoint. The rest is latent. */
+    readonly people: ResolvedRoomGainInputs["people"] & { readonly sensibleW: number; readonly hours: RoomGainHours };
+    readonly lighting: ResolvedRoomGainInputs["lighting"] & { readonly hours: RoomGainHours };
+    readonly equipment: ResolvedRoomGainInputs["equipment"] & { readonly hours: RoomGainHours };
+  };
 }
 
 export interface SolverProvenanceSummary {
@@ -329,6 +344,8 @@ export interface DesignDayBasisRow {
   readonly wetBulbF?: number;
   readonly dailyRangeF?: number;
   readonly enthalpyBtuPerLb?: number;
+  /** Authored humidity input used by the calculation, including its original SI precision. */
+  readonly humidity?: DesignHumidity;
   readonly windMph: number;
 }
 
@@ -806,7 +823,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
       mode: isNative ? "energyplus_native" : "ashrae_design_day_reference",
       label: isNative
         ? `EnergyPlus ${latest.engineVersion || EPJSON_VERSION} (Native)`
-        : `ASHRAE Design-Day Reference (${latest.engineVersion || "v1"})`,
+        : `Quick estimate, not EnergyPlus (${latest.engineVersion || "v1"})`,
       ...(latest.engineVersion ? { engineVersion: latest.engineVersion } : {}),
       ...(latest.id ? { runId: latest.id } : {}),
       ...(latest.status ? { status: latest.status } : {}),
@@ -826,7 +843,7 @@ function inspectSolverProvenance(model: ModelState): SolverProvenanceSummary {
   if (thermalLoadPoints.length > 0) {
     return {
       mode: "ashrae_design_day_reference",
-      label: "ASHRAE Design-Day Reference (E+ epJSON Ready)",
+      label: "Quick estimate, not EnergyPlus",
       loadPointCount: thermalLoadPoints.length,
     };
   }
@@ -850,16 +867,18 @@ function zoneNameForSpace(model: ModelState, spaceId: ElementId): string {
 }
 
 function summarizeDesignDay(cond: SiteDesignCondition, reportValue: typeof roundN): DesignDayBasisRow {
+  const humidity = designHumidity(cond);
   const windMs = cond.windSpeedMPerS ?? (cond.season.toLowerCase() === "winter" ? 4.9 : 3.4);
   return {
     id: cond.id,
+    ...(humidity ? { humidity } : {}),
     label: cond.label ?? cond.id,
     season: cond.season,
     basis: cond.basis ?? (cond.season.toLowerCase() === "winter" ? "heating_dry_bulb" : "cooling_dry_bulb"),
     dryBulbF: reportValue(cToF(cond.dryBulbC), 1),
     ...(cond.wetBulbC !== undefined ? { wetBulbF: reportValue(cToF(cond.wetBulbC), 1) } : {}),
     ...(cond.dailyRangeC !== undefined ? { dailyRangeF: roundN((cond.dailyRangeC * 9) / 5, 1) } : {}),
-    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: reportValue(cond.enthalpyKJPerKg * 0.4299226, 1) } : {}),
+    ...(cond.enthalpyKJPerKg !== undefined ? { enthalpyBtuPerLb: reportValue(moistAirBtuPerLb(cond.enthalpyKJPerKg), 1) } : {}),
     windMph: roundN(windMs * 2.23693629, 1),
   };
 }
@@ -1083,10 +1102,13 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const surfaceDetails: EnvelopeSurfaceDetailRow[] = [];
   const spaceAssumptions: SpaceLoadAssumptionRow[] = [];
+  const roomGains = roomGainSchedulesByKind(model);
+  const summer = compiled.designConditions.find((day) => day.season === "summer");
+  const coolingDay = { month: summer?.month ?? 7, day: summer?.day ?? 21 };
   const nonConvexSpaceNames: string[] = [];
 
   for (const sp of filteredSpaces) {
-    conditionedFloorM2 += sp.floorAreaM2;
+    if (sp.spaceRole !== "plenum") conditionedFloorM2 += sp.floorAreaM2;
     if (!sp.isConvex) {
       nonConvexSpaceNames.push(sp.spaceNumber ? `${sp.spaceNumber} ${sp.spaceName}`.trim() : sp.spaceName);
     }
@@ -1242,7 +1264,8 @@ export function extractThermalEnvelopeAndAssumptions(
     }
 
     const spaceEl = model.elements[sp.spaceId];
-    if (spaceEl?.kind === "space") {
+    // A return plenum's walls and roof are envelope, but it is no room with load assumptions.
+    if (spaceEl?.kind === "space" && sp.spaceRole !== "plenum") {
       const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch: compiled.infiltrationAch });
       const areaFt2 = sp.floorAreaM2 * M2_TO_FT2;
       const volumeFt3 = sp.volumeM3 * M3_TO_FT3;
@@ -1284,6 +1307,13 @@ export function extractThermalEnvelopeAndAssumptions(
         oaSource: loads.sources.outdoorAir,
         coolingSetpointF: reportValue(cToF(loads.coolingSetpointC ?? defaultCoolingSetpointC), 1),
         heatingSetpointF: reportValue(cToF(loads.heatingSetpointC ?? defaultHeatingSetpointC), 1),
+        gainHours: roomGainHours(roomGains.shared, sp.spaceId, coolingDay),
+        ...(loads.use ? { use: loads.use } : {}),
+        gains: {
+          people: { ...loads.gains.people, sensibleW: roundN(personSensibleW(loads.gains.people.heatW.value, loads.coolingSetpointC ?? defaultCoolingSetpointC, loads.gains.people.sensibleFraction.value), 1), hours: roomGainHours(roomGains.people, sp.spaceId, coolingDay) },
+          lighting: { ...loads.gains.lighting, hours: roomGainHours(roomGains.lighting, sp.spaceId, coolingDay) },
+          equipment: { ...loads.gains.equipment, hours: roomGainHours(roomGains.equipment, sp.spaceId, coolingDay) },
+        },
       });
     }
   }

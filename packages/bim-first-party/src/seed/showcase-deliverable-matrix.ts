@@ -86,32 +86,32 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
 
   const matrix = buildDeliverableMatrix(model, template, { receipts, reviews });
   const sheetId = "sheet-g902-deliverable-matrix";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   return [
     { type: "create_sheet", sheetId, number: "G-902", name: "CAMPUS BEP DELIVERABLE MATRIX", discipline: "general", group: "General", sortOrder: 902 },
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g902-matrix",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 45, y: 75 },
-      width: 680,
       textSize: 2.6,
-      paragraphs: [
-        p("CAMPUS BIM EXECUTION PLAN (BEP) — DECLARED DELIVERABLE MATRIX", true),
-        p("Phase | Discipline | Deliverable | Sheet / Artifact | Required | Standing | Notes / Waiver"),
-        ...matrix.rows.map((row) => {
-          const ref = row.sheet?.number ?? row.receipt?.artifact.sourceId ?? "—";
-          const note = row.waiver ? `Waived (${row.waiver.decisionRef})` : row.receipt?.receiptRef ? `Receipt ${row.receipt.receiptRef}` : "Awaiting issue";
-          return p(`${row.phase} | ${row.discipline} | ${row.label} | ${ref} | ${row.requiredStanding} | ${row.status.toUpperCase()} | ${note}`);
-        }),
-        p("Section: Matrix Governance Summary"),
-        p("Template | Total Declared | Complete / Waived | Outstanding Action Items | Signature Verification"),
-        p(
+      block: {
+        title: "CAMPUS BIM EXECUTION PLAN (BEP) — DECLARED DELIVERABLE MATRIX",
+        graphics: { maxWidthMm: 380 },
+        template: [
+          "Phase | Discipline | Deliverable | Sheet / Artifact | Required | Standing | Notes / Waiver",
+          ...matrix.rows.map((row) => {
+            const ref = row.sheet?.number ?? row.receipt?.artifact.sourceId ?? "—";
+            const note = row.waiver ? `Waived (${row.waiver.decisionRef})` : row.receipt?.receiptRef ? `Receipt ${row.receipt.receiptRef}` : "Awaiting issue";
+            return `${row.phase} | ${row.discipline} | ${row.label} | ${ref} | ${row.requiredStanding} | ${row.status.toUpperCase()} | ${note}`;
+          }),
+          "Section: Matrix Governance Summary",
+          "Template | Total Declared | Complete / Waived | Outstanding Action Items | Signature Verification",
           `${matrix.template.id} v${matrix.template.version} | ${matrix.rows.length} | ${matrix.rows.length - matrix.outstanding.length} | ${matrix.outstanding.length} | Issued record PDFs require PE signature at issue`,
-        ),
-        p("INFO: PE signing applies strictly to immutable issued record drawings and formal calculation deliverables — never to editable BIM models. Run bim_run_script(deliverable-matrix) to evaluate new receipts live."),
-      ],
+          "Editable IFC 4.3: Export IFC (Sheets rail, Issue menu) or run export-ifc. Each lists what the file leaves out and why.",
+          "INFO: PE signing applies strictly to immutable issued record drawings and formal calculation deliverables — never to editable BIM models. Run bim_run_script(deliverable-matrix) to evaluate new receipts live.",
+        ].join("\n"),
+      },
     },
   ];
 }

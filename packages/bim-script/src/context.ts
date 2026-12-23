@@ -11,8 +11,10 @@ import {
   partTravelContact,
   type PartTravelContact,
   dependsOn,
+  describedRecordWords,
   directTouchedIdsOf,
   lastResortFittingWords,
+  liveSheetById,
   elementsOfKind,
   executeCommand,
   isEditBatchCommand,
@@ -20,6 +22,7 @@ import {
   missingInputsOf,
   modelSetupHostPacks,
   proposersFor,
+  recordsDescribing,
   readActiveCodeAdoptions,
   runProposer,
   storybookIndex,
@@ -49,6 +52,7 @@ import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackNam
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
+import { applyConsequences, type ApplyConsequences } from "./consequences";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
@@ -75,7 +79,7 @@ import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
-import { ScriptBuildError, bindWorking, reportKeys } from "./working";
+import { ScriptBuildError, bindWorking, onCompleteWorking, reportKeys } from "./working";
 
 export { ScriptBuildError };
 
@@ -262,6 +266,19 @@ export interface ScriptContext {
    * apply. If the run stops, what it reported so far is in the message.
    */
   report(label: string, value: unknown): void;
+  /**
+   * What applying this run's edits so far would do, read from the staged
+   * steps and the working copy, never from the label: added, changed and
+   * deleted elements grouped by family (delete, export, sign-off, geometry,
+   * property, create, revert) with a bounded sample (moves, turns and
+   * resizes in the model’s units; other values before → after), and
+   * flags for deletes, file exports and bulk changes. The same summary the
+   * preview (`consequences`) and the person's approval show; covers what
+   * the script's reads brought in. The run's work note, recorded when the
+   * output is built, shows in the preview only. A deferred branch discard
+   * requires the host preview and cannot be summarized inside this run.
+   */
+  consequences(): ApplyConsequences;
   /** Use the exact-input model action review. File exports are listed but never written by this run. */
   reviewActions(): void;
   /**
@@ -547,31 +564,34 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   // share untouched records. Restoring a trial must also restore its authority
   // to amend determinations and discard queued outputs referring to the trial.
   let trial: { restore(): void; committedAt?: number } | undefined;
+  const snapshot = () => {
+    const model = working;
+    const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
+    // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
+    const savedReports = reports.slice();
+    const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
+    const superseded = [...supersededInRun];
+    const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
+    return { restore() {
+      working = model;
+      calcKeys.clear();
+      for (const { items, length } of queues) items.length = length;
+      reports.splice(0, reports.length, ...savedReports);
+      for (const { set, saved } of sets) {
+        set.clear();
+        for (const id of saved) set.add(id);
+      }
+      supersededInRun.clear();
+      for (const [from, to] of superseded) supersededInRun.set(from, to);
+      ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
+    } };
+  };
   const history: ScriptContext["history"] = {
     begin() {
       readsOnly("ctx.history.begin");
       if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
       if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
-      const model = working;
-      const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
-      // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
-      const savedReports = reports.slice();
-      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
-      const superseded = [...supersededInRun];
-      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
-      trial = { restore() {
-        working = model;
-        calcKeys.clear();
-        for (const { items, length } of queues) items.length = length;
-        reports.splice(0, reports.length, ...savedReports);
-        for (const { set, saved } of sets) {
-          set.clear();
-          for (const id of saved) set.add(id);
-        }
-        supersededInRun.clear();
-        for (const [from, to] of superseded) supersededInRun.set(from, to);
-        ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
-      } };
+      trial = snapshot();
     },
     commit() {
       readsOnly("ctx.history.commit");
@@ -806,6 +826,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reports.push(entry);
       reportBytes += bytes;
     },
+    consequences() {
+      if (steps[0]?.type === "discard_branch_changes") {
+        throw new ScriptRunError("The branch base is available only to the host. Omit ctx.consequences() for a discard and review the host preview for deletions and restorations.");
+      }
+      return applyConsequences({ before: initialModel, after: working, operations: steps.map((step) => step.type), exports: exportsList });
+    },
     reviewActions() {
       readsOnly("ctx.reviewActions");
       if (kind === "part") throw new ScriptRunError("ctx.reviewActions is for model scripts. A part script uses the library approval workflow.");
@@ -820,7 +846,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError('ctx.render requires { kind: "sheet" | "view", targetId, label }.');
       }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `${request.kind} ${request.targetId}`;
-      renders.push({ ...request, targetId: request.targetId.trim(), label: cleanLabel });
+      const sheet = request.kind === "sheet" ? liveSheetById(working, request.targetId) : undefined;
+      renders.push({ ...request, targetId: sheet?.id ?? request.targetId.trim(), label: cleanLabel });
     },
     export(request) {
       readsOnly("ctx.export");
@@ -855,7 +882,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           : scope.kind === "view"
             ? { kind: "view" as const, viewId: scope.viewId.trim() }
             : scope.kind === "sheet"
-              ? { kind: "sheet" as const, sheetId: scope.sheetId.trim() }
+              ? { kind: "sheet" as const, sheetId: liveSheetById(working, scope.sheetId)?.id ?? scope.sheetId.trim() }
               : scope.kind === "sheets"
                 ? { kind: "sheets" as const, sheetIds: [...scope.sheetIds] }
                 : scope.kind === "elements"
@@ -972,7 +999,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const words = withPackSet(input.packs, () => pinnedReadMissingWords(id, input.slice, activePackSet(), input.carriedAddOns)) ?? `No add-on read "${id}" on this model. ctx.reads() lists them`;
         throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
       }
-      const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, { holdsAll: (kind) => sliceHoldsAll(input.slice, kind) }));
+      const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
+        complete: input.slice.complete === true,
+        holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
+      }));
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);
       return out as T;
     },
@@ -1003,6 +1033,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!parsed.success) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a valid edit: ${commandIssueMessage(parsed.error, one)}${unitWords(command)}${missingTradesWords(input.slice)}`);
       const step = isEditBatchCommand(parsed.data) ? parsed.data.commands[0] : undefined;
       if (!step) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a single edit.`);
+      // The seed can meet any wall or add-on boundary. Guard helper calls and direct script edits alike.
+      if (step.type === "edit_space" && step.retrace) onCompleteWorking(ctx, "edit_space retrace", () => undefined);
       // An undo or a discard is one result on its own (the kernel never batches either): it lands as the bare command.
       const first = steps[0]?.type;
       if (first === "undo" || first === "discard_branch_changes") throw new ScriptRunError(`Step ${n} (${command.type}): ${first === "undo" ? UNDO_ALONE : DISCARD_ALONE}`);
@@ -1041,7 +1073,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
           ? requestedId : undefined;
         const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
-        const site = { revision: input.slice.revision, duplicateId, outsideReadIds };
+        const missingInputIds = missingInputsOf(result.error)?.map(input => input.id);
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds, missingInputIds };
         if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);
@@ -1090,6 +1123,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
         ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
       }
+      // Records about something this step deleted, kept or gone with it: said in the preview, never silent.
+      const about = step.type === "delete_elements" ? recordsDescribing(priorElements, new Set(result.removedIds), new Set(step.ids)) : [];
+      if (about.length > 0) {
+        const words = (gone: boolean) => about.filter((el) => (working.elements[el.id] === undefined) === gone).map(describedRecordWords);
+        ctx.report(`Step ${n} (delete_elements): records about what it deleted`, { deletedToo: words(true), keptWithoutIt: words(false) });
+      }
       // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
       const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
       if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
@@ -1109,6 +1148,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     },
   };
   bindWorking(ctx, {
+    // Reuse the trial snapshot without consuming a script's open or committed undo.
+    withEdits(stage) {
+      const before = snapshot();
+      try {
+        return stage();
+      } catch (error) {
+        before.restore();
+        throw error;
+      }
+    },
     model: () => working, uneditedInput: () => steps.length || types.length || without !== null ? undefined : initialModel,
     comparing: () => without !== null,
     withoutElements(ids, words, read) {

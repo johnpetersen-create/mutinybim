@@ -8,8 +8,8 @@
  * 3. Type SER / SEU service-entrance cable routing (NEC 2023 §338) & NEC bend-radius /
  *    unlisted-size lint (`conduit-bend-radius`, `conduit-size-unlisted`).
  * 4. Multi-primitive cabinet geometry (`PANEL`, `CABINET`, `SWBD_SECTIONS`, AABB delta <= 10 mm)
- *    and 4-gang / 6-gang meter-stack part types (`builtin:meter-stack-4gang-208@1`,
- *    `builtin:meter-stack-6gang-208@1`).
+ *    and 4-gang / 6-gang meter-stack part types (`builtin:meter-stack-4gang-208@2`,
+ *    `builtin:meter-stack-6gang-208@2`).
  */
 import {
   CONDUIT_TYPES,
@@ -193,7 +193,7 @@ describe("Wave 9 #837 — compact & multi-sheet SLD for 55-node multifamily serv
   });
 
   it("recognizes meter stacks as horizontal buses in electricalDiagramGraph, oneLineSpecFromModel, and evaluateDiagram", () => {
-    const ms4 = withPackSet(ALL, () => builtinPartType("builtin:meter-stack-4gang-208@1"));
+    const ms4 = withPackSet(ALL, () => builtinPartType("builtin:meter-stack-4gang-208@2"));
     const unitPanel = withPackSet(ALL, () => builtinPartType("builtin:panelboard-125-208-1ph@3"));
     expect(ms4).toBeDefined();
     expect(unitPanel).toBeDefined();
@@ -588,8 +588,8 @@ describe("Wave 9 #837 — multi-primitive cabinet geometry & 4-gang / 6-gang met
   it("provides valid 4-gang and 6-gang meter stacks with cylindrical meter sockets, tenant breaker doors, nameplate, and workingSpace", () => {
     const offeredIds = withPackSet(ALL, () => builtinPartTypes().map((t) => t.id));
     for (const [id, gangs] of [
-      ["builtin:meter-stack-4gang-208@1", 4],
-      ["builtin:meter-stack-6gang-208@1", 6],
+      ["builtin:meter-stack-4gang-208@2", 4],
+      ["builtin:meter-stack-6gang-208@2", 6],
     ] as const) {
       expect(offeredIds).toContain(id);
       const entry = withPackSet(ALL, () => builtinPartType(id));
@@ -599,8 +599,12 @@ describe("Wave 9 #837 — multi-primitive cabinet geometry & 4-gang / 6-gang met
 
       const prims = resolveGeometry(entry!.definition);
       const meterSockets = prims.filter((p) => p.kind === "cylinder" && p.axis === "y");
-      const frontDoors = prims.filter((p) => p.kind === "box" && Math.abs(p.center[1] - 2) < 0.1 && Math.abs(p.size[1] - 4) < 0.1);
-      const nameplate = prims.find((p) => p.kind === "box" && p.center[1] < 0);
+      const depth = Number(entry!.definition.typeValues.depth);
+      expect(localBounds(prims).min[1]).toBeCloseTo(0);
+      expect(localBounds(prims).max[1]).toBeCloseTo(depth);
+      expect(meterSockets.every(p => p.kind === "cylinder" && p.center[1] === depth - 18)).toBe(true);
+      const frontDoors = prims.filter((p) => p.kind === "box" && Math.abs(p.center[1] - (depth - 34)) < 0.1 && Math.abs(p.size[1] - 4) < 0.1);
+      const nameplate = prims.find((p) => p.kind === "box" && p.center[1] === depth - 34.5 && p.size[1] === 3);
 
       expect(meterSockets).toHaveLength(gangs);
       expect(frontDoors).toHaveLength(gangs);

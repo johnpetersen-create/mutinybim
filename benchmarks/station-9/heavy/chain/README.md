@@ -48,6 +48,14 @@ Add `--trace-reads` (before any step files) to record what each step read, so th
 
 **Runner note.** Each step is loaded as ESM with its kit import pointed at the runner's own copy of `@permitzip/bim-script`. Importing a step's `.ts` file directly gives it a second (CommonJS) copy of the kit, which can't see the running script: level names then stop resolving (`Element Second floor does not exist` in step 5).
 
+## Part types another step rewrites
+
+Saving a part type changes every part placed from it at once. The engine accepts a save from any script without comment, so a step that rewrites a type another step made changes that step's parts too, and nothing says so. The runner keeps, for each part type, the step that made it (`type-owners.ts`; the owner is the runner's, not a field on the part type), and the report ends with one line per type that a different step saved or deleted. `chain-steps.json` lists them under each step as `rewroteTypes`.
+
+It is a report, not a check. A step may mean to change another step's type. Storage version, authorship bookkeeping and property order alone are ignored. If a later step recreates a deleted type under the same ID, the report still names the step that originally made it.
+
+On Windows at `50466c28` with this diagnostic, the runner named 51 types. `15-plumbing-connections-b.ts` adds connectors to 50 fixture and drain types made by `08-plumbing-b.ts` and 1 made by `09-mep-systems-b.ts`. On this revision both the unchanged and instrumented runners produce exactly the same model bytes and the same two existing expectation failures (export comparison and model digest). The diagnostic leaves `expected.json` unchanged.
+
 ## Why it matters
 
 The fast tier checks the finished model. This job checks that the model can be **rebuilt** from scripts by the engine at this commit: an engine change that alters what a step writes shows up as a changed sha, and a step that starts editing its own output shows up on the second pass.

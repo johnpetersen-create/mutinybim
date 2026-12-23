@@ -1,12 +1,20 @@
 /** @jest-environment node */
 import { withUpgradePolicy } from "@permitzip/bim-kernel";
-import { elementShape, lintEdit } from "../src";
+import { ALL_RULES, elementShape, lintEdit } from "../src";
 import { measurePair, prismConvex } from "../src/geometry/convex";
 import { config, engineFor, FT, linkedBuilding, Model, SUPPLY } from "./fixtures";
 
 const rectangle = (x: number, y: number, width: number, depth: number) => [
   { x, y }, { x: x + width, y }, { x: x + width, y: y + depth }, { x, y: y + depth },
 ];
+
+it("checks clearances directly on edits and still explains availability in the full catalog", () => {
+  const available = ALL_RULES.find(rule => rule.id === "clearance-intrusion")!.available!;
+  const ctx = { model: new Model().head, linked: [], hasNativeCeilings: false };
+  expect(available(ctx)).toMatch(/No part or opening/);
+  const edit = { ...ctx, scopedEdit: true };
+  expect(available(edit)).toBeNull();
+});
 
 function garage() {
   const m = new Model();
@@ -36,6 +44,20 @@ it("flags a 200 mm high-lift headroom intrusion when the real duct and track sol
     expect(gap.kind === "gap" && gap.gapMm).toBeCloseTo(70);
     const ductBottom = Math.min(...pieces("air-s1").flatMap(p => p.points.map(q => q.z)));
     expect(3400 + 900 - ductBottom).toBeCloseTo(200);
+    expect(findings(m)).toEqual([expect.objectContaining({ subject: "headroom", elementIds: ["air-s1", "door"] })]);
+  }));
+
+it("keeps the 70 mm between duct and track when the hole is cut 90 mm higher than the door", () =>
+  withUpgradePolicy(() => true, () => {
+    const m = garage();
+    m.ok({ type: "set_element_class", elementIds: ["door"], classId: "arch.sectional_door" });
+    m.duct("air", SUPPLY, [[2500 / FT, 1500 / FT], [7500 / FT, 1500 / FT]], 4250 / FT, { shape: "rect", width: 400, height: 300 });
+    m.ok({ type: "set_element_values", elementIds: ["door"], values: { "opening.cut_above_mm": 90 } });
+    const pieces = (id: string) => elementShape(m.head.elements, m.head.elements[id]!, () => 0)!.pieces();
+    const gap = measurePair(pieces("door"), pieces("air-s1"), 100);
+    expect(gap.kind === "gap" && gap.gapMm).toBeCloseTo(70);
+    const found = engineFor(m.head).check({ config: cfg });
+    expect(found.filter(f => f.rule === "clash-hard" && f.elementIds.includes("door"))).toEqual([]);
     expect(findings(m)).toEqual([expect.objectContaining({ subject: "headroom", elementIds: ["air-s1", "door"] })]);
   }));
 

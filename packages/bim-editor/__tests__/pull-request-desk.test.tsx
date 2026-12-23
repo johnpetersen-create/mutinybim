@@ -145,6 +145,20 @@ it('requires merge confirmation and uses the returned review status even after a
   expect(screen.queryByText('Merged into Wing')).toBeNull()
 })
 
+it('keeps the review open and says what a merge left out, one reason per line', async () => {
+  const words = 'Nothing was merged.\nElectrical: Circuit 1 needs run segment old.\nArchitecture waits: what it depends on couldn\'t land just now.'
+  const request = mount(() => ({ ...result, viewerId: author.id, pull: {
+    ...pull, canMerge: true, canManage: true, canReview: false, blockers: [], reviewers: [{ ...reviewer, state: 'approved' }],
+  } }), { focusRecordId: pull.id }, true, async () => { throw new Error(words) })
+  fireEvent.click(await screen.findByTestId('pr-merge'))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm merge' }))
+  const alert = await screen.findByText(/Nothing was merged/)
+  expect(alert.textContent).toBe(words)
+  expect(alert).toHaveClass('whitespace-pre-line')
+  expect(screen.getByTestId('pr-merge')).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
 it('provides the source branch and review together while reading checks on Main', async () => {
   const onOpenPullRequestBranch = jest.fn()
   mount(() => ({ ...result, pull }), { currentBranch: null, onOpenPullRequestBranch, focusRecordId: pull.id })
@@ -241,8 +255,24 @@ it('identifies partial coverage separately from the revision and finding count',
   fireEvent.mouseDown(await screen.findByTestId('pr-tab-checks'), { button: 0 })
   expect(screen.getByText('Partial coverage')).toBeVisible()
   expect(screen.getByText('Checked 5000 of 7029 changes.')).toBeVisible()
-  expect(screen.getByText(/Rev 5 · 1 finding/)).toBeVisible()
+  expect(screen.getByText(/Source branch r5 only\. Rebase and refresh to include target changes\. · 1 finding/)).toBeVisible()
   expect(screen.getAllByText('Complete')).toHaveLength(2)
+})
+
+it.each([0, 2])('keeps a skipped removal visible alongside %s live changes', async (checked) => {
+  const group = { ran: true, error: 0, warning: 0, info: 0 }
+  const checks = { revision: 5, total: 0, complete: true, checked, removed: 1,
+    scope: { model: 'source' as const, baseRevision: 3, targetRevision: 9 },
+    counts: { error: 0, warning: 0, info: 0 }, top: [], words: 'Inspect the comparison.',
+    checks: { clash: group, sheet: group, validation: group },
+  }
+  mount(() => ({ ...result, pull: { ...pull, checks } }), { focusRecordId: pull.id }, true)
+  expect(await screen.findByText('Review removals')).toBeVisible()
+  fireEvent.mouseDown(screen.getByTestId('pr-tab-checks'), { button: 0 })
+  expect(screen.getByText(/Source branch r5 only\. Base r3, target r9\. Rebase/)).toBeVisible()
+  expect(screen.getByText(/1 removed element was not checked/)).toBeVisible()
+  expect(screen.queryByText('Source checks passed')).toBeNull()
+  expect(screen.queryAllByText('Complete')).toHaveLength(checked ? 3 : 0)
 })
 
 

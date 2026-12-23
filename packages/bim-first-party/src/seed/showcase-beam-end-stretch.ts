@@ -52,6 +52,10 @@ export function showcaseBeamEndStretchMembers(): readonly Command[] {
     beam(BEAM_END_STRETCH_IDS.girder, "EN-G1", at(20, -2), at(20, 22), 305, 610),
     beam(BEAM_END_STRETCH_IDS.short, "EN-J1", at(0, 4), at(14, 4), 152, 305),
     beam(BEAM_END_STRETCH_IDS.long, "EN-J2", at(0, 16), at(28, 16), 152, 305),
+    {
+      type: "set_element_placement", elementId: BEAM_END_STRETCH_IDS.short,
+      placement: { kind: "line", levelId: "L1", start: at(0, 4), end: at(14, 4), startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "top", rollDeg: 30 },
+    },
   ];
 }
 
@@ -86,12 +90,21 @@ export function showcaseBeamEndStretchSheet(model: ModelState): readonly Command
       crop: { min: at(-3, -5), max: at(28, 25) },
       props: { level: "Level 1", scale: 24, discipline: "structure", detailLevel: "fine", groupDisplay: show },
     },
+    {
+      type: "create_view", viewId: "view-s522-roll", name: "EN-J1 after stretching", viewType: "section",
+      crop: { min: { x: 0, y: -2 * FT }, max: { x: 4 * FT, y: FT } },
+      props: {
+        scale: 10, discipline: "structure", groupDisplay: show,
+        section: { start: at(17, 2), end: at(17, 6), depthMm: FT, direction: -1, referencingViewId: BEAM_END_STRETCH_PLAN_VIEW, showInDisciplines: ["structure"] },
+      },
+    },
     mark(BEAM_END_STRETCH_IDS.short, 10, 5.5),
     mark(BEAM_END_STRETCH_IDS.long, 10, 17.5),
     mark(BEAM_END_STRETCH_IDS.girder, 23, 10),
     { type: "create_view", viewId: BEAM_END_STRETCH_SCHEDULE_VIEW, name: "Beam Lengths After End Edits", viewType: "schedule", props: { discipline: "structure", scheduleV2: BEAM_END_STRETCH_SCHEDULE } },
     { type: "create_sheet", sheetId: BEAM_END_STRETCH_SHEET, number: "S-522", name: "BEAM ENDS STRETCHED AND SHORTENED", discipline: "structure", group: "Structural", sortOrder: 366.5 },
     { type: "place_viewport", viewportId: "vp-s522-plan", sheetId: BEAM_END_STRETCH_SHEET, viewId: BEAM_END_STRETCH_PLAN_VIEW, center: { x: 245, y: 290 } },
+    { type: "place_viewport", viewportId: "vp-s522-roll", sheetId: BEAM_END_STRETCH_SHEET, viewId: "view-s522-roll", center: { x: 615, y: 104 } },
     { type: "place_viewport", viewportId: "vp-s522-schedule", sheetId: BEAM_END_STRETCH_SHEET, viewId: BEAM_END_STRETCH_SCHEDULE_VIEW, center: { x: 615, y: 240 } },
     {
       type: "create_text_note",
@@ -103,7 +116,7 @@ export function showcaseBeamEndStretchSheet(model: ModelState): readonly Command
       paragraphs: [
         { runs: [{ text: "DRAGGING A BEAM'S END", bold: true }] },
         { runs: [{ text: "1. EN-J1 WAS DRAWN 6 FT SHORT OF THE GIRDER AND EN-J2 8 FT PAST IT. EACH WAS EDITED BY ITS END ONLY, LIKE DRAGGING THE END GRIP IN THE PLAN OR BUILDING.MOVEBEAMEND IN A SCRIPT." }] },
-        { runs: [{ text: "2. THE OTHER END, SECTION, END HEIGHTS AND MARK DO NOT CHANGE. THE SCHEDULE READS THE NEW LENGTHS." }] },
+        { runs: [{ text: "2. THE OTHER END, SECTION, END HEIGHTS AND MARK DO NOT CHANGE. THE CUT THROUGH THE EXTENSION SHOWS EN-J1 STILL ROLLED 30 DEGREES ABOUT ITS TOP LINE." }] },
         { runs: [{ text: "3. MEETING THE GIRDER IS A COINCIDENCE OF POINTS. NO CONNECTION, SUPPORT OR LOAD PATH IS RECORDED." }] },
         { runs: [{ text: "4. SYNTHETIC DEMONSTRATION MEMBERS, NOT FOR CONSTRUCTION." }] },
       ],

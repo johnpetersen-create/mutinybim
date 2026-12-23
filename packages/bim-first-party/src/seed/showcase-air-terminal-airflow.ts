@@ -45,11 +45,8 @@ const BARE_EXHAUST_GRILLE: PartTypeDefinition = {
 };
 
 /**
- * M-401: three bath exhaust grilles on an ERV exhaust run (#1245). What
- * `mechanical.connectDiffusers(ctx, { from: grilles.map((part) => ({ part, cfm: 50 })), into })`
- * sends for a grille whose type has no `airflow` parameter: the design
- * airflow as `mechanical.airflow` on each grille, then one `connect_into`.
- * The run upstream of all three carries 150 CFM.
+ * M-401 (#1340) mirrors connectDiffusers followed by setTerminalAirflow.
+ * The three already routed grilles drive the 150 CFM upstream total.
  */
 export function showcaseAirTerminalAirflowRuns(): readonly Command[] {
   const level = "L1";
@@ -76,8 +73,8 @@ export function showcaseAirTerminalAirflowRuns(): readonly Command[] {
         mark: AIRFLOW_GRILLE_MARKS[i],
       }),
     ),
-    ...AIRFLOW_GRILLES.map((id): Command => ({ type: "set_element_values", elementIds: [id], values: { "mechanical.airflow": AIRFLOW_BATH_CFM } })),
     { type: "connect_into", from: AIRFLOW_GRILLES.map((elementId) => ({ elementId, port: "neck" })), into: `${AIRFLOW_RUN}-s1`, idPrefix: "m401-diff" },
+    ...AIRFLOW_GRILLES.map((id): Command => ({ type: "set_element_values", elementIds: [id], values: { "mechanical.airflow": AIRFLOW_BATH_CFM } })),
   ];
 }
 
@@ -118,8 +115,8 @@ export function showcaseAirTerminalAirflowSheet(ids: readonly string[]): readonl
       width: 340,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: DESIGN AIRFLOW ON LIBRARY AIR TERMINALS", bold: true }] },
-        { runs: [{ text: `Grilles EG-1 to EG-3 are a library type with no airflow parameter. mechanical.connectDiffusers gives each ${AIRFLOW_BATH_CFM} CFM as mechanical.airflow, the Mechanical add-on's air terminal parameter, and connects them into the ERV exhaust run in one step.` }] },
-        { runs: [{ text: `Each neck carries its grille's airflow up the run: the duct upstream of all three carries ${AIRFLOW_BATH_CFM * AIRFLOW_GRILLES.length} CFM, mechanical.sizeDucts sizes it from that flow, and the schedule's CFM column reads the same value.` }] },
+        { runs: [{ text: `After mechanical.connectDiffusers routes EG-1 to EG-3, mechanical.setTerminalAirflow sets each grille to ${AIRFLOW_BATH_CFM} CFM without reconnecting it. This library type has no airflow parameter, so each grille stores its rate as mechanical.airflow.` }] },
+        { runs: [{ text: `At ${AIRFLOW_BATH_CFM} CFM per grille, the upstream duct carries ${AIRFLOW_BATH_CFM * AIRFLOW_GRILLES.length} CFM. The schedule lists each grille's airflow and the total that mechanical.sizeDucts uses to size the run.` }] },
         { runs: [{ text: "The air-terminal-design-airflow example builds this from a script. Check the exhaust rate the code and the project's engineer require." }] },
       ],
     },

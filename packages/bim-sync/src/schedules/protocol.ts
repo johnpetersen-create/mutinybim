@@ -133,7 +133,7 @@ export const SCHEDULE_SERVER_TYPES = ["schedule_rows", "schedule_patch", "schedu
 
 function encodeColumn(col: ColumnValues): WireColumnValues {
   if (col.type === "quantity") {
-    const values: (number | null)[] = new Array(col.values.length);
+    const values = new Array<number | null>(col.values.length);
     for (let i = 0; i < col.values.length; i++) {
       const v = col.values[i] ?? NaN;
       values[i] = Number.isFinite(v) ? v : null;

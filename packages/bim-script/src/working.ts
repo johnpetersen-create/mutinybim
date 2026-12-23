@@ -13,6 +13,7 @@ import { ScriptReadError, type ModelSlice } from "./slice";
 
 interface Working {
   readonly model: () => ModelState;
+  readonly withEdits?: <T>(stage: () => T) => T;
   readonly comparing?: () => boolean;
   readonly uneditedInput?: () => ModelState | undefined;
   readonly packs: PackSet | undefined;
@@ -82,6 +83,13 @@ export function queueWorkingRender(
   const w = WORKING.get(ctx);
   if (!request.regionMm || !crop || !w?.queueAutoCrop) return ctx.render(request);
   w.queueAutoCrop(request, () => runInWorkingScope(w, () => crop(w.model())));
+}
+
+/** Stage a multi-command kit edit synchronously. A caught refusal must leave none of its commands in the preview. */
+export function withWorkingEdits<T>(ctx: ScriptContext, helper: string, stage: () => T): T {
+  const w = WORKING.get(ctx);
+  if (!w?.withEdits) throw new KitContextError(helper);
+  return w.withEdits(stage);
 }
 
 /** The script's model as it is now (its own edits included), inside the model's add-ons and server feature policy. */

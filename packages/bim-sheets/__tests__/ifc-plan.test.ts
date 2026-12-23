@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as WebIFC from "web-ifc";
 import { extractLinkedWalls, linkedWallFrame, resolveLinkedWallHost, snapToLinkedWallFace, type ReferencePlan } from "@permitzip/bim-kernel";
-import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, listStoreys, storeyLevel } from "../src/ifc-plan";
+import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, lengthUnit, listStoreys, storeyLevel } from "../src/ifc-plan";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
 import { fromRowMajor, IDENTITY4 } from "../src/plan-geometry";
 
@@ -194,6 +194,15 @@ describe("IFC -> plan background", () => {
     modelId = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false });
   });
   afterAll(() => api.CloseModel(modelId));
+
+  it("rejects a nonnumeric line type before asking web-ifc to name it", () => {
+    const getType = jest.spyOn(api, "GetLineType").mockReturnValueOnce("invalid");
+    try {
+      expect(() => lengthUnit(api, modelId)).toThrow(/Invalid IFC type code for line #/);
+    } finally {
+      getType.mockRestore();
+    }
+  });
 
   it("derives web-ifc's mesh frame and finds the file's foot unit applied exactly once", () => {
     const frame = deriveModelFrame(api, modelId);

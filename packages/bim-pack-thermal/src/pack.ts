@@ -20,7 +20,7 @@ export const THERMAL_MANIFEST: PackManifest = {
   version: "0.2.0",
   kernel: `^${PACK_CONTRACT_VERSION}`,
   description:
-    'Deterministic epJSON 26.1 export for "EnergyPlus version 26.x" software, structural epJSON validation, pluggable WASM/HTTP/ASHRAE design-day reference solvers, and calculated HVAC load_point writeback.',
+    'Deterministic epJSON 26.1 export for "EnergyPlus version 26.x" software, structural epJSON validation, pluggable WASM/HTTP EnergyPlus solvers, a built-in quick estimate of design-day loads, and calculated HVAC load_point writeback.',
 };
 
 export const THERMAL_PACK: Pack = definePack(THERMAL_MANIFEST, [

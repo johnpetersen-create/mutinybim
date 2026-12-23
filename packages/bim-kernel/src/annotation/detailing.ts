@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { UnitSystem } from "../display-units";
+import { readableAngleDeg } from "./text-layout";
 import type { DrawingItem } from "../documents";
 import type { Pen, Primitive, Tone } from "../drawing/sheet";
 import type { Vec2 } from "../types";
@@ -161,13 +163,13 @@ export function categoryOf(item: Pick<DrawingItem, "shape" | "category" | "fill"
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
-export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional() }).strict();
+export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional(), tone: z.enum(REGION_TONES).optional() }).strict();
 export const regionFillSchema = z
   .object({
     pattern: z.enum(HATCH_PATTERNS),
     spacingMm: z.number().min(0.5).max(20).optional(),
     grey: z.number().min(0).max(1).optional(),
-    tone: z.enum(["ink", "halftone", "screened"]).optional(),
+    tone: z.enum(REGION_TONES).optional(),
     masking: z.boolean().optional(),
     boundary: z.boolean().optional(),
   })
@@ -750,10 +752,22 @@ function battPath(a: Vec2, b: Vec2, t: number, unitsPerPaperMm = 1): Vec2[] {
 }
 
 export interface DetailDrawContext {
+  readonly unitSystem?: UnitSystem;
   readonly toPaper: (p: Vec2) => Vec2;
   /** Owner units per paper mm (view scale; 1 on a sheet). */
   readonly scale: number;
   readonly prims: Primitive[];
+}
+
+/** Apply the item's style to the newly emitted symbol primitives only. */
+function styleSymbol(prims: Primitive[], start: number, tone: Tone | undefined, dash: readonly number[] | undefined): void {
+  const tint = tone && tone !== "ink" ? tone : undefined;
+  if (!tint && !dash) return;
+  for (let i = start; i < prims.length; i++) {
+    const pr = prims[i];
+    if (pr?.kind === "line") prims[i] = { ...pr, ...(tint ? { tone: tint } : {}), ...(dash ? { dash } : {}) };
+    else if ((pr?.kind === "fill" || pr?.kind === "text") && tint) prims[i] = { ...pr, tone: tint };
+  }
 }
 
 /** Draw one detailing item (anything `itemPath`, regions, components, repeats, batts). Returns false when the item isn't one. */
@@ -770,8 +784,8 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       if (path) {
         const paper = path.map(ctx.toPaper);
         polyLines(ctx.prims, paper, pen, dash, tone);
-        if (item.shape === "polyline" && item.lineStyle?.endDot && paper.length >= 2) {
-          const tip = paper[paper.length - 1]!;
+        const tip = paper.at(-1);
+        if (item.shape === "polyline" && item.lineStyle?.endDot && paper.length >= 2 && tip) {
           const r = 0.6;
           ctx.prims.push({
             kind: "fill",
@@ -803,22 +817,32 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!at || !sym || !item.component) return true;
       const before = ctx.prims.length;
-      const shaped = shapedComponent(sym, item.component);
+      const shaped = shapedComponent(sym, item.component, ctx.unitSystem);
       const map = placeSymbol(shaped.sym, at, item.component);
       drawSymbol(ctx.prims, shaped.sym, map, ctx.toPaper, ctx.scale);
       for (const label of shaped.labels) {
         const p = ctx.toPaper(map(label.at));
-        // Paper runs y down: a hanging label drops by its cap height. A mirrored component reads its labels from the other side.
-        const anchor = item.component.mirror && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
-        ctx.prims.push({ kind: "text", at: label.below ? { x: p.x, y: p.y + label.sizeMm } : p, text: label.text, size: label.sizeMm, anchor });
-      }
-      if ((tone && tone !== "ink") || dash) {
-        for (let i = before; i < ctx.prims.length; i++) {
-          const pr = ctx.prims[i]!;
-          if (pr.kind === "line") ctx.prims[i] = { ...pr, ...(tone && tone !== "ink" ? { tone } : {}), ...(dash ? { dash } : {}) };
-          else if ((pr.kind === "fill" || pr.kind === "text") && tone && tone !== "ink") ctx.prims[i] = { ...pr, tone };
+        // Keep legacy labels level. For aligned labels use the projected axes, including
+        // mirrors and rotated views. A half turn swaps the baseline side, never the glyphs.
+        let rotate = 0;
+        let reverse = item.component.mirror;
+        let below = label.below;
+        if (label.orientation === "along") {
+          const origin = ctx.toPaper(map([0, 0]));
+          const u = sub(ctx.toPaper(map([1, 0])), origin);
+          const v = sub(ctx.toPaper(map([0, 1])), origin);
+          rotate = readableAngleDeg((Math.atan2(u.y, u.x) * 180) / Math.PI);
+          const radians = (rotate * Math.PI) / 180;
+          reverse = u.x * Math.cos(radians) + u.y * Math.sin(radians) < 0;
+          if (v.y * Math.cos(radians) - v.x * Math.sin(radians) > 0) below = !below;
         }
+        const anchor = reverse && label.anchor !== "middle" ? (label.anchor === "start" ? "end" : "start") : label.anchor;
+        const radians = (rotate * Math.PI) / 180;
+        const offset = (below ? label.sizeMm : 0) + (label.lineOffsetMm ?? 0);
+        const baseline = offset ? { x: p.x - Math.sin(radians) * offset, y: p.y + Math.cos(radians) * offset } : p;
+        ctx.prims.push({ kind: "text", at: baseline, text: label.text, size: label.sizeMm, anchor, ...(rotate ? { rotate } : {}), ...(label.mask ? { mask: true } : {}) });
       }
+      styleSymbol(ctx.prims, before, tone, dash);
       return true;
     }
     case "repeat": {
@@ -826,22 +850,24 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const sym = item.component ? detailComponent(item.component.symbolId) : undefined;
       if (!a || !b || !sym || !item.component) return true;
       const l = len(sub(b, a));
-      const base = shapedComponent(sym, { options: item.component.options, heightMm: item.component.heightMm }).sym;
+      const base = shapedComponent(sym, { options: item.component.options, heightMm: item.component.heightMm }, ctx.unitSystem).sym;
       const spacing = item.component.spacingMm ?? item.component.widthMm ?? base.widthMm;
       const u = mul(sub(b, a), 1 / (l || 1));
       const count = Math.min(500, Math.max(1, Math.floor(l / spacing + 1e-6)));
       const width = item.component.widthMm ?? Math.min(base.widthMm, spacing);
-      const shaped = shapedComponent(sym, { ...item.component, widthMm: width }).sym;
+      const shaped = shapedComponent(sym, { ...item.component, widthMm: width }, ctx.unitSystem).sym;
+      const before = ctx.prims.length;
       for (let i = 0; i < count; i++) {
         const origin = add(a, mul(u, i * spacing));
         drawSymbol(ctx.prims, shaped, placeSymbol(shaped, origin, { ...item.component, widthMm: width }, add(origin, mul(u, width))), ctx.toPaper, ctx.scale);
       }
+      styleSymbol(ctx.prims, before, tone, dash);
       return true;
     }
     case "batt": {
       const [a, b] = item.points;
       if (!a || !b || !item.batt) return true;
-      polyLines(ctx.prims, battPath(a, b, item.batt.thicknessMm, ctx.scale).map(ctx.toPaper), "thin", undefined);
+      polyLines(ctx.prims, battPath(a, b, item.batt.thicknessMm, ctx.scale).map(ctx.toPaper), item.lineStyle?.weight ?? "thin", dash, tone);
       return true;
     }
     default:
@@ -850,24 +876,24 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
 }
 
 /** A repeating detail's default height: its component's, for its options. */
-function repeatHeightMm(component: ComponentPlacement | undefined): number {
+function repeatHeightMm(component: ComponentPlacement | undefined, units?: UnitSystem): number {
   const sym = component ? detailComponent(component.symbolId) : undefined;
-  return sym && component ? shapedComponent(sym, { options: component.options }).sym.heightMm : 0;
+  return sym && component ? shapedComponent(sym, { options: component.options }, units).sym.heightMm : 0;
 }
 
 /** The paper box of a detailing item (selection and collisions). */
-export function detailItemBounds(item: DrawingItem, toPaper: (p: Vec2) => Vec2): { min: Vec2; max: Vec2 } | null {
+export function detailItemBounds(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem): { min: Vec2; max: Vec2 } | null {
   let pts: Vec2[] = [];
   if (item.shape === "component" && item.points[0] && item.component) {
     const sym = detailComponent(item.component.symbolId);
     if (sym) {
-      const shaped = shapedComponent(sym, item.component).sym;
+      const shaped = shapedComponent(sym, item.component, units).sym;
       const map = placeSymbol(shaped, item.points[0], item.component);
       pts = ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map((p) => toPaper(map(p)));
     }
   } else if ((item.shape === "repeat" || item.shape === "batt") && item.points.length === 2) {
     const [a, b] = item.points;
-    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? repeatHeightMm(item.component));
+    const h = item.shape === "batt" ? (item.batt?.thicknessMm ?? 0) : (item.component?.heightMm ?? repeatHeightMm(item.component, units));
     if (a && b) {
       const l = len(sub(b, a)) || 1;
       const n = { x: -(b.y - a.y) / l, y: (b.x - a.x) / l };

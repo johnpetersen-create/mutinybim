@@ -27,6 +27,7 @@
     "@permitzip/bim-script": "*",
     "@permitzip/bim-script-runner": "*",
     "@permitzip/bim-sheets": "*",
+    "@permitzip/bim-site-context": "*",
     "@permitzip/bim-sync": "*",
     "@permitzip/bim-ui": "*",
     "@permitzip/bim-viewer": "*",

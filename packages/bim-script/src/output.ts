@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { MAX_EDIT_BATCH_STEPS, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 
@@ -259,7 +259,7 @@ const renderRequestSchema = z
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
+  z.object({ kind: z.literal("sheets"), sheetIds: z.array(z.string().min(1).max(200).refine(id => id.trim().length > 0)).min(1).max(MAX_SCRIPT_PDF_SHEETS) }).strict(),
   z.object({ kind: z.literal("model") }).strict(),
   z.object({ kind: z.literal("level"), levelId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict(),
@@ -353,14 +353,7 @@ const branchSummaryText = z
   .refine((v) => !hasControlChars(v), "must not contain control characters")
   .optional();
 
-export const scriptBranchRebaseResolutionSchema = z
-  .object({
-    elementId: z.string().min(1).max(200),
-    field: z.string().min(1).max(200).optional(),
-    choose: z.enum(["ours", "theirs", "custom"]),
-    value: z.unknown().optional(),
-  })
-  .strict();
+export const scriptBranchRebaseResolutionSchema = mergeResolutionInputSchema;
 
 export const scriptBranchActionSchema = z.discriminatedUnion("action", [
   scriptPullCommentSchema,
@@ -371,7 +364,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("rebase_from_main"),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeResolutionsInputSchema.optional(),
     })
     .strict(),
   z
@@ -379,7 +372,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       action: z.literal("rebase"),
       onto: z.enum(["parent", "main"]).optional(),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeResolutionsInputSchema.optional(),
     })
     .strict(),
   z
@@ -388,7 +381,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       source: branchLabelText.optional(),
       target: branchLabelText.refine((v) => v.toLowerCase() !== "main", "Main only changes through branches.proposeMerge; name a branch"),
       summary: branchSummaryText,
-      resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+      resolutions: mergeResolutionsInputSchema.optional(),
       closeSource: z.boolean().optional(),
     })
     .strict(),

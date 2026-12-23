@@ -100,7 +100,7 @@ Point `bim-devserver` at a running worker container:
 THERMAL_WORKER_URL=http://127.0.0.1:8090 npm run demo
 ```
 
-When `THERMAL_WORKER_URL` is unset, hosts can also use `detectEnergyPlusBinary()` from `@permitzip/thermal-worker` to check for a locally installed `energyplus` binary (`engine: "energyplus_native"`) and fall back gracefully to `AnalyticalDesignDaySolver` (`engine: "ashrae_design_day_reference"`).
+When `THERMAL_WORKER_URL` is unset, hosts can also use `detectEnergyPlusBinary()` from `@permitzip/thermal-worker` to check for a locally installed `energyplus` binary (`engine: "energyplus_native"`) and fall back to the built-in quick estimate, which is not a heat balance, `AnalyticalDesignDaySolver` (`engine: "ashrae_design_day_reference"`).
 
 ## Cloud Deployment
 

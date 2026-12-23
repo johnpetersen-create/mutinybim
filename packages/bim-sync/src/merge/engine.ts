@@ -6,6 +6,7 @@ import {
   coveringResponsibilities,
   disciplineLabel,
   elementsOfKind,
+  isLiveElement,
   mergeDependencies,
   mergeElementName,
   mergeParts,
@@ -181,6 +182,8 @@ export interface ComputedMerge {
   readonly connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] };
   readonly branchChanges: readonly Changeset[];
   readonly deps: ReadonlyMap<ElementId, readonly ElementId[]>;
+  /** Main's record of a changed element, for naming one the branch removed. */
+  readonly onMain: (id: ElementId) => BimElement | null;
   readonly conflicts: MergePreview["conflicts"];
 }
 
@@ -274,8 +277,19 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
       ...(suggested ? { suggestedScope: suggested.scope, suggestedScopeWords: suggested.words } : {}),
     };
   });
+  // Deleted openings have no record at the branch head. Only the comparison
+  // knows the old host. Reuse its pinned base, including across a merged parent.
+  const removedOpeningHosts = new Set<string>();
+  for (const part of elementParts) {
+    for (const id of part.elementIds) {
+      const before = atBase[id];
+      if (before?.kind !== "opening" || isLiveElement(atBranch[id] ?? undefined)) continue;
+      const host = sides.branchHead.elements[before.hostId];
+      if (isLiveElement(host)) removedOpeningHosts.add(before.hostId);
+    }
+  }
   const records = new Map<ElementId, BimElement | null>(merged.writes.map((w) => [w.elementId, w.record]));
-  const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead) });
+  const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead), targetOf: read(atMain) });
   return {
     preview: {
       branchId: sides.branch.branchId,
@@ -284,6 +298,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
       branchHead,
       mainHead,
       parts: previewParts,
+      ...(removedOpeningHosts.size ? { removedOpeningHostIds: [...removedOpeningHosts].sort() } : {}),
       conflicts: allConflicts,
       alreadyOnMain: merged.alreadyOnMain.length + settingsMerged.alreadyOnMainKeys.length,
       ...(settingsMerged.changedKeys.length > 0
@@ -302,6 +317,7 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     connections: { add: merged.addConnections, remove: merged.removeConnections },
     branchChanges,
     deps,
+    onMain: read(atMain),
     conflicts: allConflicts,
   };
 }
@@ -346,7 +362,7 @@ export async function applyMerge(
   // An approval counts only for the digest of the part as the model holds it now (product decision, answer 2).
   const evaluator = approvalEvaluator(computed.parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf: computed.digestOf });
   const labels = (d: string) => disciplineLabel(d);
-  const name = (id: ElementId) => (id === MODEL_SETTINGS_MERGE_ID ? "Model settings" : mergeElementName(computed.writes.get(id)?.record ?? null, id));
+  const name = (id: ElementId) => (id === MODEL_SETTINGS_MERGE_ID ? "Model settings" : mergeElementName(computed.writes.get(id)?.record ?? computed.onMain(id), id));
   const plan = planLanding(computed.parts, evaluator.gate, computed.deps, computed.conflicts, { label: labels, name });
   const waiting: WaitingPart[] = plan.verdicts.filter((v) => !v.lands).map((v) => ({ discipline: v.part.discipline, words: v.words ?? "Waiting" }));
   // Only the author can choose to land a subset of approved parts.

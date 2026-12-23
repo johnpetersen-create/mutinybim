@@ -1,12 +1,13 @@
-import { fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
+import { beamSizeComponents, fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
-import { frameSupportsOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
-import { memberSectionById } from "./sections";
+import { SLAB_TYPE_FIELDS } from "./slab-types";
+import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
 
 /**
  * The structural classes' own fields (beam length/section/loads, column
@@ -62,19 +63,25 @@ interface LoadPathIndex {
   readonly footings: ReadonlyMap<string, FootingLoadResult>;
 }
 
-const loadPathCache = new WeakMap<Elements, LoadPathIndex>();
+const loadPathCache = new WeakMap<Elements, Map<number, LoadPathIndex>>();
 
-function loadPathFor(elements: Elements): LoadPathIndex {
-  const hit = loadPathCache.get(elements);
+function loadPathFor(elements: Elements, connectorToleranceMm = DEFAULT_SETTINGS.connectorToleranceMm): LoadPathIndex {
+  let byTolerance = loadPathCache.get(elements);
+  if (!byTolerance) {
+    byTolerance = new Map();
+    loadPathCache.set(elements, byTolerance);
+  }
+  const hit = byTolerance.get(connectorToleranceMm);
   if (hit) return hit;
-  const model: ModelState = { modelId: "", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: elements as ModelState["elements"], connections: [] };
+  const model: ModelState = { modelId: "", revision: 0 as ModelState["revision"], settings: { ...DEFAULT_SETTINGS, connectorToleranceMm }, elements: elements as ModelState["elements"], connections: [] };
   const result = structuralLoadPath(model);
+  // A member nothing was counted on has no calculated force: its fields are blank, never a printed zero.
   const idx: LoadPathIndex = {
-    beams: new Map(result.beams.map((b) => [b.id, b] as const)),
-    columns: new Map(result.columns.map((c) => [c.id, c] as const)),
+    beams: new Map(result.beams.filter((b) => b.loadCounted).map((b) => [b.id, b] as const)),
+    columns: new Map(result.columns.filter((c) => c.loadCounted).map((c) => [c.id, c] as const)),
     footings: new Map([...result.footings, ...result.pedestals].filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
-  loadPathCache.set(elements, idx);
+  byTolerance.set(connectorToleranceMm, idx);
   return idx;
 }
 
@@ -101,13 +108,13 @@ const forceField = (path: string, label: string, classes: readonly string[], rea
   writer: locked("Computed by the gravity load path."),
   group: "Loads",
   deps: READS_FRAME,
-  read: (el, ctx) => finite(read(el, loadPathFor(ctx.elements))),
+  read: (el, ctx) => finite(read(el, loadPathFor(ctx.elements, ctx.connectorToleranceMm))),
 });
 
 function sectionDisplayOf(elements: Elements, el: BimElement): string | null {
   const name = sectionNameOf(elements, el);
   if (!name) return null;
-  return memberSectionById(name)?.label ?? name;
+  return memberSectionOf(elements, el)?.label ?? name;
 }
 
 function columnTopLevelName(elements: Elements, el: BimElement): string | null {
@@ -129,6 +136,11 @@ function columnTopLevelName(elements: Elements, el: BimElement): string | null {
 export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
   id: "struct.members",
   fields: [
+    // Slab type, direct note and tag fields (slab-types.ts)
+    ...SLAB_TYPE_FIELDS,
+    // Foundation construction types and the marks, mismatch and concrete groups read from them (foundation-types.ts)
+    ...FOUNDATION_TYPE_FIELDS,
+    ...FOUNDATION_INSTANCE_FIELDS,
     // Original four fields (paths, labels, and groups preserved)
     mmLength("length", "Length", ["struct.beam"], (el) => (el.kind === "beam" ? lineLengthsMm(el).lengthMm : null), locked("Drag the beam's ends.")),
     mmLength("width", "Width", ["struct.column", "struct.footing", "struct.pedestal"], (el) => (el.kind === "column" ? el.size.x : el.kind === "component" ? outlineExtent(el.values, el.size).x : null)),
@@ -142,7 +154,33 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     mmLength("top_offset", "Top offset", ["struct.column"], (el) => (el.kind === "column" && (el.placement?.kind === "point" || el.placement?.kind === "line") ? (el.placement.topOffsetMm ?? 0) : null)),
     { path: "section", label: "Section", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.section on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => sectionDisplayOf(ctx.elements, el) },
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
-    { path: "grade", label: "Steel grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
+    { path: "grade", label: "Material grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
+    {
+      path: "start_support",
+      label: "Start support member id",
+      classes: ["struct.beam"],
+      valueType: "text",
+      key: STRUCT_KEYS.startSupport,
+      binding: "instance",
+      writer: { kind: "command", command: "set_element_values", argument: STRUCT_KEYS.startSupport },
+      group: "Supports",
+      description: "Optional explicit receiving girder id. The beam end must meet that girder in plan and elevation within model connector tolerance. A steel beam end here may also name its column or wall for struct.steel_connectivity.",
+      deps: READS_FRAME,
+      read: (el) => (el.kind === "beam" ? textOrNull(el.values?.[STRUCT_KEYS.startSupport]) : null),
+    },
+    {
+      path: "end_support",
+      label: "End support member id",
+      classes: ["struct.beam"],
+      valueType: "text",
+      key: STRUCT_KEYS.endSupport,
+      binding: "instance",
+      writer: { kind: "command", command: "set_element_values", argument: STRUCT_KEYS.endSupport },
+      group: "Supports",
+      description: "Optional explicit receiving girder id. The beam end must meet that girder in plan and elevation within model connector tolerance. A steel beam end here may also name its column or wall for struct.steel_connectivity.",
+      deps: READS_FRAME,
+      read: (el) => (el.kind === "beam" ? textOrNull(el.values?.[STRUCT_KEYS.endSupport]) : null),
+    },
 
     // Read the same width the body uses, including a double tee's selected flange width.
     mmLength(
@@ -153,12 +191,13 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (el.kind !== "beam") return null;
         if (memberSectionOutline(el)) return el.widthMm ?? null;
         const precast = precastSectionOf(els, el);
-        return precast ? to(precast.width, "mm") : el.widthMm ?? null;
+        return precast ? to(precast.width, "mm") : beamSizeComponents(els, el).widthMm ?? null;
       },
-      locked("Its section sets the width. Choose a catalogue section to replace the outline."),
+      locked("Its section or its own stated size sets the width. Change it in the model."),
       READS_TYPE,
     ),
-    // Beam nominal depth (its own outline's overall depth, when it has one) & live structural forces
+    // Beam nominal depth: its own outline's overall depth, else its section's, else the rectangle it states, as drawn.
+    // A steel beam whose section is unresolved draws no body, so a size left from an earlier section is not its depth.
     mmLength(
       "depth",
       "Depth",
@@ -166,11 +205,11 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       (el, els) => {
         if (el.kind !== "beam") return null;
         if (memberSectionOutline(el)) return el.depthMm ?? null;
-        const name = sectionNameOf(els, el);
-        const sec = name ? memberSectionById(name) : null;
-        return sec ? to(sec.depth, "mm") : null;
+        const sec = memberSectionOf(els, el);
+        if (sec) return to(sec.depth, "mm");
+        return el.classId === "struct.beam_steel" ? null : beamSizeComponents(els, el).depthMm ?? null;
       },
-      locked("Set struct.section on the beam or its type."),
+      locked("Its section or its own stated size sets the depth. Change it in the model."),
       READS_TYPE,
     ),
     {
@@ -184,10 +223,14 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       group: "Loads",
       deps: READS_FRAME,
       read: (el, ctx) => {
-        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         return b ? finite(b.maxMoment) : null;
       },
     },
+    forceField("max_shear", "Max shear", ["struct.beam"], (el, idx) => {
+      const beam = idx.beams.get(el.id);
+      return beam ? finite(beam.maxShear) : null;
+    }),
     forceField("end_reaction", "End reaction", ["struct.beam"], (el, idx) => {
       const b = idx.beams.get(el.id);
       return b ? Math.max(b.startReaction.total, b.endReaction.total) : null;
@@ -203,7 +246,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       group: "Loads",
       deps: READS_FRAME,
       read: (el, ctx) => {
-        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         return b?.maxDeflection !== undefined ? finite(to(b.maxDeflection, "in")) : null;
       },
     },
@@ -216,7 +259,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       group: "Loads",
       deps: READS_FRAME,
       read: (el, ctx) => {
-        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         if (b?.maxDeflection === undefined) return null;
         return deflectionRatio(b.span, b.maxDeflection);
       },
@@ -232,7 +275,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       group: "Loads",
       deps: READS_FRAME,
       read: (el, ctx) => {
-        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         return b?.maxLiveDeflection !== undefined ? finite(to(b.maxLiveDeflection, "in")) : null;
       },
     },
@@ -245,7 +288,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       group: "Loads",
       deps: READS_FRAME,
       read: (el, ctx) => {
-        const b = loadPathFor(ctx.elements).beams.get(el.id);
+        const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         return b?.maxLiveDeflection === undefined ? null : deflectionRatio(b.span, b.maxLiveDeflection);
       },
     },

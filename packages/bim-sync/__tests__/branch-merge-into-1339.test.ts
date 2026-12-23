@@ -21,6 +21,7 @@ import {
   REBASE_ONTO_MAIN_NESTED,
   type InMemoryBranchHost,
 } from "../src";
+import { clientMessageSchema } from "../src/protocol";
 import { storeHistory } from "../src/branches/history";
 import { attach, avery, expectAnswer, jordan, settle, startHost, type Attached } from "./support/b8-branch-host";
 
@@ -87,6 +88,15 @@ describe("branch from a branch (#1339)", () => {
 });
 
 describe("merge a branch into another branch (#1339)", () => {
+  it("refuses unknown merge options on the wire for both preview and apply", () => {
+    const merge = { type: "branch_merge_into", requestId: "r", source: "a", target: "b" };
+    for (const options of [{ preview: true }, { expect: { sourceHead: 2, targetHead: 3 } }]) {
+      const request = { ...merge, ...options };
+      expect(clientMessageSchema.safeParse(request).success).toBe(true);
+      expect(clientMessageSchema.safeParse({ ...request, onlyIds: ["item-1"] }).success).toBe(false);
+    }
+  });
+
   it("previews creates, edits and deletes without saving, then lands one revision on the target with ids unchanged", async () => {
     const { host, main, a, b, aId, bId, aModel, bModel } = await unifiedSet();
     const step = async (who: Attached, command: Parameters<Attached["client"]["submit"]>[0]) => {

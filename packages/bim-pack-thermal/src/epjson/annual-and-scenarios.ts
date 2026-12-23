@@ -21,6 +21,7 @@ import {
   type QuantityDeltaEvidence,
   type ScenarioOverlay,
 } from "@permitzip/bim-kernel";
+import { lookupInLibrary } from "./library";
 import { extractThermalEnvelopeAndAssumptions } from "../envelope-summary";
 import { evaluateAnalyticalDesignDaySpaces } from "../solver/analytical-design-day";
 import type { EpJsonCompileOptions } from "./compiler";
@@ -910,15 +911,6 @@ function estimateAnnualEnergyAnalytically(
   };
 }
 
-function lookupAnnualReport(
-  source: CompareScenariosOptions["annualReportsByScenarioId"],
-  id: string,
-): AnnualEnergyReport | undefined {
-  if (!source) return undefined;
-  if (source instanceof Map) return source.get(id);
-  return (source as Readonly<Record<string, AnnualEnergyReport>>)[id];
-}
-
 function estimateScenarioCapex(
   overlay: ScenarioOverlay,
   changedIds: readonly ElementId[],
@@ -994,7 +986,7 @@ function evaluateOneModelState(
     peakHeatingW += sp.heatingTotalW;
   }
 
-  const suppliedReport = lookupAnnualReport(options.annualReportsByScenarioId, id);
+  const suppliedReport = lookupInLibrary(options.annualReportsByScenarioId, id);
   const annualEnergy =
     suppliedReport ??
     estimateAnnualEnergyAnalytically(targetModel, envelope, peakCoolingW, peakHeatingW, station, options);

@@ -3,8 +3,8 @@ import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { paperTextWidth } from "./text-layout";
-export { paperTextWidth } from "./text-layout";
+import { paperTextWidth, readableAngleDeg } from "./text-layout";
+export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
@@ -22,7 +22,7 @@ import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolv
 import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
-import { openingSillMm } from "../hosting/rows";
+import { openingBottomOffsetMm } from "../hosting/voids";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
@@ -33,7 +33,6 @@ import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geom
 import { designOccupants } from "../spaces/space-use";
 import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -451,9 +450,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
         host?.kind === "wall" && host.placement?.kind === "line"
           ? levelZ(model, host.placement.levelId)
           : (viewModelLevel(model, host?.partition?.level ?? el.partition?.level)?.elevationMm ?? 0);
-      const hostBase = host ? wallBaseAtMm(host, el.offset) : 0;
-      const sillMm = openingSillMm(el, model.elements);
-      return { ...el.position, z: hostZ + hostBase + sillMm + el.height / 2 };
+      return { ...el.position, z: hostZ + openingBottomOffsetMm(el, model.elements) + el.height / 2 };
     }
     case "run_fitting":
       return el.position;
@@ -1516,14 +1513,6 @@ export function tagShape(model: Pick<ModelState, "elements">, spec: TagSpec): Ta
   if (el.kind === "ceiling") return "none";
   const t = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   return t !== "duct_size" && t !== "duct_size_insulation" && t !== "pipe_size" && t !== "pipe_size_insulation" && t !== "gas_pipe" && t !== "name_number" ? "box" : "none";
-}
-
-/** An angle on paper (degrees, clockwise) turned so words never read upside down or downward: within [-90, 90). */
-export function readableAngleDeg(deg: number): number {
-  let a = ((deg % 360) + 360) % 360;
-  if (a >= 270) a -= 360;
-  if (a >= 90) a -= 180;
-  return Math.round(a * 100) / 100;
 }
 
 /** How far a tag's words turn on paper (degrees, clockwise): 0, or along its element's run when its style says so. */

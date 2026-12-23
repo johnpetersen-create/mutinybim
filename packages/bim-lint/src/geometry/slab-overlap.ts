@@ -1,4 +1,4 @@
-import { clipPolygonToConvex, type Slab } from "@permitzip/bim-kernel";
+import { clipPolygonToConvex, inspectPlanRings, type Slab } from "@permitzip/bim-kernel";
 import { convexHull2 } from "../shapes";
 import { areaConvexPieces, type PlanPoint } from "./area-pieces";
 import { aabbOfPoints, aabbOverlap, measurePair, penetration, prismConvex, type Aabb, type Convex, type PairMeasure } from "./convex";
@@ -68,8 +68,9 @@ export function measureSlabPair(subject: readonly Convex[], pieces: readonly Con
     // without replacing the real boundary with a hull.
     let across = acrossCache.get(pieces);
     if (!across) {
-      const holes = slab.placement?.kind === "area" ? slab.placement.holes ?? [] : [];
-      across = areaConvexPieces(slab.outline.map(swapped), holes.map((ring) => ring.map(swapped))).map((ring) => prismConvex(ring.map(swapped), span.min.z, span.max.z));
+      const rings = inspectPlanRings(slab);
+      if (!rings) continue;
+      across = areaConvexPieces(rings.outline.map(swapped), rings.holes.map((ring) => ring.map(swapped))).map((ring) => prismConvex(ring.map(swapped), span.min.z, span.max.z));
       acrossCache.set(pieces, across);
     }
     const alternate = measurePair([shape], across, 0);
@@ -84,10 +85,11 @@ const holeSolids = new WeakMap<readonly Convex[], readonly Convex[]>();
 
 /** Distinguish clipping the rim of an authored cut from passing through uncut floor. */
 export function intersectsSlabVoid(subject: readonly Convex[], pieces: readonly Convex[], slab: Slab, span: Aabb): boolean {
-  const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
-  if (!holes?.length) return false;
+  if (slab.placement?.kind !== "area" || !slab.placement.holes?.length) return false;
   let voids = holeSolids.get(pieces);
   if (!voids) {
+    const holes = inspectPlanRings(slab)?.holes;
+    if (!holes?.length) return false;
     voids = holes.flatMap((hole) => areaConvexPieces(hole).map((ring) => prismConvex(ring, span.min.z, span.max.z)));
     holeSolids.set(pieces, voids);
   }

@@ -9,8 +9,8 @@
  */
 import { builtinPartType, catalogElementId, connectionTypes, executeCommand, partTypeIssues, resolveField, withUpgradePolicy, type Command, type ConnectionTypeEntry, type ModelState, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
 import { feederTypeText, feederTypes, linkConstruction, type CircuitTemplateEntry, type FeederTypeEntry } from "../src/catalog";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
-import { Building, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, disconnectStarter, disconnectStarterProblem, planDisconnect, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
+import { Building, referenceBuilding, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const positionsOf = (b: Building, id: string) => {
   const l = b.el(id);
@@ -530,6 +530,43 @@ describe("built-in electrical parts", () => {
     }
   });
 
+  it("matches local switches to the outgoing voltage and refuses unsupported sources or ratings", () => {
+    const b = referenceDistribution();
+    placeBuiltin(b, "single", "builtin:panelboard-125-208-1ph@3");
+    const els = b.head.elements;
+    expect(disconnectStarter(els, "l1", 30)).toEqual({ typeId: "builtin:disconnect-nf-30-208@1" });
+    expect(disconnectStarter(els, "t1", 40, true)).toEqual({ typeId: "builtin:disconnect-fused-60-208@1" });
+    expect(disconnectStarter(els, "mdp", 40)).toEqual({ typeId: "builtin:disconnect-nf-60-480@1" });
+    expect(disconnectStarter(els, "single", 30)).toEqual({ refused: expect.stringContaining("1-phase") });
+    expect(disconnectStarter(els, "missing", 30)).toEqual({ refused: expect.stringContaining("missing") });
+    expect(disconnectStarter(els, "l1", 80)).toEqual({ refused: expect.stringContaining("80 A") });
+  });
+
+  it("only offers a compatible starter when the equipment has no feed", () => {
+    const b = referenceDistribution();
+    b.place("rtu", "mech3", { voltage: 460, load_va: 5100 });
+    b.place("motor", "mech3", { voltage: 208, load_va: 5100 });
+    b.place("wrong", "mech3", { voltage: 230, load_va: 5100 });
+    const noRating = {
+      ...TYPES.mech3,
+      instanceParams: TYPES.mech3.instanceParams.filter(p => p.name !== "voltage"),
+      connectors: TYPES.mech3.connectors?.map(({ voltage: _voltage, ...rest }) => rest) ?? [],
+    };
+    b.ok({ type: "place_part", partId: "unknown", typeId: "unrated", partType: noRating,
+      levelId: "lvl-1", position: { x: 3400, y: 0 }, mark: "M2", values: { load_va: 5100 } });
+    const els = b.head.elements;
+    expect(disconnectStarter(els, null, 30, false, "motor")).toEqual({ typeId: "builtin:disconnect-nf-30-208@1" });
+    expect(disconnectStarter(els, null, 30, true, "rtu")).toEqual({ typeId: "builtin:disconnect-fused-60-480@1" });
+    expect(disconnectStarter(els, null, 30)).toHaveProperty("refused");
+    for (const id of ["wrong", "unknown"]) {
+      const part = b.el(id);
+      if (part.kind !== "part") throw Error("missing load");
+      const problem = disconnectStarterProblem(b.head, part);
+      expect(problem).toMatch(/voltage|230 V/);
+      expect(planDisconnect(b.head, { action: "insert", equipment: id })).toEqual({ refused: problem });
+    }
+  });
+
   it("reads each kind as distribution equipment of the right sort, with its system and ratings", () => {
     const b = referenceDistribution();
     placeBuiltin(b, "gen", "builtin:generator-150kw-480@1", { panel_name: "GEN-1" });
@@ -565,6 +602,28 @@ describe("built-in electrical parts", () => {
     });
     expect(node()?.feed).toMatchObject({ linkId: "normal", deviceLabel: "400A/3P", conductors: "3#500 CU" });
     expect(node()?.emergency?.feed).toMatchObject({ linkId: "backup", typeMark: "ALT", lengthFt: 15, deviceLabel: "225A/3P", conductors: "4#4/0 CU, 1#4 G" });
+  });
+
+  it("styles a retained standby source and labels its removal without changing the normal side", () => {
+    const b = referenceDistribution();
+    placeBuiltin(b, "gen", "builtin:generator-150kw-480@1", { panel_name: "GEN-1" });
+    placeBuiltin(b, "ats", "builtin:ats-400-480@1", { panel_name: "ATS-1" });
+    b.ok({ type: "create_service_link", linkId: "normal", sourceId: "mdp", members: [{ elementId: "ats", connector: "normal" }] });
+    b.ok({ type: "create_service_link", linkId: "backup", sourceId: "gen", members: [{ elementId: "ats", connector: "emergency" }] });
+    const node = (pattern: "dotted" | "dashed" = "dotted") => electricalDiagramGraph(b.head.elements, {}, pattern)
+      .roots.find(r => r.id === "mdp")?.children.find(c => c.id === "ats");
+    b.ok({ type: "set_element_phases", ids: ["gen"], phaseCreated: "phase-existing" });
+    const retained = node();
+    expect(retained?.emergency?.tone).toBe("halftone");
+    expect(retained?.emergency?.pattern).toBeUndefined();
+    expect(retained?.emergency?.lines).not.toContainEqual({ text: "(TO BE DEMOLISHED)" });
+    b.ok({ type: "demolish_elements", ids: ["gen"] });
+    const removed = node();
+    expect(removed?.emergency).toMatchObject({ tone: "halftone", pattern: "dotted", feed: { linkId: "backup" } });
+    expect(removed?.emergency?.lines).toContainEqual({ text: "(TO BE DEMOLISHED)" });
+    expect(removed?.feed).toEqual(retained?.feed);
+    expect(removed?.pattern).toBeUndefined();
+    expect(node("dashed")?.emergency?.pattern).toBe("dashed");
   });
 
   it("a generator feeds a transfer switch's emergency side and sees the load behind it; the normal side carries it upstream", () => {

@@ -21,6 +21,9 @@
  * rows against it. Refresh only when a change is meant to alter output:
  * `M12_FREEZE=1 npx jest packages/bim-kernel/__tests__/m12-old-models-open-identically.test.ts`.
  *
+ * Refreshed once, for `fullbim-xs` view scenes only: its four ceiling plans gained thin lines for the wall over each
+ * door and window whose head is below the wall's top (`ceiling-plan-headers.test.ts`). Nothing else in them moved.
+ *
  * Fails on round 11's code: nothing (it is the equivalence the move keeps);
  * it fails on any step of the move that changes a drawing, a tag or a pick.
  */

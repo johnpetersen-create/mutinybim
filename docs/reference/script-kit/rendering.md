@@ -151,13 +151,15 @@ export default defineScript({
 
 ## rendering.setLayerSet
 
-Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
+Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs. A cut wall also draws the joints between its layers, in plans and sections at 1:50 or larger with fine detail (the view's `detailLevel`, or `categoryOverrides: { walls: { detailLevel: "fine" } }`); say which face the first layer is on with `rendering.setFaceMaterials(ctx, ids, { exteriorSide })`. See the wall-layer-joints example.
 
 ```ts
 setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
 ```
 
-Topics: rendering, assembly, layer set, multi-face, thermal, r-value, wall, slab, roof
+Topics: rendering, assembly, layer set, multi-face, thermal, r-value, wall, slab, roof, wall layers, layer lines, layer joints, wall section
+
+Search phrases: show wall layers in plan, draw wall layers in a section
 
 <details><summary>Example script</summary>
 
@@ -179,13 +181,13 @@ export default defineScript({
 
 ## rendering.defineMaterial
 
-Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). Returns its id.
+Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.
 
 ```ts
 defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string
 ```
 
-Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit
+Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour
 
 <details><summary>Example script</summary>
 

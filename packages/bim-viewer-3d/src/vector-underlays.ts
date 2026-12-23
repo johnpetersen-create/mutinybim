@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isLineSegments } from "./scene-objects";
 import {
   allUnderlays,
   underlayWorldGeometry,
@@ -7,6 +8,7 @@ import {
   type UnderlayColorMode,
 } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
+import { drawOnFace } from "./depth-ties";
 
 export interface VectorUnderlayBatch {
   readonly underlayId: string;
@@ -16,6 +18,8 @@ export interface VectorUnderlayBatch {
   readonly colors: Float32Array;
   readonly opacity: number;
   readonly foreground: boolean;
+  /** The plane the lines are drawn on, facing `normal` (scene axes, unit length). */
+  readonly normal: readonly [number, number, number];
 }
 
 function hexToRgb01(hex: string | undefined, fallback: readonly [number, number, number]): readonly [number, number, number] {
@@ -104,16 +108,22 @@ export function buildVectorUnderlayBatches(
       colors,
       opacity: Math.max(0.1, Math.min(1, (u.opacityPct ?? 55) / 100)),
       foreground: u.displayMode === "foreground",
+      normal: [world.frame.normal.x, world.frame.normal.z, -world.frame.normal.y],
     });
   }
   return batches;
+}
+
+function planeOf(batch: VectorUnderlayBatch): THREE.Plane {
+  const point = new THREE.Vector3().fromArray(batch.positions);
+  return new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...batch.normal), point);
 }
 
 /** Materialize `VectorUnderlayBatch` items into Three.js `LineSegments` children under `root`. */
 export function mountVectorUnderlays(root: THREE.Group, batches: readonly VectorUnderlayBatch[], foregroundRenderOrder: number, adapt: (material: THREE.LineBasicMaterial) => THREE.LineBasicMaterial = (m) => m): number {
   for (const child of [...root.children]) {
     root.remove(child);
-    if (child instanceof THREE.LineSegments) {
+    if (isLineSegments(child)) {
       child.geometry.dispose();
       const mat = child.material;
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
@@ -135,6 +145,7 @@ export function mountVectorUnderlays(root: THREE.Group, batches: readonly Vector
     const lines = new THREE.LineSegments(geometry, material);
     lines.name = `cad-underlay:${batch.underlayId}`;
     lines.renderOrder = batch.foreground ? foregroundRenderOrder : 1;
+    if (!batch.foreground) drawOnFace(lines, planeOf(batch));
     lines.userData.underlayId = batch.underlayId;
     lines.userData.cadSegments = batch.segmentCount;
     root.add(lines);

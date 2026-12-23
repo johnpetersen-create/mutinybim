@@ -4,6 +4,7 @@ import { kindRowOf } from "../kinds/rows";
 import { activeClassRegistry, classPlanGraphicsOf } from "../registry";
 import { connectionAt, otherEnd } from "../model";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
+import type { PhaseStanding } from "../organization/standing";
 import type { PlanGraphic, PlanGraphicsContext, PlanPen } from "../registry/kind-row-faces";
 import type { BimElement, ConnectorRef, ModelState, Vec2 } from "../types";
 import type { Pen } from "./sheet";
@@ -16,7 +17,7 @@ import type { Pen } from "./sheet";
  */
 
 /** What `drawing` and `detail` a plan graphics face is asked for, over one model. */
-export function planGraphicsContext(model: ModelState, opts: { readonly scale: number; readonly levelId: string; readonly detail: PlanGraphicsContext["detail"]; readonly drawing: PlanGraphicsContext["drawing"]; readonly lookingUp?: boolean; readonly discipline?: string; readonly viewHints?: ViewGraphicsHints }): PlanGraphicsContext {
+export function planGraphicsContext(model: ModelState, opts: { readonly scale: number; readonly levelId: string; readonly detail: PlanGraphicsContext["detail"]; readonly drawing: PlanGraphicsContext["drawing"]; readonly lookingUp?: boolean; readonly discipline?: string; readonly viewHints?: ViewGraphicsHints; readonly standing?: PhaseStanding }): PlanGraphicsContext {
   return {
     elements: model.elements,
     unitSystem: unitSystemOf(model),
@@ -27,6 +28,7 @@ export function planGraphicsContext(model: ModelState, opts: { readonly scale: n
     lookingUp: opts.lookingUp ?? false,
     ...(opts.discipline ? { discipline: opts.discipline } : {}),
     ...(opts.viewHints ? { viewHints: opts.viewHints } : {}),
+    ...(opts.standing ? { standing: opts.standing } : {}),
     connectedTo: (ref: ConnectorRef) => {
       const c = connectionAt(model, ref);
       return c ? otherEnd(c, ref) : null;

@@ -121,6 +121,7 @@ function linkedRelation(ctx: RuleContext, body: BodyRecord, part: PartInstance):
   try {
     pieces = body.pieces();
   } catch {
+    // not skipped: with no known relation the body is tested like any other
     return null;
   }
   const ring = convexHull2(pieces.flatMap((piece) => piece.points));
@@ -208,7 +209,7 @@ function checkSweptClearance(ctx: RuleContext, part: PartInstance, def: PartType
       try {
         obstaclePieces = body.pieces();
       } catch {
-        // Keep the candidate when its solid cannot be read.
+        // not skipped: the candidate is kept and reported as unverified
       }
       if (obstaclePieces.length && measurePair([solid.convex], obstaclePieces, 0).kind !== "overlap") continue;
     }
@@ -277,6 +278,9 @@ export const clearanceRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part", "opening"],
     available: (ctx) => {
+      // The edit visits its local owners and the reach index already includes distant
+      // zones. Check those directly instead of deriving every opening twice per edit.
+      if (ctx.scopedEdit) return null;
       for (const el of elementsOfKind(ctx.model.elements, "part_type", "part")) {
         if ((el.kind === "part_type" && (el.definition.clearances?.length || el.definition.positions?.length)) || (el.kind === "part" && el.clearances)) return null;
       }

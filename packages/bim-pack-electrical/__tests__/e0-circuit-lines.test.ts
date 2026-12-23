@@ -9,8 +9,8 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
-import { deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
+import { builtinPartType, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { circuitJoinNear, circuitJoinsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const SCALE = 48;
@@ -184,5 +184,61 @@ describe("the home-run tag keeps clear of the panel's own text", () => {
     const texts = draw([panelMark]);
     const tag = texts.find((t) => t.text === "P1-1")!;
     expect(meet(tag, panelMark)).toBe(false);
+  });
+});
+
+describe("power and switched lighting on the same plan", () => {
+  function row() {
+    const b = new Building();
+    b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 0 });
+    for (const [id, typeId, x] of [
+      ["sw", "builtin:switch-dimmer@1", -2000],
+      ["f1", "builtin:downlight-6-led@1", 0],
+      ["f2", "builtin:downlight-6-led@1", 2000],
+      ["f3", "builtin:downlight-6-led@1", 4000],
+    ] as const) {
+      const partType = builtinPartType(typeId)?.definition;
+      if (!partType) throw new Error(typeId);
+      b.ok({ type: "place_part", partId: id, typeId, ...(b.head.elements[typeId] ? {} : { partType }), levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "a" } });
+    }
+    b.ok({ type: "create_service_link", linkId: "power", sourceId: "panel", positions: [1], members: ["f1", "f2", "f3"].map(elementId => ({ elementId })) });
+    plan(b, {});
+    return b.head;
+  }
+
+  it("prints and picks the solid and dashed arcs independently at both drawing scales", () => {
+    const m = row();
+    const shown = shownParts(m);
+    for (const scale of [48, 96]) {
+      const paper = ({ x, y }: Vec2) => ({ x: x / scale, y: y / scale });
+      const joins = circuitJoinsOnPaper(m, view(m), shown, scale, paper);
+      const laid = layoutCircuitGraphics(deriveCircuitGraphics(m, view(m), shown, scale), paper);
+      expect(laid.map(g => g.source.dashed)).toEqual([false, true]);
+      for (const a of ["f1", "f2"]) {
+        const pair = joins.filter(j => j.a === a);
+        expect(pair).toHaveLength(2);
+        for (const j of pair) {
+          const mid = j.points[Math.floor(j.points.length / 2)];
+          if (!mid) throw new Error("missing arc");
+          expect(circuitJoinNear(joins, mid, 1)?.linkId).toBe(j.linkId);
+          const ink = laid.find(g => g.source.key === j.linkId);
+          expect(ink?.lines.some(line => line.some(p => Math.hypot(p.x - mid.x, p.y - mid.y) < 0.01))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("leaves manual bends, reversed arcs and switch-only drawings alone", () => {
+    const m = row();
+    const v = view(m);
+    const leg = (circuitGraphics: CircuitGraphicsProps) => deriveCircuitGraphics(m, { ...v, props: { ...v.props, circuitGraphics } }, shownParts(m), SCALE)
+      .find(g => g.kind === "switch_leg")?.paths[1];
+    const auto = leg({ showCircuits: false });
+    expect(auto).toBeDefined();
+    expect(leg({ hints: { power: { flipArc: { "f1|f2": true } } } })).toEqual(auto);
+    const pinned = { "switch:sw": { bends: { "f1|f2": { x: 1000, y: 350 } } } };
+    expect(leg({ hints: pinned })).toEqual(leg({ hints: pinned, showCircuits: false }));
+    const flipped = { "switch:sw": { flipArc: { "f1|f2": true } } };
+    expect(leg({ hints: flipped })).toEqual(leg({ hints: flipped, showCircuits: false }));
   });
 });

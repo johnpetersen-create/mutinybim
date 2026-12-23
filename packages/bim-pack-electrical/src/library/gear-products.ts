@@ -1,4 +1,5 @@
 import { productBody, productOption, type Dim, type LibraryEntry, type PartConnector, type ProductOption } from "@permitzip/bim-kernel";
+import { DISCONNECT_VOLTAGES } from "./disconnect-stock";
 import { ELECTRICAL_MATERIAL as material } from "../materials";
 
 // All dimensions are local mm. A catalog envelope includes trim and handles.
@@ -135,15 +136,19 @@ function disconnects(add: AddProduct) {
     box(steel, w(-0.3), d(1, -4), z(0.15), 32, 8, 25);
     for (const level of [0.27, 0.74]) cylinder(steel, w(-0.5, 5), d(1, -9), z(level), 5, 40);
     if (model.endsWith("RB")) box(steel, 0, d(1, -7), z(1, -3), w(), 14, 6);
-    add("disconnect-" + slug + "-480", {
-      manufacturer: "Square D", model, sheet: dataSheet(model), geometry, material: finish, access: ["left", 1067],
-      values: { width, depth, height },
-      reference: `Data sheet pp. 1–2. 3-pole, 600 V maximum, 480 V project use. AWG ${lug}. ${slug.startsWith("fused") ? "Class H or K. Fuse amps are a project choice." : "Non-fusible."}`,
-      connectors: [
-        power("line", "Line", [0, d(0.5), z(1)], true, true),
-        power("load", "Switched load", [0, d(0.5), wallBase], false, false),
-      ],
-    }, {}, { motor_hp_at_480v_three_phase: hp });
+    // One 600 V switch can serve either system. Resolve both connector
+    // voltages from the starter, and never apply a 480 V motor rating at 208 V.
+    for (const voltage of DISCONNECT_VOLTAGES) {
+      add(`disconnect-${slug}-${voltage}`, {
+        manufacturer: "Square D", model, sheet: dataSheet(model), geometry, material: finish,
+        values: { width, depth, height },
+        reference: `Data sheet pp. 1–2. 3-pole, 600 V maximum, ${voltage} V project use. AWG ${lug}. ${slug.startsWith("fused") ? "Class H or K. Fuse amps are a project choice." : "Non-fusible."}`,
+        connectors: [
+          power("line", "Line", [0, d(0.5), z(1)], true, true),
+          power("load", "Switched load", [0, d(0.5), wallBase], false, false),
+        ],
+      }, {}, voltage === 480 ? { motor_hp_at_480v_three_phase: hp } : {});
+    }
   }
 }
 
@@ -156,11 +161,13 @@ export function gearProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
     const base = bases.find(b => b.id.startsWith("builtin:" + slug + "@"));
     if (!base) return;
     const option = productOption(base, { ...product,
+      version: slug.startsWith("meter-stack-") && base.id.endsWith("@2") ? 2 : product.version,
       retainBase: ["generator-150kw-480", "tap-box-1200-480", "ct-cabinet-meter-800-480", "panelboard-225-480", "panelboard-125-208-1ph", "panelboard-225-480-mcb"].includes(slug),
       reference: product.reference + " Hardware and field entry locations are schematic.",
       access: product.access ?? ["left", Number(base.definition.typeValues.voltage) >= 480 ? 1067 : 915],
     });
     const def = option.definition;
+    if (slug.startsWith("disconnect-") && def.typeValues.voltage === 208) def.typeName += " · 208Y/120 V system";
     if (slug.startsWith("switchboard") || slug.startsWith("ct-cabinet")) def.hosting = "floor";
     const manual = product.model.startsWith("RS150") ? "https://norwall.com/content/norwall-pim-app/assets/documents/63ade399-0918-4c34-bc3a-f51be2d1f88d_RS125RS150InstallationA056K3962019.pdf"
       : product.model.startsWith("C150D6D A061T474") ? c150d6dSubmittal
@@ -198,6 +205,10 @@ export function gearProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   transformers(add);
   disconnects(add);
   meters(add);
+  for (const voltage of [208, 480]) {
+    const base = bases.find(b => b.id === `builtin:wire-trough-${voltage}@1`);
+    if (base) rows.push(wireTroughOption(base, voltage));
+  }
   transfer(add);
   switchboards(add);
   serviceMain(add);
@@ -205,6 +216,22 @@ export function gearProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   makeupAir(add);
   generators(add);
   return rows;
+}
+
+/** Keep the wire trough separate from the switchgear service allowance added by add(). */
+function wireTroughOption(base: LibraryEntry, voltage: number): LibraryEntry {
+  const { geometry, box } = productBody();
+  // Body, removable front cover and drip shield within the nominal envelope.
+  box(finish, 0, d(0.49), h(0.49), w(), d(0.98), h(0.98));
+  box(finish, 0, d(0.99), h(0.49), w(), d(0.02), h(0.98));
+  box(finish, 0, d(0.5), h(0.99), w(), d(), h(0.02));
+  return productOption(base, {
+    manufacturer: "nVent HOFFMAN", model: `A8848RT · ${voltage} V system`, material: finish, geometry, retainBase: true,
+    sheet: "https://nvent.widen.net/content/nrujg21rma/original/spec-00329.pdf",
+    reference: "Spec-00329 pp. 1–2. A8848RT, 8 × 8 × 48 in, 14-gauge steel, NEMA 3R. System voltage is a project setting. No factory knockouts. Cover, drip shield and field entry are schematic.",
+    values: { width: 1219.2, height: 203.2, depth: 203.2, enclosure: "NEMA 3R" },
+    connectors: [power("line", "Line", [0, d(0.5), 0], false, true)],
+  });
 }
 
 function meters(add: AddProduct) {

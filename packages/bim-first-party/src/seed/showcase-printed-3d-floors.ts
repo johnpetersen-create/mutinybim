@@ -10,7 +10,9 @@ import type { Command } from "@permitzip/bim-kernel";
  * The sheet prints the pavilion from the south-west and Level 2 cut 4 ft
  * above its floor, from above: the floor's edges and its stair hole print,
  * the partition under the floor is hidden and the one under the hole shows
- * through it. Synthetic, far outside the campus.
+ * through it. Level 2 has a vaulted ceiling, two sloped halves that follow the
+ * roof 6 in below it, and a third view cuts across the ridge to show them.
+ * Synthetic, far outside the campus.
  */
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -37,11 +39,14 @@ export const PRINTED_3D_FLOORS_SHEET = "sheet-a1097-printed-3d-floors";
 export const PRINTED_3D_FLOORS_VIEWS = {
   whole: "view-a1097-pavilion-sw",
   cut: "view-a1097-level-2-cut",
+  vault: "view-a1097-vault",
 } as const;
 export const PRINTED_3D_FLOORS_IDS = {
   floor: "a1097-floor-l2",
   roof: "a1097-roof",
   ceiling: "a1097-ceiling-l1",
+  vaultSouth: "a1097-vault-south",
+  vaultNorth: "a1097-vault-north",
   ramp: "a1097-ramp",
   underFloor: "a1097-partition-under-floor",
   underHole: "a1097-partition-under-hole",
@@ -49,6 +54,8 @@ export const PRINTED_3D_FLOORS_IDS = {
 const GROUP = "group-a1097-printed-3d-floors";
 const W = 32;
 const D = 24;
+/** From a wall's line to its inside face, ft (the walls are 8 in thick). */
+const IN_WALL = 4 / 12;
 /** The stair hole in the Level 2 floor, in ft from the pavilion's south-west corner. */
 export const PRINTED_3D_FLOORS_STAIR_HOLE = { x0: 21, y0: 13, x1: 29, y1: 21 } as const;
 
@@ -59,7 +66,10 @@ export function printed3dFloorsElementIds(): string[] {
   return [...wallIds("L1"), ...wallIds("L2"), ...Object.values(PRINTED_3D_FLOORS_IDS)];
 }
 
-/** The pavilion: walls, the Level 2 floor with its stair hole, the Level 1 ceiling, the gable roof, the ramp and two partitions. */
+/** The Level 2 vault: its height above Level 2 at the ridge, in ft, and its rise per run (the gable roof's own). */
+export const PRINTED_3D_FLOORS_VAULT = { ridgeFt: 13, pitch: 0.25 } as const;
+
+/** The pavilion: walls, the Level 2 floor with its stair hole, the Level 1 ceiling, the Level 2 vault, the gable roof, the ramp and two partitions. */
 export function showcasePrinted3dFloors(): readonly Command[] {
   const corners = rect(0, 0, W, D);
   // Each storey's walls run up to the next level: the gable ends stay open under the roof.
@@ -76,7 +86,7 @@ export function showcasePrinted3dFloors(): readonly Command[] {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.roof, kind: "architecture.roof", levelId: "ROOF",
       placement: { kind: "area", outline: rect(-2, -2, W + 2, D + 2) },
       size: { thicknessMm: Math.round(10 * IN) },
-      values: { "architecture.assembly_name": "A-1097 pavilion roof (gable)", "architecture.roof_form": "gable", "architecture.slope_direction_deg": 90, "architecture.slope_rise": 0.25 },
+      values: { "architecture.assembly_name": "A-1097 pavilion roof (gable)", "architecture.roof_form": "gable", "architecture.slope_direction_deg": 90, "architecture.slope_rise": PRINTED_3D_FLOORS_VAULT.pitch },
     },
     ...walls("L1", 12),
     ...walls("L2", 10),
@@ -86,6 +96,15 @@ export function showcasePrinted3dFloors(): readonly Command[] {
       size: { thicknessMm: Math.round(8 * IN) },
     },
     { type: "create_ceiling", ceilings: [{ ceilingId: PRINTED_3D_FLOORS_IDS.ceiling, levelId: "L1", heightMm: mm(9), form: "flat", outline: rect(1, 1, 15, D - 1) }] },
+    // The Level 2 vault: each half's height is stated at the ridge and falls to its wall at the roof's own 3 in 12.
+    // The roof's underside is 13 ft 6 in above Level 2 at the ridge, so the vault runs 6 in below it all the way.
+    {
+      type: "create_ceiling",
+      ceilings: ([[PRINTED_3D_FLOORS_IDS.vaultSouth, 90, rect(IN_WALL, IN_WALL, W - IN_WALL, D / 2)], [PRINTED_3D_FLOORS_IDS.vaultNorth, 270, rect(IN_WALL, D / 2, W - IN_WALL, D - IN_WALL)]] as const).map(([ceilingId, directionDeg, outline]) => ({
+        ceilingId, levelId: "L2", form: "sloped", heightMm: mm(PRINTED_3D_FLOORS_VAULT.ridgeFt), outline,
+        reference: at(W / 2, D / 2), slope: { directionDeg, pitch: PRINTED_3D_FLOORS_VAULT.pitch },
+      })),
+    },
     // An entry ramp against the south wall, rising 1 in 12 to the north, 12 ft long.
     {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.ramp, kind: "slab", levelId: "L1",
@@ -114,9 +133,13 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
       lookFrom: "top", projection: "orthographic", showCropBox: false,
     },
     { type: "set_view_properties", viewId: PRINTED_3D_FLOORS_VIEWS.cut, props: show },
+    // The west half cut away at x = 16 ft, looking east along the ridge.
+    { type: "create_3d_view", viewId: PRINTED_3D_FLOORS_VIEWS.vault, name: "Level 2 vault, cut across the ridge", cropBox: box(W / 2, -3, 11, W + 3, D + 3, 27), lookFrom: "west", projection: "orthographic", showCropBox: false },
+    { type: "set_view_properties", viewId: PRINTED_3D_FLOORS_VIEWS.vault, props: show },
     { type: "create_sheet", sheetId: PRINTED_3D_FLOORS_SHEET, number: "A-1097", name: "3D FLOORS, ROOFS, CEILINGS", discipline: "architecture", group: "Architectural", sortOrder: 1097, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-a1097-pavilion-sw", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.whole, center: { x: 262, y: 92 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1097-level-2-cut", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.cut, center: { x: 262, y: 212 }, scale: 128 },
+    { type: "place_viewport", viewportId: "vp-a1097-vault", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.vault, center: { x: 98, y: 212 }, scale: 96 },
     {
       type: "create_text_note",
       itemId: "note-a1097-printed-3d-floors",
@@ -130,6 +153,7 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
         { runs: [{ text: "1. From the south-west: the Level 2 floor's edge runs 1 ft outside the walls, the gable roof overhangs 2 ft, and the entry ramp rises 1 in 12 to the south wall." }] },
         { runs: [{ text: "2. Level 2 cut 4 ft above its floor, from above: the floor and its 8 x 8 ft stair hole print. The Level 1 partition under the hole shows through it; the partition under the floor and the Level 1 ceiling are hidden." }] },
+        { runs: [{ text: "3. Level 2 cut across the ridge: the vaulted ceiling is two sloped halves, 13 ft high at the ridge and falling 3 in 12 to each wall, 6 in below the roof all the way. The live 3D view draws the same slope." }] },
         { runs: [{ text: "Run it: documents.renderView(ctx, \"view-a1097-level-2-cut\") prints the cut view; documents.view3d makes a 3D view of your own that prints the same way." }] },
       ],
     },

@@ -1,3 +1,4 @@
+import { requestJson } from "./request-body";
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ModelState } from '@permitzip/bim-kernel';
@@ -27,21 +28,6 @@ const request = z.discriminatedUnion('action', [
 function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
   return true;
-}
-
-async function requestJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > 64 * 1024) {
-      req.resume();
-      return null;
-    }
-    chunks.push(chunk);
-  }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { return null; }
 }
 
 /** Expose the stored PDFs and issue manifests, never snapshots or other local files. */
@@ -92,6 +78,10 @@ export function localDrawingSets(dir: string, projectId: string, openModel: (id:
     }
     const userId = `local-${byName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     const extra = {};
+    // A print or a check stops when the page that asked for it is gone. An issue carries on.
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    if (res.destroyed) gone.abort();
     const ctx: drawings.DrawingSetContext = {
       extra, files, projectId, modelId, byName,
       who: { userId, runId: `${bootId}/${userId}` },
@@ -101,6 +91,8 @@ export function localDrawingSets(dir: string, projectId: string, openModel: (id:
       blockSnapshots: await host.blockSnapshots(extra, projectId),
       renderer: 'mutinybim-devserver',
       noteFontsDir: NOTE_FONTS_DIR,
+      ...(host.drawings ? { drawings: host.drawings } : {}),
+      signal: gone.signal,
     };
     const open: drawings.OpenSession = async (work) => {
       const address = req.socket.localAddress === '::1' ? '[::1]' : '127.0.0.1';
@@ -118,9 +110,12 @@ export function localDrawingSets(dir: string, projectId: string, openModel: (id:
       // The local single-user host already owns this branch. Opening another
       // WebSocket just to check status exports and parses the entire project
       // on every branch switch. Use its committed snapshot for this read only.
-      const model = await served.sequencer.head();
-      const check = await drawings.checkDrawingSetIssue(ctx, (read) => read({ model: () => model }), { sheets: parsed.data.sheets });
-      return send(res, 200, { check, history: await drawings.drawingSetHistory(ctx) });
+      // Give the checker a live read for both sides of the render, just like an agent session.
+      if (gone.signal.aborted) return true;
+      const history = await drawings.drawingSetHistory(ctx);
+      if (gone.signal.aborted) return true;
+      const check = await drawings.checkDrawingSetIssue(ctx, (read) => read({ model: () => served.sequencer.head() }), { sheets: parsed.data.sheets });
+      return gone.signal.aborted || send(res, 200, { check, history });
     } catch (error) {
       console.error('[bim-devserver] local drawing set request failed', { action, modelId, error });
       return send(res, 500, { error: 'The local drawing set could not be completed. Check the dev server log and try again.' });

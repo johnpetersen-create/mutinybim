@@ -127,9 +127,23 @@ function footDrain(model: ModelState, prefix: string): { readonly id: string; re
   throw new Error(`showcase: no drain at the foot of ${prefix}`);
 }
 
+/**
+ * The rooms codes the tags of stacks 1 and 3 print. Stack 1 serves six rooms, a code longer than the 24 characters
+ * a stack's rooms code once took (#1297).
+ */
+export const VENT_HEADER_SERVES: Readonly<Record<string, string>> = { "1": "B101/B102/B201/B202/PWD1/PWD2", "3": "B103/B203" };
+
 /** Name the stacks 1, 2 and 3, as `plumbing.manageStack` does. */
 export function showcaseVentHeaderNames(model: ModelState): readonly Command[] {
-  return [{ type: "name_stacks", stacks: VENT_HEADER_STACKS.map(([prefix, number]) => ({ stackId: `stack-${prefix}`, pipeId: topPiece(model, prefix), number, name: `Vent header demo stack ${number}` })) } as unknown as Command];
+  return [
+    {
+      type: "name_stacks",
+      stacks: VENT_HEADER_STACKS.map(([prefix, number]) => {
+        const serves = VENT_HEADER_SERVES[number];
+        return { stackId: `stack-${prefix}`, pipeId: topPiece(model, prefix), number, name: `Vent header demo stack ${number}`, ...(serves ? { serves } : {}) };
+      }),
+    } as unknown as Command,
+  ];
 }
 
 /** The stack vents, drawn 1-1/2" (too small, on purpose): 1 and 3 stop under the header, 2 rises through the roof. */
@@ -183,6 +197,8 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
   const stackVent = proposals.find((p) => p.ventKind === "stack_vent");
   const fmt = (p: PipeSizeProposal | undefined) => (p ? `${p.dfu ?? "?"} DFU, ${p.developedLengthFt ?? "?"} ft developed length: ${p.proposed}" needed against ${p.current ?? "?"}" drawn (${p.governs})` : "not sized");
   const { roof } = heights(model);
+  const [a, , c] = VENT_HEADER_STACKS;
+  if (!a || !c) throw new Error("P-111 draws three stacks");
   return [
     { type: "create_group", groupId, name: "P-111 Vent Header", description: "Three soil stacks whose stack vents join a vent header to one roof terminal; shown only on P-111.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
@@ -210,6 +226,41 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
     { type: "create_sheet", sheetId: VENT_HEADER_SHEET, number: "P-111", name: "VENT HEADER JOINING THREE STACKS", discipline: "plumbing", group: "Plumbing", sortOrder: 611 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header-elev", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_ELEVATION, center: { x: 240, y: 340 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_PLAN, center: { x: 600, y: 340 }, scale: 24 },
+    {
+      type: "create_view",
+      viewId: "sched-p109-header-stacks",
+      name: "Stacks Vented Through Stack 2",
+      viewType: "schedule",
+      props: {
+        discipline: "plumbing",
+        scheduleV2: {
+          name: "STACKS VENTED THROUGH STACK 2",
+          source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: true },
+          columns: [
+            { id: "number", kind: "field", path: "stack.number", heading: "STACK", widthMm: 22 },
+            { id: "name", kind: "field", path: "stack.name", heading: "NAME", widthMm: 46 },
+            // A rooms code longer than 24 characters prints whole (#1297).
+            { id: "serves", kind: "field", path: "stack.serves", heading: "SERVES" },
+            { id: "size", kind: "field", path: "stack.size", heading: "SIZE", widthMm: 22 },
+            { id: "level_range", kind: "field", path: "stack.level_range", heading: "LEVELS", widthMm: 46 },
+            { id: "dfu", kind: "field", path: "stack.dfu", heading: "DFU", widthMm: 24, total: true },
+            { id: "count", kind: "field", path: "count", heading: "PIPE PIECES", widthMm: 24 },
+          ],
+          // Two stacks picked by number with one filter (#1296): their vents join the header into stack 2's, the one terminal through the roof.
+          filters: [
+            { path: "group_id", op: "equals", value: groupId },
+            { path: "stack.number", op: "in", value: [a[1], c[1]] },
+          ],
+          sort: [{ path: "stack.number", direction: "asc" }],
+          groups: [{ path: "stack.number", header: false, footer: false, totals: false }],
+          grandTotals: true,
+          itemize: false,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    { type: "place_viewport", viewportId: "vp-p109-header-stacks", sheetId: VENT_HEADER_SHEET, viewId: "sched-p109-header-stacks", center: { x: 660, y: 120 } },
     {
       type: "create_text_note",
       itemId: "note-p109-vent-header",

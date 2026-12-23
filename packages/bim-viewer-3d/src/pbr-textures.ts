@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { MaterialDef, MaterialPattern, MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { getDeviceBudgets } from "./device-profile";
-import { BARREL_TILE_ID, proceduralMaterialMaps } from "./procedural-textures";
+import { BARREL_TILE_ID, holdProceduralMaps, proceduralMaterialMaps } from "./procedural-textures";
 import { buildWaterMaterial, clearWaterTextureCache } from "./water-surface";
 
 /**
@@ -1423,14 +1423,15 @@ export function proceduralTileTransform(textures: MaterialTextureMaps | undefine
   return { repeatX: DEFAULT_TILE_MM / (w ?? DEFAULT_TILE_MM), repeatY: DEFAULT_TILE_MM / (h ?? DEFAULT_TILE_MM), rotationRad: (rotationDeg * Math.PI) / 180 };
 }
 
-/** A copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
-function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform): THREE.Texture {
+/** `material`'s copy of a shared procedural texture with its own repeat and turn (the image is shared, not copied). */
+function tiledCopy(texture: THREE.Texture, tile: ProceduralTileTransform, material: THREE.Material): THREE.Texture {
   const copy = texture.clone();
   copy.wrapS = THREE.RepeatWrapping;
   copy.wrapT = THREE.RepeatWrapping;
   copy.repeat.set(tile.repeatX, tile.repeatY);
   copy.rotation = tile.rotationRad;
   copy.needsUpdate = true;
+  material.addEventListener("dispose", () => copy.dispose());
   return copy;
 }
 
@@ -1530,15 +1531,16 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
     mat.map = basicMaps.map;
     mat.bumpMap = basicMaps.bumpMap;
     mat.bumpScale = basicMaps.bumpScale;
+    holdProceduralMaps(basicMaps, mat);
   }
 
   // A material's own tiling (a project material's tile size) scales its procedural pattern.
   const tile = pbrMaps || basicMaps ? proceduralTileTransform(matDef?.textures) : null;
   if (tile) {
-    if (mat.map) mat.map = tiledCopy(mat.map, tile);
-    if (mat.normalMap) mat.normalMap = tiledCopy(mat.normalMap, tile);
-    if (mat.roughnessMap) mat.roughnessMap = tiledCopy(mat.roughnessMap, tile);
-    if (mat.bumpMap) mat.bumpMap = tiledCopy(mat.bumpMap, tile);
+    if (mat.map) mat.map = tiledCopy(mat.map, tile, mat);
+    if (mat.normalMap) mat.normalMap = tiledCopy(mat.normalMap, tile, mat);
+    if (mat.roughnessMap) mat.roughnessMap = tiledCopy(mat.roughnessMap, tile, mat);
+    if (mat.bumpMap) mat.bumpMap = tiledCopy(mat.bumpMap, tile, mat);
   }
 
   if (externalMaps.map) mat.map = externalMaps.map;

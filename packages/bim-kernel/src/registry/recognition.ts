@@ -346,7 +346,10 @@ function asScalar(v: unknown): Scalar | undefined {
 function typeValue(type: PartTypeElement | undefined, name: string): ParamValue | undefined {
   if (!type) return undefined;
   const def = type.definition;
-  return def.typeValues[name] ?? def.typeParams.find((p) => p.name === name)?.default;
+  const value = def.typeValues?.[name];
+  if (value != null) return value;
+  // Older or partially loaded definitions may omit parameter collections.
+  return Array.isArray(def.typeParams) ? def.typeParams.find((p) => p?.name === name)?.default : undefined;
 }
 
 function compileRead(path: string): (el: BimElement, type: PartTypeElement | undefined, system: BimElement | undefined, coreType: BimElement | undefined) => Scalar | undefined {
@@ -372,7 +375,7 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
   if (path.startsWith("param.")) {
     const name = path.slice("param.".length);
     return (el, type, _system, coreType) => {
-      if (el.kind === "part") return asScalar(el.values[name] ?? typeValue(type, name));
+      if (el.kind === "part") return asScalar(el.values?.[name] ?? typeValue(type, name));
       // Instance over type, as every reader of a building element's values does (`elementTypeValue`).
       const typeRecord: Readonly<Record<string, BimElement>> = coreType ? { [coreType.id]: coreType } : NO_RECORD;
       return asScalar(elementTypeValue(typeRecord, el, name));

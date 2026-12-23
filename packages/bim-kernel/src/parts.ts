@@ -498,13 +498,18 @@ export function isOpeningAccessory(def: PartTypeDefinition): boolean {
   return param?.kind === "boolean" && def.typeParams.includes(param) && (def.typeValues[key] ?? param.default) === true;
 }
 
-/** A rectangular pocket centred at the part origin on a wall face. Its
+/** A rectangular pocket at the part station on a wall face. Its
  * explicit type lengths describe the install, never a void for other parts. */
 export const WALL_RECESS_PARAMS = [
   { name: "wall_recess_width", label: "Recess width", kind: "length", unit: "mm" },
   { name: "wall_recess_height", label: "Recess height", kind: "length", unit: "mm" },
   { name: "wall_recess_depth", label: "Recess depth", kind: "length", unit: "mm" },
 ] as const satisfies readonly ParamDef[];
+
+/** Signed local Z from the insertion point to the recess centre. */
+export const WALL_RECESS_OFFSET = {
+  name: "wall_recess_offset", label: "Recess centre above insertion", kind: "length", unit: "mm", default: 0,
+} as const satisfies ParamDef;
 
 export function wallRecessOf(def: PartTypeDefinition) {
   if (def.hosting !== "wall_face") return null;
@@ -515,7 +520,11 @@ export function wallRecessOf(def: PartTypeDefinition) {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
   };
   const [widthMm, heightMm, depthMm] = WALL_RECESS_PARAMS.map(length);
-  return widthMm && heightMm && depthMm ? { widthMm, heightMm, depthMm } : null;
+  if (!widthMm || !heightMm || !depthMm) return null;
+  const offset = def.typeParams.find(p => p.name === WALL_RECESS_OFFSET.name);
+  if (offset && (offset.kind !== "length" || offset.formula)) return null;
+  const offsetMm = offset ? def.typeValues[offset.name] ?? offset.default : 0;
+  return typeof offsetMm === "number" && Number.isFinite(offsetMm) ? { widthMm, heightMm, depthMm, offsetMm } : null;
 }
 
 /** Default mounting/hosting behavior declared by a part type (discipline-neutral). */
@@ -537,6 +546,11 @@ export const PART_CONNECTOR_LIMIT = 96;
 export const LEGACY_PART_CONNECTOR_LIMIT = 24;
 export const PARTS_EXTENDED_CONNECTORS_FEATURE = "parts:extended_connectors";
 
+/** Maximum number of simple solids in a part type: a part assembled from many pieces keeps each piece's own shape. */
+export const PART_GEOMETRY_LIMIT = 256;
+export const LEGACY_PART_GEOMETRY_LIMIT = 64;
+export const PARTS_EXTENDED_GEOMETRY_FEATURE = "parts:extended_geometry";
+
 export const partTypeDefinitionSchema = z.object({
   familyName: z.string().min(1).max(200),
   typeName: z.string().min(1).max(200),
@@ -551,7 +565,7 @@ export const partTypeDefinitionSchema = z.object({
   instanceParams: z.array(paramDefSchema).max(80),
   connectors: z.array(connectorSchema).max(PART_CONNECTOR_LIMIT),
   /** Simple primitives. May be empty when `model` draws the part. */
-  geometry: z.array(primitiveSchema).max(64),
+  geometry: z.array(primitiveSchema).max(PART_GEOMETRY_LIMIT),
   /** Plan symbol lines. May be empty when `model` draws the part in plans. */
   symbol: z.array(symbolSchema).max(64),
   /** What a tag on this part shows, in order: parameter names, or "mark" / "type_name". */
@@ -1003,6 +1017,7 @@ const SWEEPS_KEPT_PER_TYPE = 256;
 
 const modelParamNames = new WeakMap<PartTypeDefinition, readonly string[]>();
 const shapeParamNames = new WeakMap<PartTypeDefinition, ReadonlySet<string>>();
+const drawnParamNames = new WeakMap<PartTypeDefinition, readonly string[]>();
 
 /** Every parameter `dims` read, directly or transitively through parameter formulas. */
 export function paramsOfDims(def: PartTypeDefinition, dims: readonly Dim[]): ReadonlySet<string> {
@@ -1050,6 +1065,17 @@ export function modelShapeParams(def: PartTypeDefinition): ReadonlySet<string> {
   const names = def.model && isPartModel3(def.model) ? paramsOfDims(def, modelDims2(def.model)) : new Set<string>();
   shapeParamNames.set(def, names);
   return names;
+}
+
+/** The parameters a type's drawn shape and plan symbol read, in a fixed order: two parts of the type that agree on these are the same size. */
+export function drawnShapeParams(def: PartTypeDefinition): readonly string[] {
+  const hit = drawnParamNames.get(def);
+  if (hit) return hit;
+  const names = new Set(paramsOfDims(def, [...(def.model ? modelDims(def.model) : []), ...drawingDimensions(def)]));
+  for (const s of def.symbol) if (s.when) names.add(s.when.param);
+  const out = [...names].sort();
+  drawnParamNames.set(def, out);
+  return out;
 }
 
 /** Check that written values can make every travel, including closure feasibility. */
@@ -1855,6 +1881,7 @@ export function storedFormulas(def: PartTypeDefinition): string[] {
 export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   const out: string[] = [];
   if (def.connectors.length > LEGACY_PART_CONNECTOR_LIMIT) out.push(PARTS_EXTENDED_CONNECTORS_FEATURE);
+  if (def.geometry.length > LEGACY_PART_GEOMETRY_LIMIT) out.push(PARTS_EXTENDED_GEOMETRY_FEATURE);
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);
