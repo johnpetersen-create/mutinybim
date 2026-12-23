@@ -32,9 +32,9 @@ export interface IfcBaseExportReport {
   readonly moved: readonly BaseObject[];
   /** Objects placed relative to a moved one that stayed where they were. */
   readonly stayed: readonly BaseObject[];
-  /** Converted objects no longer in the model. They are still in the file. */
+  /** Objects the import makes that aren't in the model: deleted, or kept out by a lock when it ran. They are still in the file. */
   readonly missing: readonly BaseObject[];
-  /** Other records of the import no longer in the model: levels, types, property sets, materials and layer sets. Still in the file. */
+  /** Other records the import makes that aren't in the model: levels, types, property sets, materials and layer sets. Still in the file. */
   readonly missingRecords: readonly string[];
   /** Converted objects found just as they were imported. */
   readonly unchanged: number;
@@ -491,7 +491,7 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   for (const [kind, els] of unwritten) {
     // When none makes a difference alone but all of them together do, any of them may be the one.
     if (!matters || (matter.size > 0 && !matter.has(kind))) notIncluded[kind] = els.length;
-    else for (const el of els) refused.push({ object: words(fieldsOf(el)), why: notInFile(kind) });
+    else refused.push(...els.slice(0, 1).map((el) => ({ object: `${els.length > 1 ? `${els.length} ${kind.replace(/_/g, " ")} records, such as ` : ""}${words(fieldsOf(el))}`, why: notInFile(kind) })));
   }
   const materialsOff = reusedOff(wasMade, alone, again);
   if (refused.length > 0) {
@@ -523,8 +523,8 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       addedRecords: done?.addedRecords ?? 0,
       notIncluded,
       warnings: [
-        ...(away.length > 0 ? [`${count(away.length, "object")} no longer in the model ${away.length === 1 ? "is" : "are"} still in the file: ${listed(away.map(objectWords))}.`] : []),
-        ...(awayRecords.length > 0 ? [`${count(awayRecords.length, "level, type, property set or material", "levels, types, property sets or materials")} the import makes ${awayRecords.length === 1 ? "is" : "are"} no longer in the model, but still in the file: ${listed(awayRecords)}.`] : []),
+        ...(away.length > 0 ? [`${count(away.length, "object")} not in the model (deleted, or never brought in) ${away.length === 1 ? "is" : "are"} still in the file: ${listed(away.map(objectWords))}.`] : []),
+        ...(awayRecords.length > 0 ? [`${count(awayRecords.length, "level, type, property set or material", "levels, types, property sets or materials")} not in the model (deleted, or never brought in) ${awayRecords.length === 1 ? "is" : "are"} still in the file: ${listed(awayRecords)}.`] : []),
         ...(levelsOff.length > 0 ? [`${listed(levelsOff)}. The file keeps its own.`] : []),
         ...(done && done.stayed.length > 0 ? [`${count(done.stayed.length, "object")} placed relative to a moved one stayed where ${done.stayed.length === 1 ? "it was" : "they were"}: ${listed(done.stayed.map(objectWords))}.`] : []),
         ...(done && done.staleRelations > 0 ? [`${count(done.staleRelations, "room boundary or wall connection record")} of a moved object ${done.staleRelations === 1 ? "is" : "are"} as before the move.`] : []),

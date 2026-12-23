@@ -17,7 +17,7 @@ A [remote export](../packages/bim-cli/README.md#remote-models) uses the same loc
 It imports the original again and compares the imported records with the model. A change to them other than a move stops the export, names the objects and writes no file: a new size, phase, group, type, value or level, a new or copied object, a new or removed connection, an edited material or layer set the imported objects use, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. It can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Doors, windows, furniture and equipment are what it suits today.
 
 - A door slides with its own hole. A moved wall takes its doors, windows and holes along, and equipment takes its ports. Anything else placed relative to a moved object stays where it was, and the report names it.
-- An object, level, type, property set or material of the import that was deleted in the model stays in the file, with a warning that names it.
+- An object, level, type, property set or material of the file that isn't in the model stays in the file, with a warning that names it. It was deleted, or the import left it out.
 - A level, material or layer set the model had before the import, and that the import used, keeps what it is in the model, and the file keeps its own. The report names those that differ and says how. Whether that was before or after the import can't be told. Renaming or raising such a level after the import stops the export when it changes how the objects on it read.
 - Locks don't stop the export. The report says they aren't in the file.
 - A model whose active phase or group wasn't the default when the file was imported stops, because every object got that phase or group.
@@ -30,6 +30,8 @@ What it can't tell you:
 - Another version of MutinyBIM may import the same file differently. The export then stops rather than guess. A model imported before material colours were read stops too: import the original again into a new model, or export without `--base`.
 - The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. Room boundaries and wall connections in the file still describe a moved object where it was.
+
+Known limits: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses.
 
 ## Try it on synthetic data
 

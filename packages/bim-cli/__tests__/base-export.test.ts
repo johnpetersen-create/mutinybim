@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -25,9 +25,29 @@ async function mutiny(...argv: string[]): Promise<{ readonly code: number; reado
   const code = await runMutiny(argv, {
     repoRoot: path.resolve(__dirname, "../../.."),
     readFile: async (f) => new Uint8Array(await readFile(f)),
-    readFileIfExists: async (f) => (existsSync(f) ? new Uint8Array(await readFile(f)) : null),
-    sameFile: async (a, b) => existsSync(a) && existsSync(b) && (await stat(a)).ino === (await stat(b)).ino,
-    writeFile: (f, b) => writeFile(f, b),
+    // These three do what `bin/mutiny.mjs` does, errors included.
+    readFileIfExists: (f) => readFile(f).then((b) => new Uint8Array(b), (err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT" || err.code === "EISDIR") return null;
+      throw err;
+    }),
+    sameFile: async (a, b) => {
+      const input = await stat(a);
+      return stat(b).then((output) => input.dev === output.dev && input.ino === output.ino, (err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT") return false;
+        throw err;
+      });
+    },
+    writeFile: async (f, b) => {
+      const folder = path.dirname(path.resolve(f));
+      await mkdir(folder, { recursive: true });
+      const temp = path.join(folder, ".test.tmp");
+      try {
+        await writeFile(temp, b, { flag: "wx" });
+        await rename(temp, f);
+      } finally {
+        await rm(temp, { force: true });
+      }
+    },
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     now: () => "2026-12-01T00:00:00Z",
@@ -131,11 +151,27 @@ it("never writes over the original or the model, by any name", async () => {
 
 it("a folder as the output or the original: says so", async () => {
   mkdirSync(at("folder"));
-  for (const [base, target] of [["original.ifc", "folder"], ["folder", "new.ifc"]] as const) {
-    const r = await mutiny("export", "ifc", at("same.model.json"), "--base", at(base), "--out", at(target));
+  for (const [model, base, target, folder] of [
+    [at("same.model.json"), at("original.ifc"), at("folder"), at("folder")],
+    [at("same.model.json"), at("original.ifc"), at("nothere/"), at("nothere/")],
+    [at("same.model.json"), at("original.ifc"), ".", "."],
+    [at("same.model.json"), at("original.ifc"), "..", ".."],
+    [at("same.model.json"), at("folder"), at("new.ifc"), at("folder")],
+    [at("folder"), at("original.ifc"), at("new.ifc"), at("folder")],
+  ] as const) {
+    const r = await mutiny("export", "ifc", model, "--base", base, "--out", target);
     expect(r.code).toBe(1);
-    expect(r.err).toContain(`${at("folder")} is a folder. Give the name of an IFC file.`);
+    expect(r.err).toBe(`${folder} is a folder. Give the name of a file.`);
   }
+});
+
+it("a model that isn't there, and a file where the output's folder should be: one plain line", async () => {
+  const missing = await run("nope.model.json");
+  expect(missing.code).toBe(1);
+  expect(missing.err).toMatch(/^There is no file .*nope\.model\.json[^\n]*$/);
+  const inFile = await mutiny("export", "ifc", at("same.model.json"), "--base", at("original.ifc"), "--out", at("original.ifc/new.ifc"));
+  expect(inFile.code).toBe(1);
+  expect(inFile.err).toBe(`${at("original.ifc/new.ifc")} can't be used (ENOTDIR).`);
 });
 
 it.each([
@@ -155,7 +191,7 @@ it("--base-placement without --base, and an original that isn't there", async ()
   expect((await mutiny("export", "ifc", at("same.model.json"), "--out", at("new.ifc"), "--base-placement", "0,0,0,0")).code).toBe(2);
   const r = await mutiny("export", "ifc", at("same.model.json"), "--out", at("new.ifc"), "--base", at("nope.ifc"));
   expect(r.code).toBe(1);
-  expect(r.err).toContain("There is no file at");
+  expect(r.err).toBe(`There is no file at ${at("nope.ifc")}.`);
 });
 
 it("works on a model a server hands out", async () => {

@@ -524,12 +524,13 @@ describe("the model's own records the file has something for", () => {
     expect(r.report.warnings.join("\n")).not.toContain('Level "');
   });
 
-  it("grid lines, new or older than the import: stops and names them", () => {
+  it("grid lines, new or older than the import: stops and counts them", () => {
     const m = imported(text);
     const line = (id: string, label: string, a: readonly [number, number], b: readonly [number, number]) => ({ id, kind: "grid", version: 1, authoredRev: {}, label, start: { x: a[0], y: a[1] }, end: { x: b[0], y: b[1] } }) as unknown as BimElement;
     const lines = [line("g1", "1", [0, 0], [0, 9000]), line("g2", "2", [5000, 0], [5000, 9000]), line("ga", "A", [0, 0], [9000, 0]), line("gb", "B", [0, 5000], [9000, 5000])];
     const words = refusal({ ...m, elements: { ...m.elements, ...Object.fromEntries(lines.map((l) => [l.id, l])) } }, text);
-    for (const l of lines) expect(words).toContain(`(${l.id}): in the model, but not in the file`);
+    expect(words).toMatch(/^1 change can't/);
+    expect(words).toContain('4 grid records, such as grid (g1): in the model, but not in the file');
     // A view beside them isn't in any IFC export, so it isn't named.
     const view = { id: "v1", kind: "view", version: 1, authoredRev: {}, name: "Plan", viewType: "plan", cropMin: { x: 0, y: 0 }, cropMax: { x: 1, y: 1 } } as unknown as BimElement;
     const both = refusal({ ...m, elements: { ...m.elements, v1: view, ...Object.fromEntries(lines.map((l) => [l.id, l])) } }, text);
@@ -681,6 +682,14 @@ describe("what the model does to everything it reads: not taken for the file's",
     expect(said(back(m, text))).not.toMatch(/Locks/);
   });
 
+  it("walls locked before the import: it kept them out, and the report doesn't call them deleted", () => {
+    const m = imported(text, undefined, run(MODEL, { type: "lock_category", category: "walls", locked: true } as Command));
+    expect(Object.values(m.elements).some((e) => e.kind === "wall")).toBe(false);
+    const r = back(m, text);
+    expect(textFrom(r)).toBe(text);
+    expect(said(r)).toMatch(/objects not in the model \(deleted, or never brought in\) are still in the file: .*"Wall A"/);
+  });
+
   it("a renamed level is named when the one object on it moved, and when it was deleted", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
@@ -760,7 +769,7 @@ describe("what was deleted", () => {
     for (const el of ids) {
       const r = back(without(m, el.id), text);
       expect(textFrom(r)).toBe(text);
-      expect(r.report.warnings.join("\n")).toMatch(/no longer in the model/);
+      expect(r.report.warnings.join("\n")).toMatch(/not in the model \(deleted, or never brought in\)/);
       expect(r.report.warnings.join("\n")).toContain(el.id);
     }
   });
@@ -796,7 +805,7 @@ describe("the materials and layer sets the import made", () => {
     for (const name of ["Brick", "Brick wall"]) {
       const r = back(without(m, entryOf(m, name).id), layered);
       expect(textFrom(r)).toBe(layered);
-      expect(r.report.warnings.join("\n")).toMatch(new RegExp(`no longer in the model.*"${name}"`));
+      expect(r.report.warnings.join("\n")).toMatch(new RegExp(`not in the model \\(deleted, or never brought in\\).*"${name}"`));
     }
   });
 

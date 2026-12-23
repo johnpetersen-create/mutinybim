@@ -21,14 +21,23 @@ function placementOf(text: string | undefined): BasePlacement | undefined {
   return { dx: x * 1000, dy: y * 1000, dz: z * 1000, rotationDeg };
 }
 
-/** Read or write `path`, saying it plainly when it is a folder. */
+/** Do something with the file at `path`; what the system says against it becomes one plain line. */
 async function onFile<T>(path: string, act: () => Promise<T>): Promise<T> {
   try {
     return await act();
   } catch (error) {
-    if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "EISDIR") throw new BaseExportRefusal(`${path} is a folder. Give the name of an IFC file.`);
-    throw error;
+    const code: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
+    if (typeof code !== "string") throw error;
+    throw new BaseExportRefusal(`${path} can't be used (${code}).`);
   }
+}
+
+/** The bytes at `path`, or null when nothing is there. A folder is refused: it is there, and can't be read. */
+async function bytesAt(io: MutinyIo, path: string): Promise<Uint8Array | null> {
+  const bytes = await onFile(path, () => io.readFileIfExists(path));
+  const there = bytes !== null || (await io.sameFile?.(path, path).catch(() => false));
+  if (bytes === null && (there || /[\\/]$/.test(path))) throw new BaseExportRefusal(`${path} is a folder. Give the name of a file.`);
+  return bytes;
 }
 
 export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readModel: () => ModelState | Promise<ModelState>): Promise<number> {
@@ -39,12 +48,15 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
   const fixed = ["schema", "name", "time"].filter((flag) => p.named.has(flag));
   if (fixed.length > 0) throw new BaseExportUsage(`With --base the original file decides its ${fixed.join(" and ")}. Leave out ${fixed.map((flag) => `--${flag}`).join(" and ")}.`);
   const placement = placementOf(p.named.get("base-placement"));
-  for (const source of [basePath, ...(file ? [file] : [])]) {
-    if (resolve(source) === resolve(target) || (await io.sameFile?.(source, target))) throw new BaseExportRefusal(`The IFC output would replace ${source === basePath ? "the original IFC file" : "the input model"}. Choose another filename.`);
-  }
-  const base = await onFile(basePath, () => io.readFileIfExists(basePath));
+  const base = await bytesAt(io, basePath);
   if (!base) throw new BaseExportRefusal(`There is no file at ${basePath}.`);
+  if (file) await bytesAt(io, file);
+  // Both are there now, so they can be told from the output.
   const model = await readModel();
+  for (const source of [basePath, ...(file ? [file] : [])]) {
+    if (resolve(source) === resolve(target) || (await onFile(target, async () => io.sameFile?.(source, target)))) throw new BaseExportRefusal(`The IFC output would replace ${source === basePath ? "the original IFC file" : "the input model"}. Choose another filename.`);
+  }
+  await bytesAt(io, target);
   let result: ReturnType<typeof exportIfcOntoBase>;
   try {
     result = exportIfcOntoBase({ model, base, ...(placement ? { placement } : {}) });
