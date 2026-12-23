@@ -426,7 +426,8 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   const levelsHeld = Object.values(model.elements).filter((el) => el.kind === "level" && !gone(el));
   /**
    * The level an object stands on in the model, when it is at the height of the object's storey in the file. The mark
-   * holds a level's name only, and another level can have that name by now.
+   * holds a level's name only, and another level can have that name by now. (Renaming a level renews the marks of the
+   * untouched objects on it, so the new name alone doesn't show here; `levelOff` reports it.)
    */
   const levelAtStorey = (now: Fields): string | null => {
     const storey = storeys.find((s) => globalIdsOf(now).some((id) => storeyOf.get(id) === s.sourceId));

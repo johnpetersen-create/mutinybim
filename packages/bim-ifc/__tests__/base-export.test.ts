@@ -15,7 +15,7 @@ import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
 import rooftopUnit from "../../bim-script/examples/rooftop-unit";
 import { LINK, linesOf, names, scene, went } from "./base-fixtures";
-import { IfcText, hostModel } from "./i9-fixtures";
+import { IfcText, architectureAndStructure, hostModel } from "./i9-fixtures";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -523,8 +523,78 @@ describe("the model's own records the file has something for", () => {
     expect(back(imported(alone), alone).report.warnings.join("\n")).not.toMatch(/level "/i);
   });
 
-  it("a renamed level that imported walls name: stops and names it", () => {
-    expect(refusal(run(imported(text), { type: "update_level", levelId: "L1", name: "Ground" } as Command), text)).toMatch(/the likely reason is a level.*: Level "Ground" is named "Level 1" in the file\. Undo that/);
+  const rename = (levelId: string, name: string, more: object = {}) => ({ type: "update_level", levelId, name, ...more }) as Command;
+  const TWO = hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 3500 }]);
+
+  it.each([["walls with doors, and a table", text], ["walls, a door, a room, a slab and a column", architectureAndStructure().text]] as const)("a renamed level under %s: the file is as it was, and the report says it keeps its own name", (_what, file) => {
+    const m = imported(file, undefined, TWO);
+    const kinds = new Set(Object.values(m.elements).map((e) => String(e.kind)));
+    expect([...kinds]).toEqual(expect.arrayContaining(file === text ? ["wall", "opening", "component"] : ["wall", "opening", "room", "slab"]));
+    const one = back(run(m, rename("L1", "Ground")), file);
+    expect(textFrom(one)).toBe(file);
+    expect(one.report.warnings).toContain('Level "Ground" is named "Level 1" in the file. The file keeps its own.');
+    const both = back(run(run(m, rename("L1", "Ground")), rename("L2", "Upper")), file);
+    expect(textFrom(both)).toBe(file);
+    expect(both.report.warnings).toContain('Level "Ground" is named "Level 1" in the file; Level "Upper" is named "Level 2" in the file. The file keeps its own.');
+  });
+
+  it("a level renamed and raised at once: stops and gives both", () => {
+    expect(refusal(run(imported(text), rename("L1", "Ground", { elevationMm: 30 })), text)).toContain('Level "Ground" is at 30 mm; the file has it named "Level 1" and at 0 mm. Undo that');
+    // Too far off for the import to use it, so only the general causes can be given.
+    expect(refusal(run(imported(text), rename("L1", "Ground", { elevationMm: 400 })), text)).toMatch(/a level or material the model had before the import was changed or deleted/);
+  });
+
+  it("two levels that swapped names: stops, because the import goes by a level's name first", () => {
+    const swapped = [rename("L1", "Between"), rename("L2", "Level 1"), rename("L1", "Level 2")].reduce(run, imported(text, undefined, TWO));
+    expect(refusal(swapped, text)).toContain('Level "Level 1" is at 3500 mm; the file has it at 0 mm; Level "Level 2" is at 0 mm; the file has it at 3500 mm. Undo that');
+  });
+
+  it("a renamed level whose old name a new level got: stops", () => {
+    const m = run(run(imported(text), rename("L1", "Ground")), { type: "create_level", levelId: "X", name: "Level 1", elevationMm: 0 } as Command);
+    expect(refusal(m, text)).toMatch(/don't read back from this file/);
+  });
+
+  it("a renamed level the import made: stops and names it", () => {
+    const m = imported(text);
+    const upper = Object.values(m.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
+    expect(refusal(run(m, rename(upper, "Upper")), text)).toMatch(/level "Level 2" [^\n]*changed: name/);
+  });
+
+  it("a wall moved after its level was renamed goes; moved before that, it stops until the level has its old name again", () => {
+    const m = imported(text);
+    const moved = (from: ModelState) => move(from, byName(m, text, "Wall B"), 300, 0);
+    const after = back(moved(run(m, rename("L1", "Ground"))), text);
+    expect(after.report.moved).toHaveLength(1);
+    expect(after.report.warnings).toContain('Level "Ground" is named "Level 1" in the file. The file keeps its own.');
+    const before = run(moved(m), rename("L1", "Ground"));
+    expect(refusal(before, text)).toMatch(/"Wall B".*no longer as it was imported; differs from the file in: start, end/);
+    expect(textFrom(back(run(before, rename("L1", "Level 1")), text))).toBe(textFrom(after));
+  });
+
+  it("a level renamed by a version that left the marks as they were: stops and names it", () => {
+    const m = imported(text);
+    const renamed = run(m, rename("L1", "Ground"));
+    const older = { ...renamed, elements: Object.fromEntries(Object.entries(renamed.elements).map(([id, e]) => {
+      const was = m.elements[id];
+      return [id, was && "provenance" in was && was.provenance ? { ...e, provenance: was.provenance } : e];
+    })) as ModelState["elements"] };
+    expect(refusal(older, text)).toMatch(/the likely reason is a level.*: Level "Ground" is named "Level 1" in the file\. Undo that/);
+  });
+
+  it.each<[string, string, (id: string) => Command[]]>([
+    ["a group", "groupId", (id) => [{ type: "create_group", groupId: "east", name: "East" }, { type: "assign_elements_to_group", ids: [id], groupId: "east" }] as Command[]],
+    ["a later phase", "phaseCreated", (id) => [{ type: "create_phase", phaseId: "later", name: "Later" }, { type: "set_element_phases", ids: [id], phaseCreated: "later" }] as Command[]],
+    ["a phase to be demolished in", "phaseDemolished", (id) => [{ type: "create_phase", phaseId: "later", name: "Later" }, { type: "demolish_elements", ids: [id], phaseId: "later" }] as Command[]],
+    ["a construction stage", "constructionStageId", (id) => [{ type: "add_construction_stage", stageId: "shell", name: "Shell" }, { type: "set_construction_stage", elementIds: [id], stageId: "shell" }] as Command[]],
+  ])("an object given %s: stops and names it, also when its level was renamed before or after", (_what, field, commands) => {
+    const m = imported(text);
+    const ground = rename("L1", "Ground");
+    for (const [el, words] of [[byName(m, text, "Wall B"), 'IfcWall "Wall B"'], [byName(m, text, "Table"), 'IfcFurnishingElement "Table"'], [find(m, "opening", "D-1"), 'IfcDoor "Door"']] as const) {
+      for (const list of [commands(el.id), [...commands(el.id), ground], [ground, ...commands(el.id)]]) {
+        const said = refusal(list.reduce(run, m), text);
+        expect(said.split("\n").find((line) => line.startsWith(words))).toContain(`changed: ${field}`);
+      }
+    }
   });
 
   it("two levels with one name: the one the import used is meant", () => {
@@ -568,7 +638,9 @@ describe("untouched objects that don't read back: says what probably caused it",
     expect(other).not.toBe(text);
     const m = imported(other);
     expect(textFrom(back(m, other))).toBe(other);
-    expect(refusal(run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command), other)).toContain('Level "Ground" is named "Floor 0" in the file');
+    const r = back(run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command), other);
+    expect(textFrom(r)).toBe(other);
+    expect(r.report.warnings).toContain('Level "Ground" is named "Floor 0" in the file. The file keeps its own.');
     // At that height the import has no reason to use it, so only the general causes can be given.
     expect(refusal(run(m, { type: "update_level", levelId: "L1", elevationMm: 400 } as Command), other)).toMatch(/a level or material the model had before the import was changed or deleted/);
   });

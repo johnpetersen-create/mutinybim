@@ -208,11 +208,13 @@ describe("what the messages say", () => {
   it("a level that differs: what the model has, then what the file has", () => {
     const text = scene("mm");
     const m = imported(text);
-    const level = (fields: object) => refusal(run(m, { type: "update_level", levelId: "L1", ...fields }), text);
-    expect(level({ elevationMm: 300 })).toContain('Level "Level 1" is at 300 mm; the file has it at 0 mm.');
-    expect(level({ name: "Ground" })).toContain('Level "Ground" is named "Level 1" in the file.');
+    const level = (fields: object) => run(m, { type: "update_level", levelId: "L1", ...fields });
+    const reported = (model: ModelState) => back(model, text).report.warnings.join("\n");
+    // Raised, the objects on it don't read back; with another name they do, and the report says so.
+    expect(refusal(level({ elevationMm: 300 }), text)).toContain('Level "Level 1" is at 300 mm; the file has it at 0 mm.');
+    expect(reported(level({ name: "Ground" }))).toContain('Level "Ground" is named "Level 1" in the file. The file keeps its own.');
     const both = run(m, { type: "update_level", levelId: "L1", name: "Ground" });
-    expect(refusal({ ...both, elements: { ...both.elements, L1: { ...both.elements.L1, buildingStory: false } as BimElement } }, text)).toContain('Level "Ground" is not a building storey; the file has it named "Level 1" and as a building storey.');
+    expect(reported({ ...both, elements: { ...both.elements, L1: { ...both.elements.L1, buildingStory: false } as BimElement } })).toContain('Level "Ground" is not a building storey; the file has it named "Level 1" and as a building storey.');
   });
 
   it("a storey shifted sideways in the original reads like a moved link: the error says when its numbers are wrong, and the report names the place used", () => {
