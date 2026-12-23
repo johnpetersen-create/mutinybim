@@ -1,5 +1,7 @@
 import { readSprinklered } from "./sprinklered";
 import type { SprinkleredReport } from "@permitzip/bim-pack-architecture";
+export type { ExitMeasurement, ExitWidthSpec, ExitWidthRow, ExitWidthReport } from "@permitzip/bim-pack-architecture";
+import { evaluateExitWidth, type ExitWidthReport, type ExitWidthSpec } from "@permitzip/bim-pack-architecture";
 import {
   asStair, checkInsulationFit, checkInsulationPenetration, checkStairArrival, DOOR_CLEARANCE_RULES, STAIR_ARRIVAL_RULE,
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
@@ -7,7 +9,7 @@ import {
 } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
-import { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -62,7 +64,7 @@ import {
   type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
-import { previewDuplicateFindings } from "./duplicate-preview";
+import { previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
@@ -196,7 +198,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "connector-open-end"],
   // Add-on rules join by their `coordinationGroup` (the Structural add-on's member clashes, bearing and beam ends on nothing).
   structure: [],
-  // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
+  // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): Beams, MEP and components in a door's swing or landing
   // (architecture.door_clearance) or an exterior door's landing (architecture.exterior_door_landing).
   door_clearance: [],
   drawings: ["off-linked-drawing"],
@@ -207,7 +209,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -244,6 +246,7 @@ export interface ClashCheckSpec {
    * Run these rules and no others (their ids, as `checks.rules` lists them). The check then costs
    * what those rules cost, so a code check on a large model fits inside a script run. With no
    * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused.
+   * Use ["no-host"] for ceiling air terminals. Native ceilings are checked at the terminal centre.
    */
   readonly onlyRules?: readonly string[];
   /**
@@ -514,9 +517,34 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
   }
   for (const rule of activeLintRules()) {
     if (rule.coordinationGroup && types.includes(rule.coordinationGroup)) out.add(rule.id);
+    if (rule.previewOnPlacement && types.includes("placement")) out.add(rule.id);
     if (rule.hardClash && types.includes("hard")) out.add(rule.id);
   }
   return out;
+}
+
+/** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
+const BODILESS_KINDS: ReadonlySet<string> = new Set([
+  "view", "view_template", "sheet", "viewport", "tag", "dimension", "drawing_item",
+  "determination", "question", "requirement_state", "observation", "issued_artifact",
+]);
+
+/**
+ * Whether a check with these options could answer differently after an edit to
+ * records of `kinds` only. False for a sheet title or a text note, so a host
+ * can skip indexing the whole model. An unknown kind, or a rule that reads
+ * one of them, is checked.
+ */
+export function clashChecksRead(model: ModelState, options: RawClashReportOptions, kinds: Iterable<string>): boolean {
+  const asked = [...new Set(kinds)];
+  if (asked.some((kind) => !BODILESS_KINDS.has(kind))) return true;
+  if (asked.length === 0) return false;
+  const types = allowedRules(options.types);
+  const only = options.onlyRules ? new Set(options.onlyRules) : null;
+  const config = readLintConfig({ ruleset: options.ruleset ?? (only ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
+  return rulesFor([...activeLintRules(), ...PROXIMITY_REVIEWS], effectiveLintConfig(model, config))
+    .filter((rule) => (!types || types.has(rule.id)) && (!only || only.has(rule.id)))
+    .some((rule) => !rule.kinds || [...rule.kinds, ...(rule.reads ?? [])].some((kind) => asked.includes(kind)));
 }
 
 /** Named inputs for a scoped host to look up under the model's installed add-ons. */
@@ -560,9 +588,11 @@ export function evaluateClashes(
   touchedIds: readonly string[] = [],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
+  /** Stop with an error once `performance.now()` passes this. Tested between elements, not while the model is indexed. */
+  deadline?: number,
 ): readonly Finding[] {
   const scoped = touchedScopeOf(model, options, touchedIds)?.ids ?? touchedIds;
-  return evaluateScopedClashes(model, options, scoped, input, linkedSources);
+  return evaluateScopedClashes(model, options, scoped, input, linkedSources, deadline);
 }
 
 // Re-expanding a bounded scope would add the next page of instances while
@@ -573,6 +603,7 @@ function evaluateScopedClashes(
   scoped: readonly string[],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
+  deadline?: number,
 ): readonly Finding[] {
   const scope: ClashScope = options.scope ?? "all";
   const ids =
@@ -650,6 +681,7 @@ function evaluateScopedClashes(
   }
   const raw = engine.check({
     config,
+    ...(deadline !== undefined ? { deadline } : {}),
     ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(only ? { onlyRules: only } : {}),
@@ -789,9 +821,31 @@ export function evaluateClashReport(
 
 /** The automatic review uses a warm index and the same report shape as a requested check. */
 export function previewDuplicateReport(before: ModelState, after: ModelState, touched: readonly string[]): ClashReport | undefined {
-  const review = previewDuplicateFindings(before, after, touched);
+  return previewPlacementReport(before, after, touched)?.duplicates;
+}
+
+/** Reuse the touched-instance index. Keep placement advice out of the duplicate counts. */
+export function previewPlacementReport(before: ModelState, after: ModelState, touched: readonly string[]) {
+  const review = previewPlacementFindings(before, after, touched);
   if (!review) return;
-  return clashSummary(after, { types: ["duplicates"], scope: "touched", maxFindings: 10 }, review.findings, review.reach.ids, review.reach);
+  const duplicates: Finding[] = [];
+  const groups = new Map<string, { count: number; message: string }>();
+  for (const finding of review.findings) {
+    if (RULES_FOR_TYPE.duplicates.includes(finding.rule)) {
+      duplicates.push(finding);
+      continue;
+    }
+    const group = groups.get(finding.rule);
+    if (group) group.count++;
+    else groups.set(finding.rule, { count: 1, message: finding.message });
+  }
+  return {
+    duplicates: clashSummary(after, { types: ["duplicates"], scope: "touched", maxFindings: 10 }, duplicates, review.reach.ids, review.reach),
+    warnings: Array.from(groups, ([code, { count, message }]) => ({
+      line: 0, rule: "placement", code, count,
+      message: count === 1 ? message : count + " findings. First example: " + message,
+    })),
+  };
 }
 
 function clashSummary(
@@ -822,6 +876,7 @@ function clashSummary(
     ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Narrow with types, level, ids or onlyRules to list the rest.`
     : undefined;
   const reachCut = touchedScopeWarning(reach);
+  const failed = notCheckedWords(all);
   const turnedOff = clashRulesTurnedOff(model, options);
   const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
@@ -833,7 +888,7 @@ function clashSummary(
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
     ...(givenIds ? { ids: { match: options.involving ? "involving" as const : "near" as const, given: givenIds.length, ...(notFound.length > 0 ? { notFound: notFound.slice(0, 20) } : {}) } } : {}),
-    ...(warning || capped || reachCut ? { warning: [warning, capped, reachCut].filter(Boolean).join(" ") } : {}),
+    ...(warning || capped || reachCut || failed ? { warning: [failed, warning, capped, reachCut].filter(Boolean).join(" ") } : {}),
   };
   if (detail === "summary") return { ...report, shown: 0 };
   const sliced = all.slice(0, maxFindings);
@@ -1109,6 +1164,19 @@ export const checks = {
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
     return readSprinklered(ctx, notes);
   },
+  /** Check supplied measurements and occupant allocations. Native stair geometry is nominal only. */
+  exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport {
+    return onWorking(ctx, "checks.exitWidth", (model) => {
+      const exits = spec.exits.map((exit) => {
+        if (exit.kind !== "stair") return exit;
+        const el = model.elements[exit.id];
+        if (el && asStair(el)) return exit;
+        // A missing stair cannot inherit measurements for a different or unavailable object.
+        return { id: exit.id, kind: exit.kind, minimum: exit.minimum };
+      });
+      return evaluateExitWidth({ ...spec, exits });
+    });
+  },
   /** Test supplied faces against a 3D region without inferring a material thickness. */
   surfaceContacts({ min, max, triangles }: SurfaceContactsSpec): SurfaceContactsResult {
     if (!Array.isArray(triangles) || triangles.length > MAX_REFERENCE_TRIANGLES) {
@@ -1205,7 +1273,7 @@ export const checks = {
     }));
     return finish();
   },
-  /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
+  /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {
@@ -1234,7 +1302,7 @@ export const checks = {
     });
   },
   /**
-   * Pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
+   * Beams, pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
    * (native doors) and the landing on each side (native and linked IFC doors), below the door head. The
    * `architecture.door_clearance` (warning) and `architecture.exterior_door_landing` (error) rules, run alone with these
    * parameters for this check only.

@@ -18,6 +18,8 @@
  * again. Nothing is deleted automatically; the dev server prints the folder
  * when it starts, and deleting that folder frees the space.
  */
+import { requestJson } from "./request-body";
+export { requestJson };
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createReadStream, existsSync } from "node:fs";
@@ -233,21 +235,6 @@ export function localOnlyRefusal(req: IncomingMessage, url: URL): string | null 
 export function send(res: ServerResponse, status: number, body: unknown): true {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" }).end(JSON.stringify(body));
   return true;
-}
-
-export async function requestJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    bytes += (chunk as Buffer).length;
-    if (bytes > 64 * 1024) {
-      req.resume();
-      return null;
-    }
-    chunks.push(chunk as Buffer);
-  }
-  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
-  catch { return null; }
 }
 
 /** The local linked models: the store, its conversion queue and its routes. */

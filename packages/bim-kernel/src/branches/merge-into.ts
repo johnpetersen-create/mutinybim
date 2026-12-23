@@ -1,11 +1,10 @@
 import type { Changeset } from "../changeset";
 import type { BimElement, ElementId, ModelSettings, ModelState } from "../types";
 import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
-import { mergeReferencedIds } from "./merge-deps";
 import { mergeTargetLocks } from "./merge-locks";
-import { mergeElementName } from "./merge-refs";
+import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
-import { boundedConflict, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
+import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
 
 /**
@@ -196,7 +195,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
       grew = false;
       for (const w of writes) {
         if (stranded.has(w.elementId) || !isLive(w.record)) continue;
-        const uses = mergeReferencedIds(w.record).filter((ref) => missing.has(ref));
+        const uses = requiredMergeIds(w.record).filter((ref) => missing.has(ref));
         if (uses.length === 0) continue;
         stranded.add(w.elementId);
         if (!isLive(input.target(w.elementId))) {
@@ -213,9 +212,28 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
         });
       }
     }
+    // A target record kept by "ours" can still need a host the source
+    // moved it off or deleted with it. The original plan checked the
+    // incoming record. A blocked move also retains its target copy, so
+    // check those records alongside the explicit keeps.
+    const removals = writes.filter(w => !isLive(w.record));
+    if (removals.length) {
+      const refs = danglingReferenceConflicts({ base: input.base, ours: input.target, changedOnOurs: [...kept, ...stranded], writes: removals, sides });
+      conflicts.push(...refs.conflicts);
+      for (const id of refs.blocked) stranded.add(id);
+    }
     if (stranded.size > 0) {
       writes = writes.filter((w) => !stranded.has(w.elementId));
       autoMerged = autoMerged.filter((id) => !stranded.has(id));
+    }
+  }
+
+  if (resolutions.length && !conflicts.length) {
+    const joints = resolvedJointConflicts(input.target, writes);
+    if (joints.blocked.size) {
+      conflicts.push(...joints.conflicts);
+      writes = writes.filter(w => !joints.blocked.has(w.elementId));
+      autoMerged = autoMerged.filter(id => !joints.blocked.has(id));
     }
   }
 
@@ -289,7 +307,7 @@ function resolutionOutcomes(
 ): MergeResolutionOutcome[] {
   // resolveMergeConflicts and threeWayMergeSettings prefer a whole-record choice,
   // then the first match for each field. A superseded choice never settled a conflict.
-  const whole = new Set(resolutions.filter((r) => !r.field).map((r) => r.elementId));
+  const whole = new Set(resolutions.filter((r) => !r.field && hasMergeResolutionValue(r)).map((r) => r.elementId));
   const used = new Map<ElementId, Set<string | undefined>>();
   return resolutions.map((r) => {
     const id = r.elementId;
@@ -300,6 +318,7 @@ function resolutionOutcomes(
       outcome,
       words,
     });
+    if (!hasMergeResolutionValue(r)) return out("not_applied", "A custom resolution requires an explicit value.");
     const applied = (words: string): MergeResolutionOutcome => {
       const field = id === MODEL_SETTINGS_MERGE_ID ? r.field?.replace(/^settings\./, "") : r.field;
       if (field && whole.has(id)) return out("not_applied", `The whole-record choice for ${id} takes precedence over ${field}.`);

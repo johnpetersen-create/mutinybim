@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { designHumidityText } from "./design-humidity";
 import {
   asElementId,
   asRevision,
@@ -19,6 +20,12 @@ import {
 import {
   extractThermalEnvelopeAndAssumptions,
   type CardinalOrientation,
+  type GainHoursSource,
+  type GainInput,
+  LIGHT_MOUNTINGS,
+  PEOPLE_ACTIVITIES,
+  type RoomGainHours,
+  type SpaceLoadAssumptionRow,
   type LoadAssumptionSource,
   type ThermalEnvelopeAndAssumptionsReport,
 } from "@permitzip/bim-pack-thermal";
@@ -119,6 +126,67 @@ function shortSourceTag(s: LoadAssumptionSource): string {
     case "ashrae_default":
       return "Def";
   }
+}
+
+const GAIN_HOURS_TAG: Readonly<Record<GainHoursSource, string>> = { room: "Room", unit: "Unit", none: "None" };
+
+function gainHoursTag(hours: RoomGainHours): string {
+  if (hours.fallback === "unusable_schedule") return "Invalid";
+  if (hours.fallback === "no_cooling_rule") return "No rule";
+  return hours.inheritedFromSpaceId ? "Suite" : GAIN_HOURS_TAG[hours.source];
+}
+
+/** Where a group of gain inputs came from: one tag when they agree. `*` marks a default without a source for this room. */
+function gainInputTag(...inputs: readonly GainInput<unknown>[]): string {
+  const tags = inputs.map((i) => `${i.source === "authored" ? "Mdl" : i.source === "space_use" ? "Use" : "Def"}${i.unverified ? "*" : ""}`);
+  return `[${[...(new Set(tags).size === 1 ? new Set(tags) : tags)].join("/")}]`;
+}
+
+const sharePct = (v: number): string => fmtInt(v * 100);
+
+/** What a room's people, lights and equipment give off and how it splits: the inputs of EnergyPlus and of the quick estimate. */
+function gainCells(sp: SpaceLoadAssumptionRow, temp: (f: number) => string): string[] {
+  const { people, lighting, equipment } = sp.gains;
+  const heat = people.heatW.value;
+  const hours = ([["People", people.hours], ["Lights", lighting.hours], ["Equipment", equipment.hours]] as const)
+    .filter(([, h]) => h.coolingDay !== sp.gainHours.coolingDay || h.scheduleKey !== sp.gainHours.scheduleKey || h.source !== sp.gainHours.source || h.fallback !== sp.gainHours.fallback)
+    .map(([word, h]) => `${word} ${h.coolingDay} [${gainHoursTag(h)}]`);
+  return [
+    people.activity ? PEOPLE_ACTIVITIES[people.activity].label : "Stated heat",
+    `${fmtInt(heat)} ${gainInputTag(people.heatW)}`,
+    `${fmtInt(people.sensibleW)} / ${fmtInt(heat - people.sensibleW)} ${people.sensibleFraction.value === null ? `at ${temp(sp.coolingSetpointF)}` : gainInputTag(people.sensibleFraction)}`,
+    `${sharePct(people.radiantFraction.value)} ${gainInputTag(people.radiantFraction)}`,
+    lighting.mounting ? LIGHT_MOUNTINGS[lighting.mounting].label : "Not stated",
+    `${[lighting.returnFraction.value, lighting.radiantFraction.value, lighting.visibleFraction.value, lighting.convectiveFraction].map(sharePct).join(" / ")} ${gainInputTag(lighting.returnFraction, lighting.radiantFraction, lighting.visibleFraction)}`,
+    `${[equipment.radiantFraction.value, equipment.convectiveFraction, equipment.latentFraction.value, equipment.ventedFraction.value].map(sharePct).join(" / ")} ${gainInputTag(equipment.radiantFraction, equipment.latentFraction, equipment.ventedFraction)}`,
+    hours.length > 0 ? hours.join(", ") : "—",
+  ];
+}
+
+/** One row for each set of inputs, with the rooms that share it. */
+function gainRows(rooms: readonly SpaceLoadAssumptionRow[], temp: (f: number) => string): string[] {
+  const alike = new Map<string, SpaceLoadAssumptionRow[]>();
+  for (const sp of rooms) {
+    const inputs = gainCells(sp, temp).join(" | ");
+    alike.set(inputs, [...(alike.get(inputs) ?? []), sp]);
+  }
+  return [...alike].map(([inputs, same]) => `${same.map((sp) => (same.length === 1 ? `${sp.spaceNumber} ${sp.spaceName}` : sp.spaceNumber || sp.spaceName)).join(", ")} | ${inputs}`);
+}
+
+/** Rooms whose use comes from another library: what their defaults follow, and the uses nothing matched. */
+function useLines(rooms: readonly SpaceLoadAssumptionRow[]): string[] {
+  const matched = new Map<string, string[]>();
+  const unmatched = new Map<string, string[]>();
+  for (const { use, spaceNumber, spaceName } of rooms) {
+    if (!use || ("matchedBy" in use && use.matchedBy === "id")) continue;
+    const [group, words] = "problem" in use ? ([unmatched, use.problem] as const) : ([matched, `"${use.name}" as "${use.builtinName}"`] as const);
+    group.set(words, [...(group.get(words) ?? []), spaceNumber || spaceName]);
+  }
+  const list = (group: ReadonlyMap<string, readonly string[]>, between: string): string => [...group].map(([words, names]) => `${words} (${names.join(", ")})`).join(between);
+  return [
+    ...(matched.size > 0 ? [`Uses from another library take the defaults of a built-in use: ${list(matched, "; ")}.`] : []),
+    ...(unmatched.size > 0 ? [`Use not recognized: ${list(unmatched, " ")} General defaults stand in for what the room doesn't state. Link the use to a built-in one, or state the room's own values.`] : []),
+  ];
 }
 
 function collectDeps(report: ThermalEnvelopeAndAssumptionsReport, extraDeps: readonly ElementId[]): ElementId[] {
@@ -261,7 +329,7 @@ export function renderBuildingEnvelopeTable(
 /**
  * Render the ASHRAE 183 / 62.1 HVAC Load Basis & EnergyPlus 26.1 Assumptions Schedule.
  * Reports exact per-space occupancy, LPD, EPD, infiltration ACH, outdoor air,
- * thermostat setpoints, site design days, sizing factors, and solver provenance.
+ * thermostat setpoints, hours of people, lights and equipment, site design days, sizing factors, and solver provenance.
  */
 export function renderLoadAssumptionsTable(
   model: BlockTableModel,
@@ -292,8 +360,8 @@ export function renderLoadAssumptionsTable(
   const lines: string[] = [
     `${LOAD_ASSUMPTIONS_TABLE_TITLE} — ${resolved.label}`,
     metric
-      ? "SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | E+ GEOM"
-      : "SPACE | ZONE | AREA (FT2) | CLG HT | OCC (SF/P) | LPD (W/SF) | EPD (W/SF) | INFIL (ACH / CFM) | OA (CFM) | CLG / HTG SP | E+ GEOM",
+      ? "SPACE | ZONE | AREA (m²) | CLG HT | OCC (m²/P) | LPD (W/m²) | EPD (W/m²) | INFIL (ACH / L/s) | OA (L/s) | CLG / HTG SP | GAIN HOURS | E+ GEOM"
+      : "SPACE | ZONE | AREA (FT2) | CLG HT | OCC (SF/P) | LPD (W/SF) | EPD (W/SF) | INFIL (ACH / CFM) | OA (CFM) | CLG / HTG SP | GAIN HOURS | E+ GEOM",
   ];
 
   if (spaceAssumptions.length === 0) {
@@ -345,6 +413,7 @@ export function renderLoadAssumptionsTable(
         infilCell,
         oaCell,
         spCell,
+        `${sp.gainHours.coolingDay} [${gainHoursTag(sp.gainHours)}]`,
         geomCell,
       ].join(" | "),
     );
@@ -366,19 +435,29 @@ export function renderLoadAssumptionsTable(
       `${flow(totalInfilCfm)} ${metric ? "L/s" : "CFM"}`,
       `${flow(totalOaCfm)} ${metric ? "L/s" : "CFM"}`,
       `${temp(simulationBasis.coolingSetpointF)} / ${temp(simulationBasis.heatingSetpointF)}`,
+      "—",
       simulationBasis.nonConvexSpaceNames.length === 0 ? "All Convex" : `${simulationBasis.nonConvexSpaceNames.length} NC`,
     ].join(" | "),
   );
 
+  lines.push(
+    "Section: PEOPLE, LIGHTS & EQUIPMENT HEAT",
+    "SPACES | PEOPLE ACTIVITY | HEAT PER PERSON (W) | SENSIBLE / LATENT (W) | RADIANT (% OF SENSIBLE) | LIGHT MOUNTING | LIGHTS: RETURN / RADIANT / VISIBLE / CONVECTIVE (%) | EQUIPMENT: RADIANT / CONVECTIVE / LATENT / VENTED (%) | OWN HOURS",
+    ...gainRows(spaceAssumptions, temp),
+  );
+
+  lines.push(...useLines(spaceAssumptions));
+
+  const named = new Map(
+    spaceAssumptions.flatMap((sp) => [sp.gainHours, sp.gains.people.hours, sp.gains.lighting.hours, sp.gains.equipment.hours].flatMap((h) => (h.scheduleKey ? [[h.scheduleKey, h.scheduleName] as const] : []))),
+  );
+  lines.push(
+    "Heat: EnergyPlus works out each person's sensible and latent heat from the room's temperature, hour by hour. The rates are for adults. [Mdl]=Stated on the room, [Use]=Space use, [Def]=General default. *=No source checked for this room: confirm it.",
+    `Gain hours: people, lights and equipment on a cooling design day. [Room]=Own hours, [Suite]=Inherited, [Unit]=Serving unit. Full all day if [None]=Unassigned, [Invalid]=Unusable schedule or [No rule]=No cooling day rule.${named.size > 0 ? ` Schedules: ${[...named.values()].join(", ")}.` : ""}`,
+  );
+
   const ddParts = simulationBasis.designDays.map((dd) => {
-    const moisture =
-      dd.wetBulbF !== undefined
-        ? `${metric ? degC(dd.wetBulbF) : `${fmtFixed(dd.wetBulbF, 1)}F`} WB`
-        : dd.enthalpyBtuPerLb !== undefined
-          ? metric
-            ? `${fmtFixed(convert(dd.enthalpyBtuPerLb, "Btu/lb", "kJ/kg"), 1)} kJ/kg`
-            : `${fmtFixed(dd.enthalpyBtuPerLb, 1)} Btu/lb`
-          : "Dry";
+    const moisture = dd.humidity ? designHumidityText(dd.humidity, metric, true) : "Humidity assumed";
     return `${dd.label}: ${metric ? degC(dd.dryBulbF) : `${fmtFixed(dd.dryBulbF, 1)}F`} DB / ${moisture}`;
   });
 

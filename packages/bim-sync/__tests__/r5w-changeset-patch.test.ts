@@ -82,6 +82,7 @@ describe("patch replay equals the full changeset", () => {
     const sequencer = await Sequencer.start(store);
     const { before, cs } = await commit(sequencer, store, { type: "slide_branch", tapId: "tap-1", s: 3048 });
     const patch = changesetPatch(cs, (id) => before.elements[id]);
+    expect(() => replayChangesetPatch({ ...patch, rest: {} }, (id) => before.elements[id])).toThrow(/changeset fields.*revision/);
     const after = await store.head();
     expect(() => replayChangesetPatch(patch, (id) => after.elements[id])).toThrow(/patch is from version|undo record is version/);
     expect(() => replayChangesetPatch(patch, () => undefined)).toThrow(/missing/);

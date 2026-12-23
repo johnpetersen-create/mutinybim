@@ -1,7 +1,8 @@
 import type { StoryRead } from "../story-reads";
 import type { UnitSystem } from "../display-units";
-import type { ViewCategory } from "../documents";
+import type { DetailLevel, ViewCategory } from "../documents";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
+import type { PhaseStanding } from "../organization/standing";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
 import type { RunPoint, RunSize } from "../routing/types";
@@ -106,6 +107,8 @@ export interface PlanGraphicsContext {
   readonly drawing: "view" | "sheet";
   /** A ceiling plan: looking up at the ceiling, so what runs below it is seen beyond. */
   readonly lookingUp: boolean;
+  /** Height of the view cut above the element's own level, mm. Absent for a host’s standard symbolic plan cut. */
+  readonly cutHeightMmOf?: (el: BimElement) => number;
   /** The view's discipline id when set. */
   readonly discipline?: string;
   /**
@@ -115,6 +118,11 @@ export interface PlanGraphicsContext {
    * inside. Absent when no view is being drawn (the one-sheet printout).
    */
   readonly viewHints?: ViewGraphicsHints;
+  /**
+   * What stands in the view's phase. Pass it to `hostVoidsOf`, `planGapsOf`, `lineJoinsOf` and `hostSolidBlocks`, so
+   * work built later or already demolished never cuts or joins what is drawn. Absent when no view is being drawn: everything stands.
+   */
+  readonly standing?: PhaseStanding;
   /** The connector end joined to `ref`, or null when nothing is connected there. */
   connectedTo(ref: ConnectorRef): ConnectorRef | null;
 }
@@ -199,12 +207,30 @@ export interface SurfaceSlope {
   readonly magnitude: number;
 }
 
+/**
+ * A stretch of a straight plan line over which a surface's height runs straight
+ * from one end to the other. Distances are from the start of the line, in mm.
+ */
+export interface SurfaceProfilePiece {
+  readonly fromMm: number;
+  readonly toMm: number;
+  readonly fromElevationMm: number;
+  readonly toElevationMm: number;
+  /** Faces of the same surface disagree here. Heights follow point-query order for display only. */
+  readonly conflicting?: true;
+}
+
 /** Elevation and slope evaluator returned by a kind row's `surfaceQuery` face for one record. */
 export interface SurfaceEvaluator {
   /** Model elevation at plan point `(x, y)` in mm, or null when outside the surface. */
   elevationAt(x: number, y: number): number | null;
   /** Optional local surface slope at `(x, y)`, or null when outside or unavailable. */
   slopeAt?(x: number, y: number): SurfaceSlope | null;
+  /**
+   * Optional: the whole surface along the straight plan line from `a` to `b`, in any order. Where two pieces
+   * overlap the first is used, as `elevationAt` would, and a stretch no piece covers has no surface.
+   */
+  profileAlong?(a: Vec2, b: Vec2): readonly SurfaceProfilePiece[];
   /** Plan bounding box in model mm, for fast spatial rejection. */
   boundsMm(): SurfaceBoundsMm;
 }
@@ -237,6 +263,10 @@ export interface KindSolidContext {
    * Absent: the body is for a view.
    */
   readonly whole?: boolean;
+  /** What stands in the view's phase, as in `PlanGraphicsContext.standing`. */
+  readonly standing?: PhaseStanding;
+  /** Contract 1.20.0. A printed view's detail level for this record. Absent: the full body. */
+  readonly detail?: DetailLevel;
 }
 
 /** A record's body, or null when this one has none (a zero-length run). */

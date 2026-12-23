@@ -4,6 +4,7 @@ import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Eye, FileText, Pencil, Scan, Undo2 } from 'lucide-react'
 import {
+  isReadonlyArray,
   elementsOfKind,
   DEFAULT_PLAN_SCALE,
   DEFAULT_UNIT_SYSTEM,
@@ -37,6 +38,7 @@ import { VIEW_TYPE_LABEL, type SubmitCommand } from './types'
 import type { BackgroundNote, BackgroundState } from './view-backgrounds'
 import { Crop3dFields, type Crop3dControls } from './Crop3dFields'
 import { CircuitGraphicsFields } from './CircuitGraphicsFields'
+import { ComponentFootprintFields } from './ComponentFootprintFields'
 import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
@@ -105,7 +107,7 @@ type QuickKey = keyof QuickProps
 type QuickSet = (patch: QuickProps, send: () => string | null) => void
 
 function sameValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
+  if (isReadonlyArray(a) && isReadonlyArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
   return (a ?? null) === (b ?? null)
 }
 
@@ -563,6 +565,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
               <TemplateLockNotice template={boundTemplate} group="view_range" canEdit={canEdit} onEditLocks={() => openManageTemplate('view_range')} onDetach={() => applyTemplate(null)} />
             )}
             <HeightRangeFields view={view} levels={levels} canEdit={canEdit && !locked.has('view_range')} set={set} />
+            {view.viewType === 'floor_plan' && <ComponentFootprintFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />}
           </LayoutSection>
         </>
       )}

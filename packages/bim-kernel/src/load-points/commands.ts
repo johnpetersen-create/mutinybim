@@ -19,6 +19,7 @@ import { draftElements } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { loadPointFingerprint } from "./fingerprint";
 import { hostPorts, loadPointAt, loadPointId, loadPointLabel, loadPointQuantities, loadPointsOfPart, loadPointTotals } from "./model";
+import { refuseReplacedLoad } from "./save-check";
 import { loadPointSystemFit } from "./system-fit";
 import type { LoadPointElement } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -131,6 +132,8 @@ export const loadPointCommandSchemas = [
     clearServedBy: z.boolean().optional(),
     /** Drop the linked load template (`templateKey`) so only the point's own connectionType/values apply. */
     clearTemplateKey: z.boolean().optional(),
+    /** Replace a load that a save check keeps (an EnergyPlus or typed room load, when this one is a quick estimate). */
+    replaceSavedLoads: z.boolean().optional(),
   }),
   /** `loadPointId` takes any load id (`lp:` or generated). */
   z.object({ type: z.literal("attach_part_to_load_point"), loadPointId: id, partId: id }),
@@ -472,6 +475,7 @@ function createLoads(model: ModelState, command: Extract<LoadPointCommand, { typ
     if (seen.has(spec.id)) refuse("invalid_value", `${spec.id} is given twice; one id per load`);
     seen.add(spec.id);
     const lp = newLoad(e, spec, spec.values);
+    refuseReplacedLoad(model.elements, lp, false);
     put(e, lp);
     made.push(lp.id);
   }
@@ -532,6 +536,7 @@ function edit(model: ModelState, command: Extract<LoadPointCommand, { type: "edi
     const afterTemplate = command.clearTemplateKey ? untemplated : afterServed;
     const next = command.basis === "lump" ? asLump(afterTemplate) : afterTemplate;
     if (loadPointFingerprint(next) === loadPointFingerprint(lp)) continue;
+    if ((command.source !== undefined || command.basis !== undefined) && !command.replaceSavedLoads) refuseReplacedLoad(model.elements, next, true);
     put(e, next);
     changed.push(lp.id);
     // An attached fixture names the same connection type: one record, two views.

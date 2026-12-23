@@ -1,4 +1,5 @@
 import { activeServiceRegistry, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { DISCONNECT_STOCK, DISCONNECT_VOLTAGES } from "../library/disconnect-stock";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 
 /**
@@ -82,8 +83,8 @@ export function hasPositions(kind: DistributionKind): boolean {
 /**
  * Overcurrent protection role of a distribution node:
  * - `"branch_ocpd"`: panelboard/switchboard (outgoing link `ratingA` is the breaker)
- * - `"integral_ocpd"`: fused disconnect (`mainA` fuses are the OCPD)
- * - `"passthrough"`: non-fused disconnect, ATS, meter, tap box, transformer, generator
+ * - `"integral_ocpd"`: disconnect with fuses or an enclosed breaker
+ * - `"passthrough"`: plain disconnect switch, ATS, meter, tap box, transformer, generator
  */
 export type OcpdRole = "branch_ocpd" | "integral_ocpd" | "passthrough";
 
@@ -98,7 +99,7 @@ export interface DistributionInfo {
   /** Numbered positions (panel circuits), or null when it has none to number (a transformer). */
   readonly spaces: number | null;
   readonly busA: number | null;
-  /** Main breaker rating; null for main lugs only. */
+  /** Main breaker or fuse rating; null for main lugs only. */
   readonly mainA: number | null;
   readonly kva: number | null;
   /** The connector its feeder lands on (a transfer switch's normal side). */
@@ -179,14 +180,25 @@ export function distributionKindOf(type: PartTypeElement, part: PartInstance): D
   }
 }
 
+/** Library roles survive a family rename. Older imported types still use their names. */
+export function declaredWireway(type: PartTypeElement): boolean {
+  return type.definition.category === "electrical_equipment" && type.definition.typeValues?.device_role === "wireway";
+}
+
+/** Plain wire troughs carry conductors but have no rated bus or circuit positions. */
+export function isWireway(type: PartTypeElement): boolean {
+  return declaredWireway(type) || type.definition.category === "electrical_equipment" && /wire[ _-]?(?:way|trough)/i.test(`${type.definition.familyName} ${type.definition.typeName}`);
+}
+
 function kindOf(type: PartTypeElement, kva: number | null): DistributionKind {
+  if (declaredWireway(type)) return "tap_box";
   const words = `${type.definition.familyName} ${type.definition.typeName}`;
   if (/meter (center|stack|bank)|multi-?meter/i.test(words)) return "switchboard";
   if (/generator|genset/i.test(words)) return "generator";
   if (/transfer switch|\bats\b/i.test(words)) return "transfer_switch";
   if (/disconnect|safety switch/i.test(words)) return "disconnect";
   if (/\bmeter\b|ct cabinet|current transformer cabinet/i.test(words)) return "meter";
-  if (/tap box|tap can|wireway|gutter|splice box/i.test(words)) return "tap_box";
+  if (isWireway(type) || /tap box|tap can|gutter|splice box/i.test(words)) return "tap_box";
   if (kva !== null || /transformer|xfmr/i.test(words)) return "transformer";
   if (/switchboard|swbd|switchgear|distribution panel|\bmdp\b/i.test(words)) return "switchboard";
   return "panelboard";
@@ -224,7 +236,14 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   const alternateInput = kind === "transfer_switch" ? alternateConnector(connectors) : null;
   const busA = num(type, part, "bus_rating", "bus_a", "amps", "rating");
   const mains = str(type, part, "mains");
-  const mainA = num(type, part, "main_rating", "main_a", "main_breaker", "fuse_rating", "fuse_a") ?? (mains && /MCB|MAIN BREAKER/i.test(mains) ? (Number(/(\d{1,32})\s{0,32}A/i.exec(mains)?.[1]) || busA) : null);
+  const breakerMains = mains !== null && /MCB|MAIN BREAKER/i.test(mains);
+  // Resolve the protective device and its amperage from the same fields.
+  // A disconnect may retain other ratings when its installed device changes.
+  const fuseA = num(type, part, "fuse_rating", "fuse_a");
+  const breakerA = num(type, part, "main_breaker");
+  const genericA = num(type, part, "main_rating", "main_a");
+  const ratedA = kind === "disconnect" ? fuseA ?? breakerA ?? genericA : genericA ?? breakerA ?? fuseA;
+  const mainA = ratedA ?? (breakerMains ? (Number(/(\d{1,32})\s{0,32}A/i.exec(mains)?.[1]) || busA) : null);
   const spaces = num(type, part, "circuits", "spaces", "poles");
   const name = partName(type, part);
   if (kind === "transformer") {
@@ -246,13 +265,57 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   if (!hasPositions(kind)) {
     if (kind === "disconnect") {
       const words = `${type.definition.familyName} ${type.definition.typeName}`;
-      const fused = mainA !== null || (!/non[- ]?fused/i.test(words) && /\bfused\b/i.test(words));
-      const ocpdRole: OcpdRole = fused ? "integral_ocpd" : "passthrough";
+      // A specific fuse rating takes precedence. Retain the legacy fuse interpretation
+      // of a generic main rating unless the type explicitly declares a breaker.
+      const breaker = fuseA === null && (breakerMains || breakerA !== null);
+      const fused = !breaker && (mainA !== null || (!/non[- ]?fused/i.test(words) && /\bfused\b/i.test(words)));
+      const ocpdRole: OcpdRole = fused || breaker ? "integral_ocpd" : "passthrough";
       return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole, fused };
     }
     return { kind, name, system, supply: system, spaces: null, busA, mainA, kva, input, alternateInput, port: "load", ocpdRole: "passthrough" };
   }
   return { kind, name, system, supply: system, spaces: spaces !== null ? Math.floor(spaces) : null, busA, mainA, kva, input, alternateInput: null, port: "bus", ocpdRole: "branch_ocpd" };
+}
+
+/** A local switch must match the outgoing system, including a transformer’s
+ * secondary. The 600 V nameplate is a rating, distinct from the circuit voltage.
+ * Without a source, only use a stock profile when the same load checks
+ * used for circuiting identify exactly one compatible system. */
+export function disconnectStarter(
+  elements: Elements,
+  sourceId: string | null,
+  ratingA: number,
+  fused = false,
+  equipmentId?: string,
+): { typeId: string } | { refused: string } {
+  let voltage: number;
+  if (sourceId === null) {
+    const load = equipmentId ? elements[equipmentId] : undefined;
+    if (load?.kind !== "part") return { refused: "Include the equipment and its type or choose a supply before selecting a disconnect." };
+    const who = electricalName(elements, load);
+    const ports = electricalConnectorIds(elements, load);
+    if (ports.length > 1) return { refused: `${who} has multiple power connectors. Connect its intended input before inserting a disconnect.` };
+    const demand = ports[0] ? electricalConnectorOf(elements, load, ports[0]) : null;
+    if (!demand || !(demand.voltage > 0)) return { refused: `Check the power connector voltage and poles on ${who} before selecting a disconnect.` };
+    const matches = DISCONNECT_VOLTAGES.filter(v => {
+      const system = voltageSystemFrom(v, 3);
+      return system && !loadRefusal(who, demand, "Starter", system);
+    });
+    const candidate = matches[0];
+    if (!candidate || matches.length !== 1) return { refused: `Cannot select a unique disconnect for ${who} (${ratedVoltageText(demand)} V). Specify a supply or a compatible switch type.` };
+    voltage = candidate;
+  } else {
+    const source = elements[sourceId];
+    const info = source?.kind === "part" ? distributionOf(elements, source) : null;
+    if (!info) return { refused: `Cannot read the supply voltage of "${sourceId}". Include the source and its part type and check its voltage and phases.` };
+    voltage = info.system.lineToLine;
+    if (info.system.phases !== 3 || !DISCONNECT_VOLTAGES.some(v => v === voltage)) {
+      return { refused: `No starter disconnect matches ${voltageSystemLabel(info.system)}. Choose a compatible switch type.` };
+    }
+  }
+  const match = DISCONNECT_STOCK.find(d => d.voltage === voltage && d.fused === fused && d.amps >= ratingA);
+  if (!match) return { refused: `No ${fused ? "fused" : "non-fused"} starter disconnect rated for ${ratingA} A. Choose a compatible switch type.` };
+  return { typeId: match.id };
 }
 
 /** A generator's branch connection serves its own accessories, independent of its output. */

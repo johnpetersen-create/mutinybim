@@ -42,9 +42,18 @@ describe("branches kit: branch to branch (#1339)", () => {
       ctx.report("list", branches.list(ctx));
     });
     expect(out.report).toEqual([
-      { label: "current", value: KNOWN[1] },
+      { label: "current", value: { ...KNOWN[1], revision: 7 } },
       { label: "list", value: KNOWN },
     ]);
+  });
+
+  it("refuses unsupported merge options before a limited request can become a full merge", async () => {
+    // A variable passes TypeScript's structural check, so the kit itself must check the keys.
+    const scoped = { target: "Unified set", onlyIds: ["item-1"] };
+    await expect(run(ctx => branches.mergeInto(ctx, scoped))).rejects.toThrow(/Unknown branches\.mergeInto option "onlyIds".*target/);
+    const typo = { target: "Unified set", resolutons: [{ elementId: "item-1", choose: "ours" }] };
+    await expect(run(ctx => branches.mergeInto(ctx, typo))).rejects.toThrow(/resolutons.*did you mean "resolutions"/);
+    expect(() => parseScriptOutput({ kind: "branch_action", label: "Review", branchAction: { action: "merge_into", ...scoped } })).toThrow();
   });
 
   it("emits merge_into with resolutions and closeSource; it parses and checks", async () => {
@@ -58,6 +67,33 @@ describe("branches kit: branch to branch (#1339)", () => {
     });
     expect(parseScriptOutput(JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", branchAction: { action: "merge_into" } });
     expect(checkScriptOutput(baseModel(), JSON.parse(JSON.stringify(out)))).toMatchObject({ kind: "branch_action", ok: true });
+  });
+
+  it("normalizes and rejects resolutions the same way for both rebase calls", async () => {
+    for (const rebase of [branches.rebase, branches.rebaseFromMain]) {
+      const out = await run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: " lvl-1 ", field: " name ", choose: "custom", value: "Roof" }],
+      }));
+      expect(out).toMatchObject({
+        branchAction: { resolutions: [{ elementId: "lvl-1", field: "name", choose: "custom", value: "Roof" }] },
+      });
+      await expect(run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: " ", choose: "ours" }],
+      }))).rejects.toThrow("resolutions[0].elementId must not be empty");
+      await expect(run(ctx => rebase(ctx, {
+        resolutions: [{ elementId: "lvl-1", choose: "custom" }],
+      }))).rejects.toThrow("resolutions[0].value is required");
+    }
+  });
+
+  it("requires an explicit custom value even in raw branch actions", () => {
+    for (const action of [{ action: "rebase" }, { action: "rebase_from_main" }, { action: "merge_into", target: "Facade" }]) {
+      const parse = (fields: Record<string, unknown>) => parseScriptOutput({
+        kind: "branch_action", label: "Review", branchAction: { ...action, resolutions: [{ elementId: "lvl-1", choose: "custom", ...fields }] },
+      });
+      expect(() => parse({})).toThrow(/explicit value/);
+      expect(() => parse({ value: null })).not.toThrow();
+    }
   });
 
   it("refuses Main as a target (any case), Main as a source and a branch into itself, before sending anything", async () => {
@@ -77,6 +113,21 @@ describe("branches kit: branch to branch (#1339)", () => {
     expect(await run((ctx) => branches.rebase(ctx, { onto: "main", summary: "Pick up Main" }))).toMatchObject({ branchAction: { action: "rebase", onto: "main", summary: "Pick up Main" } });
     await expect(run((ctx) => branches.rebase(ctx, { onto: "sideways" as never }))).rejects.toThrow(/onto must be/);
     expect(await run((ctx) => branches.rebaseFromMain(ctx))).toMatchObject({ branchAction: { action: "rebase_from_main" } });
+  });
+
+  it("keeps reviewed choices together across rebase, its alias and merge up to 2000", async () => {
+    const resolutions = Array.from({ length: 2000 }, (_, i) => ({ elementId: `item-${i}`, choose: "ours" as const }));
+    for (const send of [branches.rebase, branches.rebaseFromMain, branches.mergeInto]) {
+      const batch = resolutions.slice(0, 1250);
+      const sample = await run((ctx) => send(ctx, { target: "Unified set", resolutions: batch }));
+      expect(parseScriptOutput(sample)).toMatchObject({ branchAction: { resolutions: batch } });
+      const out = await run((ctx) => send(ctx, { target: "Unified set", resolutions }));
+      if (out.kind !== "branch_action") throw new Error("Expected one branch action");
+      expect(parseScriptOutput(out)).toMatchObject({ branchAction: { resolutions } });
+      const extra = [...resolutions, { elementId: "extra", choose: "theirs" as const }];
+      await expect(run((ctx) => send(ctx, { target: "Unified set", resolutions: extra }))).rejects.toThrow(/2000/);
+      expect(() => parseScriptOutput({ ...out, branchAction: { ...out.branchAction, resolutions: extra } })).toThrow();
+    }
   });
 
   it("emits ours on a whole element (a pinned element, or any change without a conflict) unchanged", async () => {

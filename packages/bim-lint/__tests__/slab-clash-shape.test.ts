@@ -77,6 +77,18 @@ function slabDuctClashes(model: ModelState, config = DEFAULT_LINT_CONFIG): strin
 }
 
 describe("independent slab clearance controls", () => {
+  it("still checks the real opening and concrete when a neighboring opening is unreadable", () => {
+    const check = (y: number) => {
+      const model = build({ outline: OUTER, holes: [HOLE], y });
+      const slab = model.elements.slab;
+      if (slab?.kind !== "slab" || slab.placement?.kind !== "area") throw new Error("Missing slab placement");
+      const placement = { ...slab.placement, holes: [null, HOLE] } as unknown as typeof slab.placement;
+      return slabDuctClashes({ ...model, elements: { ...model.elements, slab: { ...slab, placement } } });
+    };
+    expect(check(1600)).toEqual([]);
+    expect(check(500)).toContain("clash-hard");
+  });
+
   it("cross-checks the volume of a sloped duct against raised solid and empty slab regions", () => {
     // At local x=1750 the 100 mm square duct is centered at z=-50.
     // Its section reaches 50*cos(arctan(200/300)) either side vertically,

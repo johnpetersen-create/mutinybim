@@ -1,16 +1,20 @@
+import { keynoteTagFilter } from "../annotation/keynotes";
+import { ceilingInSection, slabSectionCuts } from "./section-cuts";
+import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
-import { disciplineCovers, disciplineDef } from "../disciplines/registry";
+import { disciplineCovers } from "../disciplines/registry";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
 import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
-import { columnSectionPlan } from "../elements/member-section";
+import { columnSectionHolePlan, columnSectionPlan } from "../elements/member-section";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
 import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
@@ -18,12 +22,12 @@ import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaper
 import {
   DEFAULT_ANNOTATION_CROP_OFFSET_MM,
   DEFAULT_CUT_HEIGHT_MM,
+  DEFAULT_RCP_CUT_HEIGHT_MM,
   DEFAULT_DETAIL_SCALE,
   DEFAULT_PLAN_SCALE,
   dualScaleLabel,
   profileStationStyle,
   resolveViewElement,
-  resolveViewProps,
   sheetPaperSize,
   scaleLabel,
   viewportHasTitle,
@@ -35,31 +39,30 @@ import {
   type Viewport,
   type VisualStyle,
 } from "../documents";
-import { add, length, perp, scale, segmentSpansInOutline, sub, tiltedZ, unit } from "../geometry";
+import { add, length, perp, scale, segmentSpansInOutline, sub, unit } from "../geometry";
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { allUnderlays, spacesOnLevel } from "../spaces/space-index";
 import { outlineAreaMm2, spaceOutlines } from "../spaces/space-geometry";
 import type { Space } from "../spaces/types";
 import { distanceToOutline } from "../propose/perimeter";
 import { underlayMatchesPlanView, underlayMatchesSectionView, underlayWorldGeometry } from "../spaces/underlay-plane";
-import { levelOf } from "../fields/providers/level-room";
 import { anchorOf } from "../model";
 import { noteDrawing, type TextBlock } from "../annotation/text-note";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
 import { layoutMarkupLabels, markupBounds, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
-import { forEachPartitionMember, partitionMembers } from "../partition";
-import { displayContextOf, displayResolver, resolveTextStyle, type DisplayResolver } from "../organization/model";
+import { partitionMembers } from "../partition";
+import { resolveTextStyle, type DisplayResolver } from "../organization/model";
+import type { PhaseStanding } from "../organization/standing";
 import { clipSegment } from "../reference";
 import { applyReferenceDisplayForView, resolveReferenceDisplay } from "../reference-display";
-import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
+import { elementsOfKind } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
-import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
+import { FaceIndex, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
 import { resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
-import { elementKindTable } from "../registry/element-kind-point";
 import { isKernelElementKind } from "../registry/element-kinds";
-import type { PlanGraphic, SectionGraphic, SectionGraphicsContext } from "../registry/kind-row-faces";
+import type { PlanGraphic, PlanGraphicsContext, SectionGraphic, SectionGraphicsContext } from "../registry/kind-row-faces";
 import {
   drawReferenceLayers,
   feetInches,
@@ -101,22 +104,25 @@ import { textUnderColour } from "./text-over-colour";
 import { flexPlanPoints, flexPoints } from "../routing/flex";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { insulationHiddenInView } from "../view-categories";
-import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
 import { elementCategoryChain, elementLook, elementViewCategory } from "../categories/element";
 import { draftingCategoryId } from "../categories/registry";
 import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChain, type CategoryLook } from "../categories/resolve";
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
+import { layerJointPoint, layerJointsOf } from "../joins/layer-joints";
+import { lineJoinsOf } from "../joins/solve";
 import { BUILDING_ROLE, elementSolid, hull2, kindHasBody, planPointsOf, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
-import { slabSlopeGradient, slabTop, slabTopRange } from "../placement/slab-top";
+import { slabSlopeGradient, slabTopRange } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
-import { columnVerticalSpan } from "../placement/top-tie";
+import { reachesPlanBox, type PlanBox } from "./plan-bounds";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
 import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
+import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
 import { clipPolygonToPieces, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, type ConvexClipPiece } from "./polygon-clip";
+import { proofViewports, type ProofViewports, type ProofViewport } from "./proof-viewports";
 import { inkGreyTextOnFills } from "./text-ground";
 import { typicalCopiesOf } from "../organization/typicals";
 import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
@@ -360,9 +366,9 @@ function circleIn(p: Painter, center: Vec2, radius: number, pen: Pen, tone: Tone
 }
 
 /** Use the same clipped bubble geometry for drawing a grid and reserving its labels. */
-function planGridBubbles(p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
+function planGridBubbles(view: ViewElement, p: Painter, el: Extract<BimElement, { kind: "grid" }>) {
   if (p.clipPoly && clipSegmentToPolygon(el.start, el.end, p.clipPoly).length === 0) return null;
-  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper);
+  return gridBubbleEndpoints(el.start, el.end, p.scale, p.min, p.max, p.toPaper, view.props?.gridHeadOffsetsMm?.[el.id]);
 }
 
 /** The annotation margin can hold a mark, but it must not pull an off-sheet part into the plan. */
@@ -448,33 +454,12 @@ function patternDash(look: CategoryLook): readonly number[] | undefined {
 /** Dash for elements a view's phase filter draws dashed (demolished, by default), paper mm. */
 export const PHASE_DASH: readonly number[] = [2.5, 1.5];
 
-/** The view's group and phase display for each element. */
-function organizationDisplay(model: ModelState, view: ViewElement): DisplayResolver {
-  return displayResolver(model, displayContextOf(view));
-}
-
 /** The view discipline's default tone for an element; shared by printed and live 3D views. */
 export function disciplineTone(view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
   const discipline = view.props?.discipline;
   if (!discipline) return "ink";
   // A view of a parent discipline (Fire protection) keeps its children (fire alarm and the rest) in ink.
   return disciplineCovers(discipline, (el.partition ?? DEFAULT_PARTITION).discipline) ? "ink" : "halftone";
-}
-
-/**
- * A plan drawn for one discipline leaves out the runs (segments and fittings)
- * of every other registered discipline that isn't an underlay (the building:
- * `DisciplineDef.underlay`). Another discipline's equipment stays, halftone,
- * because the plan's own work connects to it. An element with no partition,
- * or of a discipline this model's set doesn't register, is never left out.
- */
-export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement): boolean {
-  if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
-  const discipline = view.props?.discipline;
-  const own = el.partition?.discipline;
-  if (!discipline || !own || disciplineCovers(discipline, own)) return false;
-  const def = disciplineDef(own);
-  return def !== null && def.underlay !== true;
 }
 
 /**
@@ -498,198 +483,6 @@ export function referenceMemberLabelHidden(model: Pick<ModelState, "elements">, 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */
 function toneFor(model: ModelState, view: ViewElement, el: BimElement): Tone {
   return lookTone(elementLook(model, view, el), disciplineTone(view, el));
-}
-
-/**
- * Elements on the view's level (all of them when the view has none), read
- * through the shared partition index. The view's level matches every model
- * level on the same floor (name ignoring case and punctuation, or elevation),
- * so ductwork routed on "Level 1" draws in a plan of the linked storey "LEVEL 1".
- */
-/** Model elements a view draws from: its level's (same-floor levels too), or everything when it has none. */
-export function viewLevelElements(model: ModelState, view: ViewElement): BimElement[] {
-  return levelElements(model, view);
-}
-
-/** Elements drawn in `view` (honouring view templates, discipline, category/system visibility, view range, reached elements from adjacent levels, and phase filters). */
-export function visibleViewLevelElements(model: ModelState, rawView: ViewElement): BimElement[] {
-  const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
-  const shownAs = organizationDisplay(model, view);
-  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-  const outsideRange = isPlan ? planViewRangeExcludes(model, view) : null;
-  const others = isPlan ? otherLevelElementsInRange(model, view) : [];
-  const reached = others.length > 0 ? new Set(others.map((e) => e.id)) : null;
-  const own = levelElements(model, view);
-  const candidates = others.length === 0 ? own : [...own, ...others];
-  const seen = new Set<string>();
-  const out: BimElement[] = [];
-  for (const el of candidates) {
-    if (seen.has(el.id)) continue;
-    seen.add(el.id);
-    if ("deleted" in el && el.deleted) continue;
-    if (leftOutOfDisciplineView(view, el)) continue;
-    if (!elementLook(model, view, el).visible) continue;
-    if (!reached?.has(el.id) && outsideRange?.(el)) continue;
-    if (!shownAs(el).visible) continue;
-    out.push(el);
-  }
-  return out;
-}
-
-function levelElements(model: ModelState, view: ViewElement): BimElement[] {
-  const names = viewLevelNames(model, view.props?.level, view.props?.levelElevationMm);
-  if (!names) return elementValues(model.elements);
-  const own = partitionMembers(model, (p) => names.has(p.level));
-  // Structural grids are vertical 3D datum planes that appear on every floor plan and RCP;
-  // floor plans also include level-spanning elements (`KindRow.spansLevels`) from the level below.
-  if (view.viewType === "floor_plan" || view.viewType === "ceiling_plan") {
-    const grids = elementsOfKind(model.elements, "grid");
-    const columns = elementsOfKind(model.elements, "column");
-    const spanningKinds = view.viewType === "floor_plan" ? elementKindTable().kinds.filter((k) => kindRowOf(k)?.spansLevels) : [];
-    const spanning = spanningKinds.length > 0 ? recordsOfKinds(model.elements, spanningKinds) : [];
-    if (grids.length > 0 || spanning.length > 0 || columns.length > 0) {
-      const seen = new Set(own.map((e) => e.id));
-      for (const g of grids) {
-        if (!seen.has(g.id)) {
-          own.push(g);
-          seen.add(g.id);
-        }
-      }
-      const viewLvl = viewModelLevel(model, view.props?.level);
-      if (viewLvl && columns.length > 0) {
-        for (const col of columns) {
-          if (seen.has(col.id)) continue;
-          const span = columnVerticalSpan(model.elements, col, ownFloor(model, col, 0));
-          if (span.baseZMm < viewLvl.elevationMm - 1 && span.topZMm > viewLvl.elevationMm + 1) {
-            own.push(col);
-            seen.add(col.id);
-          }
-        }
-      }
-      if (spanning.length > 0 && viewLvl) {
-        const allLevels = modelLevels(model).sort((a, b) => a.elevationMm - b.elevationMm);
-        const idx = allLevels.findIndex((l) => l.id === viewLvl.id);
-        // Prefer the nearest building story below (skipping non-story ceiling datums).
-        let below: (typeof allLevels)[number] | undefined;
-        for (let i = idx - 1; i >= 0; i--) {
-          if (isBuildingStoryLevel(allLevels[i]!)) {
-            below = allLevels[i];
-            break;
-          }
-        }
-        if (!below && idx > 0) below = allLevels[idx - 1];
-        for (const el of spanning) {
-          if (seen.has(el.id)) continue;
-          const r = el as unknown as { readonly levelId?: string; readonly topLevelId?: string };
-          const landsHere = r.topLevelId === viewLvl.id || (!r.topLevelId && below && r.levelId === below.id);
-          if (landsHere) {
-            own.push(el);
-            seen.add(el.id);
-          }
-        }
-      }
-    }
-  }
-  return own;
-}
-
-/** Floor elevation a view draws from (the live canvas cuts from the same one); zero when nothing says. */
-function viewFloor(model: ModelState, view: ViewElement): number {
-  return viewFloorMm(model, view.props?.level, view.props?.levelElevationMm) ?? 0;
-}
-
-/** The floor an element stands on in a view that spans levels (a section, a 3D view): its own level's, else the view's. */
-function ownFloor(model: ModelState, el: BimElement, fallbackMm: number): number {
-  return levelOf(model.elements, el)?.elevationMm ?? fallbackMm;
-}
-
-/**
- * The heights a plan shows, absolute mm: from its bottom less the view depth
- * up to its top. Supports Revit-standard level-relative top planes:
- * - `viewTopRef: "unlimited"` -> no upper clip (`highMm: null`)
- * - `viewTopRef: "level_above"` -> next story/roof above + optional `viewTopMm` offset (default 0)
- * - `viewTopRef: "associated_level"` (or unset with `viewTopMm !== undefined`) -> `floorMm + viewTopMm`
- * - Both unset -> `highMm: null` (legacy plans draw everything on their level; `planReachRange` uses `planAutoTopLimit`).
- */
-export function planHeightRange(
-  view: Pick<ViewElement, "viewType" | "props">,
-  floorMm: number,
-  model?: ModelState,
-): { readonly lowMm: number | null; readonly highMm: number | null } {
-  const props = view.props ?? {};
-  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-  if (!isPlan) return { lowMm: null, highMm: null };
-  const lowMm = props.viewBottomMm === undefined ? null : floorMm + props.viewBottomMm - (props.viewDepthMm ?? 0);
-  if (props.viewTopRef === "unlimited") {
-    return { lowMm, highMm: null };
-  }
-  if (props.viewTopRef === "level_above") {
-    const refElevation = model ? planAutoTopLimit(model, floorMm).elevationMm : floorMm + STOREY_REACH_MM;
-    return { lowMm, highMm: refElevation + (props.viewTopMm ?? 0) };
-  }
-  return {
-    lowMm,
-    highMm: props.viewTopMm === undefined ? null : floorMm + props.viewTopMm,
-  };
-}
-
-/**
- * A plan's view range as one test, shared by the printed plan and the live
- * model so the two always agree: true when an element with a body lies wholly
- * below the view's bottom (less its depth) or wholly above its top. Null when
- * the view sets no range (every element on its levels shows).
- */
-export function planViewRangeExcludes(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): ((el: BimElement) => boolean) | null {
-  const floor = viewFloorMm(model, view.props?.level, view.props?.levelElevationMm) ?? 0;
-  const range = planHeightRange(view, floor, model);
-  if (range.lowMm === null && range.highMm === null) return null;
-  return (el) => {
-    const z = cachedHeightRange(model, el, floor) ?? cachedMemberHeightRange(model, el);
-    return z !== null && ((range.lowMm !== null && z[1] < range.lowMm) || (range.highMm !== null && z[0] > range.highMm));
-  };
-}
-
-/** Touching a plan's range at one end is not reaching into it (a wall that stops at the floor above). */
-const REACH_EPS_MM = 1;
-
-/**
- * The automatic upper height limit of a plan view when `viewTopMm` is unset:
- * - If another building story exists above this level, stop at the lowest
- *   building story above (multi-story separation).
- * - Otherwise, if one or more roof levels exist above this level (including
- *   stepped high-bay roofs like Low Roof / High Roof), reach up to the highest
- *   roof so high-bay runs beneath a stepped roof are not silently clipped by a
- *   partial ceiling datum or lower roof.
- * - Otherwise fall back to `floor + STOREY_REACH_MM`.
- */
-export function planAutoTopLimitForLevels(
-  levels: readonly Level[],
-  floorMm: number,
-): { readonly elevationMm: number; readonly levelName: string | null } {
-  let nextStory: { readonly elevationMm: number; readonly name: string } | null = null;
-  let highestRoof: { readonly elevationMm: number; readonly name: string } | null = null;
-  for (const l of levels) {
-    if (l.elevationMm <= floorMm + REACH_EPS_MM) continue;
-    if (isBuildingStoryLevel(l)) {
-      if (!nextStory || l.elevationMm < nextStory.elevationMm) {
-        nextStory = { elevationMm: l.elevationMm, name: l.name };
-      }
-    } else if (isRoofDatumLevel(l)) {
-      if (!highestRoof || l.elevationMm > highestRoof.elevationMm) {
-        highestRoof = { elevationMm: l.elevationMm, name: l.name };
-      }
-    }
-  }
-  if (nextStory) return { elevationMm: nextStory.elevationMm, levelName: nextStory.name };
-  if (highestRoof) return { elevationMm: highestRoof.elevationMm, levelName: highestRoof.name };
-  return { elevationMm: floorMm + STOREY_REACH_MM, levelName: null };
-}
-
-function planAutoTopLimit(
-  model: ModelState,
-  floorMm: number,
-): { readonly elevationMm: number; readonly levelName: string | null } {
-  return planAutoTopLimitForLevels(modelLevels(model), floorMm);
 }
 
 /**
@@ -736,123 +529,65 @@ export function planAutoTopDescription(
   return auto.levelName ? `Auto (to ${auto.levelName}, ${reach})` : `Auto (${reach})`;
 }
 
-/**
- * The heights a plan draws other levels' work from, absolute mm: its view
- * range where it sets one; otherwise from its floor up to the next building
- * story (or highest roof above on a top/single-story floor, else a storey's reach).
- */
-export function planReachRange(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">): { readonly lowMm: number; readonly highMm: number } | null {
-  const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
-  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-  if (!isPlan || !view.props?.level) return null;
-  const floor = viewFloorMm(model, view.props.level, view.props.levelElevationMm) ?? 0;
-  const range = planHeightRange(view, floor, model);
-  const auto = planAutoTopLimit(model, floor);
-  const highMm = view.props?.viewTopRef === "unlimited" ? floor + STOREY_REACH_MM * 4 : (range.highMm ?? auto.elevationMm);
-  return { lowMm: range.lowMm ?? floor, highMm };
-}
-
-/**
- * Elements standing on other levels that reach into a plan's height range:
- * RTUs hosted on "ROOF LOW POINT" show on the ROOF plan. Read through the
- * partition index, never the whole model: only the levels whose floor lies
- * inside the range, and the one level just below it (what stands on it rises
- * into the range), are opened; then each candidate's own heights decide,
- * read from a cache that lives as long as the element record does.
- */
-export function otherLevelElementsInRange(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): BimElement[] {
-  return otherLevelReach(model, view).map((x) => x.el);
-}
-
-/**
- * An element's heights by its record, with what else they were read from: the
- * floor of its level (a level that moves gets a new floor) and its type's
- * record (a type made taller is a new record). Records never change in place.
- */
-const HEIGHTS = new WeakMap<BimElement, { readonly floorMm: number; readonly type: BimElement | undefined; readonly z: readonly [number, number] | null }>();
-
-function cachedHeightRange(model: ModelState, el: BimElement, floorMm: number): readonly [number, number] | null {
-  const type = "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
-  const held = HEIGHTS.get(el);
-  if (held && held.floorMm === floorMm && held.type === type) return held.z;
-  const z = elementHeightRange(model, el, floorMm);
-  HEIGHTS.set(el, { floorMm, type, z });
-  return z;
-}
-
-/**
- * A framing or foundation member's heights from its class body, measured from its own level's floor; null for any other
- * element or one with no body. Only the plan's own range test reads it: work on other levels still reaches into a plan
- * by `otherLevelReach`, as it always has.
- */
-function memberHeightRange(model: ModelState, el: BimElement): [number, number] | null {
-  if (!RANGE_CLIPPED_MEMBER_KINDS.has(el.kind)) return null;
-  const solid = elementSolid(model, el, ownFloor(model, el, 0));
-  if (!solid) return null;
-  let lo = Infinity;
-  let hi = -Infinity;
-  const take = (z: number) => {
-    if (z < lo) lo = z;
-    if (z > hi) hi = z;
-  };
-  for (const piece of solid.pieces) for (const q of [...piece.r0, ...piece.r1]) take(q.z);
-  if (solid.mesh) for (let i = 2; i < solid.mesh.positions.length; i += 3) take(solid.mesh.positions[i] ?? 0);
-  return Number.isFinite(lo) ? [lo, hi] : null;
-}
-
-const MEMBER_HEIGHTS = new WeakMap<BimElement, { readonly floorMm: number | undefined; readonly type: BimElement | undefined; readonly z: readonly [number, number] | null }>();
-
-function cachedMemberHeightRange(model: ModelState, el: BimElement): readonly [number, number] | null {
-  if (!RANGE_CLIPPED_MEMBER_KINDS.has(el.kind)) return null;
-  const floorMm = levelOf(model.elements, el)?.elevationMm;
-  const type = "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
-  const held = MEMBER_HEIGHTS.get(el);
-  if (held && held.floorMm === floorMm && held.type === type) return held.z;
-  const z = memberHeightRange(model, el);
-  MEMBER_HEIGHTS.set(el, { floorMm, type, z });
-  return z;
-}
-
-/** Each element with the floor of the level it stands on (legacy walls and columns are placed from it). */
-function otherLevelReach(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): Array<{ readonly el: BimElement; readonly floorMm: number }> {
-  const reach = planReachRange(model, view);
-  if (!reach) return [];
-  const own = viewLevelNames(model, view.props?.level, view.props?.levelElevationMm) ?? new Set<string>();
-  const others = modelLevels(model).filter((l) => !own.has(l.name));
-  let belowStory = -Infinity;
-  let belowAny = -Infinity;
-  for (const l of others) {
-    if (l.elevationMm <= reach.lowMm + REACH_EPS_MM) {
-      if (l.elevationMm > belowAny) belowAny = l.elevationMm;
-      if (isBuildingStoryLevel(l) && l.elevationMm > belowStory) belowStory = l.elevationMm;
-    }
-  }
-  // Drop to at least the nearest building story below `reach.lowMm` so an intermediate ceiling
-  // datum (e.g. L1 Ceiling at 9'-0") never blocks elements hosted on the story below (Level 1)
-  // that rise into this floor's under-slab / floor-plan range.
-  const below = belowStory > -Infinity ? belowStory : belowAny;
-  const floors = new Map<string, number>();
-  for (const l of others) if (l.elevationMm <= reach.highMm && l.elevationMm >= below) floors.set(l.name, l.elevationMm);
-  if (floors.size === 0) return [];
-  const out: Array<{ el: BimElement; floorMm: number }> = [];
-  forEachPartitionMember(
-    model,
-    (p) => p.zone !== DOCUMENT_ZONE && floors.has(p.level),
-    (el) => {
-      const floorMm = floors.get((el.partition ?? DEFAULT_PARTITION).level);
-      if (floorMm === undefined) return;
-      const z = cachedHeightRange(model, el, floorMm);
-      if (z !== null && z[1] > reach.lowMm + REACH_EPS_MM && z[0] < reach.highMm - REACH_EPS_MM) out.push({ el, floorMm });
-    },
-  );
-  return out;
-}
-
 /** What a plan draws: its level's elements, then other levels' work within its height range. */
 export function planElements(model: ModelState, view: ViewElement): BimElement[] {
   const others = otherLevelElementsInRange(model, view);
   const own = levelElements(model, view);
   return others.length === 0 ? own : [...own, ...others];
+}
+
+function planCutHeightMm(view: Pick<ViewElement, "viewType" | "props">): number {
+  return view.props?.cutHeightMm ?? (view.viewType === "ceiling_plan" ? DEFAULT_RCP_CUT_HEIGHT_MM : DEFAULT_CUT_HEIGHT_MM);
+}
+
+/** `PlanGraphicsContext.cutHeightMmOf` for a plan, the same for the printed plan and the live one. */
+export function planCutHeights(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): Pick<PlanGraphicsContext, "cutHeightMmOf"> {
+  // The default RCP projection looks up from 9 ft. Applying that height to
+  // background geometry would fill in ordinary doors and windows. Keep
+  // the host's standard plan cut unless the view or template changes the
+  // projection. New views persist the default, while old views can omit it.
+  if (view.viewType === "ceiling_plan" && planCutHeightMm(view) === DEFAULT_RCP_CUT_HEIGHT_MM) return {};
+  const floor = viewFloor(model, view);
+  const cutZ = floor + planCutHeightMm(view);
+  return { cutHeightMmOf: (el) => cutZ - ownFloor(model, el, floor) };
+}
+
+function graphicsForPlan(model: ModelState, view: ViewElement, scale: number, detail: DetailLevel, levelId: string | undefined) {
+  const ctx = planGraphicsContext(model, {
+    scale, levelId: levelId ?? view.props?.level ?? "", detail, drawing: "view", lookingUp: view.viewType === "ceiling_plan",
+    ...(view.props?.discipline ? { discipline: view.props.discipline } : {}), ...(view.props ? { viewHints: view.props } : {}),
+    standing: organizationStanding(model, view),
+  });
+  return { ...ctx, ...planCutHeights(model, view) };
+}
+
+function planProbePainter(model: ModelState, view: ViewElement): Painter {
+  const { crop, window } = viewCropAndWindow(model, view);
+  const frame = turnedFrame({ x: 0, y: 0 }, window, viewScale(view), viewRotationDeg(siteOf(model), view));
+  return painter([], [], [], frame, view, crop, []);
+}
+
+/** Registered physical linework can print without a solid. Probe the plan's own visibility,
+ * graphics and clipping, stopping at the first stroke. Text and annotations alone don't count. */
+export function planHasModelLinework(model: ModelState, rawView: ViewElement, include: (el: BimElement) => boolean): boolean {
+  if (rawView.viewType !== "floor_plan" && rawView.viewType !== "ceiling_plan") return false;
+  const view = resolveViewElement(model.elements, rawView);
+  const { elements, shows } = planVisibility(model, view);
+  const p = planProbePainter(model, view);
+  const ctx = graphicsForPlan(model, view, p.scale, displayOf(model, view).detail, viewModelLevel(model, view.props?.level)?.id);
+  for (const el of elements) {
+    if (!include(el) || kindRowOf(el.kind)?.nature !== "physical" || !shows(el)) continue;
+    const detail = elementLook(model, view, el).detailLevel;
+    const graphics = planGraphicsOf(el, detail ? { ...ctx, detail } : ctx);
+    if (!graphics) continue;
+    for (const g of graphics) {
+      for (const [a, b] of graphicSegments(g)) {
+        lineIn(p, a, b, "thin", "ink");
+        if (p.prims.length > 0) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Placed parts that actually draw in a plan view (matching discipline, category/element visibility, view range, and organization filters). */
@@ -885,18 +620,6 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
   };
 }
 
-/**
- * Framing and foundation members have no kind-row solid, but their class bodies state a real height. A view range
- * clips them by it, measured from their own level's floor: a brace filed under the foundation level but raised to the
- * roof is above a foundation plan's top, and a beam below its bottom is under it.
- */
-const RANGE_CLIPPED_MEMBER_KINDS: ReadonlySet<string> = new Set(["beam", "column", "component"]);
-
-/** The plan and its script report suppress the same member tags. Other tags retain their independent display. */
-export function planTagDrawn(host: BimElement | undefined, hostsDrawn: ReadonlySet<string>): boolean {
-  return !host || !RANGE_CLIPPED_MEMBER_KINDS.has(host.kind) || hostsDrawn.has(host.id);
-}
-
 /** Resolve phase, group, category and discipline tone once per plan traversal. */
 export function planToneResolver(model: ModelState, view: ViewElement): (el: BimElement) => "ink" | "halftone" {
   const shownAs = organizationDisplay(model, view);
@@ -907,44 +630,15 @@ function planElementTone(view: ViewElement, el: BimElement, look: ReturnType<typ
   return halftone ? "halftone" : lookTone(look, disciplineTone(view, el));
 }
 
-/** Lowest and highest point of an element with a body, mm; null for drafting-like kinds that always draw on their level. */
-function elementHeightRange(model: ModelState, el: BimElement, floorMm: number): [number, number] | null {
-  if (!kindHasBody(el.kind)) return null;
-  const solid = elementSolid(model, el, floorMm);
-  if (solid) {
-    let lo = Infinity;
-    let hi = -Infinity;
-    const take = (z: number) => {
-      if (z < lo) lo = z;
-      if (z > hi) hi = z;
-    };
-    for (const piece of solid.pieces) for (const q of [...piece.r0, ...piece.r1]) take(q.z);
-    if (solid.mesh) for (let i = 2; i < solid.mesh.positions.length; i += 3) take(solid.mesh.positions[i] ?? 0);
-    if (Number.isFinite(lo)) return [lo, hi];
-  }
-  // A symbol-only part with no 3D solids still sits at its level elevation + offset, so plan view range clips it accurately.
-  if (el.kind === "part" && el.planned === undefined) {
-    const z = ownFloor(model, el, floorMm) + el.offsetMm;
-    return [z, z];
-  }
-  return null;
-}
-
 /** Margin around the window for the quick reject, so ducts and labels straddling the crop edge still draw (and clip). */
 const REJECT_MARGIN_MM = 10 * FT;
 
-/** Cheap test before drawing: can any part of this element fall inside the window? */
-function nearWindow(p: Painter, el: BimElement): boolean {
-  const minX = p.min.x - REJECT_MARGIN_MM;
-  const minY = p.min.y - REJECT_MARGIN_MM;
-  const maxX = p.max.x + REJECT_MARGIN_MM;
-  const maxY = p.max.y + REJECT_MARGIN_MM;
-  if ("start" in el && "end" in el) {
-    return !(Math.max(el.start.x, el.end.x) < minX || Math.min(el.start.x, el.end.x) > maxX || Math.max(el.start.y, el.end.y) < minY || Math.min(el.start.y, el.end.y) > maxY);
-  }
-  if ("position" in el) return el.position.x >= minX && el.position.x <= maxX && el.position.y >= minY && el.position.y <= maxY;
-  if ("outline" in el) return el.outline.some((q) => q.x >= minX && q.x <= maxX && q.y >= minY && q.y <= maxY);
-  return true;
+const withRejectMargin = (b: PlanBox): PlanBox => ({ minX: b.minX - REJECT_MARGIN_MM, minY: b.minY - REJECT_MARGIN_MM, maxX: b.maxX + REJECT_MARGIN_MM, maxY: b.maxY + REJECT_MARGIN_MM });
+
+/** Cheap test before drawing: can any part of this element fall inside the window? One with no place in plan is left to its own drawing. */
+function nearWindow(model: ModelState, p: Painter): (el: BimElement) => boolean {
+  const reach = withRejectMargin({ minX: p.min.x, minY: p.min.y, maxX: p.max.x, maxY: p.max.y });
+  return (el) => reachesPlanBox(model, el, reach) !== false;
 }
 
 // ── Display settings ─────────────────────────────────────────────────────────
@@ -988,6 +682,11 @@ function displayOf(model: ModelState, view: ViewElement): Display {
       if (overrides) owners.set(el.id, el);
     },
   };
+}
+
+/** The detail level a view draws one element at: its category's own, else the view's. */
+function detailFor(model: ModelState, view: ViewElement, el: BimElement, display: Display): DetailLevel {
+  return elementLook(model, view, el).detailLevel ?? display.detail;
 }
 
 /** Dash for hidden edges, paper mm. */
@@ -1106,6 +805,24 @@ function drawLoadPoints(model: ModelState, hostId: string, line: (a: Vec2, b: Ve
   }
 }
 
+function planGridHeads(
+  model: ModelState,
+  view: ViewElement,
+  p: Painter,
+  shownAs: (el: BimElement) => { readonly visible: boolean },
+  candidates: readonly BimElement[],
+): GridHeadLayout {
+  // Where each grid bubble prints: straight, or jogged sideways when neighbours would overlap it.
+  const gridHeadInputs: GridHeadInput[] = [];
+  const near = nearWindow(model, p);
+  for (const el of candidates) {
+    if (el.kind !== "grid" || !near(el) || !elementLook(model, view, el).visible || !shownAs(el).visible) continue;
+    const geo = planGridBubbles(view, p, el);
+    if (geo) gridHeadInputs.push({ id: el.id, label: el.label, geo });
+  }
+  return layoutGridHeads(gridHeadInputs, view.props?.gridHeads);
+}
+
 function seedPartLabelObstacles(
   model: ModelState,
   view: ViewElement,
@@ -1117,7 +834,9 @@ function seedPartLabelObstacles(
   takenPartBoxes: PartLabelIndex,
   symScale: number,
   onPart?: (el: PartInstance, look: CategoryLook) => void,
+  gridHeads: GridHeadLayout = planGridHeads(model, view, p, shownAs, candidates),
 ): void {
+  const near = nearWindow(model, p);
   const wallPad = 0.6 * frame.scale;
   const partPad = 0.45 * frame.scale;
   const roomsVisible = categoryLook(view, "rooms").visible;
@@ -1137,13 +856,15 @@ function seedPartLabelObstacles(
     }
   };
   for (const el of candidates) {
-    if (!nearWindow(p, el) || leftOutOfDisciplineView(view, el)) continue;
+    if (!near(el) || leftOutOfDisciplineView(view, el)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
-      const geo = planGridBubbles(p, el);
+      const geo = planGridBubbles(view, p, el);
       if (!geo) continue;
       const r = geo.radius * frame.scale;
-      for (const bubble of geo.hasBubbleB ? [geo.bubbleA, geo.bubbleB] : [geo.bubbleA]) {
+      const placed = geo.hasBubbleB ? (["a", "b"] as const) : (["a"] as const);
+      for (const end of placed) {
+        const bubble = gridHeads.heads.get(gridHeadKey(el.id, end))?.center ?? (end === "a" ? geo.bubbleA : geo.bubbleB);
         const c = paperToModel(frame, bubble);
         takenPartBoxes.add({ min: { x: c.x - r, y: c.y - r }, max: { x: c.x + r, y: c.y + r }, words: true });
       }
@@ -1197,7 +918,7 @@ function seedPartLabelObstacles(
   // A space belongs to every level by its partition ("*"), so the level's elements leave it out: take the
   // level's own spaces from the space index, as the plan does when it prints their names and numbers.
   const level = roomsVisible && automaticSpaceLabelsShown(view) ? viewModelLevel(model, view.props?.level, view.props?.levelElevationMm) : null;
-  if (level) for (const space of spacesOnLevel(model.elements, level.id)) if (!seededSpaces.has(space.id) && nearWindow(p, space)) seedSpace(space);
+  if (level) for (const space of spacesOnLevel(model.elements, level.id)) if (!seededSpaces.has(space.id) && near(space)) seedSpace(space);
   // The view's placed tags print too: an automatic mark keeps off them as it keeps off another mark. A terminal
   // tagged by auto-tag keeps its tag while the in-line part up its run keeps its automatic mark.
   for (const item of viewTags) {
@@ -1362,14 +1083,13 @@ function drawPlan(
   const shownAs = organizationDisplay(model, view);
   const outsideRange = planViewRangeExcludes(model, view);
   const resolvedLevel = viewModelLevel(model, view.props?.level);
-  const resolvedLevelId = resolvedLevel?.id ?? view.props?.level ?? "";
   const planRange = planReachRange(model, view) ?? { lowMm: floor - 1, highMm: floor + 3500 };
   const matchesPlanUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
     !hidden(model, view, u) && underlayMatchesPlanView(model.elements, u, view, resolvedLevel?.id, floor, planRange.lowMm, planRange.highMm);
   const planPt = (pt: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => ({ x: pt.x, y: pt.y });
   drawVectorUnderlays(model, p, "background", matchesPlanUnderlay, planPt);
   const drawPlanForegroundUnderlays = () => drawVectorUnderlays(model, p, "foreground", matchesPlanUnderlay, planPt);
-  const graphicsCtx = planGraphicsContext(model, { scale: frame.scale, levelId: resolvedLevelId, detail: display.detail, drawing: "view", lookingUp: ceiling, ...(view.props?.discipline ? { discipline: view.props.discipline } : {}), ...(view.props ? { viewHints: view.props } : {}) });
+  const graphicsCtx = graphicsForPlan(model, view, frame.scale, display.detail, resolvedLevel?.id);
   // Other levels' work in this plan's height range, with the floor each stands on (already tested against the range).
   const reached = new Map<string, number>();
   const others: BimElement[] = [];
@@ -1475,9 +1195,10 @@ function drawPlan(
   // Filter to the view window first and bucket by architectural draw layer in O(N) without sorting off-screen elements:
   // 0: slabs & ceilings, 1: walls & columns (poché masks slab/ceiling centerlines), 2: openings, 3: everything else, 4: grids.
   const layerBuckets: [BimElement[], BimElement[], BimElement[], BimElement[], BimElement[]] = [[], [], [], [], []];
+  const near = nearWindow(model, p);
   const pushLayered = (list: readonly BimElement[]) => {
     for (const el of list) {
-      if (!nearWindow(p, el)) continue;
+      if (!near(el)) continue;
       const k = el.kind;
       const bucket = k === "slab" || k === "ceiling" ? 0 : k === "wall" || k === "column" ? 1 : k === "opening" ? 2 : k === "grid" ? 4 : 3;
       layerBuckets[bucket].push(el);
@@ -1489,6 +1210,7 @@ function drawPlan(
     layerBuckets[0].length + layerBuckets[1].length + layerBuckets[2].length + layerBuckets[4].length === 0
       ? layerBuckets[3]
       : [...layerBuckets[0], ...layerBuckets[1], ...layerBuckets[2], ...layerBuckets[3], ...layerBuckets[4]];
+  const gridHeads = planGridHeads(model, view, p, shownAs, candidates);
   // Only pre-seed the spatial collision index when at least one visible part will place an automatic mark or clearance label.
   const hasPartLabels = candidates.some((el) => {
     if (el.kind !== "part") return false;
@@ -1498,7 +1220,7 @@ function drawPlan(
     return t?.kind === "part_type" && (t.definition.clearances?.length ?? 0) > 0;
   });
   if (hasPartLabels) {
-    seedPartLabelObstacles(model, view, p, frame, display, shownAs, candidates, takenPartBoxes, symScale);
+    seedPartLabelObstacles(model, view, p, frame, display, shownAs, candidates, takenPartBoxes, symScale, undefined, gridHeads);
   }
   // Pre-compute 2D plan-only visual offsets for vertically stacked single-line runs
   // (keeps 3D geometry strictly as-installed while keeping overlapping lines legible on plans;
@@ -1508,7 +1230,7 @@ function drawPlan(
   const stackedCalloutsOn = view.props?.stackedRunCallout === true && runsLabeled && runLayout.groups.length > 0;
   const fittingOffsetOf = (f: RunFitting): Vec2 | undefined => runLayout.fittingOffsets.get(f.id);
   const floorUnderlay = ceiling && view.props?.showFloorUnderlay === true;
-  const rcpCutZ = floor + (view.props?.cutHeightMm ?? 2743.2);
+  const cutZ = floor + planCutHeightMm(view);
   const rcpBottomZ =
     ceiling && view.props?.viewBottomMm !== undefined
       ? floor + view.props.viewBottomMm - (view.props.viewDepthMm ?? 0)
@@ -1525,14 +1247,14 @@ function drawPlan(
       if (rcpBottomZ !== null && topZ < rcpBottomZ - 1) {
         excluded = true;
         if (floorUnderlay && topZ >= floor - 10) isUnderlayBelow = true;
-      } else if (floorUnderlay && excluded && topZ <= rcpCutZ + 1 && topZ >= floor - 10) {
+      } else if (floorUnderlay && excluded && topZ <= cutZ + 1 && topZ >= floor - 10) {
         isUnderlayBelow = true;
       }
     } else if (floorUnderlay && excluded && el.kind === "part") {
       const ownDiscipline = Boolean(view.props?.discipline && disciplineCovers(view.props.discipline, (el.partition ?? DEFAULT_PARTITION).discipline));
       if (!ownDiscipline) {
         const z = elementHeightRange(model, el, floor);
-        if (z !== null && z[1] <= rcpCutZ + 1 && z[1] >= floor - 10) isUnderlayBelow = true;
+        if (z !== null && z[1] <= cutZ + 1 && z[1] >= floor - 10) isUnderlayBelow = true;
       }
     }
     if (excluded && !isUnderlayBelow) continue;
@@ -1643,13 +1365,16 @@ function drawPlan(
       }
       case "grid": {
         // Revit/AIA structural grid: chain-dash line extending past the crop box into the annotation margin with circular white-masked grid bubble.
-        const geo = planGridBubbles(p, el);
+        const geo = planGridBubbles(view, p, el);
         if (!geo) break;
         const pushGrid = (prim: Primitive) => {
           p.prims.push(prim);
           p.unclipped?.add(prim);
         };
-        pushGrid({ kind: "line", a: geo.pA, b: geo.pB, pen: "thin", tone: tone === "ink" ? "halftone" : tone, dash: [6, 1.5, 1, 1.5] });
+        const gridTone = tone === "ink" ? "halftone" : tone;
+        const headA = gridHeads.heads.get(gridHeadKey(el.id, "a"));
+        const headB = gridHeads.heads.get(gridHeadKey(el.id, "b"));
+        pushGrid({ kind: "line", a: headA?.shaft ?? geo.shaft.a, b: headB?.shaft ?? geo.shaft.b, pen: "thin", tone: gridTone, dash: [6, 1.5, 1, 1.5] });
         const drawBubble = (c: Vec2) => {
           const ring: Vec2[] = [];
           for (let i = 0; i < 24; i++) {
@@ -1660,8 +1385,23 @@ function drawPlan(
           pushGrid({ kind: "circle", at: c, r: geo.radius, pen: "thin", tone });
           pushGrid({ kind: "text", at: { x: c.x, y: c.y + 1.05 }, text: el.label, size: 2.8, anchor: "middle", bold: true, tone });
         };
-        drawBubble(geo.bubbleA);
-        if (geo.hasBubbleB) drawBubble(geo.bubbleB);
+        // A jogged head leaves the grid line with a slanted leader, then a short straight stub into the bubble.
+        const jogLeader = (head: typeof headA) => {
+          if (!head || head.lateral === 0) return;
+          if (!head.elbow) {
+            // Preserve a paired offset's single leader. Its end is masked by the ring.
+            pushGrid({ kind: "line", a: head.shaft, b: head.center, pen: "thin", tone: gridTone });
+            return;
+          }
+          const stubEnd = { x: head.elbow.x + head.out.x * GRID_HEAD_STUB_MM, y: head.elbow.y + head.out.y * GRID_HEAD_STUB_MM };
+          const pen = { pen: "thin" as const, tone: tone === "ink" ? ("halftone" as const) : tone };
+          pushGrid({ kind: "line", a: head.anchor, b: head.elbow, ...pen });
+          pushGrid({ kind: "line", a: head.elbow, b: stubEnd, ...pen });
+        };
+        jogLeader(headA);
+        jogLeader(headB);
+        drawBubble(headA?.center ?? geo.bubbleA);
+        if (geo.hasBubbleB) drawBubble(headB?.center ?? geo.bubbleB);
         break;
       }
       case "column": {
@@ -1674,6 +1414,9 @@ function drawPlan(
         const corner = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
         // A column with its own section (an imported I or H) is cut as that outline.
         polygonIn(p, columnSectionPlan(el) ?? [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)], look.lineWeights.cut ?? "heavy", tone);
+        // A hollow column is cut with its void's outline too.
+        const voidPlan = columnSectionHolePlan(el);
+        if (voidPlan) polygonIn(p, voidPlan, look.lineWeights.cut ?? "heavy", tone);
         break;
       }
       case "beam": {
@@ -1870,14 +1613,14 @@ function drawPlan(
   // wholly beyond the cut it hides nothing, and cut by it, it hides with what is left and its section there.
   // Services and equipment are never cut by a plan: it shows them whole through its range, so they hide whole.
   const projector = planProjector(ceiling);
-  const cutProjector = planProjector(ceiling, ceiling ? rcpCutZ : floor + (view.props?.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM));
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const cutProjector = planProjector(ceiling, cutZ);
+  const index = new FaceIndex();
   const top = new Map<string, number>();
   const roles = new Map<string, SolidRole>();
   const tones = new Map<string, Tone>();
   const faces: Face[] = [];
   for (const el of bodies) {
-    const solid = elementSolid(model, el, reached.get(el.id) ?? floor);
+    const solid = elementSolid(model, el, reached.get(el.id) ?? floor, "display", graphicsCtx.standing, detailFor(model, view, el, display));
     if (!solid) continue;
     const cutAway = solid.role === BUILDING_ROLE;
     const projectedFaces = projectSolidFaces(solid, cutAway ? cutProjector : projector);
@@ -2737,20 +2480,6 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 
 // ── Sections ─────────────────────────────────────────────────────────────────
 
-/** A hosted cloud draws and picks only where the section crosses its interior, with no invented thickness. */
-export function ceilingSectionCuts(model: ModelState, view: ViewElement, el: Ceiling, look: Vec2 | null): { a: Vec2; b: Vec2 }[] {
-  const cut = view.props?.section;
-  if (view.viewType !== "section" || !cut || !look || !el.spaceId || el.form !== "cloud" ||
-      el.slope || el.holes?.length || el.outline.length !== 4) return [];
-  const host = model.elements[el.spaceId];
-  const level = model.elements[el.levelId];
-  if (host?.kind !== "space" || host.levelId !== el.levelId || level?.kind !== "level") return [];
-  const sides = el.outline.map((q) => (q.x - cut.start.x) * look.x + (q.y - cut.start.y) * look.y);
-  if (!sides.some((s) => s < -1e-6) || !sides.some((s) => s > 1e-6)) return [];
-  const y = level.elevationMm + el.heightMm;
-  return segmentSpansInOutline(el.outline, cut.start, cut.end).map(([s0, s1]) => ({ a: { x: s0, y }, b: { x: s1, y } }));
-}
-
 /**
  * A section: an orthographic view square to the cut line, kept from the cut
  * plane to the far clip depth. Frame: u = distance along the cut from its
@@ -2768,10 +2497,12 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const axis = unit(sub(cut.end, cut.start));
   const look = scale(perp(axis), cut.direction);
   const strip = [cut.start, cut.end, add(cut.end, scale(look, cut.depthMm)), add(cut.start, scale(look, cut.depthMm))];
-  const minX = Math.min(...strip.map((q) => q.x)) - REJECT_MARGIN_MM;
-  const minY = Math.min(...strip.map((q) => q.y)) - REJECT_MARGIN_MM;
-  const maxX = Math.max(...strip.map((q) => q.x)) + REJECT_MARGIN_MM;
-  const maxY = Math.max(...strip.map((q) => q.y)) + REJECT_MARGIN_MM;
+  const reach = withRejectMargin({
+    minX: Math.min(...strip.map((q) => q.x)),
+    minY: Math.min(...strip.map((q) => q.y)),
+    maxX: Math.max(...strip.map((q) => q.x)),
+    maxY: Math.max(...strip.map((q) => q.y)),
+  });
   const cutLen = length(sub(cut.end, cut.start));
 
   const levelHeads = drawLevelLines(model, view, p, floor);
@@ -2787,50 +2518,41 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const projected: ProjectedSolid[] = [];
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
+  // Ceilings draw first, so a wall or beam a board runs into keeps its own cut on top.
+  const ceilings: ProjectedSolid[] = [];
   const finishCuts: Array<{ el: Ceiling; a: Vec2; b: Vec2; tone: Tone; dashed: boolean }> = [];
   const slabCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   // Water bodies (a slab of water at its water line) cut as water: no poché, a water line and its symbol.
   const waterCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   const insulationCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   const customSections: Array<{ el: BimElement; items: readonly SectionGraphic[]; tone: Tone }> = [];
+  /** Where the cut crosses each wall's layer joints, as distances along the cut. */
+  const layerCuts = new Map<string, readonly number[]>();
   const shownAs = organizationDisplay(model, view);
+  const standing = organizationStanding(model, view);
   for (const el of levelElements(model, view)) {
     if (hidden(model, view, el)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
     if (el.kind === "ceiling") {
-      for (const { a, b } of ceilingSectionCuts(model, view, el, look)) {
-        display.note(el);
-        finishCuts.push({ el, a, b, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
-      }
+      const seen = ceilingInSection(model, view, el, ownFloor(model, el, floor));
+      if (seen.lines.length === 0 && seen.bodies.length === 0) continue;
+      const tone = shown.halftone ? "halftone" : toneFor(model, view, el);
+      display.note(el);
+      for (const { a, b } of seen.lines) finishCuts.push({ el, a, b, tone, dashed: shown.dashed });
+      ceilings.push(...seen.bodies);
+      tones.set(el.id, tone);
+      if (shown.dashed) dashed.add(el.id);
       continue;
     }
     if (el.kind === "slab") {
-      // A sloped floor (a ramp) cuts as a sloped band: its top is read from the one plane at each end of the cut.
-      const slabFloor = ownFloor(model, el, floor);
-      const plane = slabTop(el);
-      const topAt = (s: number): number => slabFloor + tiltedZ(plane.topMm, plane.tilt, add(cut.start, scale(axis, s)));
-      const holes = el.placement?.kind === "area" ? el.placement.holes : undefined;
       const into = resolveElementMaterial(model, el)?.pattern === "water" ? waterCuts : slabCuts;
-      for (const [s0, s1] of segmentSpansInOutline(el.outline, cut.start, cut.end, holes)) {
-        const t0 = topAt(s0);
-        const t1 = topAt(s1);
-        into.push({ poly: [{ x: s0, y: t0 - el.thickness }, { x: s1, y: t1 - el.thickness }, { x: s1, y: t1 }, { x: s0, y: t0 }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
-      }
-      // Its turned-down edges cut below its underside: where the line crosses a band, a plumb-deep block (a taper narrows toward its bottom).
-      for (const r of readSlabEdgeThickenings(el).resolved) {
-        const tops = segmentSpansInOutline(r.topPlan, cut.start, cut.end);
-        const bottoms = segmentSpansInOutline(r.bottomPlan, cut.start, cut.end);
-        tops.forEach(([s0, s1], k) => {
-          const [c0, c1] = bottoms.length === tops.length ? bottoms[k]! : [s0, s1];
-          const under = (s: number) => topAt(s) - el.thickness;
-          into.push({ poly: [{ x: s0, y: under(s0) }, { x: s1, y: under(s1) }, { x: c1, y: under(c1) - r.thickening.depthMm }, { x: c0, y: under(c0) - r.thickening.depthMm }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
-        });
+      for (const poly of slabSectionCuts(el, cut, ownFloor(model, el, floor))) {
+        into.push({ poly, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       }
       continue;
     }
-    const pts = planPointsOf(el);
-    if (pts.length === 0 || pts.every((q) => q.x < minX) || pts.every((q) => q.x > maxX) || pts.every((q) => q.y < minY) || pts.every((q) => q.y > maxY)) continue;
+    if (!reachesPlanBox(model, el, reach)) continue;
     // Pack-extensible section/elevation graphics face (`KindRow.sectionGraphics`) — e.g. stepped-flight profiles, custom structural/MEP elevation details.
     const row = kindRowOf(el.kind);
     if (row?.sectionGraphics) {
@@ -2851,19 +2573,24 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
         continue;
       }
     }
-    const solid = elementSolid(model, el, ownFloor(model, el, floor));
+    const solid = elementSolid(model, el, ownFloor(model, el, floor), "display", standing, detailFor(model, view, el, display));
     if (!solid) continue;
     const proj = projectSolid(solid, projector);
     if (proj.faces.length === 0 && proj.cuts.length === 0 && proj.cutFills.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0) continue;
     display.note(el);
     projected.push(proj);
+    if (el.kind === "wall" && proj.cuts.length > 0) {
+      const detail = detailFor(model, view, el, display);
+      layerCuts.set(el.id, layerJointsAcross(model, el, { detail, scale: p.scale, standing }, cut.start, cut.end));
+    }
     tones.set(el.id, shown.halftone ? "halftone" : toneFor(model, view, el));
     if (shown.dashed) dashed.add(el.id);
     if (!runInsulationHidden(view)) for (const poly of insulationSectionCuts(model, el, projector)) insulationCuts.push({ poly, tone: tones.get(el.id) ?? "ink" });
   }
-  drawProjected(p, projected, tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
+  drawProjected(p, [...ceilings, ...projected], tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
   });
+  drawLayerCuts(p, projected, layerCuts, tones, dashed);
   for (const w of waterCuts) drawWaterSectionCut(p, w.poly, w.tone);
   // After the water, so a finish's wide cut line is never crossed by water linework.
   for (const { el, a, b, tone, dashed } of finishCuts) {
@@ -2874,6 +2601,38 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
   // Keep the datum lines behind solids and their masked labels legible above them.
   for (const head of levelHeads) p.prims.push(head);
+}
+
+/** Distances along a section's cut where it crosses the joints between a wall's material layers. None when the cut runs along the wall. */
+function layerJointsAcross(model: ModelState, wall: BimElement, at: { readonly detail: DetailLevel; readonly scale: number; readonly standing: PhaseStanding }, cutStart: Vec2, cutEnd: Vec2): readonly number[] {
+  const joints = layerJointsOf(model.elements, wall, at);
+  if (joints.length === 0) return [];
+  const j = lineJoinsOf(model.elements, wall.id, undefined, at.standing);
+  if (!j) return [];
+  const cutLen = length(sub(cutEnd, cutStart));
+  return joints.flatMap((joint) => {
+    const t = crossing(cutStart, cutEnd, layerJointPoint(j, joint.from, joint.offsetMm), layerJointPoint(j, joint.to, joint.offsetMm));
+    return t === null ? [] : [t * cutLen];
+  });
+}
+
+/** The joints between material layers in each cut wall, over its poché: plumb lines clipped to the cut shape, so openings stay clear. */
+function drawLayerCuts(p: Painter, projected: readonly ProjectedSolid[], layerCuts: ReadonlyMap<string, readonly number[]>, tones: ReadonlyMap<string, Tone>, dashed: ReadonlySet<string>): void {
+  for (const x of projected) {
+    const crossings = layerCuts.get(x.solid.owner);
+    if (!crossings || crossings.length === 0) continue;
+    const dash = dashed.has(x.solid.owner) ? PHASE_DASH : undefined;
+    for (const poly of x.cuts) {
+      const ring = hull2(poly.map((q) => ({ x: q.u, y: q.v })));
+      if (ring.length < 3) continue;
+      const lo = Math.min(...ring.map((q) => q.y));
+      const hi = Math.max(...ring.map((q) => q.y));
+      for (const u of crossings) {
+        const line = clipToConvex({ x: u, y: lo }, { x: u, y: hi }, ring);
+        if (line) lineIn(p, line[0], line[1], "thin", tones.get(x.solid.owner) ?? "ink", dash);
+      }
+    }
+  }
 }
 
 /**
@@ -2895,7 +2654,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
     if (look.singleLineBelowMm !== null) return look.singleLineBelowMm > 0 && (s.sizeMm ?? 0) < look.singleLineBelowMm;
     return isSingleLineRun(domain, s.sizeMm !== undefined ? { shape: "round", diameter: s.sizeMm } : undefined, detail, null);
   };
-  const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+  const index = new FaceIndex();
   const faces: Face[] = [];
   const cutPlane = Number.isFinite(projector.nearMax) ? projector.nearMax : null;
   for (const x of projected) {
@@ -2915,7 +2674,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
   // Linked-model context (`linked-3d.ts`): hidden by the view's own faces and by itself, never hiding the work.
   let contextIndex: FaceIndex | null = null;
   if (context.length > 0) {
-    contextIndex = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
+    contextIndex = new FaceIndex();
     const contextFaces: Face[] = [];
     for (const f of faces) contextIndex.add(f);
     for (const x of context) {
@@ -3295,6 +3054,7 @@ function projectedTone(model: ModelState, view: ViewElement, el: BimElement, rol
 /** The 3D view as an isometric drawing: elements inside the plan crop, with the view's visual style and hidden lines. */
 function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Display): void {
   const inCrop = (q: Vec2) => q.x >= p.crop.min.x && q.x <= p.crop.max.x && q.y >= p.crop.min.y && q.y <= p.crop.max.y;
+  const crop: PlanBox = { minX: p.crop.min.x, minY: p.crop.min.y, maxX: p.crop.max.x, maxY: p.crop.max.y };
   const floor = viewFloor(model, view);
   const projector = isoProjector();
   // The isometric window is laid out with the level at z = 0.
@@ -3303,13 +3063,15 @@ function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Disp
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
   const shownAs = organizationDisplay(model, view);
+  const standing = organizationStanding(model, view);
   for (const el of levelElements(model, view)) {
     if (hidden(model, view, el)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    if (!planPointsOf(el).some(inCrop)) continue;
+    // A run or an area is in by an end or a corner; anything placed by a point is in by its body.
+    if (!planPointsOf(el).some(inCrop) && !("position" in el && reachesPlanBox(model, el, crop))) continue;
     // Floors and ceilings draw whole and hide what is under or over them.
-    const solid = viewSolid3d(model, el, ownFloor(model, el, floor));
+    const solid = viewSolid3d(model, el, ownFloor(model, el, floor), standing, detailFor(model, view, el, display));
     if (!solid) continue;
     projected.push(projectSolid(solid, lowered));
     display.note(el);
@@ -3318,9 +3080,6 @@ function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Disp
   }
   drawProjected(p, projected, tones, display, lowered, [], dashed);
 }
-
-/** Highest an element stands above its level's floor and still belongs to that storey (the storey's own height, generously). */
-const STOREY_REACH_MM = 40 * FT;
 
 /**
  * What a 3D view could show, read by partition: its own level when it has one;
@@ -3362,8 +3121,8 @@ function camera3dElements(model: ModelState, view: ViewElement, bottomMm: number
  * partition's name is not a key for the floor. Floor slabs and ceilings are
  * solids here too (`viewSolid3d`), so they draw and hide what is behind them.
  */
-function solidKeptIn3d(model: ModelState, el: BimElement, projector: Projector, planes: ReturnType<typeof boxKeepPlanes>): { solid: ElementSolid; proj: ProjectedSolid } | null {
-  const solid = viewSolid3d(model, el, elementFloorMm(model, el));
+function solidKeptIn3d(model: ModelState, el: BimElement, projector: Projector, planes: ReturnType<typeof boxKeepPlanes>, standing: PhaseStanding, detail?: DetailLevel): { solid: ElementSolid; proj: ProjectedSolid } | null {
+  const solid = viewSolid3d(model, el, elementFloorMm(model, el), standing, detail);
   if (!solid) return null;
   const proj = projectSolidInBox(solid, projector, planes);
   return proj.faces.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0 ? null : { solid, proj };
@@ -3384,10 +3143,11 @@ export function view3dShows(model: ModelState, view: ViewElement): (el: BimEleme
   const bounds = boxAabb(box);
   const projector = cameraProjector(camera);
   const shownAs = organizationDisplay(model, view);
+  const standing = organizationStanding(model, view);
   let members: Set<string> | null = null;
   return (el) => {
     members ??= new Set(camera3dElements(model, view, bounds.min.z, bounds.max.z).map((m) => m.id as string));
-    return members.has(el.id) && !hidden(model, view, el) && shownAs(el).visible && solidKeptIn3d(model, el, projector, planes) !== null;
+    return members.has(el.id) && !hidden(model, view, el) && shownAs(el).visible && solidKeptIn3d(model, el, projector, planes, standing) !== null;
   };
 }
 
@@ -3415,30 +3175,20 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
   const box = view.props?.cropView !== false && own ? own : boxOverRect(p.crop, own);
   const planes = boxKeepPlanes(box);
   const bounds = boxAabb(box);
+  const reach = withRejectMargin({ minX: bounds.min.x, minY: bounds.min.y, maxX: bounds.max.x, maxY: bounds.max.y });
   const projector = cameraProjector(camera);
   const projected: ProjectedSolid[] = [];
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
   const shownAs = organizationDisplay(model, view);
+  const standing = organizationStanding(model, view);
   for (const el of camera3dElements(model, view, bounds.min.z, bounds.max.z)) {
     if (hidden(model, view, el)) continue;
     // Cheap reject in plan before building a solid: nothing of it can reach the box.
-    const pts = planPointsOf(el);
-    if (pts.length === 0) continue;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const q of pts) {
-      minX = Math.min(minX, q.x);
-      minY = Math.min(minY, q.y);
-      maxX = Math.max(maxX, q.x);
-      maxY = Math.max(maxY, q.y);
-    }
-    if (maxX < bounds.min.x - REJECT_MARGIN_MM || minX > bounds.max.x + REJECT_MARGIN_MM || maxY < bounds.min.y - REJECT_MARGIN_MM || minY > bounds.max.y + REJECT_MARGIN_MM) continue;
+    if (!reachesPlanBox(model, el, reach)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    const kept = solidKeptIn3d(model, el, projector, planes);
+    const kept = solidKeptIn3d(model, el, projector, planes, standing, detailFor(model, view, el, display));
     if (!kept) continue;
     const { solid, proj } = kept;
     projected.push(proj);
@@ -3507,27 +3257,41 @@ function tagHostsDrawn(model: ModelState, view: ViewElement): ReadonlySet<string
   return new Set(visibleViewLevelElements(model, view).map((e) => e.id));
 }
 
+/** Apply the same tag-specific switches and annotation window on paper and in the plan report. */
+function tagVisibleInView(p: Painter, model: ModelState, view: ViewElement, item: DrawingItem): boolean {
+  const at = item.points[0];
+  if (!at || (view.props?.cropView !== false && view.props?.annotationCrop === true && !inside(p, at))) return false;
+  if (!item.tag || !explicitTagsHidden(view)) return true;
+  // Room and space name tags count as room labels. The explicit_tags switch controls every other placed tag.
+  const host = model.elements[item.tag.elementId];
+  return host?.kind === "space" || host?.kind === "room";
+}
+
+/** Explicit annotation uses its own margin at the plan's scale, independent of the host's footprint. */
+export function planTagAnnotationFilter(model: ModelState, view: ViewElement): (item: DrawingItem) => boolean {
+  const p = planProbePainter(model, view);
+  return item => categoryLook(view, draftingCategoryId(categoryOf(item))).visible && tagVisibleInView(p, model, view, item);
+}
+
 function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null = null): void {
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims };
   // Detailing linework clips to the view's window on paper, like the model's own.
   const lo = p.toPaper({ x: p.min.x, y: p.max.y });
   const hi = p.toPaper({ x: p.max.x, y: p.min.y });
   const window = { min: { x: Math.min(lo.x, hi.x), y: Math.min(lo.y, hi.y) }, max: { x: Math.max(lo.x, hi.x), y: Math.max(lo.y, hi.y) } };
+  const showKeynote = keynoteTagFilter(model, view);
   for (const item of items) {
     const [a, b] = item.points;
     if (!a) continue;
     const look = categoryLook(view, draftingCategoryId(categoryOf(item)));
     if (!look.visible) continue;
+    if (item.shape === "tag" && item.tag && !showKeynote(item.tag)) continue;
     // A tag on a beam, column or component that this plan doesn't draw stays off it. Other hosts (rooms, spaces, runs) and tags with no element keep their old drawing.
     if (hostsDrawn && item.shape === "tag" && item.tag) {
       const tagged = model.elements[item.tag.elementId];
       if (!planTagDrawn(tagged, hostsDrawn)) continue;
     }
-    if (item.shape === "tag" && item.tag && explicitTagsHidden(view)) {
-      const host = model.elements[item.tag.elementId];
-      // Room and space name tags count as room labels; `explicit_tags` hides every other placed tag.
-      if (!host || (host.kind !== "space" && host.kind !== "room")) continue;
-    }
+    if (item.shape === "tag" && !tagVisibleInView(p, model, view, item)) continue;
     const from = p.prims.length;
     drawItemInModel(p, item, a, b, ctx, window, model);
     let makeHalftone = look.halftone === true;
@@ -3673,7 +3437,6 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
       }
       break;
     case "tag": {
-      if (cropEnabled && annotCrop === true && !inside(p, a)) break;
       const startIdx = p.prims.length;
       drawTag(ctx, item);
       markAnnotationUnclipped(p, startIdx);
@@ -4249,6 +4012,8 @@ const GLOBAL_SHEET_REBUILD_KINDS: ReadonlySet<string> = new Set([
   "service_link",
   "drawing_underlay",
   "view_template",
+  // Project materials and layer sets: a wall's poché and the joints between its layers.
+  "service_catalog",
 ]);
 
 function connectionTouchesSheet(
@@ -4386,7 +4151,7 @@ export function sheetMarkupPrimitives(
   return out;
 }
 
-function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, opts: SheetDrawOptions): SheetScene {
+function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, opts: SheetDrawOptions & { readonly [proofViewports]?: ProofViewports }): SheetScene {
   const stored = model.elements[sheetId];
   if (!stored || stored.kind !== "sheet" || stored.deleted) throw new Error(`Sheet ${sheetId} does not exist`);
   // The title block prints the project's facts where the sheet states none (`project-parameters.ts`).
@@ -4401,6 +4166,9 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   // A library title block draws its own border (binding margin on the left) with its strip.
   if (!row) prims.push({ kind: "rect", at: { x: 12.7, y: 12.7 }, size: { x: paper.x - 25.4, y: paper.y - 25.4 }, pen: "heavy" });
 
+  // A model binding can change the pack set inside the sheet builder. Only
+  // share a draw with proof when its standalone draw uses the same set.
+  const collect = opts[proofViewports]?.packs === activePackSet() ? opts[proofViewports] : undefined;
   const viewportObstacles: SheetObstacleRect[] = [];
   const clipRegions: Record<string, SheetClipRegion> = {};
   for (const { viewport, view, number } of sheetViewports(model, sheet)) {
@@ -4411,7 +4179,22 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       maxX: frame.center.x + frame.size.x / 2,
       maxY: frame.center.y + frame.size.y / 2,
     });
+    const firstPrim = prims.length;
+    const firstTag = tags.length;
+    const firstBlock = blocks.length;
+    const firstImage = images.length;
     drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images);
+    // Capture just this view, before titles and structured table expansion.
+    // Clipping linework doesn't change labels. Leave clipped text and views
+    // with imagery to proof's standalone draw, which has neither output.
+    if (collect && images.length === firstImage) {
+      const texts: ProofViewport["texts"] = [];
+      for (let i = firstPrim; i < prims.length; i++) {
+        const prim = prims[i];
+        if (prim?.kind === "text") texts.push(prim);
+      }
+      if (!texts.some(t => t.clipId)) collect.set(viewport, { frame, texts, tags: tags.slice(firstTag), blocks: blocks.slice(firstBlock) });
+    }
     // A schedule carries its own title row.
     if (view.viewType === "schedule") continue;
     const shown = viewportTitleShows(viewport.title);

@@ -186,7 +186,9 @@ function line(api: IfcApi, modelId: number, id: number): unknown {
 }
 
 function typeName(api: IfcApi, modelId: number, id: number): string {
-  return api.GetNameFromTypeCode(api.GetLineType(modelId, id)).toUpperCase();
+  const code: unknown = api.GetLineType(modelId, id);
+  if (typeof code !== "number" || !Number.isInteger(code)) throw new Error(`Invalid IFC type code for line #${id}.`);
+  return api.GetNameFromTypeCode(code).toUpperCase();
 }
 
 /**
@@ -892,7 +894,8 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     }
   };
 
-  const wallCuts: Record<string, number[]> = Object.create(null);
+  const wallCuts: Record<string, number[]> = {};
+  Object.setPrototypeOf(wallCuts, null);
   const cutWalls: LinkedSurfaceElement[] = [];
   const drawFromMesh = (id: number, category: string, tris: readonly Tri[], minZ: number, maxZ: number, underlay = false): void => {
     if (minZ < cutZ && maxZ > cutZ) {

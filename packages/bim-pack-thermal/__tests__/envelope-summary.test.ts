@@ -17,6 +17,10 @@ import {
   renderLoadAssumptionsTable,
 } from "@permitzip/bim-pack-mechanical";
 import {
+  DEFAULT_SITE,
+  SITE_ID,
+  asElementId,
+  type SiteElement,
   buildSheetSceneFor,
   executeCommand,
   fieldProviderRegistry,
@@ -35,12 +39,45 @@ import {
   SPACE_THERMAL_PARAM,
   compileModelToEpJson,
   extractThermalEnvelopeAndAssumptions,
+  resolveDesignHumidityRatio,
   validateEpJsonDocument,
 } from "../src";
 
 describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
   const model = createShowcaseDemoModel("envelope-wiring-test");
   const report = extractThermalEnvelopeAndAssumptions(model);
+
+  it("retains signed air-balance checks when peak enthalpy controls the humidity", () => {
+    const day = { id: "chart", label: "Chart", season: "summer", basis: "peak_enthalpy", dryBulbC: 24, wetBulbC: 16, enthalpyKJPerKg: 47.264 } as const;
+    const w = (47.264 - 1.006 * 24) / (2501 + 1.86 * 24);
+    expect(resolveDesignHumidityRatio(day, 101325, true)).toBeCloseTo(w, 8);
+    expect(resolveDesignHumidityRatio({ ...day, enthalpyKJPerKg: 1 }, 101325)).toBe(0.0005);
+    expect(() => resolveDesignHumidityRatio({ ...day, enthalpyKJPerKg: 1 }, 101325, true)).toThrow(/humidity ratio/);
+    expect(() => resolveDesignHumidityRatio({ ...day, wetBulbC: 25 }, 101325, true)).toThrow(/moisture/);
+  });
+
+  it("prints the peak chosen by EnergyPlus on both chart datums when wet bulb is also supplied", () => {
+    const site: SiteElement = {
+      ...DEFAULT_SITE, id: asElementId(SITE_ID), version: 1, authoredRev: {},
+      designConditions: [
+        { id: "chart", label: "Chart", season: "summer", basis: "peak_enthalpy", dryBulbC: 24, wetBulbC: 16, enthalpyKJPerKg: 47.264 },
+        { id: "dew", label: "Dew", season: "summer", basis: "peak_dew_point", dryBulbC: 24, wetBulbC: 16, dewPointC: 11 },
+      ],
+    };
+    const next = { ...model, elements: { ...model.elements, [SITE_ID]: site } };
+    const doc = compileModelToEpJson(next).epJson as Record<string, Record<string, Record<string, unknown>>>;
+    expect(Object.values(doc["SizingPeriod:DesignDay"]!)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ humidity_condition_type: "Enthalpy", enthalpy_at_maximum_dry_bulb: 47_264 }),
+      expect.objectContaining({ humidity_condition_type: "DewPoint", wetbulb_or_dewpoint_at_maximum_dry_bulb: 11 }),
+    ]));
+    const days = extractThermalEnvelopeAndAssumptions(next).simulationBasis.designDays;
+    expect(days.find((d) => d.id === "chart")?.enthalpyBtuPerLb).toBe(28);
+    const text = (unitSystem: "metric" | "imperial") => renderLoadAssumptionsTable({ ...next, settings: { ...next.settings, unitSystem } }, { kind: "model" }).text;
+    expect(text("imperial")).toContain("28.0 Btu/lb");
+    const metric = text("metric");
+    expect(metric).toContain("47.3 kJ/kg");
+    expect(metric).toContain("11.0°C DP");
+  });
 
   it("compiles authored wall, roof, ground slab, window, door, and infiltration properties directly into EnergyPlus 26.1 epJSON", () => {
     const compiled = compileModelToEpJson(model);
@@ -232,7 +269,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(resolveBlockTableScheduleView(model, "ventilation")?.viewId).toBe("view-sched-space-thermal");
   });
 
-  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one heat-balance engine", async () => {
+  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one quick estimate", async () => {
     const solver = new AnalyticalDesignDaySolver();
     const solved = await solver.solve({ model });
     expect(solved.status).toBe("succeeded");
@@ -318,7 +355,21 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("REVIEW");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
+    expect(asmBlock.text).toMatch(/^104 .*\| 06:00–21:00 \(20–100%\) \[Unit\] \|/m);
+    expect(asmBlock.text).toMatch(/^218 .*\| All day \[Room\] \|/m);
+    expect(asmBlock.text).toMatch(/^101 .*\| All day \[None\] \|/m);
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
+
+    // Every Showcase use is a built-in one, so there is nothing to say about matching.
+    expect(asmBlock.text).not.toMatch(/another library|not recognized/);
+    const withUse = (id: string, name: string) => {
+      const space = model.elements[id];
+      if (space?.kind !== "space") throw new Error(`no space ${id}`);
+      return { [id]: { ...space, use: { libraryId: "example-code-table", useId: "example.use", name } } };
+    };
+    const own = renderLoadAssumptionsTable({ ...model, elements: { ...model.elements, ...withUse("sp-103", "Office spaces"), ...withUse("sp-104", "Maker space"), ...withUse("sp-105", "Maker space") } }, { kind: "model" }).text;
+    expect(own).toContain('Uses from another library take the defaults of a built-in use: "Office spaces" as "Office space" (103).');
+    expect(own).toContain(`Use not recognized: The use "Maker space" doesn't match a built-in use. (104, 105) General defaults stand in`);
 
     const calcRes = builtinCalcRegistry().run({ calc: "mech.building_envelope_summary", inputs: {}, model });
     expect(calcRes.ok).toBe(true);

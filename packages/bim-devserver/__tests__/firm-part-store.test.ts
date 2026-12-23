@@ -23,9 +23,40 @@ it('rolls the revision back if its receipt cannot be stored, then accepts the sa
     expect(result).toMatchObject({ status: 200, body: { receipt: { revision: 1, requestId: 'save-1' } } })
     expect(catalog.publish(request)).toEqual(result)
     expect(catalog.list().partTypes[0]?.revisions).toHaveLength(1)
+    const future = { ...request.definition, category: 'future.fixture', extra: 'keep' }
+    fixture.prepare('UPDATE firm_part_revisions SET definition = ?').run(JSON.stringify(future))
+    expect(catalog.list().partTypes[0]?.definition).toMatchObject({ category: 'future.fixture', extra: 'keep' })
   } finally {
     fixture.close()
     observer.close()
+    catalog.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  ['definition', '{}'],
+  ['definition', JSON.stringify(exampleRooftopUnit())],
+  ['sizes', '{"small":42}'],
+  ['sizes', '{'],
+])('isolates a damaged %s without hiding other families or changing the stored revision', (field, raw) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mutiny-parts-invalid-'))
+  const file = path.join(dir, 'parts.sqlite')
+  const catalog = new LocalFirmParts(file)
+  const fixture = new DatabaseSync(file)
+  try {
+    const definition = exampleRooftopUnit()
+    const bad = { ...definition, model: { ...definition.model, id: 'broken' } }
+    expect(catalog.publish({ definition, requestId: 'good', baseRevision: 0 }).status).toBe(200)
+    expect(catalog.publish({ definition: bad, requestId: 'bad', baseRevision: 0 }).status).toBe(200)
+    fixture.prepare(`UPDATE firm_part_revisions SET ${field} = ? WHERE family = 'broken'`).run(raw)
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+    expect(catalog.list().partTypes.map(part => part.key)).toEqual([definition.model?.id])
+    expect(log).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(new RegExp(`broken revision 1.*${field}`)))
+    expect(catalog.publish({ definition: bad, requestId: 'retry', baseRevision: 0 }).status).toBe(409)
+    expect(fixture.prepare(`SELECT ${field} AS value FROM firm_part_revisions WHERE family = 'broken'`).get()?.value).toBe(raw)
+  } finally {
+    fixture.close()
     catalog.close()
     rmSync(dir, { recursive: true, force: true })
   }

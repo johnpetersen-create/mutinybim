@@ -182,7 +182,7 @@ export class Sequencer {
       if (answer) return answer;
       // The queue holds only the decision; the durable write happens behind it, so the next edit decides at once.
       const decided = this.queue.then(() => this.decide(group.store, request, earlierChanges, digest, server));
-      this.queue = decided.catch((err) => console.error("[bim-sync] decide failed", { key: request.idempotencyKey, err }));
+      this.queue = decided.catch((err: unknown) => console.error("[bim-sync] decide failed", { key: request.idempotencyKey, err }));
       return decided.then((d) => d.durable);
     });
     this.inflight.set(request.idempotencyKey, outcome);
@@ -207,9 +207,20 @@ export class Sequencer {
     if (this.broken) throw this.broken;
   }
 
+  /** Every edit sent so far is decided and durable (or the pipeline is broken and this throws). Reads nothing. */
+  async settled(): Promise<void> {
+    if (!this.group) {
+      await this.queue;
+      return;
+    }
+    // A submit starts its prior-outcome and history reads before joining the
+    // decision queue. Include those requests too, without waiting on later ones.
+    await Promise.all([this.queue.then(() => this.drain()), ...this.inflight.values()]);
+  }
+
   /** Complete model-linked state at the current durable head, captured atomically. */
   async exportSnapshot(): Promise<ExportSnapshot> {
-    if (this.group) await this.queue.then(() => this.drain());
+    await this.settled();
     const model = await this.store.head();
     return { revision: model.revision, model, canonical: canonicalJson(model) };
   }
@@ -311,7 +322,7 @@ export class Sequencer {
       return result.outcome;
     });
     // Keep the chain alive after a failure; the caller still sees the rejection.
-    this.queue = run.catch((err) => console.error("[bim-sync] submit failed", { key: request.idempotencyKey, err }));
+    this.queue = run.catch((err: unknown) => console.error("[bim-sync] submit failed", { key: request.idempotencyKey, err }));
     return run;
   }
 

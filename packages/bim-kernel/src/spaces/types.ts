@@ -83,6 +83,8 @@ export interface SpaceUseRef {
   readonly useId: string;
   readonly name?: string;
   readonly revision?: number;
+  /** The built-in use this one stands for, when it comes from another library. */
+  readonly builtinUseId?: string;
   /** Default occupants per m² of floor. */
   readonly occupantsPerM2?: number;
   /** Quantity-bag unit per m² or per occupant. */

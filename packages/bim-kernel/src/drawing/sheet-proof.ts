@@ -2,7 +2,7 @@
  * Print Proof: a printed sheet checked against the model that printed it.
  *
  * MutinyBIM draws its own sheets, so the answer key is free. `sheetProof`
- * redraws each viewport of a sheet exactly as the sheet prints it, works out
+ * reads each viewport of a sheet exactly as the sheet prints it, works out
  * which model element or drawing item printed each piece of text, and reports
  * where the paper says something the model does not:
  *
@@ -47,7 +47,7 @@ import { OVERHANG_TOLERANCE_MM, sheetDrawingBounds } from "../layout/sheet-layou
 import { boxToPaper, type TextBlock } from "../annotation/text-note";
 import { elementLook } from "../categories/element";
 import { documentIndex } from "../commands/views";
-import { resolveViewElement } from "../documents";
+import { resolveViewElement, type Viewport } from "../documents";
 import { fineLengthText, unitSystemOf } from "../display-units";
 import { convexIntersectionArea, signedPolygonArea } from "../placement/area-pieces";
 import { viewModelLevel } from "../levels";
@@ -59,6 +59,7 @@ import { spaceOutlines } from "../spaces/space-geometry";
 import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
+import { proofViewports, ProofViewports, type ProofViewport } from "./proof-viewports";
 import type { Primitive } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 export { estimatedTextBox } from "./printed-text";
@@ -333,6 +334,21 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const index = documentIndex(model);
   const hasSheetNotes = index.itemsByOwner.get(sheet.id)?.some((item) => item.shape === "text");
 
+  const collected = new ProofViewports();
+  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected };
+  const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
+
+  // A cached sheet has no per-viewport boundaries or original text blocks.
+  function drawForProof(viewport: Viewport, rawView: ViewElement): ProofViewport {
+    const frame = frameForViewport(model, viewport, rawView);
+    const prims: Primitive[] = [];
+    const tags: Parameters<typeof drawView>[1] = [];
+    const blocks: NonNullable<Parameters<typeof drawView>[6]> = [];
+    drawView(prims, tags, model, rawView, frame, drawOpts.backgrounds?.[rawView.id] ?? [], blocks);
+    const texts = prims.filter((p): p is TextPrim => p.kind === "text");
+    return { frame, texts, tags, blocks };
+  }
+
   // Grid labels are the same for every view on the sheet: read them once, on the first view that needs them.
   let grids: ReadonlyMap<string, string> | undefined;
   const viewIds: string[] = [];
@@ -340,12 +356,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   for (const { viewport, view: rawView } of sheetViewports(model, sheet)) {
     const vp = vpIndex++;
     const view = resolveViewElement(model.elements, rawView);
-    const frame = frameForViewport(model, viewport, rawView);
-    const prims: Primitive[] = [];
-    const tags: Parameters<typeof drawView>[1] = [];
-    const blocks: NonNullable<Parameters<typeof drawView>[6]> = [];
-    drawView(prims, tags, model, rawView, frame, opts.backgrounds?.[rawView.id] ?? [], blocks);
-    const texts = prims.filter((p): p is TextPrim => p.kind === "text");
+    const { frame, texts, tags, blocks } = collected.get(viewport) ?? drawForProof(viewport, rawView);
     for (const t of texts) viewTextKeys.add(key(t.text, t.at));
 
     if (view.viewType === "schedule") {
@@ -381,7 +392,6 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   }
 
   // The whole printed sheet (titles, title block, sheet tables) for units; sheet notes join the overlap check as boxes.
-  const scene = buildSheetSceneFor(model, sheetId, { ...drawOpts, includeMarkups: true });
   for (const p of scene.primitives) {
     if (p.kind !== "stroke" || !p.markupLabel?.coversText) continue;
     const label = p.markupLabel;

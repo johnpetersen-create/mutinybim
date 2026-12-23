@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalBytes, payloadDigest, projectIssueVariant, type ModelState, type IssueVariantSelection } from "@permitzip/bim-kernel";
+import { canonicalBytes, isReadonlyArray, payloadDigest, readModelSnapshot, projectIssueVariant, type ModelState, type IssueVariantSelection } from "@permitzip/bim-kernel";
 import { PDFDocument } from "pdf-lib";
 import { nodeNoteFonts, type NoteFontSource } from "./pdf";
 import { mergeSheetPdfs, type SetPage } from "./set-pdf";
@@ -37,13 +37,13 @@ export async function prepareIssueVariants(
 ): Promise<readonly PreparedIssueVariant[]> {
   const snapshot = canonicalBytes(source);
   if (payloadDigest(snapshot) !== expectedSnapshot) throw new Error("The saved model no longer matches the retained snapshot. Review both variants again.");
-  if (!Array.isArray(variants) || variants.length !== 2 ||
+  if (!isReadonlyArray(variants) || variants.length !== 2 ||
       variants.some((v) => !v || typeof v.id !== "string" || typeof v.name !== "string") ||
       new Set(variants.map((v) => v.id)).size !== 2 ||
       new Set(variants.map((v) => v.name.trim().toLowerCase())).size !== 2) {
     throw new Error("Prepare two variants with distinct public ids and names.");
   }
-  const frozen = JSON.parse(new TextDecoder().decode(snapshot)) as ModelState;
+  const frozen = readModelSnapshot(new TextDecoder().decode(snapshot), "issue variant snapshot");
   const plans = variants.map((variant) => projectIssueVariant(frozen, variant));
   const result: PreparedIssueVariant[] = [];
   for (const { plan, projectLabel, pages } of plans) {

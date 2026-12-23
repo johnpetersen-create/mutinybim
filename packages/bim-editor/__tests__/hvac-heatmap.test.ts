@@ -15,6 +15,8 @@ import {
   type Command,
   type ModelState,
 } from '@permitzip/bim-kernel'
+import { convert } from '@permitzip/bim-units'
+import { showcaseCooling } from './fixtures/showcase-cooling'
 import { systemPressure } from '@permitzip/bim-pack-mechanical'
 import {
   buildHvacHeatmap,
@@ -65,18 +67,44 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toMatch(/tons/i)
     expect(all.summary).toMatch(/Btu\/h/i)
 
-    // Realistic commercial cooling load intensities (10..60 Btu/h·ft²)
-    for (const cell of all.overlay!.cells) {
-      expect(cell.value).toBeGreaterThanOrEqual(10)
-      expect(cell.value).toBeLessThanOrEqual(60)
-      expect(cell.fail).toBe(false)
+    // Realistic commercial cooling load intensities (10..60 Btu/h·ft²), but for one full conference room.
+    // 201 Conference by hand, 5.486 m × 6.401 m = 35.1 m² (378 ft²), 18.9 people at the use's 50 per 1,000 ft²:
+    //   people 18.9 × 108 W (seated and quiet) = 2,041; sun 1,250; lights and plug 15.1 W/m² = 530; envelope and glass 466;
+    //   infiltration 381: 4,668 W in the room, 42.1 Btu/h·ft².
+    //   Ventilation rounds up to 19 people. Outdoor air 19 × 5 + 378 × 0.06 = 117.68 cfm (118 displayed):
+    //   499 W sensible + 1,449 W latent adds 17.6 Btu/h·ft² for 59.7 combined. Equipment is unspecified.
+    const rooms = showcaseCooling(showcase)
+    const sum = rooms.reduce((total, room) => total + room.btuh, 0)
+    const values = rooms.map(({ density }) => Math.round(density * 100) / 100)
+    expect(new Set(all.overlay!.cells.map((cell) => cell.value))).toEqual(new Set(values))
+    expect(all.overlay!.cells.every((cell) => !cell.fail)).toBe(true)
+    for (const room of rooms) {
+      expect(room.density).toBeGreaterThanOrEqual(10)
+      if (room.id !== 'sp-201') expect(room.density).toBeLessThanOrEqual(60)
     }
+    expect(all.stats.peakSpace).toBe('201 CONFERENCE')
+    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(59.7, 1)
+    expect(all.stats.totalBtuh).toBe(Math.round(sum))
+    expect(Number(all.stats.totalTons)).toBeCloseTo(sum / 12_000, 2)
+    // The density counts the outdoor air, so the key and the summary say so.
+    expect(all.legend!.note).toContain('Room + outdoor air')
+    expect(all.summary).toContain('room peaks add to')
+    expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    expect(Number(all.stats.totalTons)).toBeGreaterThan(3.5)
-    expect(Number(all.stats.totalTons)).toBeLessThan(6.0)
+    // The seven rooms' own peaks: 802.78 + 2,639.09 + 6,277.87 + 586.11 + 6,615.76 + 616.13 + 3,403.98 = 20,941.72 W.
+    // Each is 12 W a person lower than with the earlier 132 W a person, and 24 W a person lower in 201.
+    expect(Number(all.stats.totalTons)).toBeCloseTo(5.95, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
-    expect(Number(all.stats.peakBtuhPerFt2)).toBeLessThanOrEqual(60)
+    expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
+    expect(all.stats.peakBtuhPerFt2).toBe(Math.max(...values))
+
+    // A load typed without a total adds to the room: 1,000 W in 201 is 9.0 Btu/h·ft² more.
+    const typed = runCmd(showcase, { type: 'create_load', loads: [{ id: asElementId('lp-av'), anchor: { kind: 'space', id: asElementId('sp-201') }, basis: 'lump', values: { custom: [{ name: 'hvac.cooling_sensible', value: 1000, unit: 'W', add: 'sum' }] } }] })
+    const conference = rooms.find((room) => room.id === 'sp-201')
+    if (!conference) throw new Error('Missing conference room takeoff')
+    const withEquipment = (conference.btuh + convert(1000, 'W', 'Btu/h')) / conference.areaFt2
+    expect(Number(buildHvacHeatmap(typed, 'cooling_density').stats.peakBtuhPerFt2)).toBeCloseTo(withEquipment, 2)
 
     // Level filtering (L1 only)
     const l1 = buildHvacHeatmap(showcase, 'cooling_density', asElementId('L1'))
@@ -86,6 +114,21 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(Number(l1.stats.spaceCount)).toBe(4)
     expect(Number(l1.stats.nonConvexSpaces)).toBe(1)
     expect(l1.overlay!.cells.every((c) => c.zMm === 25)).toBe(true)
+  })
+
+  it.each(['cooling_density', 'heating_density'] as const)('labels only the rooms shown in %s', (mode) => {
+    const point = showcase.elements['lp-thermal-sp-201']
+    if (point?.kind !== 'load_point') throw new Error('Missing conference room load')
+    // A typed value can still carry old calculated channels.
+    const mixed: ModelState = {
+      ...showcase,
+      elements: { ...showcase.elements, [point.id]: { ...point, basis: 'lump' } },
+    }
+    const all = buildHvacHeatmap(mixed, mode)
+    expect(all.legend?.note).toContain('Verify whether outdoor air is included')
+    expect(all.summary).toContain('saved loads add to')
+    expect(all.summary).not.toMatch(/room peaks|at the coil/i)
+    expect(buildHvacHeatmap(mixed, mode, asElementId('L1')).legend?.note).toContain('Room + outdoor air')
   })
 
   it('builds heating_density overlay across Showcase spaces with realistic Btu/h·ft² range and L1 filtering', () => {

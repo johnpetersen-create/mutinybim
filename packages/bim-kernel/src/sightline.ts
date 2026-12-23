@@ -9,6 +9,7 @@ import { kindRowOf } from "./kinds/rows";
 import { viewFloorMm } from "./levels";
 import { resolveElementMaterial } from "./materials";
 import { displayResolver, organizationOf } from "./organization/model";
+import { phaseStandingOf } from "./organization/standing";
 import { slabTop } from "./placement/slab-top";
 import type { RunPoint } from "./routing/types";
 import { materialVisibleTransmittance, rayIntersectsAabb, spatialOcclusionOf } from "./spatial-occlusion";
@@ -270,7 +271,8 @@ function buildOccluder(model: ModelState, el: BimElement): Occluder | null {
     const pr = slabOccluder(model, el);
     if (pr) prisms.push(pr);
   } else {
-    const solid = elementSolid(model, el, floorOf(model, el));
+    // As the completed active phase draws it: no door that is not built yet to see through.
+    const solid = elementSolid(model, el, floorOf(model, el), "display", phaseStandingOf(model, { phaseFilterId: COMPLETE }));
     if (!solid) return null;
     for (const piece of solid.pieces) {
       const pr = pieceAsPrism(piece);

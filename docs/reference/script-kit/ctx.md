@@ -24,12 +24,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
 - [`ctx.label`](#ctxlabel): What the edits do, in words, for the Approve card ("Receptacles every 12 ft, Level 2").
 - [`ctx.reviewActions`](#ctxreviewactions): Require an exact model action review.
+- [`ctx.consequences`](#ctxconsequences): What applying this run's edits so far would really do, read from the staged steps and the working copy, never from the label: added, changed and deleted counts, groups by family (delete, export, signoff, geometry, property, create, revert) with the staged operations and a bounded sample (a move, turn or resize in the model’s units, as `summary`, e.g. `moved 609.6 mm in x` or `rotated 90°`; other values before → after; records and lists by name only, never raw JSON), and the deletes, exportsFiles, bulk and signoffs flags. bim_run_script's preview returns the same summary as `consequences`, and the person's approval (CLI, MCP approval box, web approval page) lists it, so read it before you ask for approval.
 - [`ctx.partTravelContact`](#ctxparttravelcontact): Check one rigid slide or hinge swing from the current driver to the requested target.
 - [`ctx.report`](#ctxreport): Shows a value the script read or worked out to the agent: it comes back as `report` in bim_run_script's answer, beside the preview.
 - [`ctx.render`](#ctxrender): Queues a sheet or view PNG image (up to 6 per run) to be rasterized by the host and attached directly to bim_run_script's response so a vision-capable agent can inspect rendered sheets and human markups.
 - [`ctx.export`](#ctxexport): Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format).
 - [`ctx.parts.define`](#ctxpartsdefine): Part scripts only (kind: "part"): one part type (one size of the part) saved under its type id.
-- [`ctx.calcs`](#ctxcalcs): The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19).
+- [`ctx.calcs`](#ctxcalcs): The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018).
 - [`ctx.calc`](#ctxcalc): Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't.
 - [`ctx.editSteps`](#ctxeditsteps): Sends a plan's edit as an add-on read or proposer returned it (one edit, or a batch such as a room template's circuits or a rebalance's moves), step by step.
 - [`ctx.reads`](#ctxreads): The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
@@ -607,6 +608,99 @@ export default defineScript({
 
 </details>
 
+## ctx.consequences
+
+What applying this run's edits so far would really do, read from the staged steps and the working copy, never from the label: added, changed and deleted counts, groups by family (delete, export, signoff, geometry, property, create, revert) with the staged operations and a bounded sample (a move, turn or resize in the model’s units, as `summary`, e.g. `moved 609.6 mm in x` or `rotated 90°`; other values before → after; records and lists by name only, never raw JSON), and the deletes, exportsFiles, bulk and signoffs flags. bim_run_script's preview returns the same summary as `consequences`, and the person's approval (CLI, MCP approval box, web approval page) lists it, so read it before you ask for approval. It covers the script's reads and excludes private notes. The host preview also counts work notes and changes outside the slice. For branches.discardChanges, omit this call and read the host preview. Only the host has the branch base.
+
+```ts
+consequences(): { added: number; changed: number; deleted: number; groups: { family: string; label: string; elements: number; operations: { type: string; count: number }[]; files?: string[]; sample: { id: string; kind: string; name?: string; summary?: string; fields?: { field: string; before: string; after: string; shape?: 'point' | 'object' }[]; moreFields?: number }[]; more: number }[]; deletes: boolean; exportsFiles: boolean; bulk: boolean; signoffs: boolean; settingsChanged?: string[]; unmappedOperations?: string[] }
+```
+
+Topics: consequences, what will this apply do, approval, approve card, delete flag, export flag, bulk change, before after, dry run, impact summary, blast radius, review before apply
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
+// staged steps and the working copy, never the label: added, changed and deleted elements by family
+// (delete, export, sign-off, geometry, property, create), a short sample (moves with
+// lengths in the model’s units, other values before → after), and flags for deletes, file exports and bulk
+// changes. The preview's `consequences` and the person's approval show
+// the same summary. Run it once to draw two sample walls; run it again with rework to move the first
+// wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
+// stages the same kind of rework on Showcase Level 1 (A-101) under an understated label,
+// for the person to decline: the approval shows what really changes, whatever the label says.
+import { building, defineScript, units, type ScriptContext } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening"] },
+  parameters: {
+    rework: { type: "boolean", label: "Move the first sample wall north 2 ft and delete the second", default: false },
+    showcase: { type: "boolean", label: "Stage the rework on Showcase Level 1 instead (preview it, then decline)", default: false },
+  },
+  run(ctx, { rework, showcase }) {
+    const mm = (ft: number) => units.in_(units.ft(ft), "mm");
+    if (showcase) {
+      // A label that says less than the edit does: the approval lists the move and the delete anyway.
+      const west = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-print-w");
+      const north = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-n-main");
+      const hosted = ctx.model.ofKind("opening").filter((o) => o.hostId === north?.id);
+      if (!west || !north || hosted.length !== 1 || hosted[0]?.id !== "d-105") {
+        ctx.report("What applying this does", "Load the original Showcase with walls w-l1-print-w and w-l1-n-main and door D105.");
+        return;
+      }
+      ctx.label("Tidy Level 1");
+      ctx.note({ publicNote: "Stage a Level 1 rework on the Showcase to read its consequences; decline it on the approval." });
+      ctx.edit({ type: "move_elements", ids: [west.id], delta: { x: mm(-2), y: 0 } });
+      // The wall's door goes with it: an opening can't be left without its host.
+      ctx.edit({ type: "delete_elements", ids: [north.id, "d-105"], policy: "disconnect" });
+      report(ctx);
+      return;
+    }
+    // Use only walls this example identified. Matching coordinates alone
+    // could select unrelated walls in someone's project.
+    const prefix = (yFt: number) => "example-apply-consequences-wall-" + yFt;
+    if (rework) {
+      const walls = ctx.model.ofKind("wall");
+      const first = walls.find((w) => w.id === prefix(0) + "-1");
+      const second = walls.find((w) => w.id === prefix(10) + "-1");
+      if (!first || !second) {
+        ctx.report("What applying this does", "Draw the two sample walls with rework off before trying to change them.");
+        return;
+      }
+      ctx.label("Shift a sample wall and remove its neighbour");
+      ctx.note({ publicNote: "Move one sample wall and delete the other, to read the apply's consequences." });
+      ctx.edit({ type: "move_elements", ids: [first.id], delta: { x: 0, y: mm(2) } });
+      ctx.edit({ type: "delete_elements", ids: [second.id], policy: "disconnect" });
+    } else {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      ctx.label("Two sample walls");
+      ctx.note({ publicNote: "Draw two sample walls whose apply consequences can be read." });
+      for (const yFt of [0, 10]) {
+        building.wall(ctx, { id: prefix(yFt), level, from: { x: units.ft(0), y: units.ft(yFt) }, to: { x: units.ft(20), y: units.ft(yFt) },
+          thickness: units.in(6), height: units.ft(9) });
+      }
+    }
+    report(ctx);
+  },
+});
+
+/** What applying the staged steps does, as the approval will show it. */
+function report(ctx: ScriptContext): void {
+  const what = ctx.consequences();
+  ctx.report("What applying this does", {
+    added: what.added, changed: what.changed, deleted: what.deleted,
+    deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
+    families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
+    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, ...(s.summary ? { summary: s.summary } : {}), fields: s.fields ?? [] }))),
+  });
+}
+```
+
+</details>
+
 ## ctx.partTravelContact
 
 Check one rigid slide or hinge swing from the current driver to the requested target. A contact bracket gives the last proved-clear value and a tested contact pose. An incomplete read or unsupported solid can return not-checked.
@@ -689,7 +783,7 @@ export default defineScript({
 
 ## ctx.export
 
-Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`. `documents.exportModel` resolves level names and part marks.
+Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`; the IFC writer, the kinds it left out with why in `metadata.skipped`. `documents.exportModel` resolves level names and part marks.
 
 ```ts
 export(request: ScriptExportRequest): void
@@ -743,7 +837,7 @@ export default defineScript({
 
 ## ctx.calcs
 
-The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19). Each has an id, a title and whether it reads the model.
+The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018). Each has an id, a title and whether it reads the model.
 
 ```ts
 calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]
@@ -1118,7 +1212,7 @@ export default defineScript({
 
 ## ctx.decisions.record
 
-Records an engineering determination in the model's Provenance Storybook and returns its deterministic id. An input may name an opaque project asset, exact SHA-256 digest and one 1-based PDF page with an optional normalized top-left region, an image region, or worksheet A1 range. Unchecked OCR goes on a draft only. A host must still authorize access to the actual bytes. Under `strictProvenance`, recorded determinations protect their governed subject from unapproved edits.
+Records an engineering determination in the model's Provenance Storybook and returns its deterministic id. An input may name an opaque project asset, exact SHA-256 digest and one 1-based PDF page with an optional normalized top-left region, an image region, or worksheet A1 range. Unchecked OCR goes on a draft only. A host must still authorize access to the actual bytes. Under `strictProvenance`, recorded determinations protect their governed subject from unapproved edits. To record the project's code of record for a discipline, use the model key `code_of_record.<discipline>` with value "<instrument> <edition>", `edition`, and `instrument` and `edition` inputs, as the Codes of Record form saves it. Calculations have tables for electrical: NFPA 70 (NEC) 2020 or NFPA 70 (NEC) 2023; plumbing: IPC 2021; fuel_gas: IFGC 2021. Record one of these in exactly those words and ctx.calc resolves it with no edition named. Other codes may be recorded. Unsupported codes stop automatic table selection. IPC and IFGC values come from Virginia’s adoption. Verify local amendments (see code-of-record-edition).
 
 ```ts
 decisions.record(input: RecordDecisionInput): string

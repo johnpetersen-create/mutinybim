@@ -60,6 +60,24 @@ function makePartTypeDef(overrides: Partial<PartTypeDefinition> & { familyName: 
 }
 
 describe("Batch 1: Browser+PDF parity for calc tables, plan crossing breaks, and live dynamic Legend", () => {
+  it("keeps pipe-separated values and uneven note rows literal beside a titled table", () => {
+    const notes = {
+      values: ["A1: 200 A | 208 V", "B1: 100 A | 240 V", "C1: 60 A | 208 V"],
+      uneven: ["Item | Length", "A | 10", "B | 20 | Verify on site"],
+      table: ["Item | Length", "A | 10", "B | 20"],
+    };
+    let m = run(makeEmptyModel("note-columns"), { type: "create_sheet", sheetId: "s-1", number: "A-101", name: "Notes" });
+    for (const [i, [itemId, lines]] of Object.entries(notes).entries()) {
+      m = run(m, {
+        type: "create_text_note", itemId, ownerId: "s-1", at: { x: 60, y: 60 + 100 * i }, width: 150,
+        paragraphs: [{ runs: [{ text: "SUMMARY", bold: true }] }, ...lines.map((text) => ({ runs: [{ text }] }))],
+      });
+    }
+    const scene = buildSheetSceneFor(m, "s-1", { projectName: "Notes" });
+    expect(scene.textBlocks?.map((b) => b.itemId).sort()).toEqual(["uneven", "values"]);
+    expect(scene.primitives.some((p) => p.kind === "rect" && p.noteId === "table")).toBe(true);
+  });
+
   it("parses empty pipe delimiters cleanly and expands structured calc tables in buildSheetSceneFor with itemBounds", () => {
     const rawWithEmptyUnits = [
       "Line | Value | Unit | How",

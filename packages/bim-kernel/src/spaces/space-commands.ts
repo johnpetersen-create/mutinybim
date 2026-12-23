@@ -27,7 +27,7 @@ import {
 } from "./space-geometry";
 import { addCeilings, beginCeilingEdit, finishCeilingEdit } from "../ceilings/commands";
 import { peerReadsServiceFeature } from "../services/write-gate";
-import { pinnedSpaceUseSchema, SPACES_PARAMETER_RATES_FEATURE } from "./space-use";
+import { pinnedSpaceUseSchema, SPACES_BUILTIN_USE_FEATURE, SPACES_PARAMETER_RATES_FEATURE } from "./space-use";
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
@@ -1471,16 +1471,16 @@ function makeCeilingFromSpaceHeight(model: ModelState, command: Extract<SpaceDes
   return finishCeilingEdit(e);
 }
 
-/** A use with add-on parameter rates is written only to peers that store them. */
-function requireParameterRatesWritable(command: SpaceDesignCommand): void {
+/** A use with add-on parameter rates, or a link to a built-in use, is written only to peers that store them. */
+function requireUseWritable(command: SpaceDesignCommand): void {
   const uses = command.type === "create_space" ? command.spaces.map((s) => s.use) : command.type === "edit_space" || command.type === "make_spaces_from_rooms" || command.type === "place_space_in_walls" ? [command.use] : [];
-  if (!uses.some((u) => (u?.parameterRates?.length ?? 0) > 0)) return;
-  if (!peerReadsServiceFeature(SPACES_PARAMETER_RATES_FEATURE)) refuse("invalid_value", "This use carries an add-on's rates (a live load), which the model server this model is open on can't store yet; set the use again once the server is updated");
+  if (uses.some((u) => u?.builtinUseId !== undefined) && !peerReadsServiceFeature(SPACES_BUILTIN_USE_FEATURE)) refuse("invalid_value", "This use names the built-in use it stands for, which the model server this model is open on can't store yet. Set it once the server is updated.");
+  if (uses.some((u) => (u?.parameterRates?.length ?? 0) > 0) && !peerReadsServiceFeature(SPACES_PARAMETER_RATES_FEATURE)) refuse("invalid_value", "This use carries an add-on's rates (a live load), which the model server this model is open on can't store yet; set the use again once the server is updated");
 }
 
 export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesignCommand): ExecuteResult {
   return guard(() => {
-    requireParameterRatesWritable(command);
+    requireUseWritable(command);
     switch (command.type) {
       case "create_space":
         return createSpaces(model, command);

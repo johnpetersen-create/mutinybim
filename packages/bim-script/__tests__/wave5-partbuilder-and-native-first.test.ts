@@ -130,6 +130,20 @@ describe("Wave 5 PartBuilder vertical origin, unknown-key validation, and instan
     ).toThrow(/unknown .*option/i);
   });
 
+  it("records economizer installation independently of the control limits", () => {
+    const unit = () => parts.part("AHU", { type: "Test", category: "mechanical_equipment" })
+      .box({ length: units.mm(600), width: units.mm(600), height: units.mm(600) });
+    const ratings = { heating: "gas", economizerHighLimitF: 70, economizerHighLimitBtuLb: 28 } as const;
+    expect(unit().hvacRatings(ratings).build().typeValues).not.toHaveProperty("economizer");
+    for (const economizer of [true, false]) {
+      expect(unit().hvacRatings({ ...ratings, economizer }).build().typeValues).toMatchObject({
+        economizer, economizer_high_limit_f: 70, economizer_high_limit_btu_lb: 28,
+      });
+    }
+    expect(() => unit().hvacRatings({ ...ratings, economizerHighLimitF: 101 })).toThrow(/up to 100/);
+    expect(() => unit().hvacRatings({ ...ratings, economizerHighLimitBtuLb: 61 })).toThrow(/up to 60/);
+  });
+
   it("preserves declared instanceParams with PartBuilder.preserveInstanceParams", () => {
     const prev = parts
       .part("Unit", { type: "V1", category: "generic" })
@@ -351,6 +365,29 @@ export default defineScript({
   },
 });`;
     expect(nativeFirstSourceWarnings(genuineMountingDetail)).toEqual([]);
+  });
+
+  it("distinguishes repeated site annotations from actual rows and columns", () => {
+    const lines = Array.from({ length: 6 }, (_, i) => ({
+      type: "add_drawing_item" as const, itemId: `stripe-${i}`, ownerId: "site", shape: "line" as const,
+      points: [{ x: 2400 * i, y: 0 }, { x: 2400 * i, y: 5000 }],
+    }));
+    const warnings = (columns: number, spacing = 500) => {
+      const labels = lines.map((_, i) => ({
+        type: "add_drawing_item" as const, itemId: `label-${i}`, ownerId: "site", shape: "text" as const,
+        points: [{ x: 2400 * (i % columns), y: spacing * Math.floor(i / columns) }], text: `P-${i}`,
+      }));
+      return nativeFirstOutputWarnings({
+        kind: "edits", label: "Site", steps: lines.length + labels.length,
+        batches: [{ type: "batch_edits", label: "Site", commands: [...lines, ...labels] }],
+      });
+    };
+    expect(warnings(6)).toEqual([]);
+    // Two nearly coincident annotations at each stall still form only one row.
+    expect(warnings(3, 0.5)).toEqual([]);
+    expect(warnings(1)).toEqual([]);
+    expect(warnings(2)).toContainEqual(expect.objectContaining({ code: "hand_drawn_schedule_or_table" }));
+    expect(nativeFirstSourceWarnings('const title = "legend"; points.forEach(p => drafting.line(ctx, p));')).toEqual([]);
   });
 
   it("emits advisory output warnings in nativeFirstOutputWarnings and checkScriptOutput without blocking ok", () => {

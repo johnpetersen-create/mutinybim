@@ -1,9 +1,10 @@
-import type { ViewCategory } from "../documents";
+import type { DetailLevel, ViewCategory } from "../documents";
 import { statedBeamDimensions } from "../elements/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
-import type { KindSolidShape } from "../registry/kind-row-faces";
+import type { KindSolidContext, KindSolidShape } from "../registry/kind-row-faces";
+import type { PhaseStanding } from "../organization/standing";
 import { activeClassRegistry } from "../registry";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart, type ClassSolidPurpose } from "../kinds/class-solids-point";
 import { localBounds, partToWorld, resolveGeometry, type Vec3 } from "../parts";
@@ -16,7 +17,7 @@ import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
-import { elementViewCategory } from "../categories/element";
+import { elementDrawsJoints, elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
@@ -29,7 +30,7 @@ import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
@@ -67,6 +68,8 @@ export interface ElementSolid {
   readonly sizeMm?: number;
   /** Modeled parts: their triangles in world millimetres (drawn instead of pieces). */
   readonly mesh?: WorldMesh;
+  /** Its pieces are separate things (`ObjectClass.drawsJoints`): keep the lines where two of them meet flush. */
+  readonly joints?: boolean;
 }
 
 const ROUND_SAMPLES = 16;
@@ -134,14 +137,17 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
 /**
  * The element as a solid, or null when it has no body (annotations,
  * documents, systems). `floorMm` places legacy elements that carry no level
- * elevation (the drawing view's level).
+ * elevation (the drawing view's level). `standing`: the body in that view's
+ * phase, joined and cut only by what stands in it. `detail`: the detail level
+ * that view shows the element at.
  */
-export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display"): ElementSolid | null {
-  const byClass = hasClassSolids() ? classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), purpose) : null;
+export function elementSolid(model: ModelState, el: BimElement, floorMm: number, purpose: ClassSolidPurpose = "display", standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
+  const ctx: KindSolidContext = { elements: model.elements, floorMm, ...(standing ? { standing } : {}), ...(detail ? { detail } : {}) };
+  const byClass = hasClassSolids() ? classSolidsOf(el, ctx, activeClassRegistry(), purpose) : null;
   if (byClass) return solidOfParts(el.id, byClass);
   const face = kindRowOf(el.kind)?.solid;
   if (face) {
-    const shape = face(el, { elements: model.elements, floorMm });
+    const shape = face(el, ctx);
     return shape ? solidOfShape(el.id, shape) : null;
   }
   switch (el.kind) {
@@ -282,7 +288,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
           else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }
       }
-      if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
+      const joints = pieces.length > 1 && elementDrawsJoints(model.elements, el) ? { joints: true } : {};
+      if (mesh) return { owner: el.id, category, role, pieces, ...joints, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
       if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
@@ -297,7 +304,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         }
         return { owner: el.id, category, role, pieces, mesh: { positions, indices: local.indices, edges: meshEdges(mounted, local.indices) } };
       }
-      return { owner: el.id, category, role, pieces };
+      return { owner: el.id, category, role, pieces, ...joints };
     }
     case "wall": {
       const d = sub(el.end, el.start);
@@ -313,7 +320,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       ];
       // A wall whose top or base follows a surface (or stands off its level) is drawn from its body profile: sloped under a pitched roof, stepped under two floors.
       const profile = wallBodyProfile(el);
-      const blocks = hostSolidBlocks(model.elements, el, height, profile);
+      const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
       return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
     }
     case "column": {
@@ -321,7 +328,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const plan = columnSectionPlan(el);
       if (plan) {
         const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
-        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm);
+        const mesh = uprightSectionMesh(plan, span.baseZMm, span.topZMm, columnSectionHolePlan(el));
         const solid = mesh && solidOfShape(el.id, { form: "mesh", ...mesh, category: "structure", role: BUILDING_ROLE });
         if (solid) return solid;
       }
@@ -413,9 +420,9 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  * they keep `elementSolid`; a printed 3D view needs the body to draw the
  * floor and to hide what is behind it.
  */
-export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number): ElementSolid | null {
+export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number, standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
   if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
-  const solid = elementSolid(model, el, floorMm);
+  const solid = elementSolid(model, el, floorMm, "display", standing, detail);
   if (solid && el.kind === "run_segment" && el.branches.length) {
     const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
     if (cut) {
@@ -541,7 +548,7 @@ export function kindHasBody(kind: string): boolean {
 
 const KERNEL_BODY_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitting", "part"]);
 
-/** Plan points of an element, for the quick reject before building its solid. */
+/** The points an element was placed by. How far it reaches from them is `reachesPlanBox` (plan-bounds.ts). */
 export function planPointsOf(el: BimElement): Vec2[] {
   if ("start" in el && "end" in el) return [el.start, el.end];
   if (el.kind === "run_fitting") return [el.position, ...el.ports.map((p) => p.position)];

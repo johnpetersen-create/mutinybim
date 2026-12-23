@@ -3,6 +3,7 @@ import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } fro
 import type { PartExportClass } from "../parts";
 import type { LateralJustification, VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
+import type { ImportMaterial } from "./material-look";
 
 /**
  * A linked model's products as the importer reads them, before anything
@@ -32,6 +33,8 @@ export interface ImportExtrusion {
   readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
+  /** Both boundaries of this swept section were read without approximating any curves. */
+  readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
   readonly holes?: readonly (readonly ImportPoint[])[];
   /**
@@ -406,14 +409,15 @@ export interface ImportProduct {
    * its type's. Absent: the file gives it none (or another kind of material).
    */
   readonly materialLayers?: ImportMaterialLayers;
+  /**
+   * The one plain material the file makes all of it of (an `IfcMaterial`, or a profile set of one), its own or its
+   * type's. Absent: it has layers, a list of materials, or none.
+   */
+  readonly oneMaterial?: ImportMaterial;
 }
 
 /** One layer of a build-up as the file gives it. */
-export interface ImportMaterialLayer {
-  /** Its material's name, trimmed. Null when the file names none, or gives the layer no material. */
-  readonly material: string | null;
-  /** Tells the file's materials apart where their names don't (an unnamed one): the same key, the same material. */
-  readonly materialKey: string;
+export interface ImportMaterialLayer extends ImportMaterial {
   readonly thicknessMm: number;
   /** The file says the layer is ventilated (an air gap). */
   readonly ventilated?: true;

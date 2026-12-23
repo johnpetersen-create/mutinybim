@@ -1,8 +1,28 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { DatabaseSync } from 'node:sqlite'
-import { canonicalJson, partGroupName, partTypeDefinitionSchema, partTypeIssues, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { canonicalJson, partTypeDefinitionSchema, partTypeIssues, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorPartPublishReceipt } from '@permitzip/bim-editor-host'
 import { drawnPartItemId, sizeHashes, type LibraryPartTypeEntry } from '@permitzip/bim-editor/contracts/bim/firm-part-versions'
+
+type ListedPart = Omit<LibraryPartTypeEntry, 'definition'> & { readonly definition: StoredPartTypeDefinition }
+const sizesSchema = z.record(z.string(), z.string())
+
+function readColumn<T>(text: unknown, schema: z.ZodType<T>, label: string): T {
+  if (typeof text !== 'string') throw new Error(`Cannot read ${label}.`)
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (cause) {
+    throw new Error(`Cannot read ${label} as JSON.`, { cause })
+  }
+  const result = schema.safeParse(value)
+  if (!result.success) throw new Error(`Invalid ${label}.`)
+  return result.data
+}
+
+// Keep the original JSON after validation, including fields the reader does not use.
+const definitionSchema = z.custom<StoredPartTypeDefinition>(value => storedPartTypeDefinitionSchema.safeParse(value).success)
 
 type Outcome = 'saved' | 'up_to_date'
 
@@ -49,24 +69,32 @@ export class LocalFirmParts {
 
   close() { this.db.close() }
 
-  list(): { canPublish: true; partTypes: LibraryPartTypeEntry[] } {
-    const entries: LibraryPartTypeEntry[] = []
+  list(): { canPublish: true; partTypes: ListedPart[] } {
+    const entries: ListedPart[] = []
     const rows = this.db.prepare(`
       SELECT family, revision, sizes, CASE WHEN revision = (
         SELECT MAX(head.revision) FROM firm_part_revisions head WHERE head.family = r.family
       ) THEN definition END AS latest
       FROM firm_part_revisions r ORDER BY family, revision DESC
     `).all()
-    let history: { revision: number; sizes: Record<string, string> }[] = []
-    for (const row of rows) {
-      const key = String(row.family)
-      const revision = Number(row.revision)
-      if (typeof row.latest === 'string') {
-        const definition: PartTypeDefinition = JSON.parse(row.latest)
-        history = []
-        entries.push({ id: drawnPartItemId(key), key, name: partGroupName(definition), revision, definition, revisions: history, scope: 'firm', provenance: null })
+    // A part from a newer editor may be unreadable here. Never substitute an
+    // older revision or mix its history with the next family.
+    for (const [key, versions] of Map.groupBy(rows, row => String(row.family))) {
+      const head = versions[0]
+      if (!head) continue
+      const revision = Number(head.revision)
+      const label = `firm part ${key} revision ${revision} definition`
+      try {
+        const definition = readColumn(head.latest, definitionSchema, label)
+        if (definition.model?.id !== key || definition.source.kind === 'script') throw new Error(`Invalid ${label}.`)
+        const revisions = versions.map(row => ({
+          revision: Number(row.revision),
+          sizes: readColumn(row.sizes, sizesSchema, `firm part ${key} revision ${row.revision} sizes`),
+        }))
+        entries.push({ id: drawnPartItemId(key), key, name: definition.familyName, revision, definition, revisions, scope: 'firm', provenance: null })
+      } catch (err) {
+        console.error('[firm-parts] Skipping unreadable family.', err instanceof Error ? err.message : label)
       }
-      history.push({ revision, sizes: JSON.parse(String(row.sizes)) })
     }
     return { canPublish: true, partTypes: entries }
   }

@@ -11,7 +11,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "MutinyBIM thermal and building-energy add-on pack: deterministic epJSON 26.x compiler and structural validator for \"EnergyPlus version 26.x\" software, pluggable WASM/HTTP/ASHRAE design-day reference solvers, and calculated HVAC load_point writeback.",
+  "description": "MutinyBIM thermal and building-energy add-on pack: deterministic epJSON 26.x compiler and structural validator for \"EnergyPlus version 26.x\" software, pluggable WASM/HTTP EnergyPlus solvers, a built-in quick estimate of design-day loads, and calculated HVAC load_point writeback.",
   "exports": {
     ".": "./src/index.ts"
   },

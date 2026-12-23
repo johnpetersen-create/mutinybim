@@ -16,7 +16,7 @@ export function canonicalizeEpJson<T>(value: T): T {
   }
   if (typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.map((item) => canonicalizeEpJson(item)) as T;
+    return value.map((item: unknown) => canonicalizeEpJson(item)) as T;
   }
   const src = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};

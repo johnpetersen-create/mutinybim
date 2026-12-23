@@ -163,13 +163,13 @@ export function categoryOf(item: Pick<DrawingItem, "shape" | "category" | "fill"
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
-export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional() }).strict();
+export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional(), tone: z.enum(REGION_TONES).optional() }).strict();
 export const regionFillSchema = z
   .object({
     pattern: z.enum(HATCH_PATTERNS),
     spacingMm: z.number().min(0.5).max(20).optional(),
     grey: z.number().min(0).max(1).optional(),
-    tone: z.enum(["ink", "halftone", "screened"]).optional(),
+    tone: z.enum(REGION_TONES).optional(),
     masking: z.boolean().optional(),
     boundary: z.boolean().optional(),
   })
@@ -759,6 +759,17 @@ export interface DetailDrawContext {
   readonly prims: Primitive[];
 }
 
+/** Apply the item's style to the newly emitted symbol primitives only. */
+function styleSymbol(prims: Primitive[], start: number, tone: Tone | undefined, dash: readonly number[] | undefined): void {
+  const tint = tone && tone !== "ink" ? tone : undefined;
+  if (!tint && !dash) return;
+  for (let i = start; i < prims.length; i++) {
+    const pr = prims[i];
+    if (pr?.kind === "line") prims[i] = { ...pr, ...(tint ? { tone: tint } : {}), ...(dash ? { dash } : {}) };
+    else if ((pr?.kind === "fill" || pr?.kind === "text") && tint) prims[i] = { ...pr, tone: tint };
+  }
+}
+
 /** Draw one detailing item (anything `itemPath`, regions, components, repeats, batts). Returns false when the item isn't one. */
 export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boolean {
   const pen = item.lineStyle?.weight ?? (item.shape === "region" ? "thin" : "medium");
@@ -773,8 +784,8 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       if (path) {
         const paper = path.map(ctx.toPaper);
         polyLines(ctx.prims, paper, pen, dash, tone);
-        if (item.shape === "polyline" && item.lineStyle?.endDot && paper.length >= 2) {
-          const tip = paper[paper.length - 1]!;
+        const tip = paper.at(-1);
+        if (item.shape === "polyline" && item.lineStyle?.endDot && paper.length >= 2 && tip) {
           const r = 0.6;
           ctx.prims.push({
             kind: "fill",
@@ -831,13 +842,7 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
         const baseline = offset ? { x: p.x - Math.sin(radians) * offset, y: p.y + Math.cos(radians) * offset } : p;
         ctx.prims.push({ kind: "text", at: baseline, text: label.text, size: label.sizeMm, anchor, ...(rotate ? { rotate } : {}), ...(label.mask ? { mask: true } : {}) });
       }
-      if ((tone && tone !== "ink") || dash) {
-        for (let i = before; i < ctx.prims.length; i++) {
-          const pr = ctx.prims[i]!;
-          if (pr.kind === "line") ctx.prims[i] = { ...pr, ...(tone && tone !== "ink" ? { tone } : {}), ...(dash ? { dash } : {}) };
-          else if ((pr.kind === "fill" || pr.kind === "text") && tone && tone !== "ink") ctx.prims[i] = { ...pr, tone };
-        }
-      }
+      styleSymbol(ctx.prims, before, tone, dash);
       return true;
     }
     case "repeat": {
@@ -851,16 +856,18 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       const count = Math.min(500, Math.max(1, Math.floor(l / spacing + 1e-6)));
       const width = item.component.widthMm ?? Math.min(base.widthMm, spacing);
       const shaped = shapedComponent(sym, { ...item.component, widthMm: width }, ctx.unitSystem).sym;
+      const before = ctx.prims.length;
       for (let i = 0; i < count; i++) {
         const origin = add(a, mul(u, i * spacing));
         drawSymbol(ctx.prims, shaped, placeSymbol(shaped, origin, { ...item.component, widthMm: width }, add(origin, mul(u, width))), ctx.toPaper, ctx.scale);
       }
+      styleSymbol(ctx.prims, before, tone, dash);
       return true;
     }
     case "batt": {
       const [a, b] = item.points;
       if (!a || !b || !item.batt) return true;
-      polyLines(ctx.prims, battPath(a, b, item.batt.thicknessMm, ctx.scale).map(ctx.toPaper), "thin", undefined);
+      polyLines(ctx.prims, battPath(a, b, item.batt.thicknessMm, ctx.scale).map(ctx.toPaper), item.lineStyle?.weight ?? "thin", dash, tone);
       return true;
     }
     default:

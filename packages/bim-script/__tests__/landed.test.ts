@@ -32,7 +32,62 @@ describe("verifyLanded", () => {
 
   it("lists created, changed and deleted records, sorted", () => {
     const after = apply(base, [...levels(2, 5), { type: "delete_elements", ids: ["lvl-00"] } as Command]).model;
-    expect(landedDiff(base, after)).toEqual({ created: ["lvl-05", "lvl-06"], changed: [], deleted: ["lvl-00"] });
+    expect(landedDiff(base, after)).toEqual({ created: ["lvl-05", "lvl-06"], changed: [], deleted: ["lvl-00"], stillDeleted: [] });
+  });
+
+  describe("deleted drawing content, which stays in the file marked deleted", () => {
+    const line = (itemId: string) => ({ type: "add_drawing_item", itemId, ownerId: "v-detail", shape: "line", points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] }) as Command;
+    const remove = (itemId: string) => ({ type: "delete_drawing_item", itemId }) as Command;
+    const drawn = apply(base, [{ type: "create_view", viewId: "v-detail", name: "Sample detail", viewType: "detail" } as Command, line("a"), line("b"), line("c")]).model;
+    const verify = (before: ModelState, preview: ReturnType<typeof apply>, after = preview.model) =>
+      verifyLanded({ before, after, preview: { base: before, after: preview.model, changedIds: preview.changedIds } });
+
+    it("counts deleted items as deleted on both sides, apart from the ones changed", () => {
+      const edit = apply(drawn, [remove("a"), remove("b"), line("d"), { type: "update_drawing_item", itemId: "c", points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] } as Command]);
+      expect(edit.model.elements.a).toMatchObject({ deleted: true });
+      expect(landedDiff(drawn, edit.model)).toMatchObject({ created: ["d"], changed: ["c"], deleted: ["a", "b"] });
+      const v = verify(drawn, edit);
+      expect(v).toMatchObject({ verdict: "verified", landed: { created: 1, changed: 1, deleted: 2 }, previewed: { created: 1, changed: 1, deleted: 2 } });
+      expect(v.summary).toContain("1 created, 1 changed, 2 deleted, as previewed");
+    });
+
+    it("counts a deleted sheet, and the view placement it takes with it, as deleted", () => {
+      const placed = apply(drawn, [
+        { type: "create_sheet", sheetId: "s-1", number: "A-501", name: "Details" } as Command,
+        { type: "place_viewport", viewportId: "vp-1", sheetId: "s-1", viewId: "v-detail", center: { x: 300, y: 250 } } as Command,
+      ]).model;
+      expect(landedDiff(placed, apply(placed, [{ type: "delete_sheet", sheetId: "s-1" } as Command]).model).deleted).toEqual(["s-1", "vp-1"]);
+    });
+
+    it("counts a deleted item that is put back as created, as the preview does", () => {
+      const gone = apply(drawn, [remove("a")]).model;
+      const back = apply(gone, [{ type: "restore_document_elements", items: [{ elementId: "a", before: drawn.elements.a, expectedVersion: gone.elements.a?.version }] } as Command]);
+      expect(verify(gone, back)).toMatchObject({ verdict: "verified", landed: { created: 1, changed: 0, deleted: 0 }, previewed: { created: 1, changed: 0, deleted: 0 } });
+    });
+
+    it("counts an item made and deleted in one edit as nothing, and still expects its record", () => {
+      const edit = apply(drawn, [line("d"), remove("d")]);
+      expect(verify(drawn, edit)).toMatchObject({ verdict: "verified", landed: { created: 0, changed: 0, deleted: 0 }, previewed: { created: 0, changed: 0, deleted: 0 } });
+      expect(verify(drawn, edit, drawn)).toMatchObject({ verdict: "mismatch", previewed_not_landed: { count: 1, ids: ["d"] } });
+    });
+
+    it("still reports a write outside the preview to an item that was already deleted", () => {
+      const gone = apply(drawn, [remove("a")]).model;
+      const edit = apply(gone, [line("d")]);
+      const after = { ...edit.model, elements: { ...edit.model.elements, a: { ...gone.elements.a, points: [] } } } as unknown as ModelState;
+      expect(verify(gone, edit, after)).toMatchObject({
+        verdict: "mismatch", landed: { created: 1, changed: 0, deleted: 0 },
+        landed_not_previewed: { count: 1, ids: ["a"] }, preservation: { ok: false, changed_outside: 1 },
+      });
+    });
+
+    it("reports a previewed deletion that did not land", () => {
+      const edit = apply(drawn, [remove("a"), remove("b")]);
+      const after = { ...edit.model, elements: { ...edit.model.elements, b: drawn.elements.b } } as ModelState;
+      expect(verify(drawn, edit, after)).toMatchObject({
+        verdict: "mismatch", landed: { deleted: 1 }, previewed: { deleted: 2 }, previewed_not_landed: { count: 1, ids: ["b"] },
+      });
+    });
   });
 
   it("caps listed ids and counts the rest", () => {

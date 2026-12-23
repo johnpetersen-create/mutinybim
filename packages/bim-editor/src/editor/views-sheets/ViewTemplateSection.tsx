@@ -5,6 +5,7 @@ import { TooltipHint } from '../../ui/tooltip'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
 import {
+  isReadonlyArray,
   KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
   type UnitSystem,
   VIEW_TEMPLATE_LOCK_GROUP_KEYS,
@@ -85,11 +86,11 @@ const ARRAY_TEMPLATE_KEYS = [
 ] as const
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return typeof value === 'object' && value !== null && !isReadonlyArray(value)
 }
 
 function cloneValue<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((item) => cloneValue(item)) as unknown as T
+  if (isReadonlyArray(value)) return value.map((item) => cloneValue(item)) as unknown as T
   if (isPlainRecord(value)) {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value)) out[k] = cloneValue(v)
@@ -101,7 +102,7 @@ function cloneValue<T>(value: T): T {
 function sameTemplateValue(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (a === undefined && b === undefined) return true
-  if (Array.isArray(a) && Array.isArray(b)) {
+  if (isReadonlyArray(a) && isReadonlyArray(b)) {
     return a.length === b.length && a.every((item, idx) => sameTemplateValue(item, b[idx]))
   }
   if (isPlainRecord(a) && isPlainRecord(b)) {
@@ -158,7 +159,10 @@ export function defaultLocksForView(view: ViewElement, resolvedProps: ViewProps)
   if (isPlan) {
     out.push('view_range', 'annotations')
   }
-  if (viewHasGroupSettings(resolvedProps, 'pack_props')) {
+  // A new building plan starts with both footprints on. Nobody chose that, so it alone doesn't lock every add-on setting.
+  const { componentFootprints, ...asked } = resolvedProps
+  const untouched = componentFootprints?.furniture === true && componentFootprints.casework === true
+  if (viewHasGroupSettings(untouched ? asked : resolvedProps, 'pack_props')) {
     out.push('pack_props')
   }
   return out

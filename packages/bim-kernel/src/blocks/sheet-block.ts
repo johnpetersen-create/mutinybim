@@ -31,5 +31,5 @@ export function fieldBlockTextBlock(model: Pick<ModelState, "elements">, item: D
   const rendered = opts.frozen?.[item.id] ?? renderFieldBlock(model, item.block, opts);
   const width = Math.min(NOTE_LIMITS.maxWidthMm, Math.max(NOTE_LIMITS.minWidthMm, item.note?.box.width ?? DEFAULT_FIELD_BLOCK_WIDTH_MM));
   const layout = layoutNote(fieldBlockParagraphs(item.block.title, rendered.text), { width, height: null, size: item.textSize ?? DEFAULT_NOTE_SIZE_MM });
-  return { itemId: item.id, origin: { x: at.x, y: at.y }, rotation: 0, layout };
+  return { itemId: item.id, sourceShape: "field_block", origin: { x: at.x, y: at.y }, rotation: 0, layout };
 }

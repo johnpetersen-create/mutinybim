@@ -8,7 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`drafting.view`](#draftingview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`drafting.fitCrop`](#draftingfitcrop): Fits a drafting view's crop box tightly around every drawn item, note, leader, and dimension with a clean paper margin (default 0.35 in).
-- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, category, and detail group.
+- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
 - [`drafting.rect`](#draftingrect): Draws a rectangle as four joined detail lines; accepts `{ at, width, height }` or `{ corner, opposite }`.
 - [`drafting.chain`](#draftingchain): Draws a joined chain of detail lines through `points` (pass `closed: true` to close the loop).
 - [`drafting.polygon`](#draftingpolygon): Draws a regular inscribed or circumscribed N-sided polygon as joined detail lines.
@@ -92,13 +92,13 @@ export default defineScript({
 
 ## drafting.line
 
-Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, category, and detail group.
+Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
 
 ```ts
 line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string
 ```
 
-Topics: detail line, line, cad line, drafting line, centerline, hidden line
+Topics: detail line, line, cad line, drafting line, centerline, hidden line, halftone line, screened line, line tone
 
 <details><summary>Example script</summary>
 
@@ -110,7 +110,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Line Sample", scale: 16 });
-    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide" });
+    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide", tone: "screened" });
   },
 });
 ```

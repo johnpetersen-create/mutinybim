@@ -10,7 +10,7 @@
  */
 import { buildSheetSceneFor, buildViewScene, cameraFrame, isKind, modelToPaper, sceneToSvg, sheetProof, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
+import { PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VAULT, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
 
 type Line = Extract<Primitive, { kind: "line" }>;
 type P3 = { x: number; y: number; z: number };
@@ -95,10 +95,19 @@ describe("Showcase A-1097: printed 3D views draw floors, roofs and ceilings", ()
     for (const [a, b] of [[at(1, 1, 9), at(15, 1, 9)], [at(15, 1, 9), at(15, 23, 9)], [at(15, 23, 9), at(1, 23, 9)]] as const) expect(shown(a, b)).toBe(0);
   });
 
-  it("puts both views on A-1097 inside its drawing area, with the note", () => {
+  /** Height above Level 1 of the vault's underside at `y` ft north of the south wall, ft. */
+  const vaultAt = (y: number) => 12 + PRINTED_3D_FLOORS_VAULT.ridgeFt - Math.abs(y - 12) * PRINTED_3D_FLOORS_VAULT.pitch;
+
+  it("cut across the ridge, prints the Level 2 vault as two slopes meeting under the roof", () => {
+    const { lines, paper } = printed(m, PRINTED_3D_FLOORS_VIEWS.vault);
+    const shown = (a: P3, b: P3) => coverage(lines, paper(a), paper(b));
+    for (const y of [1 / 3, 24 - 1 / 3]) expect(shown(at(16, y, vaultAt(y)), at(16, 12, vaultAt(12)))).toBeGreaterThan(0.95);
+  });
+
+  it("puts its views on A-1097 inside its drawing area, with the note", () => {
     expect(m.elements[PRINTED_3D_FLOORS_SHEET]).toMatchObject({ kind: "sheet", number: "A-1097" });
     const viewports = Object.values(m.elements).filter((e) => e.kind === "viewport" && !e.deleted && (e as { sheetId?: string }).sheetId === PRINTED_3D_FLOORS_SHEET);
-    expect(viewports.map((v) => (v as { viewId?: string }).viewId).sort()).toEqual([PRINTED_3D_FLOORS_VIEWS.cut, PRINTED_3D_FLOORS_VIEWS.whole].sort());
+    expect(viewports.map((v) => (v as { viewId?: string }).viewId).sort()).toEqual(Object.values(PRINTED_3D_FLOORS_VIEWS).sort());
     const proof = sheetProof(m, PRINTED_3D_FLOORS_SHEET, { projectName: "MutinyBIM Showcase" });
     expect(proof.findings.filter((f) => ["title_block_overflow", "viewport_overhang", "viewport_overlap"].includes(f.kind))).toEqual([]);
     const text = sceneToSvg(buildSheetSceneFor(m, PRINTED_3D_FLOORS_SHEET, { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");

@@ -13,6 +13,8 @@ export const STRUCTURAL_MATERIAL = {
   castConcrete: "struct.cast_concrete",
   precastConcrete: "struct.precast_concrete",
   glulamTimber: "struct.glulam_timber",
+  framingLumber: "struct.framing_lumber",
+  connectorPlate: "struct.connector_plate",
 } as const;
 
 export const STRUCTURAL_MATERIALS: readonly MaterialDef[] = [
@@ -108,5 +110,28 @@ export const STRUCTURAL_MATERIALS: readonly MaterialDef[] = [
     densityKgPerM3: 540,
     specificHeatJPerKgK: 1600,
     reflectance: 0.3,
+  },
+  {
+    // Appearance only: species and grade are each member's own, so no density is stated.
+    id: STRUCTURAL_MATERIAL.framingLumber,
+    name: "Softwood Framing Lumber",
+    category: "wood",
+    color: "#d9bd8c",
+    roughness: 0.78,
+    metalness: 0,
+    pattern: "wood",
+    planCutFill: "#e2cda6",
+    planCutHatch: "diagonal",
+  },
+  {
+    id: STRUCTURAL_MATERIAL.connectorPlate,
+    name: "Galvanized Steel Truss Connector Plate",
+    category: "metal",
+    color: "#b9c2ca",
+    roughness: 0.34,
+    metalness: 0.78,
+    pattern: "metal",
+    planCutFill: "#9aa2aa",
+    planCutHatch: "solid",
   },
 ];

@@ -57,6 +57,14 @@ describe("Showcase M-306 school ventilation by space use", () => {
     expect(sheet).toContain("RTU-S1 outdoor air: 3,000 cfm against a required intake of 2,472 cfm (meets).");
   });
 
+  it("prints what loads take when the use comes from a firm's own code table", () => {
+    expect(sheet).toContain("Classrooms (ages 5-8) Classrooms (ages 5 to 8) Row name 120 (use) 0.71 (use) 0.60 (use)");
+    // 369 W: EnergyPlus's exercise rate. The built-in gym row has no lighting or equipment value.
+    expect(sheet).toContain("Gym, stadium, arena (play area) Gym, stadium and arena play areas Row name 369 (use) 0.64 (general default) 0.75 (general default)");
+    expect(sheet).toContain("Maker space None: not recognized — 120 (general default) 0.64 (general default) 0.75 (general default)");
+    expect(sheet).toContain("Maker space Art classrooms Stated link 120 (use) 0.64 (general default) 0.75 (general default)");
+  });
+
   it("fits the sheet", () => {
     expect(sheet).toContain("M-306");
     const { counts } = sheetProof(model, S.sheetId, { projectName: "Showcase" });

@@ -1,4 +1,7 @@
 import type { LibraryRow, ScheduleColumnDef, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { slabQuantitySchedule } from "./slab-types";
+import { CONCRETE_QUANTITY_SUMMARY, CONTINUOUS_FOOTING_SCHEDULE, FOUNDATION_PEDESTAL_TYPE_SCHEDULE, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE } from "./foundation-types";
+import { WOOD_TRUSS_CLASS } from "./wood-truss";
 
 /**
  * Structural schedule templates (`kernel.library_rows`), contributed by the
@@ -112,7 +115,34 @@ export const PEDESTAL_SCHEDULE = list(
   "mark",
 );
 
-const template = (key: string, definition: ScheduleDefinitionV2, description: string, revision = 1): LibraryRow => ({
+/** Prefabricated wood trusses, one row per mark. Reactions, uplift and loads are the supplier's; blank means none was given.
+ * No column fixes a unit: a schedule refuses one on a value no truss here has. */
+export const WOOD_TRUSS_SCHEDULE: ScheduleDefinitionV2 = {
+  ...list(
+    "WOOD TRUSS SCHEDULE",
+    [WOOD_TRUSS_CLASS],
+    [
+      field("type_mark", "MARK"),
+      field("count", "QTY"),
+      field("param.truss_configuration", "TYPE"),
+      field("param.truss_span", "SPAN"),
+      field("param.truss_pitch", "PITCH"),
+      field("param.truss_heel", "HEEL"),
+      field("param.truss_height", "HEIGHT"),
+      { ...field("param.truss_plies", "PLIES"), precision: { kind: "decimals", digits: 0 } },
+      field("param.truss_spacing", "SPACING"),
+      field("param.truss_reaction_1", "REACTION 1"),
+      field("param.truss_uplift_1", "UPLIFT 1"),
+      field("param.truss_reaction_2", "REACTION 2"),
+      field("param.truss_uplift_2", "UPLIFT 2"),
+      field("param.truss_job", "JOB NO."),
+    ],
+    "type_mark",
+  ),
+  itemize: false,
+};
+
+const template = (key: string, definition: ScheduleDefinitionV2, description: string, revision = 1, deprecated = false): LibraryRow => ({
   section: "scheduleTemplates",
   item: {
     id: `struct:schedule_template:${key}`,
@@ -121,6 +151,7 @@ const template = (key: string, definition: ScheduleDefinitionV2, description: st
     name: definition.name,
     discipline: "structure",
     description,
+    ...(deprecated ? { deprecated: true } : {}),
     definition: { ...definition },
   },
 });
@@ -129,6 +160,13 @@ export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("column_schedule", COLUMN_SCHEDULE, "Every structural column with its mark, AISC section, grade, base/top levels, height, and live gravity load."),
   template("beam_schedule", BEAM_SCHEDULE, "Every structural beam with its mark, AISC section, grade, level, span, depth, maximum moment, end reaction, live-load and total-load elastic deflection, and their calculated L/Δ ratios."),
   template("precast_schedule", PRECAST_SCHEDULE, "Every precast concrete beam, tee, spandrel and column with its mark, catalogue section, level, depth, length, concrete volume and weight from the true section."),
-  template("footing_schedule", FOOTING_SCHEDULE, "Every footing, including pile caps, with its mark, kind, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads. A polygonal footing shows its shape, with width and length as its bounding box and its exact footprint area.", 3),
-  template("pedestal_schedule", PEDESTAL_SCHEDULE, "Every foundation pedestal or pier with its mark, shape, plan size, height, bottom and top elevation, the footing under it, the columns it carries, concrete volume and total gravity load. Pedestals are kept out of the footing and column schedules."),
+  template("footing_schedule", FOOTING_SCHEDULE, "Legacy: use the Pad and Continuous Footing Schedules. Every footing, including pile caps, with its mark, kind, plan dimensions, thickness, and service-level dead, live, equipment, and total gravity loads. A polygonal footing shows its shape, with width and length as its bounding box and its exact footprint area.", 4, true),
+  template("pedestal_schedule", PEDESTAL_SCHEDULE, "Legacy: use the Pedestal and Pier Schedules. Every foundation pedestal or pier with its mark, shape, plan size, height, bottom and top elevation, the footing under it, the columns it carries, concrete volume and total gravity load. Pedestals are kept out of the footing and column schedules.", 2, true),
+  template("pad_footing_schedule", PAD_FOOTING_SCHEDULE, "One row per pad footing type: mark, L × B, thickness, top and bottom reinforcement. A type is shared by every footing that names it."),
+  template("continuous_footing_schedule", CONTINUOUS_FOOTING_SCHEDULE, "One row per continuous (strip) footing type: mark, width, depth, top and bottom reinforcement. Run length comes from the model."),
+  template("foundation_pedestal_schedule", FOUNDATION_PEDESTAL_TYPE_SCHEDULE, "One row per pedestal type: mark, L × B, height, vertical reinforcement, ties and notes."),
+  template("pier_schedule", PIER_SCHEDULE, "One row per pier type: mark, diameter, penetration, vertical reinforcement and hoop ties. Numbered notes go below the table."),
+  template("slab_quantity_schedule", slabQuantitySchedule(), "Solid concrete slabs by type mark, including a NO TYPE row for unmarked slabs. Total volume includes the edge concrete shown separately."),
+  template("wood_truss_schedule", WOOD_TRUSS_SCHEDULE, "One row per prefabricated wood truss mark: how many are placed, configuration, span, pitch, heel, height, plies and spacing, and the first two bearings' reactions and uplift as the truss supplier states them."),
+  template("concrete_quantity_summary", CONCRETE_QUANTITY_SUMMARY, "Concrete by type: footprint area and gross volume summed over every placed pad footing, continuous footing, pedestal, pier and flagged slab on grade. No deductions."),
 ];

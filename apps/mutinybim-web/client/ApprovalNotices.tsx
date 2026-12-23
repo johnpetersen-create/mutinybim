@@ -58,7 +58,9 @@ export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly 
       setBusy(item.id)
       setResult(null)
       try {
-        setResult(await answerApproval(item.id, decision))
+        const ended = await answerApproval(item.id, decision)
+        // A dismissed request just leaves: there was nothing left to decide.
+        if (!item.outdated || !ended.ok) setResult(ended)
       } catch (err) {
         if (err instanceof ApprovalsError && err.signedOut) {
           onSignedOut()
@@ -80,20 +82,25 @@ export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly 
       {waiting.slice(0, APPROVALS_SHOWN).map((item) => (
         <div key={item.id} role="status" className="flex flex-wrap items-center gap-2" data-testid="approval-notice">
           <span className="min-w-0 flex-1 basis-64 break-words">
-            <strong>{item.assistant}</strong> is waiting for your approval{item.modelId === modelId ? ' to change this model' : ''}: {item.title}
+            <strong>{item.assistant}</strong> {item.outdated ? 'asked' : 'is waiting'} for your approval{item.modelId === modelId ? ' to change this model' : ''}: {item.title}
+            {item.outdated || item.hasPlan ? (
+              <span className={`block ${item.outdated ? 'text-(--mutiny-danger)' : 'text-(--mutiny-muted)'}`} data-testid="approval-why">
+                {item.outdated ?? 'Approve or decline it on the review page, after you see the before and after.'}
+              </span>
+            ) : null}
           </span>
-          {!item.hasPlan ? (
+          {!item.hasPlan && !item.outdated ? (
             <Button type="button" size="sm" disabled={busy !== null} onClick={() => void answer(item, 'approve')}>
               {busy === item.id ? <Spinner /> : null}
               Approve
             </Button>
           ) : null}
           <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => void answer(item, 'decline')}>
-            Decline
+            {item.outdated ? 'Dismiss' : 'Decline'}
           </Button>
           <Button asChild variant="ghost" size="sm">
             <a href={item.href} target="_blank" rel="noopener noreferrer">
-              {item.hasPlan ? "Review before and after" : "See exactly what changes"}
+              {item.outdated ? 'See what changed' : item.hasPlan ? 'Review before and after' : 'See exactly what changes'}
             </a>
           </Button>
         </div>

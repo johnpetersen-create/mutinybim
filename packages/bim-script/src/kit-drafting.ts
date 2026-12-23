@@ -1,4 +1,5 @@
 import {
+  isReadonlyArray,
   DEFAULT_NOTE_SIZE_MM,
   DETAIL_LINE_STYLES,
   DRAFTING_CAD_STANDARDS_FEATURE,
@@ -41,7 +42,6 @@ import {
   type NoteLeaderArrow,
   type NoteParagraph,
   type RegionTone,
-  type Sheet,
   type TextReplaceOp,
   type Vec2,
   type ViewElement,
@@ -66,6 +66,7 @@ import {
   type PlanSymbolLinkState,
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { resolveDrawingOwner } from "./sheet-reference";
 import { hasSliceFeature, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { isModel3dTarget, resolveModel3dTarget, view3dForAnnotation, type Model3dTarget } from "./view3d-targets";
@@ -92,6 +93,8 @@ export interface DraftStyleSpec {
   readonly lineStyle?: DetailLineStyleId;
   readonly weight?: LineWeight2D;
   readonly pattern?: LinePattern;
+  /** Line ink for background and foreground details. For regions this controls the fill only. */
+  readonly tone?: RegionTone;
   readonly category?: DraftingCategory;
   readonly group?: string;
 }
@@ -577,25 +580,13 @@ function ownerView(view: ViewElement, caller: string): OwnerInfo {
   return { id: view.id, scale: view.props?.scale ?? 16, isSheet: false, view };
 }
 
-function resolveOwner(model: ModelState, ref: string, caller: string): OwnerInfo {
-  const direct = model.elements[ref];
-  if (direct?.kind === "view" && !direct.deleted) return ownerView(direct, caller);
-  if (direct?.kind === "sheet" && !direct.deleted) {
-    return { id: direct.id, scale: 1, isSheet: true };
-  }
-  const byName = Object.values(model.elements).find(
-    (e): e is ViewElement => e.kind === "view" && !e.deleted && e.name === ref,
-  );
-  if (byName) return ownerView(byName, caller);
-  const sheet = Object.values(model.elements).find(
-    (e): e is Sheet => e.kind === "sheet" && !e.deleted && (e.number === ref || e.title === ref),
-  );
-  if (sheet) return { id: sheet.id, scale: 1, isSheet: true };
-  throw new ScriptRunError(`${caller}: no view or sheet "${ref}" in this model. Create one with drafting.view(ctx, ...) or read views/sheets.`);
+function resolveOwner(ctx: ScriptContext, model: ModelState, ref: string, caller: string): OwnerInfo {
+  const owner = resolveDrawingOwner(ctx, model, ref, "exact");
+  return owner.kind === "view" ? ownerView(owner, caller) : { id: owner.id, scale: 1, isSheet: true };
 }
 
 function ownerOf(ctx: ScriptContext, ref: string, caller: string): OwnerInfo {
-  return onWorking(ctx, caller, (m) => resolveOwner(m, ref, caller));
+  return onWorking(ctx, caller, (m) => resolveOwner(ctx, m, ref, caller));
 }
 
 function styleProps(spec: DraftStyleSpec): {
@@ -608,6 +599,7 @@ function styleProps(spec: DraftStyleSpec): {
     ...named,
     ...(spec.weight ? { weight: spec.weight } : {}),
     ...(spec.pattern ? { pattern: spec.pattern } : {}),
+    ...(spec.tone !== undefined ? { tone: spec.tone } : {}),
   };
   return {
     ...(Object.keys(lineStyle).length > 0 ? { lineStyle } : {}),
@@ -765,7 +757,7 @@ export const drafting = {
   /** Fits a drafting view's crop box tightly around all drawn items, notes, leaders, and dimensions with a clean margin. */
   fitCrop(ctx: ScriptContext, viewRef: string, opts: FitCropSpec = {}): { readonly min: Vec2; readonly max: Vec2; readonly itemCount: number } {
     const measured = onWorking(ctx, "drafting.fitCrop", (m) => {
-      const owner = resolveOwner(m, viewRef, "drafting.fitCrop");
+      const owner = resolveOwner(ctx, m, viewRef, "drafting.fitCrop");
       if (!owner.view) throw new ScriptRunError("drafting.fitCrop operates on a view, not a sheet.");
       const bounds = detailContentBounds(m, owner.id);
       if (!bounds) throw new ScriptRunError(`drafting.fitCrop: view "${owner.view.name}" has no drawn items yet.`);
@@ -964,7 +956,7 @@ export const drafting = {
         ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
         ...(spacingMm !== undefined ? { spacingMm } : {}),
       },
-      ...styleProps(spec),
+      ...styleProps({ ...spec, tone: undefined }),
     });
     return itemId;
   },
@@ -1343,7 +1335,7 @@ export const drafting = {
       const measured = layoutNote(paragraphs, { width: widthMm, height: null, size: textSizeMm });
       const firstMidPaperMm = measured.lines[0] ? measured.lines[0].top + measured.lines[0].height / 2 : measured.height / 2;
       const at: Vec2 = { x: Math.round(noteX * 1000) / 1000, y: Math.round(cursorY * 1000) / 1000 };
-      const targets = entry.to === undefined ? [] : Array.isArray(entry.to) ? entry.to : [entry.to];
+      const targets = entry.to === undefined ? [] : isReadonlyArray(entry.to) ? entry.to : [entry.to];
       const leaders = targets.map((t, ti) => {
         const to = ptMm(t, `calloutStack.notes[${idx}].to[${ti}]`);
         const shoulderModel = 0.18 * IN_MM * owner.scale;
@@ -1464,7 +1456,7 @@ export const drafting = {
   /** Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items. */
   modify(ctx: ScriptContext, spec: DraftModifySpec): void {
     const command = onWorking(ctx, "drafting.modify", (m) => {
-      const owner = resolveOwner(m, spec.view, "drafting.modify");
+      const owner = resolveOwner(ctx, m, spec.view, "drafting.modify");
       const ownerItems = documentIndex(m).itemsByOwner.get(owner.id) ?? [];
       const op = convertModifyOp(spec.op);
       const idPrefix = ctx.id("mod");
@@ -1533,7 +1525,7 @@ export const drafting = {
     viewRef: string,
   ): DetailCheckReport & { readonly ok: boolean; readonly dimCount: number; readonly issues: readonly string[] } {
     return onWorking(ctx, "drafting.check", (m) => {
-      const owner = resolveOwner(m, viewRef, "drafting.check");
+      const owner = resolveOwner(ctx, m, viewRef, "drafting.check");
       if (!owner.view) throw new ScriptRunError("drafting.check operates on a view, not a sheet.");
       const report = checkDetailView(m, owner.id);
       const issues: string[] = [
