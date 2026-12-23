@@ -103,7 +103,10 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
                                                 how an IFC file comes in, per object: native, redrawn or linked and why, and how
                                                 far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
-  score compare <before.json> <after.json>      exit 1 when a number got worse
+  score round-trip <file.ifc> [--out <score.json>] [--against <before.json>] [--export <new.ifc>] [--no-mesh-files]
+                                                what is left of an IFC file after import and export, per object, by GlobalId;
+                                                exit 1 when worse than --against
+  score compare <before.json> <after.json>      two scores of one kind; exit 1 when a number got worse
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
@@ -133,7 +136,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "keep-original"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "no-mesh-files", "keep-original"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
