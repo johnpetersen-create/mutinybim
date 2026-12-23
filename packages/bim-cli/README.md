@@ -268,3 +268,67 @@ another web-ifc version drew them. An invalid file or a score whose totals disag
 gets one line and exit 2. `--no-shapes` skips web-ifc. Run one file per process, because web-ifc keeps memory
 between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
 TypeScript); shapes reach it through the `IfcImportShapes` port.
+
+## Score what is left of an IFC file after import and export
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs score round-trip building.ifc --out before.json
+# change the importer or the exporter, then:
+node packages/bim-cli/bin/mutiny.mjs score round-trip building.ifc --against before.json --export after.ifc
+```
+
+This imports the file into a new model (one level, Level 1 at 0, as the app
+makes one), exports that model, and looks for every object of the original in
+the export by its GlobalId. Objects are counted as in `score import`.
+
+- **In the export.** An object with that GlobalId is there. The report also
+  says whether its class is the same, more specific or different, and whether
+  it lost its 3D body. A body that moved into a new part still counts.
+- **Folded.** Its GlobalId is gone, but the import made it part of a record
+  whose object is in the export, such as a stair's flights in the stair. Its
+  own id and properties are lost, so it is counted apart.
+- **Missing.** Neither. The reason is given. An object that stayed on the
+  linked model is missing, because the export writes our own records only. So
+  is one that was written with a new GlobalId, because it can't be followed.
+
+Anything left out for lack of a valid GlobalId or a placement is named in a
+note, with how many.
+
+**"In the export" does not mean unchanged.** Position, shape and property
+values are not compared, nor are `PredefinedType`, `ObjectType` and `Tag`. A
+type and a colour count as "had one, still has one", not the same one. The
+file version is shown and not judged.
+
+For names, types, property sets, properties, quantities, materials, classifications, groups,
+layers, colours, openings and room boundaries, the report counts the objects
+that had any and those that still have them all, by name. It also shows how
+many entities each file has. Those numbers are not judged: a set shared by
+fifty walls can come out as fifty sets.
+
+Also not judged or not read:
+
+- Property sets and classifications on the project, site, building and storeys.
+- Repeats under one name on one object, such as five boundaries between one
+  room and one wall. They count once.
+- Sets given by `IfcRelOverridesProperties`, codes in an
+  `IfcClassificationNotation`, and the members of a complex property or
+  quantity.
+- An object the export writes twice. It is not flagged.
+- Spatial structure (an `IfcBridge`, an `IfcSpatialZone`), openings and cuts
+  (`IfcVoidingFeature`, `IfcEarthworksCut`), ports, grids, alignments and
+  referents, structural analysis items, and `IfcVirtualElement`. They are not
+  counted as objects.
+
+The new model already has a Level 1 at 0. A storey at that height becomes that
+level, so its id is not kept.
+
+Objects shaped by a free-form mesh need a mesh file, which this command keeps
+in memory. `score import` keeps none, so it leaves those objects linked.
+`--no-mesh-files` does the same here, and shows what the hosted app gives.
+`--export` keeps the exported file, to open in another program.
+
+`--against` and `score compare` exit with 1 when a count, an object or an id
+gets worse, and when the runs can't be compared: another file, or mesh files
+in only one of them. An object that is now folded is listed apart, with the
+object it went into: a better import can do that on purpose. Files are never
+replaced. The score is `scoreIfcRoundTrip` in `@permitzip/bim-ifc`.
