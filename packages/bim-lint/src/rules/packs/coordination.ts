@@ -1,4 +1,4 @@
-import { faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { RECESS_MIN_WALL_MM, wallCutsOf, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { facetDepthMm, growAabb, leastGapMm, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
@@ -438,6 +438,17 @@ function fitInPocket(ctx: RuleContext, pieces: readonly Convex[], wall: Extract<
     const cut = voidBox(v);
     const base = voidBase(wall, middleBase(wall, box), len, v.profile);
     if (x1 > cut.x0 && x0 < cut.x1 && z1 > base + cut.y0 && z0 < base + cut.y1) return null;
+  }
+  // A pocket over a recess already in this face isn't the pocket's own space: the wall as it stands decides. One in the
+  // other face has to leave wall between the two.
+  if (wall.cuts) {
+    const floor = box.min.z - wallSpan(wall).base;
+    for (const r of wallCutsOf(model.elements, wall).recesses) {
+      if (x1 <= r.a || x0 >= r.b || z1 <= floor + r.footMm + r.lo || z0 >= floor + r.footMm + r.hi) continue;
+      // All of the pocket is open already.
+      if (r.side === side && r.depthMm >= recess.depthMm && x0 >= r.a && x1 <= r.b && z0 >= floor + r.footMm + r.lo && z1 <= floor + r.footMm + r.hi) continue;
+      if (r.side === side || recess.depthMm + r.depthMm > wall.thickness - RECESS_MIN_WALL_MM) return null;
+    }
   }
   // Only qualify the advice on a linked hit. Matching projected bounds
   // cannot establish shared identity or prove that the link has a cut,
