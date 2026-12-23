@@ -1,7 +1,10 @@
 import { refuse, registerEditHook } from "../command-core";
 import type { BimElement, ElementId, LockState } from "../types";
-import { coreElementName, decidingUndo, isCoreElement } from "./feature";
+import { decidingUndo, isCoreElement } from "./feature";
+import { lockedRefusal } from "./lock-words";
 import { lockOf } from "./read";
+
+export { lockedRefusal, lockStateWords } from "./lock-words";
 
 /**
  * Per-element locks (KERNEL-FOUNDATION §3.9): existing conditions and issued
@@ -23,21 +26,6 @@ export function withLockChange<T>(ids: Iterable<string>, fn: () => T): T {
   } finally {
     changingLocks = previous;
   }
-}
-
-const STATE_WORDS: Readonly<Record<string, string>> = { existing: "existing conditions", issued: "issued work" };
-
-/** A lock state in words: "existing conditions", "issued work", or a newer state quoted as stored. */
-export function lockStateWords(state: string): string {
-  return STATE_WORDS[state] ?? `"${state}"`;
-}
-
-/** Why `el` can't change, or null when it isn't locked. */
-export function lockedRefusal(el: BimElement | undefined): string | null {
-  const read = lockOf(el);
-  if (!read || !isCoreElement(el)) return null;
-  const reason = read.lock.reason.trim();
-  return `${coreElementName(el)} is locked as ${lockStateWords(read.lock.state)}${reason ? ` (${reason})` : ""}, so it can't be changed. Unlock it first`;
 }
 
 /**

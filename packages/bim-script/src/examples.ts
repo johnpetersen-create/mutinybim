@@ -1547,6 +1547,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
   },
   {
+    name: "move-wall-beside-door",
+    title: "Move a wall next to a door",
+    fixture: "showcase",
+    builds: "Move the print room's west wall 150 mm. The south wall follows at the corner, and door D106 on A-101 stays where it is.",
+    topics: ["move wall", "joined walls", "corner", "door stays in place", "hosted door", "window", "moveWall"],
+  },
+  {
     name: "sleeve-openings",
     title: "Wall sleeve and floor openings",
     builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",

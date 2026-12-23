@@ -21315,6 +21315,43 @@ export default defineScript({
 });
 ```
 
+## Move a wall next to a door
+
+Move the print room's west wall 150 mm. The south wall follows at the corner, and door D106 on A-101 stays where it is.
+
+Run it: `npm run example -- move-wall-beside-door --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/move-wall-beside-door.ts`](../../packages/bim-script/examples/move-wall-beside-door.ts).
+
+```ts
+/** On disposable Showcase, move the print room's west wall and compare door D106 on A-101 before and after. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const wall = ctx.model.find("w-l1-print-w");
+    const door = ctx.model.find("d-106");
+    if (wall?.kind !== "wall" || door?.kind !== "opening") {
+      ctx.report("Move", "Open Showcase with the print room and its door D106.");
+      return;
+    }
+    ctx.note({ publicNote: "Widen the print room to the west and confirm its door stays in place." });
+    // The south wall's start follows the corner, so the door is measured from there again.
+    building.moveWall(ctx, wall.id, { x: units.mm(-150), y: units.mm(0) });
+    const next = ctx.model.find(door.id);
+    if (next?.kind !== "opening" || next.position.x !== door.position.x || next.position.y !== door.position.y) {
+      throw Error("D106 did not stay in place in the print room's south wall.");
+    }
+    ctx.report("D106 on A-101", {
+      fromCornerMm: [door.offset, next.offset],
+      positionsMm: [door.position, next.position],
+    });
+    ctx.label("Widen the print room 150 mm while keeping D106 in place");
+  },
+});
+```
+
 ## Wall sleeve and floor openings
 
 Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.

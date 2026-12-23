@@ -1,0 +1,84 @@
+import { refuse, type AuthoredWrite } from "../command-core";
+import { lockedRefusal } from "../elements/lock-words";
+import { round } from "../geometry";
+import { openingHoleSpan } from "../hosting/rows";
+import { kindRowOf } from "../kinds/rows";
+import type { TrackedReader } from "../model";
+import { lockRefusal } from "../organization/rules";
+import { hostedIds } from "../qto/hosted";
+import { asElementId, type BimElement, type ElementId, type Opening } from "../types";
+import { slidLines } from "./slid-lines";
+
+/** Ends and offsets are stored to 0.001 mm, so a door hard against an end can come out this far past it. */
+const ROUNDING_MM = 0.0015;
+
+/** `offset` when it is clear of both ends, or the nearest one that fits when only rounding put it past. */
+function clearOfRounding(offset: number, half: number, span: number): number {
+  const last = Math.floor((span - half) * 1000) / 1000;
+  if (offset < half && half - offset <= ROUNDING_MM) return half;
+  return offset > last && offset - last <= ROUNDING_MM ? last : offset;
+}
+
+/** An element in a refusal: "Wall w-1". */
+export function lineNameOf(el: BimElement): string {
+  const label = kindRowOf(el.kind)?.label ?? el.kind.replace(/_/g, " ");
+  return `${label.charAt(0).toUpperCase()}${label.slice(1).toLowerCase()} ${el.id}`;
+}
+
+/** An opening in a refusal: "door D106". */
+export function openingNameOf(o: Opening): string {
+  const type = o.openingType.replace(/_/g, " ");
+  return o.mark ? `${type} ${o.mark}` : `the ${type}`;
+}
+
+/**
+ * Doors and windows keep their place in plan when an end of their wall slides
+ * along the wall to follow a neighbour (`slidLines`, the rule wall-face parts
+ * follow too). Each is stored as a distance from the wall's start, so a start
+ * that slid is measured from again. One the end would cut through is refused.
+ */
+export function keepOpeningsInPlace(
+  reader: TrackedReader,
+  working: Record<string, BimElement>,
+  touched: { add(id: ElementId): unknown },
+  authored: AuthoredWrite[],
+  followed: readonly ElementId[],
+  moved?: ReadonlyMap<string, unknown>,
+): void {
+  const base = reader.model.elements;
+  const slides = slidLines(base, working, followed, moved);
+  if (slides.size === 0) return;
+  const lockOn = (id: ElementId): string | null | undefined => (working[id] === base[id] ? null : (lockedRefusal(base[id]) ?? lockRefusal(reader.model, working, [id])?.message));
+  // A locked wall refuses the move itself, in `finish`, before anything about its doors.
+  if (Array.from(moved?.keys() ?? [], asElementId).some(lockOn)) return;
+  /** Where the command already wrote an opening's offset (a door selected with the neighbour): one value stands. */
+  let written: Map<ElementId, number> | null = null;
+  for (const [hostId, slide] of slides) {
+    const host = working[hostId];
+    if (!host || lockOn(hostId)) continue;
+    for (const id of hostedIds(base, hostId)) {
+      reader.get(asElementId(id));
+      const o = working[id];
+      if (o?.kind !== "opening") continue;
+      const what = openingNameOf(o);
+      const follows = `${lineNameOf(host)}, whose end follows this move`;
+      const advice = `move it less far, move ${what} first, or disjoin the walls`;
+      const offset = slide.shift === 0 ? o.offset : clearOfRounding(round(o.offset - slide.shift), o.width / 2, slide.span);
+      // Only the end that came closer can cut an opening off.
+      const cuts = (a: number, b: number, slack: number): boolean => (slide.shift > 0 && a < -slack) || (slide.shift === 0 && slide.span < slide.was && b > slide.span + slack);
+      if (slide.flipped || cuts(offset - o.width / 2, offset + o.width / 2, 0)) refuse("invalid_value", `${what} would no longer fit in ${follows}; ${advice}`, [hostId, o.id]);
+      const hole = openingHoleSpan(o, working, { offset });
+      if (cuts(hole.a, hole.b, 0.5)) refuse("invalid_value", `The hole around ${what} would run past the end of ${follows}; ${advice}`, [hostId, o.id]);
+      if (offset === o.offset) continue;
+      working[id] = { ...o, offset };
+      const locked = lockOn(o.id);
+      if (locked) refuse("locked", `${locked.replace(/\.$/, "")}, or disjoin the walls: ${lineNameOf(host)} follows this move, which changes how far ${what} is from its start`, [o.id, hostId]);
+      touched.add(o.id);
+      const write: AuthoredWrite = { elementId: o.id, field: "offset", value: offset };
+      written ??= new Map(authored.flatMap((a, i) => (a.field === "offset" ? [[a.elementId, i] as const] : [])));
+      const at = written.get(o.id);
+      if (at === undefined) authored.push(write);
+      else authored[at] = write;
+    }
+  }
+}

@@ -9,6 +9,7 @@ import { registerRevisionCarry } from "../revision-carry";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { LINE_JOIN_POINT, type LineJoinRow } from "./contract";
+import { keepOpeningsInPlace } from "./hosted-openings";
 import { lineLevelId } from "./rows";
 import { rebaseWallMounts } from "./wall-mounts";
 import { lineMeetingsOf } from "./solve";
@@ -198,6 +199,7 @@ const isPoint = (v: unknown): v is Vec2 => typeof v === "object" && v !== null &
 export function carryJoinedEndsOfMove(model: ModelState, reader: TrackedReader, working: Record<string, BimElement>, touched: { add(id: ElementId): unknown }, authored: AuthoredWrite[], moved: ReadonlyMap<string, Vec2>): void {
   const carried = carryJoinedEnds(model.elements, working, moved);
   recordCarried(model, reader, working, touched, authored, carried);
+  keepOpeningsInPlace(reader, working, touched, authored, carried, moved);
   rebaseWallMounts(reader, working, touched, authored, carried, moved);
   recordCarried(model, reader, working, touched, authored, carryBoundaryOutlines(model.elements, working, moved));
 }
@@ -565,6 +567,7 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
 export function carryJoinedEndsOfReshapeCommand(model: ModelState, reader: TrackedReader, working: Record<string, BimElement>, touched: { add(id: ElementId): unknown }, authored: AuthoredWrite[], reshaped: ReadonlyMap<string, Ends>): readonly ElementId[] {
   const carried = carryJoinedEndsOfReshape(model.elements, working, reshaped);
   recordCarried(model, reader, working, touched, authored, carried);
+  keepOpeningsInPlace(reader, working, touched, authored, carried, reshaped);
   return carried;
 }
 
