@@ -1,5 +1,6 @@
 /** Lane Q (round 7): quantities, classification, construction stages and the reserved cost engine. Shapes are in `./types` (exported by the kernel index). */
 export * from "./measure";
+export * from "./repeating-assembly";
 export * from "./group";
 export * from "./hosted";
 export * from "./delta";

@@ -102,6 +102,8 @@ import {
   type StillResolutionPreset,
   type View3dCamera,
   type WalkProfile,
+  type WalkCourse,
+  walkCourseSchema,
   type ViewAtmosphere,
   type ViewLightingPreset,
   type VisualAssetBoundsMm,
@@ -388,6 +390,13 @@ export interface RealisticViewSpec {
 
 /** Eye-level walkthrough camera preset centered inside a room or space. */
 export interface WalkthroughPresetSpec {
+  /** Reach checkpoints in order. Offsets are east and north from the same interior point as startOffset.
+   * Check paths for obstructions. The optional guide moves in straight lines, independently of live participants. */
+  readonly course?: {
+    readonly checkpoints: readonly { readonly label: string; readonly offset: readonly [Measure, Measure] }[];
+    readonly radius?: Measure;
+    readonly guide?: { readonly name: string; readonly speedMps?: number };
+  };
   /** Offset east and north from the interior point. Use opposite offsets for Walk together. */
   readonly startOffset?: readonly [Measure, Measure];
   /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
@@ -636,8 +645,11 @@ export interface RenderingKit {
   removeMaterial(id: string): void;
   /** Deletes a layer set of this model's own. Refused while an element or type names it. */
   removeLayerSet(id: string): void;
-  /** Validates `materialId` against registered materials and assigns `values["material.id"]`. */
-  setMaterial(elementIds: string | readonly string[], materialId: string): void;
+  /**
+   * Validates `materialId` against registered materials and assigns `values["material.id"]`; `null` takes it off. Pipe and
+   * duct pieces take one too. A fitting (elbow, tee, reducer) needs none: it looks like the runs it joins when they agree.
+   */
+  setMaterial(elementIds: string | readonly string[], materialId: string | null): void;
   /** Validates `layerSetId` against registered `kernel.material_layer_set` assemblies and assigns (or clears with `null`) `values["material.layer_set"]`. Fine-detail plans and sections at 1:50 or larger draw the joints between a cut wall's layers. */
   setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void;
   /** Validates every supplied material id and assigns per-face material keys and/or `material.exterior_side`. */
@@ -1118,7 +1130,13 @@ const WALK_PROFILE_OPTIONS = knownOptionKeys<NonNullable<WalkthroughPresetSpec["
   maxStep: true,
 });
 
+type CourseSpec = NonNullable<WalkthroughPresetSpec["course"]>;
+const COURSE_OPTIONS = knownOptionKeys<CourseSpec>({ radius: true, guide: true, checkpoints: true });
+const GUIDE_OPTIONS = knownOptionKeys<NonNullable<CourseSpec["guide"]>>({ name: true, speedMps: true });
+const CHECKPOINT_OPTIONS = knownOptionKeys<CourseSpec["checkpoints"][number]>({ label: true, offset: true });
+
 const WALKTHROUGH_PRESET_OPTIONS = knownOptionKeys<WalkthroughPresetSpec>({
+  course: true,
   startOffset: true,
   walkProfile: true,
   id: true,
@@ -1783,10 +1801,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     ctx.edit({ type: "delete_catalog_entry", entryType: PROJECT_LAYER_SET_ENTRY_TYPE, name: key } as Command);
   }
 
-  function setMaterial(elementIds: string | readonly string[], materialId: string): void {
+  function setMaterial(elementIds: string | readonly string[], materialId: string | null): void {
     const ids = normalizeElementIds(elementIds, "rendering.setMaterial");
-    const resolved = requireMaterial(ctx, materialId, "rendering.setMaterial");
-    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: resolved.id });
+    const id = materialId === null ? null : requireMaterial(ctx, materialId, "rendering.setMaterial").id;
+    editElementValues(ctx, ids, { [MATERIAL_ID_KEY]: id });
   }
 
   function setLayerSet(elementIds: string | readonly string[], layerSetId: string | null): void {
@@ -1935,7 +1953,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     return savePerspective(spec);
   }
 
-  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile): string {
+  function savePerspective(spec: RealisticViewSpec, walkProfile?: WalkProfile, walkCourse?: WalkCourse): string {
     assertKnownOptions(spec, REALISTIC_VIEW_OPTIONS, "rendering.realisticView");
     const cleanName = typeof spec.name === "string" ? spec.name.trim() : "";
     if (!cleanName) {
@@ -1983,6 +2001,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       viewId,
       camera,
       ...(walkProfile ? { walkProfile } : {}),
+      ...(walkCourse ? { walkCourse } : {}),
       projection: "perspective",
     });
 
@@ -2017,7 +2036,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           `Room/space "${roomOrSpaceLabel(targetEl)}" (${targetEl.id}) has no floor outline polygon to place a walkthrough camera inside.`,
         );
       }
-      let center = polygonInteriorCenter(outline);
+      const origin = polygonInteriorCenter(outline);
+      let center = origin;
       if (spec.startOffset !== undefined) {
         if (!Array.isArray(spec.startOffset) || spec.startOffset.length !== 2) {
           throw new ScriptRunError("Give startOffset as two distances east and north of the room center.");
@@ -2035,7 +2055,48 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       const lookDistMm = Math.max(1500, Math.min(10_000, spanMm * 0.45));
       const { elevationMm, levelName } = levelInfoForRoomOrSpace(model, targetEl);
       const label = roomOrSpaceLabel(targetEl);
-      return { center, lookDistMm, elevationMm, levelName, label };
+      let walkCourse: WalkCourse | undefined;
+      const course = spec.course;
+      if (course !== undefined) {
+        const path = "rendering.walkthroughPreset course";
+        if (!course || !Array.isArray(course.checkpoints) || course.checkpoints.length < 2 || course.checkpoints.length > 32) {
+          throw new ScriptRunError(path + " requires 2 to 32 checkpoints.");
+        }
+        assertKnownOptions(course, COURSE_OPTIONS, path);
+        const checkpoints = course.checkpoints.map((point: CourseSpec["checkpoints"][number], i) => {
+          const at = path + " checkpoint " + (i + 1);
+          if (!point || !Array.isArray(point.offset) || point.offset.length !== 2) {
+            throw new ScriptRunError(at + " needs an [east, north] offset.");
+          }
+          assertKnownOptions(point, CHECKPOINT_OPTIONS, at);
+          const xy = {
+            x: origin.x + mm(point.offset[0], at + " east"),
+            y: origin.y + mm(point.offset[1], at + " north"),
+          };
+          if (!containsPoint(outline, xy)) throw new ScriptRunError(at + " falls outside the room.");
+          return { label: point.label, ...xy, z: elevationMm };
+        });
+        const guide = course.guide;
+        if (guide !== undefined) {
+          if (!guide || typeof guide !== "object" || (guide.speedMps !== undefined && !Number.isFinite(guide.speedMps))) {
+            throw new ScriptRunError(path + " guide needs a name and an optional numeric speedMps.");
+          }
+          assertKnownOptions(guide, GUIDE_OPTIONS, path + " guide");
+        }
+        const parsed = walkCourseSchema.safeParse({
+          version: 1,
+          radiusMm: course.radius === undefined ? 800 : mm(course.radius, path + " radius"),
+          checkpoints,
+          ...(guide ? { guide: { name: guide.name, speedMmPerSec: (guide.speedMps ?? 1.4) * 1000 } } : {}),
+        });
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          if (!issue) throw new ScriptRunError(path + " is invalid.");
+          throw new ScriptRunError(path + " " + issue.path.join(".") + " " + issue.message);
+        }
+        walkCourse = parsed.data;
+      }
+      return { center, lookDistMm, elevationMm, levelName, label, walkCourse };
     });
 
     const eyeZMm = plan.elevationMm + eyeHeightMm;
@@ -2067,7 +2128,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(spec.atmosphere !== undefined ? { atmosphere: spec.atmosphere } : {}),
       ...(plan.levelName !== undefined ? { level: plan.levelName } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
-    }, profile);
+    }, profile, plan.walkCourse);
   }
 
   function exportGlbSummary(opts: ExportGlbSummaryOptions & { readonly includeBase64: false }): GlbExportSummaryWithoutBase64;
@@ -2931,7 +2992,7 @@ export interface RenderingNamespace {
   libraryEntry(ctx: ScriptContext, id: string, opts?: LibraryEntryOptions): Readonly<Record<string, unknown>>;
   removeMaterial(ctx: ScriptContext, id: string): void;
   removeLayerSet(ctx: ScriptContext, id: string): void;
-  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void;
+  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void;
   setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void;
   setFaceMaterials(ctx: ScriptContext, elementIds: string | readonly string[], faces: FaceMaterialsSpec): void;
   attachVisualAsset(ctx: ScriptContext, partTypeId: string, asset: VisualAssetSpec): void;
@@ -2996,7 +3057,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   removeLayerSet(ctx: ScriptContext, id: string): void {
     createRenderingKit(ctx).removeLayerSet(id);
   },
-  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
+  setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void {
     createRenderingKit(ctx).setMaterial(elementIds, materialId);
   },
   setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void {

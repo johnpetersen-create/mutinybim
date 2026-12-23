@@ -64,6 +64,15 @@ export default defineScript({
     // Open one view per person on the same branch, then choose Walk together.
     const partnerWalk = rendering.walkthroughPreset(ctx, {
       roomId: deck, name: "Walkthrough - Deck partner", startOffset: [units.m(-4), units.m(0)], lookDirectionDeg: 0,
+      course: {
+        radius: units.m(0.8),
+        guide: { name: "Deck guide", speedMps: 1.4 },
+        checkpoints: [
+          { label: "West gate", offset: [units.m(-2), units.m(0)] },
+          { label: "Midpoint", offset: [units.m(0), units.m(2)] },
+          { label: "East gate", offset: [units.m(3), units.m(0)] },
+        ],
+      },
     });
 
     // Five realistic shots. Each is a saved 3D view on its own, too.

@@ -1388,6 +1388,8 @@ export class ModelSession {
         onPresence: (connectionId, presence) => {
           // Motion goes straight to the animation loop. The hub sends a separate
           // ordinary roster update on entry, so no React redraw per footstep.
+          // A late packet from a branch we left must not operate anything in the new view.
+          if (client !== this.client) return
           if (presence?.activity.kind === 'idle' && presence.activity.walk) {
             if (presence.actor.id !== this.actor.id && presence.actor.kind === 'human') {
               this.viewer?.updateWalker(connectionId, { ...presence.actor, pose: presence.activity.walk })

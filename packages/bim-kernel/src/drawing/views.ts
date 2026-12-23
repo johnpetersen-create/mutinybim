@@ -7,7 +7,7 @@ import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRe
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
-import { disciplineCovers } from "../disciplines/registry";
+import { disciplineCovers, disciplineListCovers } from "../disciplines/registry";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
@@ -476,7 +476,7 @@ export function referenceMemberLabelHidden(model: Pick<ModelState, "elements">, 
   if (!discipline || look.halftone !== null || memberCategoryOf(el) === null) return false;
   const own = (el.partition ?? DEFAULT_PARTITION).discipline;
   if (disciplineCovers(discipline, own)) return false;
-  return !(view.props?.showReferenceDisciplines ?? []).some((d) => d === "all" || disciplineCovers(d, own));
+  return !disciplineListCovers(view.props?.showReferenceDisciplines ?? [], own);
 }
 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */

@@ -210,7 +210,7 @@ export interface ElementKindItem {
   /** True for vertical-circulation / multi-story kinds that span from their base level to an upper level (`topLevelId` or the next level above) and should appear on that upper level's floor plan. */
   readonly spansLevels?: boolean;
   /**
-   * True for a cover over the floor (a roof): a plan leaves a record out when its whole body stands above the plan's cut
+   * True for what stands over the floor when it is above the cut (a roof, trim): a plan leaves a record out when its whole body stands above the plan's cut
    * plane, and a ceiling plan leaves out what is overhead (`planCutLeavesOut`). Needs `solid`. Absent: only the view range decides.
    */
   readonly hiddenAboveCut?: boolean;

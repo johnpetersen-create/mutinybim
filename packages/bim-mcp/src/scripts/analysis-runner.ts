@@ -6,6 +6,7 @@ import {
   planThermalLoadWriteback,
   thermalLoadBasisOf,
   unitAirStatesCommands,
+  ventilationCommands,
   findBuiltInWeatherStation,
   resolveSiteClimate,
   registerEpJsonExportTarget,
@@ -13,6 +14,7 @@ import {
   type AnnualRunPeriodOptions,
   type EpJsonCompileOptions,
   type HvacTopologyOptions,
+  type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
 import type { ScriptAnalysisRequest } from "@permitzip/bim-script";
 import type { ScriptAnalysisResult, ScriptAnalysisRunner } from "../host";
@@ -160,6 +162,12 @@ function readHvacMode(obj: Readonly<Record<string, unknown>> | undefined): EpJso
   const raw = readNonEmptyString(obj, "hvacMode");
   if (raw === "ideal_loads" || raw === "auto" || raw === "detailed") return raw;
   return undefined;
+}
+
+/** CO2 and ventilation inputs, checked where the model is compiled: a value missing there is refused in words. */
+function readVentilation(obj: Readonly<Record<string, unknown>> | undefined): VentilationRunOptions | undefined {
+  const raw = obj?.ventilation;
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as VentilationRunOptions) : undefined;
 }
 
 function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): HvacTopologyOptions | undefined {
@@ -314,6 +322,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       const runPeriod = readRunPeriod(opts);
       const hvacMode = readHvacMode(opts);
       const hvacOptions = readHvacOptions(opts);
+      const ventilation = readVentilation(opts);
       const { annualRequested, annualCompileOptions, resolvedEpwText, syntheticWeatherRef } = resolveAnnualAndEpw(
         model,
         opts,
@@ -359,6 +368,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(hvacMode !== undefined ? { hvacMode } : {}),
         ...(hvacOptions !== undefined ? { hvacOptions } : {}),
         ...(annualCompileOptions !== undefined ? { annual: annualCompileOptions } : {}),
+        ...(ventilation !== undefined ? { ventilation } : {}),
       };
 
       const rawNorth = -siteOf(model).trueNorthDeg;
@@ -409,8 +419,9 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       }
 
       const writebackPlan = planThermalLoadWriteback(model, solved);
+      const ranAt = new Date().toISOString();
       // The saved air states go last: they are stamped with the inputs as the batch leaves them.
-      const writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt: new Date().toISOString() })];
+      const writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt }), ...ventilationCommands(model, solved, { ranAt })];
       const wantsWriteback = request.writeback === true;
 
       const summary: Record<string, unknown> = {
@@ -460,6 +471,16 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
                 values: u.values.length,
                 mismatches: u.mismatches.map((m) => m.message),
               })),
+            }
+          : {}),
+        // CO2 by room and outdoor airflow by unit. Hour by hour for units that control it; the writeback saves every hour.
+        ...(solved.ventilation
+          ? {
+              ventilation: {
+                ...solved.ventilation,
+                rooms: solved.ventilation.rooms.map(({ hours: _hours, ...room }) => room),
+                units: solved.ventilation.units.map(({ hours, ...unit }) => (unit.control === "fixed" ? unit : { ...unit, hours })),
+              },
             }
           : {}),
         writebackRequested: wantsWriteback,

@@ -85,7 +85,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.moveWallEnd`](#buildingmovewallend): Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
 - [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).
 - [`building.assemblyThermal`](#buildingassemblythermal): Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities.
-- [`building.setMaterial`](#buildingsetmaterial): Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it.
+- [`building.setMaterial`](#buildingsetmaterial): Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it, or take it off with null.
 - [`building.setType`](#buildingsettype): Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null.
 - [`building.lock`](#buildinglock): Pin / lock elements so interactive selection and drags leave them alone.
 - [`building.unlock`](#buildingunlock): Unpin / unlock previously locked elements (building, structure, parts, or MEP runs).
@@ -109,7 +109,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; returns its id.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
-- [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
+- [`building.occupancy`](#buildingoccupancy): Each space's people beside the code table's count for its use: `density` with its citation, `tablePeople`, `designPeople`, `relation` (`table`, `equal`, `above`, `below`, or `unknown` with `unknownReason`), the recorded reason, `approval`, and `needsApproval` with `approvalClause` when fewer people than the table are designed for.
+- [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id.
 - [`building.zoneCeilingAssembly`](#buildingzoneceilingassembly): Reads an exact saved native spaces-zone and compares its rooms' authored hosted ceiling heights at their stored probe points.
 - [`building.previewSpaceDelete`](#buildingpreviewspacedelete): Rehearses deletion of one saved native space by exact ID.
 - [`building.previewSpaceRejoin`](#buildingpreviewspacerejoin): Rehearses the native rejoin of one saved split by exact parent ID.
@@ -1015,7 +1016,7 @@ export default defineScript({
 
 ## building.sweep
 
-A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones). `side` says where `x` points: `"left"` of travel (default) or `"right"`, or for a closed loop `"outside"` / `"inside"` of it. `base` is the path's height above the level. Every corner is mitred plumb; `closed: true` (or the first point repeated last) runs round with no ends, so a cornice round a building is one sweep. A path takes up to 512 points: a cornice round a ring of 20 to 60 corners, or a band course along a curved facade, stays one sweep with no joints, so never split it. 3D, sections, clash checks (each convex part of the section, leg by leg) and IFC export read the same body; `material` (a registered id) is what it is made of. A section takes up to 128 corners, so a round bead, torus or column cap drawn with 96 to 128 corners is one section (example `column-cap-torus`; a model server older than `elements:create_long_values` takes about 30 to 40 and is refused in words). Schedules read `length`, `section_width` and `section_height`; `bim_query_elements` with `kinds: ["architecture.sweep"]` reads the same, with each sweep's mark and corners, without a script. The path, section and base are read when it is made: draw it again to change them. Refused in words: a section that crosses itself, a turn sharper than 150°, a leg too short for the section to turn its corners.
+A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones). `side` says where `x` points: `"left"` of travel (default) or `"right"`, or for a closed loop `"outside"` / `"inside"` of it. `base` is the path's height above the level. Every corner is mitred plumb; `closed: true` (or the first point repeated last) runs round with no ends, so a cornice round a building is one sweep. A path takes up to 512 points: a cornice round a ring of 20 to 60 corners, or a band course along a curved facade, stays one sweep with no joints, so never split it. 3D, sections, clash checks (each convex part of the section, leg by leg) and IFC export read the same body; `material` (a registered id) is what it is made of. A section takes up to 128 corners, so a round bead, torus or column cap drawn with 96 to 128 corners is one section (example `column-cap-torus`; a model server older than `elements:create_long_values` takes about 30 to 40 and is refused in words). Schedules read `length`, `section_width` and `section_height`; `bim_query_elements` with `kinds: ["architecture.sweep"]` reads the same, with each sweep's mark and corners, without a script. The path, section and base are read when it is made: draw it again to change them. Plans leave a sweep out when all of it is above their cut, as they do a roof; a base or chair rail below the cut draws, and a roof level's plan or a higher `cutHeight` shows the rest. Refused in words: a section that crosses itself, a turn sharper than 150°, a leg too short for the section to turn its corners.
 
 ```ts
 sweep(ctx: ScriptContext, spec: { readonly level: string; readonly points: readonly PlanPoint[]; readonly closed?: boolean; readonly section: readonly PlanPoint[]; readonly side?: 'left' | 'right' | 'outside' | 'inside'; readonly base?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string
@@ -3257,10 +3258,10 @@ export default defineScript({
 
 ## building.setMaterial
 
-Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it.
+Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it, or take it off with null.
 
 ```ts
-setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void
+setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void
 ```
 
 Topics: material, color, texture, poche, wall, architecture
@@ -3945,12 +3946,134 @@ export default defineScript({
 
 </details>
 
-## building.space
+## building.occupancy
 
-A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id. Loads, schedules and `{occupants}` space tags read spaces.
+Each space's people beside the code table's count for its use: `density` with its citation, `tablePeople`, `designPeople`, `relation` (`table`, `equal`, `above`, `below`, or `unknown` with `unknownReason`), the recorded reason, `approval`, and `needsApproval` with `approvalClause` when fewer people than the table are designed for. An approval keeps the table count it was recorded against: when a new area or use raises that count, `approvalLapse` is `outgrown` and approval is needed again (record it with its new date). Give space ids, or none for every space read. Set a count and its reason with `building.editSpace`. States facts and what approval is needed, never that a count is approved by code. Example `room-occupancy-basis`.
 
 ```ts
-space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; use?: SpaceUseInput; id?: string }): string
+occupancy(ctx: ScriptContext, spaces?: readonly string[]): readonly SpaceOccupancy[]
+```
+
+Topics: occupancy, occupants, occupant count, occupant density, prescriptive occupancy, table count, people per 1,000 sq ft, owner count, override, justification, approval, statistical data, IMC 403.3.1.1, outdoor air, ventilation
+
+Search phrases: why does this room have fewer people than the code table, override the occupant count with a justification, occupant count needs approval
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Occupant counts beside the code table's. A room's use has a table density,
+ * and the table count (area × density, rounded) is what it is designed for
+ * until someone enters another number. This draws three rooms on one rooftop
+ * unit and shows the three cases:
+ *
+ * - an office at the table's count, nothing entered;
+ * - a classroom where the owner expects more people than the table;
+ * - a gym where the owner limits classes to 12 people. The table gives
+ *   5,000 sq ft × 7 per 1,000 sq ft = 35, so 12 needs approval.
+ *
+ * `building.occupancy` reads both counts, the reason and what still needs
+ * approval; the ventilation table prints the same words as footnotes. The
+ * gym's Ez for warm supply air and the unit's occupant diversity D are stored
+ * with their reasons too, so the system outdoor air doesn't depend on numbers
+ * typed into a calculation. D and a count below the table can both take off the
+ * same absent people, so the result warns of it. The counts, reasons and D here
+ * are made up.
+ *
+ * On a room of your own:
+ * `building.editSpace(ctx, id, { occupants: 12, occupantsBasis: { source: "owner_count", justification: "..." } })`.
+ */
+import { building, defineScript, mechanical, parts, units } from "@permitzip/bim-script";
+
+const UNIT = "occ-rtu-1";
+const ROOMS = ["sp-occ-office", "sp-occ-class", "sp-occ-gym"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "space", "zone"], calc: ["mech.ventilation_multi_zone"] },
+  notes: { publicNote: "Drew an office, a classroom and a gym on one rooftop unit, each occupant count with its reason." },
+  parameters: {
+    gym_people: { type: "number", label: "People the owner expects in the gym (the table gives 35)", default: 12 },
+  },
+  run(ctx, { gym_people }) {
+    // Drawn once: a second run finds the rooms and only edits the gym's count.
+    if (!ctx.model.find(UNIT)) {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      // Beside a building that is already there, not on top of it.
+      const clear = ctx.model.ofKind("space").length > 0;
+      const mmAt = (xFt: number, yFt: number) => ({ x: Math.round((clear ? 700_000 : 0) + xFt * 304.8), y: Math.round((clear ? 300_000 : 0) + yFt * 304.8) });
+      const at = (xFt: number, yFt: number) => ({ x: units.mm(mmAt(xFt, yFt).x), y: units.mm(mmAt(xFt, yFt).y) });
+      const outline = (x: number, w: number, d: number) => [at(x, 0), at(x + w, 0), at(x + w, d), at(x, d)];
+
+      const office = building.space(ctx, { id: "sp-occ-office", level, number: "T101", name: "OFFICE", use: "office_space", outline: outline(0, 40, 25) });
+      const classroom = building.space(ctx, {
+        id: "sp-occ-class", level, number: "T102", name: "CLASSROOM", use: "classroom_9_plus", outline: outline(50, 30, 30),
+        occupants: 36,
+        occupantsBasis: { source: "owner_count", justification: "Two sections share the room for testing", reference: "Owner's program" },
+      });
+      const gym = building.space(ctx, { id: "sp-occ-gym", level, number: "T103", name: "GYM", use: "gym_play_area", outline: outline(90, 100, 50) });
+
+      const box = parts.part("Occupancy example", { type: "Rooftop unit", category: "mechanical_equipment" });
+      box.box({ length: units.mm(2000), width: units.mm(2000), height: units.mm(1000) });
+      box.instanceParam("supply_cfm", { kind: "number", label: "Supply airflow", unit: "cfm", min: 0 });
+      box.instanceParam("outdoor_cfm", { kind: "number", label: "Outdoor airflow", unit: "cfm", min: 0 });
+      ctx.edit({ type: "place_part", partId: UNIT, typeId: "example.occupancy-rtu", partType: box.build(), levelId: level, position: mmAt(-12, 12), mark: "RTU-T1", values: { supply_cfm: 8000, outdoor_cfm: 2400 } });
+      for (const [spaceId, name, supply_cfm] of [[office, "Office", 1000], [classroom, "Classroom", 2000], [gym, "Gym", 5000]] as const) {
+        const zoneId = `zone-${spaceId}`;
+        ctx.edit({ type: "create_zone", zoneId, name: `Occupancy · ${name}`, purpose: "ventilation", spaceIds: [spaceId], servedBy: UNIT });
+        ctx.edit({ type: "set_element_values", elementIds: [zoneId], values: { supply_cfm } });
+      }
+    }
+
+    building.editSpace(ctx, "sp-occ-gym", {
+      occupants: gym_people,
+      occupantsBasis: {
+        source: "owner_count",
+        justification: `Classes are limited to ${gym_people} people`,
+        reference: "Owner's class schedule",
+        approval: { status: "requested", by: "Building official" },
+      },
+    });
+
+    ctx.report(
+      "Occupant counts",
+      building.occupancy(ctx, ROOMS).map((o) => ({
+        room: o.label,
+        category: o.category?.name ?? null,
+        per1000Ft2: o.density?.per1000Ft2 ?? null,
+        cite: o.density?.cite?.text ?? null,
+        table: o.tablePeople,
+        design: o.designPeople,
+        relation: o.relation,
+        needsApproval: o.needsApproval,
+        statement: o.statement,
+      })),
+    );
+
+    const system = (label: string) => {
+      const r = mechanical.ventilationMultiZone(ctx, { unitId: UNIT, standard: "imc" });
+      ctx.report(label, { ev: r.ev, vouCfm: r.vouCfm, votCfm: r.votCfm, diversity: r.occupantDiversity, supplyCases: r.supplyCases, warnings: r.issues.filter((i) => i.severity !== "info").map((i) => i.message) });
+    };
+    system("System outdoor air, Ez 1.0 and D 1.0");
+    mechanical.setAirDistribution(ctx, "sp-occ-gym", {
+      cooling: { value: 1, reason: "Ceiling supply of cool air" },
+      heating: { value: 0.8, reason: "Ceiling supply of warm air with ceiling return" },
+    });
+    mechanical.setOccupantDiversity(ctx, UNIT, { value: 0.8, reason: "The gym classes come from the classroom, so both are never full at once" });
+    system("System outdoor air with the stored Ez and D");
+  },
+});
+```
+
+</details>
+
+## building.space
+
+A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id. Loads, schedules and `{occupants}` space tags read spaces.
+
+```ts
+space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; occupantsBasis?: OccupantsBasis; use?: SpaceUseInput; id?: string }): string
 ```
 
 Topics: room, space, number, occupancy, occupants, space use
@@ -4172,13 +4295,13 @@ export default defineScript({
 
 ## building.editSpace
 
-With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
+With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `occupantsBasis` (why the count stands: `source`, `justification`, `reference`, `approval`; a new count without one drops the old reason), `ceilingHeight`, `slabToSlab`, or `note`.
 
 ```ts
 editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void
 ```
 
-Topics: retrace room, repair space boundary, refresh room from walls, edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, builtinUseId, link a use, own space use library, assign a space use, set room use
+Topics: occupant count, override occupants, justification, approval, owner count, retrace room, repair space boundary, refresh room from walls, edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, builtinUseId, link a use, own space use library, assign a space use, set room use
 
 <details><summary>Example script</summary>
 
@@ -4190,7 +4313,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });
-    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16 });
+    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16, occupantsBasis: { source: "fixed_seats", justification: "Table seats 16, no standing room", reference: "Furniture plan" } });
   },
 });
 ```
@@ -4737,10 +4860,10 @@ export default defineScript({
 
 ## building.spaceInWalls
 
-A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: ["wall"]) unless the script draws them first; the kit stops with "you didn't read walls" otherwise.
+A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants` with its `occupantsBasis`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: ["wall"]) unless the script draws them first; the kit stops with "you didn't read walls" otherwise.
 
 ```ts
-spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string
+spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; occupantsBasis?: OccupantsBasis; id?: string }): string
 ```
 
 Topics: rooms from walls, stem wall, wall below floor, room boundary, find rooms, room, space, trace rooms, enclosure, occupancy, space use

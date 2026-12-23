@@ -58,6 +58,8 @@ export interface ApprovalWaiting {
 export interface ApplyAccess {
   readonly modelId: string;
   readonly branch: string | null;
+  /** Where the branch's revision numbers started (`branchStartOf`); null on Main. */
+  readonly branchStart: string | null;
   readonly script: boolean;
   readonly privateNotes: boolean;
   /** Other lines of the model whose questions the call read (`reads.branchQuestions`), by id. */
@@ -129,6 +131,9 @@ export function applyApprovalHooks(): { waiting(where: ApprovalWaiting): void; a
   };
 }
 
+/** Whether an earlier result may be shown again. "renumbered": yes, but the branch was rebased since, so its revision numbers name other work. */
+export type ReplayAllowed = boolean | "renumbered";
+
 export interface ApplyLedgerOptions {
   readonly answerMs?: number;
   readonly now?: () => number;
@@ -148,8 +153,8 @@ export interface ApplyCall {
   readonly modelId: string | undefined;
   /** The apply itself, run once. */
   readonly work: () => Promise<ToolResult>;
-  /** Before an earlier apply's result is shown again: the caller may still read this model (refusal otherwise). */
-  readonly stillAllowed: (access: ApplyAccess | undefined) => Promise<boolean>;
+  /** Before an earlier apply's result is shown again: the caller may still read this model (refusal otherwise), and its revisions still count from where they did. */
+  readonly stillAllowed: (access: ApplyAccess | undefined) => Promise<ReplayAllowed>;
 }
 
 export interface ApplyLedger {
@@ -167,7 +172,7 @@ export function refusedReplay(state: "pending" | "ended" | "unknown"): ToolResul
   });
 }
 
-interface Receipt { readonly action?: unknown; readonly status?: unknown; readonly kind?: unknown; readonly exported_files?: unknown }
+interface Receipt { readonly action?: unknown; readonly status?: unknown; readonly kind?: unknown; readonly revision?: unknown; readonly exported_files?: unknown }
 
 function receiptOf(result: ToolResult): Receipt {
   const first = result.content[0];
@@ -186,8 +191,28 @@ function statusOf(result: ToolResult): string | undefined {
 }
 
 /**
- * A saved model edit pins the revision it was previewed on, so the same call
- * again can only be a retry. A branch action (rebase, propose a merge,
+ * The answer to an apply sent again: its first result, unless that is an edit saved before a rebase renumbered the
+ * branch. The save may have been undone and folded away, and an outside client's fresh output on the reused number
+ * is the same call as a retry, so the old receipt can't be shown as if it still held.
+ */
+export function replayedResult(result: ToolResult, allowed: ReplayAllowed): ToolResult {
+  if (allowed === false) return refusedReplay(statusOf(result) === "pending" ? "pending" : "ended");
+  const { status, kind, revision } = receiptOf(result);
+  if (allowed === true || status !== "saved" || kind === "branch_action") return result;
+  return json({
+    status: "refused",
+    code: "branch_rebased",
+    message: `This exact apply was already saved${typeof revision === "number" ? ` as Rev ${revision}` : ""}, but the branch has been rebased since and its revisions are numbered again, so that save may no longer be on it. This call saved nothing.`,
+    next: "Read the branch first. If the change is missing, run bim_run_script again and send the new apply_with.args unchanged. A client that can't send branch_start, or that runs scripts itself, gives the output a new label first.",
+    nothing_changed: true,
+  });
+}
+
+/**
+ * A saved model edit pins the revision it was previewed on and where its
+ * branch's numbers started (`branch_start`), so the same call again can only
+ * be a retry. An outside client's call may carry no start: `replayedResult`
+ * refuses that one after a rebase. A branch action (rebase, propose a merge,
  * comment, close, checkout) can be asked for again with the same arguments
  * after other work: it must run, not read the last one's "saved".
  */
@@ -305,7 +330,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
 
   async function shown(call: ApplyCall, access: ApplyAccess | undefined, result: ToolResult, applyId?: string, budgetMs = APPLY_ANSWER_MS): Promise<ToolResult> {
     const kept = ended.get(call.key);
-    let allowed = false;
+    let allowed: ReplayAllowed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // A slow authorization read must not turn a status poll into a client timeout.
@@ -319,7 +344,8 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (!allowed) return refusedReplay(statusOf(result) === "pending" ? "pending" : "ended");
+    const answer = replayedResult(result, allowed);
+    if (answer !== result) return answer;
     // A waiting poll and a later retry must both pass the read check before
     // consuming a one-shot result, even when the action itself ended refused.
     // A second reader may already have consumed it and started new work.

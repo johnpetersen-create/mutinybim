@@ -175,6 +175,22 @@ const sameLine = (a: SeamEdge, b: SeamEdge): boolean =>
   Math.abs(a.dx - b.dx) <= DIRECTION_TOL && Math.abs(a.dy - b.dy) <= DIRECTION_TOL && Math.abs(a.dz - b.dz) <= DIRECTION_TOL &&
   Math.abs(a.fx - b.fx) <= LINE_TOL_MM && Math.abs(a.fy - b.fy) <= LINE_TOL_MM && Math.abs(a.fz - b.fz) <= LINE_TOL_MM;
 
+/** Nearby lines can form a chain. Only the edges present on this stretch must fit within one tolerance. */
+function shareLine(active: readonly SeamEdge[]): boolean {
+  if (active.length === 2 && active[0] && active[1]) return sameLine(active[0], active[1]);
+  for (const [value, tol] of AXES) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const e of active) {
+      const v = value(e);
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+      if (max - min > tol) return false;
+    }
+  }
+  return true;
+}
+
 /** The groups of two or more left by sorting on a value and parting wherever it jumps by more than `tol`. */
 function splitBy(edges: SeamEdge[], value: (e: SeamEdge) => number, tol: number): SeamEdge[][] {
   edges.sort((a, b) => value(a) - value(b));
@@ -221,7 +237,7 @@ function cutLine(line: readonly SeamEdge[]): Array<[SeamEdge, EdgeStretches]> {
     const mid = (a + b) / 2;
     for (let e = byStart[next]; e && lo(e) <= mid; e = byStart[++next]) active.push(e);
     active = active.filter((e) => hi(e) >= mid);
-    if (active.length < 2 || !isFlat(active.map(wedgeOf))) continue;
+    if (active.length < 2 || !shareLine(active) || !isFlat(active.map(wedgeOf))) continue;
     for (const e of active) {
       const list = seams.get(e) ?? [];
       const last = list[list.length - 1];

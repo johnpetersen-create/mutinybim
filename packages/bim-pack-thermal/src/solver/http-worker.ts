@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ElementId } from "@permitzip/bim-kernel";
-import { compileModelToEpJson } from "../epjson/compiler";
+import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  refusedVentilationRun,
   solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
@@ -72,9 +73,14 @@ export class HttpThermalSolver implements ThermalSolver {
     const epw = options.annual?.weather?.epwText ?? options.annual?.epwText ?? request.epwText;
     const weatherFileRun = options.annual !== undefined || (options.runWeatherFilePeriod ?? (epw !== undefined));
     // A weather file alone does not put a RunPeriod in the EnergyPlus document.
-    const compiled = compileModelToEpJson(request.model, weatherFileRun
-      ? { ...options, annual: { ...options.annual, epwText: epw } }
-      : options);
+    let compiled: EpJsonCompileResult;
+    try {
+      compiled = compileModelToEpJson(request.model, weatherFileRun
+        ? { ...options, annual: { ...options.annual, epwText: epw } }
+        : options);
+    } catch (error) {
+      return refusedVentilationRun(error, { engine: this.engine, engineVersion: this.engineVersion, model: request.model, startMs });
+    }
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
@@ -246,6 +252,7 @@ export class HttpThermalSolver implements ThermalSolver {
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
+        ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,

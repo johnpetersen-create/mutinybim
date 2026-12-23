@@ -2,6 +2,9 @@
   "extends": "./tsconfig.bim.json",
   "compilerOptions": {
     "paths": {
+      "@permitzip/bim-kernel/audience": [
+        "./bim-kernel/src/audience.ts"
+      ],
       "@permitzip/bim-kernel": [
         "./bim-kernel/src/index.ts"
       ],
@@ -105,6 +108,7 @@
   },
   "include": [],
   "files": [
+    "./bim-kernel/src/audience.ts",
     "./bim-kernel/src/basis/index.ts",
     "./bim-kernel/src/blocks/index.ts",
     "./bim-kernel/src/calc-sheets/index.ts",

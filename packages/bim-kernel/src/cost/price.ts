@@ -459,6 +459,7 @@ function resolveAcrossSystems(
   elements: Readonly<Record<string, BimElement>>,
   totalsBySystem: ReadonlyMap<string, readonly TakeoffTotal[]>,
   hasRate: (line: TakeoffTotal) => boolean,
+  linesFor: (id: string, system: string) => ReturnType<typeof takeoffElementLines>,
 ): AcrossSystems {
   if (totalsBySystem.size < 2) return ONE_SYSTEM;
   const ratedKeys = new Map([...totalsBySystem].map(([system, totals]) => [system, new Set(totals.filter(hasRate).map((l) => l.key))] as const));
@@ -469,7 +470,7 @@ function resolveAcrossSystems(
   for (const el of elementValues(elements)) {
     const codes = resolveClassification(elements, el)
       .filter((c) => totalsBySystem.has(c.system))
-      .map(({ system, code }) => ({ system, code, lines: takeoffElementLines(elements, el.id, { system }) }))
+      .map(({ system, code }) => ({ system, code, lines: linesFor(el.id, system) }))
       .filter((c) => c.lines.length > 0);
     if (codes.length < 2) continue;
     const rated = codes.filter((c) => c.lines.some((l) => ratedKeys.get(c.system)?.has(l.key)));
@@ -526,6 +527,7 @@ function findPricedTwice(
   elements: Readonly<Record<string, BimElement>>,
   priced: ReadonlyMap<string, ReadonlyMap<string, { readonly system: string; readonly code: string; readonly measure: string }>>,
   skip: ReadonlySet<string>,
+  linesFor: (id: string, system: string) => ReturnType<typeof takeoffElementLines>,
 ): readonly PricedTwice[] {
   const found = new Map<string, { readonly system: string; readonly code: string; readonly classId: string | null; readonly measures: readonly string[]; readonly ids: string[] }>();
   for (const [system, byKey] of priced) {
@@ -538,7 +540,7 @@ function findPricedTwice(
     if (![...measuresOf.values()].some((m) => m.size > 1)) continue;
     for (const el of elementValues(elements)) {
       if (skip.has(el.id)) continue;
-      const own = takeoffElementLines(elements, el.id, system === "" ? {} : { system });
+      const own = linesFor(el.id, system);
       const hits = own.flatMap((l) => byKey.get(l.key) ?? []);
       const first = hits[0];
       if (!first || hits.length < 2) continue;
@@ -587,6 +589,7 @@ export function evaluatePriceTakeoff(
     const selectorByMeasure = new Map<string, CostRate[]>();
     const systems = new Set<string>();
     const ratedCodes = new Set<string>();
+    const classCodes = new Map<string, Set<string>>();
     for (const r of rates) {
       if (r.unitRate.currency !== source.currency) {
         throw new Error(`Price list ${source.id} is in ${source.currency} but a rate for ${rateTargetLabel(r)} is in ${r.unitRate.currency}. Fix the rate in the list.`);
@@ -595,6 +598,10 @@ export function evaluatePriceTakeoff(
         systems.add(r.classification.system);
         const codeKey = `${r.classification.system}\u0000${r.classification.code}`;
         ratedCodes.add(codeKey);
+        if (r.classId !== undefined) {
+          const { system, code } = r.classification;
+          classCodes.set(system, (classCodes.get(system) ?? new Set<string>()).add(code));
+        }
         const byCode = ratesByCode.get(codeKey);
         if (byCode) byCode.push(r);
         else ratesByCode.set(codeKey, [r]);
@@ -714,10 +721,16 @@ export function evaluatePriceTakeoff(
         totals = takeoffTotals(model.elements, { system });
         takeoffBySystem?.set(system, totals);
       }
+      const splitByClass = classCodes.get(system);
+      if (splitByClass) totals = takeoffTotals(model.elements, { system, splitByClass });
       systemTotalsCache.set(system, totals);
       classifiedGroupsSeen += totals.filter((l) => l.group.classification).length;
     }
-    const across = resolveAcrossSystems(model.elements, systemTotalsCache, (line) => classifiedRatesFor(line).length > 0);
+    const linesFor = (id: string, system: string) => {
+      const splitByClass = classCodes.get(system);
+      return takeoffElementLines(model.elements, id, system === "" ? {} : splitByClass ? { system, splitByClass } : { system });
+    };
+    const across = resolveAcrossSystems(model.elements, systemTotalsCache, (line) => classifiedRatesFor(line).length > 0, linesFor);
     unpriced.push(...across.conflicts);
 
     for (const [system, all] of systemTotalsCache) {
@@ -734,7 +747,8 @@ export function evaluatePriceTakeoff(
           else if (line.elementCount > seen.elementCount) seen.elementCount = line.elementCount;
           continue;
         }
-        const groupKey = `${codeKey}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}`;
+        const classKey = classCodes.get(system)?.has(c.code) ? line.classId ?? "" : "";
+        const groupKey = `${codeKey}\u0000${line.stageId ?? ""}\u0000${line.typeId ?? ""}\u0000${line.sizeGroup ?? ""}\u0000${line.systemId ?? ""}\u0000${classKey}`;
         const bucket = ratedGroups.get(groupKey);
         if (bucket) bucket.push(line);
         else ratedGroups.set(groupKey, [line]);
@@ -916,7 +930,7 @@ export function evaluatePriceTakeoff(
           (a.sizeGroup ?? "").localeCompare(b.sizeGroup ?? "") ||
           (a.systemId ?? "").localeCompare(b.systemId ?? ""),
       );
-    const pricedTwice = findPricedTwice(model.elements, pricedKeys, across.conflictIds);
+    const pricedTwice = findPricedTwice(model.elements, pricedKeys, across.conflictIds, linesFor);
     const priced: PricedTakeoff = {
       source: {
         id: source.id,

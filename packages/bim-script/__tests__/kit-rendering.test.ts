@@ -588,7 +588,32 @@ describe("bim-script rendering kit", () => {
           r.walkthroughPreset({
             id: "v-walk-partner", name: "Walk together", roomName: "Lobby",
             startOffset: [units.m(3), units.m(-1)], lookDirectionDeg: 180,
+            course: {
+              guide: { name: "Scout", speedMps: 1.25 },
+              checkpoints: [
+                { label: "Start", offset: [units.m(1), units.m(-1)] },
+                { label: "Finish", offset: [units.m(-2), units.m(1)] },
+              ],
+            },
           });
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: { checkpoints: [
+              { label: "Start", offset: [units.m(0), units.m(0)] },
+              { label: "Beyond", offset: [units.m(0), units.m(6)] },
+            ] },
+          })).toThrow(/checkpoint 2 falls outside/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: { checkpoints: [] },
+          })).toThrow(/2 to 32/);
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", course: {
+              guide: { name: "Scout", speedMps: 12 },
+              checkpoints: [
+                { label: "Start", offset: [units.m(0), units.m(0)] },
+                { label: "End", offset: [units.m(0), units.m(1)] },
+              ],
+            },
+          })).toThrow(/speedMmPerSec/);
           expect(() => r.walkthroughPreset({
             roomName: "Lobby", startOffset: [units.m(6), units.m(0)],
           })).toThrow(/outside the room/);
@@ -608,7 +633,7 @@ describe("bim-script rendering kit", () => {
 
       const base = emptyModel("realistic-views");
       const out = await runScript(script, {
-        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES]),
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
         values: {},
         scriptHash: "sha256:realistic-views",
       });
@@ -640,6 +665,11 @@ describe("bim-script rendering kit", () => {
       const partner = model.elements["v-walk-partner"] as ViewElement;
       expect(partner.props?.camera3d?.eye).toEqual({ x: 8000, y: 2000, z: 1680 });
       expect(partner.props?.camera3d?.target.x).toBeLessThan(8000);
+      expect(lobbyWalk.props?.walkCourse).toBeUndefined();
+      expect(partner.props?.walkCourse).toEqual({
+        version: 1, radiusMm: 800, guide: { name: "Scout", speedMmPerSec: 1250 },
+        checkpoints: [{ label: "Start", x: 6000, y: 2000, z: 0 }, { label: "Finish", x: 3000, y: 4000, z: 0 }],
+      });
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
       expect(lobbyWalk.props?.walkProfile).toBeUndefined();
       expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });

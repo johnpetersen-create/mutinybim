@@ -21,8 +21,8 @@ import { clashSize, convexHull2, wallHeightsAt } from "./shapes";
  * may be cut there.
  */
 
-/** Wall axes, wall thicknesses and what stands in a wall are each stored to the whole mm, so a member as deep as its studs can read this much over (1/16 in.). */
-const FIT_SLACK_MM = 25.4 / 16;
+/** Wall axes, wall thicknesses and what stands in a wall are each stored to the whole mm, so a member as deep as its studs, or a box seated on a face, can read this much over (1/16 in.). */
+export const FIT_SLACK_MM = 25.4 / 16;
 /** Boards on a face that a device mounted on it is let through. Anything thicker, such as a brick veneer, isn't a board. */
 const MAX_BOARDS_MM = 2 * 25.4;
 
@@ -128,9 +128,11 @@ function heightsOf(outline: readonly { readonly x: number; readonly y: number }[
  * Null, so the clash stays as it was, for anything else: what crosses or
  * leaves through a face, what comes out of the wall's end where no other wall
  * meets it, or lies half in its top or base (a steep line may pass through
- * those), and what meets one of the wall's openings.
+ * those), and what meets one of the wall's openings. Null too for a part that
+ * declares its own pocket, which decides for it. `pastPocket` says the caller
+ * read that pocket and the part only sits too deep for it, so the studs decide.
  */
-export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readonly Convex[], wall: Wall, wallBox: Aabb): StudSpaceFit {
+export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readonly Convex[], wall: Wall, wallBox: Aabb, pastPocket = false): StudSpaceFit {
   const layers = studBands(model, wall);
   if (!layers) return null;
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
@@ -138,11 +140,10 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   if (!length) return null;
   const across = (p: { readonly x: number; readonly y: number }) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / length;
 
-  // A part's own declared pocket decides for it (`fitsWallRecess`).
   let mount: 1 | -1 | 0 = 0;
   if (el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id) {
     const type = model.elements[el.typeId];
-    if (type?.kind !== "part_type" || wallRecessOf(type.definition) || hostState(model, el).status !== "seated") return null;
+    if (type?.kind !== "part_type" || (!pastPocket && wallRecessOf(type.definition)) || hostState(model, el).status !== "seated") return null;
     mount = el.host.side;
   }
 
@@ -202,6 +203,22 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   };
 }
 
+/**
+ * Whether a convex outline on a wall's face (stations and elevations) stays between the wall's base and its top all
+ * along, give or take `slackMm`: under a slope, and on both sides of a step. What is past the wall's ends isn't read.
+ */
+export function withinWallHeights(wall: Wall, wallBox: Aabb, length: number, outline: readonly { readonly x: number; readonly y: number }[], slackMm: number): boolean {
+  const xs = outline.map((q) => q.x), from = Math.max(0, Math.min(...xs)), to = Math.min(length, Math.max(...xs));
+  // Read each slope change exactly, including peaks and valleys, and sample both sides of steps.
+  const steps = (wallBodyProfile(wall) ?? []).flatMap((q) => [q.atMm - 0.5, q.atMm, q.atMm + 0.5]);
+  return [...xs, ...steps].every((s) => {
+    if (s < from || s > to) return true;
+    const own = wallHeightsAt(wall, { box: wallBox }, s);
+    const [low, high] = heightsOf(outline, s);
+    return low >= own.baseMm - slackMm && high <= own.topMm + slackMm;
+  });
+}
+
 /** Whether it leaves the wall only where the framing carries on, and meets none of the wall's openings. `outline` is its outline on the wall's face, in stations and elevations. */
 function staysIn(model: ModelState, el: BimElement, wall: Wall, wallBox: Aabb, length: number, outline: readonly { readonly x: number; readonly y: number }[], steep: boolean): boolean {
   if (outline.length < 3) return false;
@@ -211,16 +228,7 @@ function staysIn(model: ModelState, el: BimElement, wall: Wall, wallBox: Aabb, l
     if (reach.x0 < -FIT_SLACK_MM && (ends?.[0].style ?? "free") === "free") return false;
     if (reach.x1 > length + FIT_SLACK_MM && (ends?.[1].style ?? "free") === "free") return false;
   }
-  if (!steep) {
-    // Both edges are straight between these stations, so nothing is missed between them. A step is read from both sides.
-    const steps = (wallBodyProfile(wall) ?? []).flatMap((q) => [q.atMm - 0.5, q.atMm + 0.5]);
-    for (const s of [...outline.map((q) => q.x), ...steps]) {
-      if (s < Math.max(0, reach.x0) || s > Math.min(length, reach.x1)) continue;
-      const own = wallHeightsAt(wall, { box: wallBox }, s);
-      const [low, high] = heightsOf(outline, s);
-      if (low < own.baseMm - FIT_SLACK_MM || high > own.topMm + FIT_SLACK_MM) return false;
-    }
-  }
+  if (!steep && !withinWallHeights(wall, wallBox, length, outline, FIT_SLACK_MM)) return false;
   const org = organizationOf(model);
   for (const v of hostVoidsOf(model.elements, wall.id)) {
     const cut = model.elements[v.elementId];

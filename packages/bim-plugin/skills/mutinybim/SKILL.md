@@ -66,8 +66,11 @@ commands, one undo step) or **part types**. The core tools are:
    "touched" | "level" | "all", types: ["hard", "self", "soft", "clearance",
    "dedicated_space", "ceiling", "placement", "connectors", "junctions"],
    min_severity: "error" | "warning" | "info", detail: "summary" | "compact" | "full",
-   tolerance_in, soft_clearance_in, structure_clearance_in, max_findings }`
-   for immediate clash feedback on the previewed edits without saving.
+   tolerance_in, soft_clearance_in, structure_clearance_in, only_rules, ids,
+   involving, id_prefix, max_findings, offset }`
+   for immediate clash feedback on the previewed edits without saving. A report
+   with `next_offset` has more: pass it as `offset` to read on, and start again
+   if the report's `revision` changes between calls.
    `"hard"` is a type, not a severity; "changed" is `scope: "touched"`. Inside
    a script, `checks.clashes(ctx, spec)` and `checks.clashReport(ctx, spec)`
    support the same filters. Tell the person in plain words what the

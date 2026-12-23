@@ -99,10 +99,10 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 5 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 6 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 4 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 5 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
@@ -271,6 +271,7 @@ Built in.
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
 | `energy-code-option-missing` | warning | 1 | `default`, `issue` | limits: the project's energy code of record: mechanical.energyCode(ctx), changed with mechanical.saveEnergyCode | A unit is past an energy-code threshold without the option it requires |
+| `occupancy-below-table` | warning | 1 | `default`, `issue` | none | A room has fewer people than its use's table count, with no approval recorded |
 | `control-point-no-device` | error | 1 | `default`, `issue` | none | A control point whose device or equipment section is gone |
 | `control-point-no-controller` | error | 1 | `default`, `issue` | none | A control point with no controller |
 | `control-terminal-used-twice` | error | 1 | `default`, `issue` | none | Two control points on one controller terminal |

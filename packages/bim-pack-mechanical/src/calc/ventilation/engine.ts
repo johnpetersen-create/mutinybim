@@ -16,6 +16,7 @@ import {
   type ZoneStandardVentilation,
   type ZoneVentilation,
 } from "./kernel-seam";
+import { storedEz, type StoredEz } from "../../fields/ventilation-inputs";
 import { useRowCite, ventilateUnderStandard, type SpaceVentilationOverrides, type VentilationUseRow, type VentilationUseSource } from "./space";
 import { DEFAULT_EZ, resolveGoverningStandard, standardCite, VENTILATION_PACK_VERSION, VENTILATION_STANDARDS } from "./standards";
 
@@ -42,6 +43,13 @@ export interface VentilationEngineOptions {
 
 /** Unit parameters read as the serving unit's outdoor air, first found wins. */
 export const UNIT_OUTDOOR_AIR_PARAMS = ["outdoor_cfm", "oa_cfm", "outdoor_air_cfm"] as const;
+
+/** What a space's stored Ez values read as in the inputs list ("Ez cooling 1 (default), heating 0.8 (warm ceiling supply): heating governs"). */
+export function ezCasesText(stored: StoredEz): string {
+  const one = (name: string, v: StoredEz["cooling"]): string => `${name} ${v ? `${v.value} (${v.reason || "no reason given"})` : `${DEFAULT_EZ} (default, none stored)`}`;
+  const governs = (stored.heating?.value ?? DEFAULT_EZ) < (stored.cooling?.value ?? DEFAULT_EZ) ? "heating" : "cooling";
+  return `Ez ${one("cooling", stored.cooling)}, ${one("heating", stored.heating)}: ${governs} governs`;
+}
 
 const WHOLE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const fmtFt2 = (m2: number): string => WHOLE.format(convert(m2, "m2", "ft2"));
@@ -86,7 +94,8 @@ export class VentilationEngine implements VentilationReader {
     const hit = this.fingerprints.get(space);
     if (hit && hit.areaM2 === areaM2) return hit.key;
     const use = pinnedUse(space);
-    const key = JSON.stringify([areaM2 === null ? null : Math.round(areaM2 * 1e6), space.occupants ?? null, space.use?.libraryId ?? null, space.use?.useId ?? null, use?.revision ?? null, use?.occupantsPerM2 ?? null, this.overrides[space.id] ?? null, spaceLabel(space)]);
+    const ez = storedEz(space);
+    const key = JSON.stringify([areaM2 === null ? null : Math.round(areaM2 * 1e6), space.occupants ?? null, space.use?.libraryId ?? null, space.use?.useId ?? null, use?.revision ?? null, use?.occupantsPerM2 ?? null, this.overrides[space.id] ?? null, spaceLabel(space), ...(ez ? [ez] : [])]);
     this.fingerprints.set(space, { areaM2, key });
     return key;
   }
@@ -118,8 +127,11 @@ export class VentilationEngine implements VentilationReader {
     if (basis.occupants === null) inputs.push("occupants: none typed and no default density");
     else if (basis.occupantsBasis === "typed") inputs.push(`occupants ${basis.occupants} (typed)`);
     else inputs.push(`occupants ${basis.occupants} from the use's default density${row?.occupantsPer1000Ft2 ? ` of ${row.occupantsPer1000Ft2.value} per 1,000 ft² (${row.occupantsPer1000Ft2.cite.code}${row.occupantsPer1000Ft2.cite.edition ? ` ${row.occupantsPer1000Ft2.cite.edition}` : ""} ${row.occupantsPer1000Ft2.cite.clause})` : ""}`);
-    const overrides = this.overrides[space.id];
+    const stored = storedEz(space);
+    const given = this.overrides[space.id];
+    const overrides = stored ? { ...given, ezCases: stored } : given;
     if (overrides?.ez) inputs.push(`Ez ${overrides.ez.value} (override: ${overrides.ez.reason})`);
+    else if (stored) inputs.push(ezCasesText(stored));
 
     const standards = Object.fromEntries(
       VENTILATION_STANDARD_IDS.map((id): [VentilationStandardId, SpaceStandardVentilation] => {

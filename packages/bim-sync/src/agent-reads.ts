@@ -55,6 +55,8 @@ import {
   loadAnchorOf,
   pinnedUse,
   runEndOf,
+  departsFromTable,
+  occupancyOf,
   spaceBasis,
   linkAdapterId,
   linkServing,
@@ -331,6 +333,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
     case "space": {
       const level = el.levelId ? model.elements[el.levelId] : undefined;
       const basis = spaceBasis(model.elements, el);
+      const occupancy = occupancyOf(model.elements, el.id);
       const use = pinnedUse(el);
       return {
         number: el.number,
@@ -340,6 +343,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(basis.occupants !== null
           ? { occupants: basis.occupants, occupants_from: basis.occupantsBasis === "typed" ? "typed" : "use default" }
           : {}),
+        ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
         ...(use ? { use: use.name, use_id: use.useId } : {}),
       };
     }

@@ -289,9 +289,12 @@ export function ifcCensus(stepText: string): IfcCensus {
   const shapesOf = (e: ReadEntity | undefined, type: boolean): readonly number[] => {
     const shape = refs(e?.args[6]);
     const reps = type ? shape.flatMap((m) => refs(step.entities.get(m)?.args[1])) : shape.flatMap((s) => refs(step.entities.get(s)?.args[2]));
-    return reps.filter((r) => refs(step.entities.get(r)?.args[3]).length > 0);
+    return reps.filter((r) => refs(step.entities.get(r)?.args[3]).some((item) => step.entities.has(item)));
   };
-  const isBody = (rep: number): boolean => !NOT_BODY.test(text(step.entities.get(rep)?.args[1]) ?? "");
+  const isBody = (rep: number): boolean => {
+    const args = step.entities.get(rep)?.args;
+    return !NOT_BODY.test(text(args?.[1]) ?? "") && !/^(Curve2D|Annotation2D|BoundingBox)$/i.test(text(args?.[2]) ?? "");
+  };
 
   const bodied = new Set<string>();
   const rows = objects.map((o) => {

@@ -41,6 +41,7 @@ const COMPLETE: Readonly<Record<string, BimElement>> = {
   cap: assume("cap_rate", 0.06),
   soft: assume("soft_cost_fraction", 0.2),
 };
+const criteria = { id: "t", version: "1", title: "Test", electrical: { branchVoltageDropPct: 3, feederVoltageDropPct: 2, combinedVoltageDropPct: 5, powerFactor: 1, ambientC: 30 } };
 const without = (...keys: readonly string[]) => run([AREA, ...Object.entries(COMPLETE).flatMap(([k, el]) => (keys.includes(k) ? [] : [el]))]);
 
 describe("hard cost when some quantities are priced", () => {
@@ -96,6 +97,17 @@ describe("an input nobody recorded", () => {
     expect(r.missing).toEqual(["No vacancy recorded, so none is taken off the rent", "No soft cost recorded, so none is in the total cost"]);
   });
 
+  it("counts zero rent and full operating cost when none of the floor area is rentable", () => {
+    const area = record("PA", DEVELOPMENT_KIND.programArea, { [DEVELOPMENT_VALUE.area]: 1000, [DEVELOPMENT_VALUE.rentableFraction]: 0 });
+    const inputs = [area, ...Object.values(COMPLETE)];
+    const r = run(inputs);
+    expect([r.grossArea, r.rentableArea]).toEqual([1000, 0]);
+    expect([r.rentCollected?.minor, r.operatingCost?.minor, r.noi?.minor]).toEqual([0, 8_000_000, -8_000_000]);
+    expect(r.missing).toEqual([]);
+    const out = withPackSet(SET, () => PRO_FORMA_CALC.execute({ costSourceId: "zo.book", reader: "o" }, { code: null, criteria, model: modelOf(inputs) }));
+    expect(out.ok && out.output.detail).toMatchObject({ rentCollected: { minor: 0 }, noi: { minor: -8_000_000 } });
+  });
+
   it("takes a recorded 0 as an answer, and names a blank record once", () => {
     const rest = [COMPLETE.rent!, COMPLETE.opex!, COMPLETE.cost!, COMPLETE.cap!, COMPLETE.soft!];
     expect(run([AREA, ...rest, assume("vacancy", 0)]).missing).toEqual([]);
@@ -103,7 +115,6 @@ describe("an input nobody recorded", () => {
   });
 
   it("reaches the calc's reader: gaps as warnings, the choice of hard cost as information", () => {
-    const criteria = { id: "t", version: "1", title: "Test", electrical: { branchVoltageDropPct: 3, feederVoltageDropPct: 2, combinedVoltageDropPct: 5, powerFactor: 1, ambientC: 30 } };
     const out = withPackSet(SET, () => PRO_FORMA_CALC.execute({ costSourceId: "zo.book", reader: "o", hardCostFrom: "priced_quantities" }, { code: null, criteria, model: modelOf([AREA, COMPLETE.rent!, COMPLETE.cost!, COMPLETE.vacancy!, COMPLETE.soft!, wall("w1", 0, "W1")]) }));
     expect(out.ok && out.output.issues.map((i) => i.severity)).toEqual(["warning", "info"]);
     expect(out.ok && out.output.values.find((v) => v.key === "hard_cost")?.value).toBe("$3,000.00");

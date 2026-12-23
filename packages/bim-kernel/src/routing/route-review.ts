@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { reviewPartition } from "../responsibility/context";
 import { asElementId, type BimElement, type ModelState } from "../types";
 import { linksOf, segmentAxisLengthMm } from "./geometry";
 import { systemRules } from "./rules";
@@ -120,7 +121,7 @@ export function reviewRouteSelection(model: Pick<ModelState, "revision" | "eleme
   const rules = systemRules(sys.systemKind);
   return {
     kind: "native_route_review" as const, revision: model.revision,
-    system: { id: sys.id, name: sys.name, kind: sys.systemKind, domain: sys.domain, discipline: rules.discipline },
+    system: { id: sys.id, name: sys.name, kind: sys.systemKind, domain: sys.domain, discipline: rules.discipline, reviewDiscipline: reviewPartition(sys).discipline },
     members: members.map((row) => row.kind === "run_segment" ? {
       id: row.id, kind: row.kind, levelId: row.levelId, size: size(row.size), axisLength: mm(segmentAxisLengthMm(row)),
     } : { id: row.id, kind: row.kind, levelId: row.levelId, fitting: row.fittingType, family: row.family ?? null,

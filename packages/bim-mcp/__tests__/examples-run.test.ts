@@ -104,6 +104,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]));
   });
 
+  it.each(["slat spacing", "linear feet of slats", "baffle ceiling count"])("repeating-assembly: find the takeoff for '%s'", (query) => {
+    expect(searchReference(query, 3).map((hit) => hit.name)).toContain("cost.repeatingAssembly");
+  });
+
+  it("repeating-assembly: two pitches on the same soffit and no stock for incomplete declarations", async () => {
+    const { model, report } = await run("repeating-assembly");
+    const [face] = ofKind(model, "ceiling");
+    expect(face?.kind).toBe("ceiling");
+    expect(report?.map((row) => row.value)).toMatchObject([
+      { faceId: face?.id, count: 20, installedLength: units.m(60), stockPieces: 22, buyLength: units.m(66) },
+      { faceId: face?.id, count: 16, installedLength: units.m(48), stockPieces: 18, buyLength: units.m(54) },
+      { status: "not_assessed", reason: expect.stringContaining("pitch") },
+      { status: "not_assessed", reason: expect.stringContaining("convention") },
+    ]);
+  });
+
   it("passage-widths identifies the 900 mm door as the limiting modeled section", async () => {
     const { report } = await run("passage-widths");
     expect(report?.[0]?.value).toMatchObject({
@@ -365,6 +381,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(printed).toContain("FP-02");
     expect(printed.match(/Not sprinklered \[drawn\]/g)).toHaveLength(2);
     expect(printed).not.toContain("[specified]");
+  }, 120_000);
+
+  it("clash-pages reads every hard clash once, then only S-604's", async () => {
+    const model = freshShowcase();
+    const { preview } = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["clash-pages"] ?? "", {
+      repoRoot: REPO_ROOT, apply: false, clashes: { scope: "all", types: ["hard"], max_findings: 100 },
+    });
+    const whole = preview?.clashes as ClashReport;
+    expect(whole.total).toBeGreaterThan(100);
+    expect(whole).toMatchObject({ shown: 100, next_offset: 100, filtered_by: ["types"] });
+    expect(preview?.report).toEqual([
+      expect.objectContaining({ value: expect.objectContaining({ read: whole.total, pages: Math.ceil(whole.total / 100) }) }),
+      expect.objectContaining({ value: { total: 2, pairs: expect.arrayContaining([["s604-br-1", "s604-sa-high-s1"], ["s604-fc-5", "s604-w-1"]]) } }),
+    ]);
   }, 120_000);
 
   it("hollow-part-clash finds HB-1's opening clear and a pipe through its side, as the clashes option does", async () => {
@@ -999,6 +1029,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(unit?.value).not.toHaveProperty("ratedBtuh");
     expect(unit?.value).not.toHaveProperty("totalBtuh");
     expect(result.model.elements).toEqual(start.elements);
+  }, 120_000);
+
+  it("room-occupancy-basis reads the table count beside each design count and uses the stored Ez and D", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["room-occupancy-basis"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [counts, plain, stored] = result.report as readonly { label: string; value: unknown }[];
+    // Office 1,000 ft² × 5 / 1,000 = 5; classroom 900 × 35 / 1,000 = 31.5 → 32; gym 5,000 × 7 / 1,000 = 35.
+    expect(counts?.value).toMatchObject([
+      { room: "T101 OFFICE", per1000Ft2: 5, table: 5, design: 5, relation: "table", needsApproval: false },
+      { room: "T102 CLASSROOM", per1000Ft2: 35, table: 32, design: 36, relation: "above", needsApproval: false },
+      { room: "T103 GYM", per1000Ft2: 7, table: 35, design: 12, relation: "below", needsApproval: true, statement: expect.stringMatching(/^12 people entered, 23 fewer than the table's 35\. Owner's count: Classes are limited to 12 people\..*Approval requested from Building official, not granted yet \(IMC 2021 403\.3\.1\.1, Exception/) },
+    ]);
+    // Vou = Σ Rp·Pz + Σ Ra·Az = (25 + 360 + 240) + (60 + 108 + 900) = 1,693 cfm, then 0.8 × 625 + 1,068 = 1,568 cfm.
+    expect(plain?.value).toMatchObject({ vouCfm: 1693, diversity: null, supplyCases: null });
+    expect(stored?.value).toMatchObject({ vouCfm: 1568, diversity: { value: 0.8, stored: 0.8, used: true }, supplyCases: { governing: "heating" }, warnings: [expect.stringMatching(/^This outdoor air counts fewer people than the table in T103 GYM\./), expect.stringMatching(/^The same absent people may be credited twice: D = 0\.8/)] });
+    expect(result.model.elements["sp-occ-gym"]).toMatchObject({ occupants: 12, occupantsBasis: { source: "owner_count", approval: { status: "requested" } } });
   }, 120_000);
 
   it("school-ventilation draws the M-306 school rooms clear of the Showcase and brings the art room within its recirculation limit", async () => {
@@ -2536,6 +2581,21 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value.opposedTakeoffWarnings).toBe(1);
     expect(value.messages?.[0]).toMatch(/^Opposed takeoffs 0'-0" apart on .*12"x8" exhaust air duct/);
     expect(r.label).toBe(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; 1 opposed-takeoff warning(s) on the level main`);
+  }, 120_000);
+
+  it("fitting-finish: elbows take their straights' finish; the pipe elbow takes copper of its own and gives it up again", async () => {
+    const looks = "Materials seen on each corner";
+    const r = await run("fitting-finish");
+    expect(r.report?.find((x) => x.label === looks)?.value).toEqual({ pipe: 1, duct: 1 });
+    expect(r.model.elements["white-f1"]).not.toHaveProperty("values");
+    const source = KIT_EXAMPLE_SOURCES["fitting-finish"] ?? "";
+    const seen = (body: Readonly<Record<string, unknown>> | null) => (body?.report as readonly { label: string; value: unknown }[] | undefined)?.find((x) => x.label === looks)?.value;
+    const own = await runScriptThroughCoreTools(starterModel("finish-own"), source, { repoRoot: REPO_ROOT, apply: true, values: { elbow: "own" } });
+    expect(seen(own.preview)).toEqual({ pipe: 2, duct: 1 });
+    expect(own.model.elements["white-f1"]).toMatchObject({ values: { "material.id": "plumbing_gas.copper_type_l" } });
+    const cleared = await runScriptThroughCoreTools(starterModel("finish-cleared"), source, { repoRoot: REPO_ROOT, apply: true, values: { elbow: "cleared" } });
+    expect(seen(cleared.preview)).toEqual({ pipe: 1, duct: 1 });
+    expect(cleared.model.elements["white-f1"]).not.toHaveProperty("values");
   }, 120_000);
 
   it("short-leg-elbows: a short round jog on smooth r/D 1 elbows; the system's own elbows are refused naming them; unvaned mitred elbows carry a preview warning", async () => {

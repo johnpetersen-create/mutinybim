@@ -1,6 +1,7 @@
 export * from "./standards";
 export * from "./space";
 export * from "./engine";
+export * from "./occupant-density";
 export * from "./plugin";
 export * from "./recirculation";
 export * from "./multi-zone";

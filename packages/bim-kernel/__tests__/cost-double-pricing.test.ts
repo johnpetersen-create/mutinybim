@@ -79,6 +79,32 @@ describe("an object one code prices by two measures", () => {
   const model = [wall("w", 0, [A, "A1"]), door];
   const count = rate(A, "A1", "qto.count", "ea", 5_000);
 
+  it("limits a code rate to its class in either order and reports the uncovered class", () => {
+    const doors = { ...count, classId: "arch.door" };
+    for (const elements of [model, [...model].reverse()]) {
+      const p = price(elements, [doors]);
+      expect(p.total).toEqual(usd(5_000));
+      expect(p.lines).toMatchObject([{ classId: "arch.door", quantity: 1 }]);
+      expect(p.unpriced).toMatchObject([{ classId: "arch.wall", elementCount: 1 }]);
+      expect(p.coverage.status).toBe("partial");
+      const both = price(elements, [doors, byLength(A, "A1")]);
+      expect(both.total).toEqual(usd(105_000));
+      expect(both).not.toHaveProperty("pricedTwice");
+      expect(price(elements, [count]).lines).toMatchObject([{ quantity: 2 }]);
+    }
+  });
+
+  it("keeps class-specific and generic bids separate and charges the other code only once", () => {
+    const doors = { ...count, classId: "arch.door" };
+    const sources = [book("doors", [doors]), book("all", [count])];
+    const c = compareCostSources(modelOf(model), ["doors", "all"], READER, { sources });
+    expect(c.sources.map((s) => [s.total.minor, s.partialScopeCodes])).toEqual([[5_000, ["firm:a:A1"]], [10_000, []]]);
+    const dual = wall("w", 0, [A, "A1"], [B, "B1"]);
+    const p = price([dual, door], [doors, byLength(B, "B1")]);
+    expect(p.total).toEqual(usd(105_000));
+    expect(p.coverage.status).toBe("complete");
+  });
+
   it("stays in the total and is named; the door, priced by count alone, is not", () => {
     const p = price(model, [byLength(A, "A1"), count]);
     expect(p.total).toEqual(usd(110_000));

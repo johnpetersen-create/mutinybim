@@ -52,3 +52,51 @@ it("sends a bounded stream and a stationary heartbeat, then releases presence", 
   expect(send).toHaveBeenLastCalledWith(null);
   controller.stop();
 });
+
+it("publishes a stationary interaction once on the next sample, never again on a heartbeat", () => {
+  const controller = new GameWalkController();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 0);
+  controller.start(camera, null, () => []);
+  const send = jest.fn();
+  const open = { id: "entry", kind: "door" as const, value: 1, seq: 0 };
+  let pending: typeof open | undefined;
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn(), () => pending);
+  share.step(controller, camera, .01, 0);
+  pending = open;
+  share.step(controller, camera, .01, 10);
+  expect(send).toHaveBeenCalledTimes(1);
+  share.step(controller, camera, .01, 100);
+  expect(send).toHaveBeenLastCalledWith({ ...controller.pose(), action: open });
+  share.step(controller, camera, .01, 200);
+  expect(send).toHaveBeenCalledTimes(2);
+  share.step(controller, camera, .01, 1100);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenLastCalledWith(controller.pose());
+  pending = { ...open, value: 0, seq: 1 };
+  share.step(controller, camera, .01, 1200);
+  expect(send).toHaveBeenLastCalledWith({ ...controller.pose(), action: pending });
+  share.dispose();
+  controller.stop();
+});
+
+it("applies the newest interaction per connection once without echoing it", () => {
+  const send = jest.fn();
+  const receive = jest.fn();
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn(), undefined, receive);
+  const pose = { x: 1, y: 3, z: -8, yaw: 1.4, pitch: 0, eyeHeight: 1.65 };
+  const action = { id: "office", kind: "thermostat" as const, value: 71, seq: 9 };
+  const peer = { id: "a", name: "Avery", pose: { ...pose, action } };
+  share.receive("one", peer, 0);
+  share.receive("one", peer, 1);
+  share.receive("one", { ...peer, pose: { ...pose, action: { ...action, seq: 8 } } }, 2);
+  expect(receive).toHaveBeenCalledTimes(1);
+  expect(receive).toHaveBeenCalledWith(action, pose);
+  share.receive("two", peer, 3);
+  expect(receive).toHaveBeenCalledTimes(2);
+  share.receive("one", null);
+  share.receive("one", peer, 4);
+  expect(receive).toHaveBeenCalledTimes(3);
+  expect(send).not.toHaveBeenCalled();
+  share.dispose();
+});

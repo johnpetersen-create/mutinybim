@@ -138,7 +138,7 @@ const listed = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");
  * "tool" spells the fields as `bim_run_script`'s `clashes` option does
  * (`min_severity`); "script" as `checks.clashes` does (`minSeverity`).
  */
-export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly minSeverity?: unknown; readonly types?: unknown; readonly detail?: unknown }, keys: "tool" | "script" = "script"): string | null {
+export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly minSeverity?: unknown; readonly types?: unknown; readonly detail?: unknown; readonly offset?: unknown; readonly idPrefix?: unknown }, keys: "tool" | "script" = "script"): string | null {
   const sev = keys === "tool" ? "min_severity" : "minSeverity";
   const problems: string[] = [];
   const word = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
@@ -171,6 +171,12 @@ export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly min
   if (spec.detail !== undefined && !(CLASH_DETAIL_LEVELS as readonly unknown[]).includes(spec.detail)) {
     const meant = nearestOf(word(spec.detail), CLASH_DETAIL_LEVELS);
     problems.push(`detail is ${listed(CLASH_DETAIL_LEVELS)}; ${JSON.stringify(spec.detail)} isn't one.${meant ? ` Did you mean detail: "${meant}"?` : ""}`);
+  }
+  if (spec.offset !== undefined && !(typeof spec.offset === "number" && Number.isSafeInteger(spec.offset) && spec.offset >= 0)) {
+    problems.push(`offset is how many findings to skip: 0, or the ${keys === "tool" ? "next_offset" : "report's next_offset"} of the page before; ${JSON.stringify(spec.offset)} isn't one.`);
+  }
+  if (spec.idPrefix !== undefined && !(typeof spec.idPrefix === "string" && spec.idPrefix.length > 0)) {
+    problems.push(`${keys === "tool" ? "id_prefix" : "idPrefix"} is the start of an element id, e.g. "duct-"; ${JSON.stringify(spec.idPrefix)} isn't one.`);
   }
   return problems.length > 0 ? problems.join(" ") : null;
 }
@@ -229,6 +235,8 @@ export interface ClashCheckSpec {
    * in its dedicated space), not every finding near them. Default false.
    */
   readonly involving?: boolean;
+  /** Only findings that name an element whose id starts with this, e.g. "m209-". The whole scope is still checked, so it narrows the list and its totals, not the time. */
+  readonly idPrefix?: string;
   /** Include clashes and clearances against attached references (default true). Closed linked roof
    * and slab faces can disprove a static clearance-intrusion bounds overlap. Review remaining linked depths in section. */
   readonly includeLinked?: boolean;
@@ -281,6 +289,11 @@ export interface DoorClearanceSpec {
 export interface ClashReportSpec extends ClashCheckSpec {
   /** Response verbosity: "summary" (counts only), "compact" (rule/severity/elements/level/message), or "full" (adds coordinates & fix hints). Default "compact". */
   readonly detail?: ClashDetailLevel;
+  /**
+   * Skip this many findings, to read a long list in parts: the report's `next_offset` is the next one's.
+   * The order is the same on every call with the same model and options (worst first, then by finding id).
+   */
+  readonly offset?: number;
 }
 
 export interface RawClashReportOptions {
@@ -292,6 +305,8 @@ export interface RawClashReportOptions {
   readonly level?: string;
   readonly ids?: readonly string[];
   readonly involving?: boolean;
+  readonly idPrefix?: string;
+  readonly offset?: number;
   readonly includeLinked?: boolean;
   readonly toleranceIn?: number;
   readonly softClearanceIn?: number;
@@ -364,12 +379,37 @@ export interface CompactClashFinding {
   readonly setBy?: readonly ("firm" | "project" | "session")[];
 }
 
+/** What a clash report was narrowed by, beside its scope. */
+export type ClashFilter = "types" | "severity" | "level" | "ids" | "id prefix" | "rules" | "skipped rules";
+
+function clashFilters(options: RawClashReportOptions): ClashFilter[] {
+  const given: readonly (readonly [ClashFilter, boolean])[] = [
+    ["types", (options.types?.length ?? 0) > 0],
+    ["severity", options.minSeverity !== undefined && options.minSeverity !== "info"],
+    ["level", options.level !== undefined],
+    ["ids", (options.ids?.length ?? 0) > 0],
+    ["id prefix", options.idPrefix !== undefined],
+    ["rules", options.onlyRules !== undefined],
+    ["skipped rules", (options.skipRules?.length ?? 0) > 0],
+  ];
+  return given.flatMap(([name, on]) => (on ? [name] : []));
+}
+
 export interface ClashReport {
   readonly warning?: string;
   readonly scope: ClashScope;
   readonly detail: ClashDetailLevel;
+  /** Every finding that passes the filters, listed or not. */
   readonly total: number;
+  /** The filters `total`, the counts and the list are held to. Absent: none, so `total` is the scope's every finding. */
+  readonly filtered_by?: readonly ClashFilter[];
   readonly shown: number;
+  /** How many findings were skipped before the first one listed. Absent: none. */
+  readonly offset?: number;
+  /** More findings remain: ask again with this `offset`. Absent: the list reaches the last one. */
+  readonly next_offset?: number;
+  /** With `offset` or `next_offset`: the model revision this part was read at. Parts read at different revisions can miss or repeat a finding, so start again from the first. */
+  readonly revision?: number;
   readonly include_linked?: boolean;
   readonly linked_models?: number;
   readonly by_severity: { readonly error: number; readonly warning: number; readonly info: number };
@@ -687,6 +727,7 @@ function evaluateScopedClashes(
     ...(only ? { onlyRules: only } : {}),
   });
 
+  const { idPrefix } = options;
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
   const previous = !involving && touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
     ? previousArrivalReaders(model, input.elements, touched) : undefined;
@@ -696,6 +737,7 @@ function evaluateScopedClashes(
     if (idSet && (f.rule === "duplicate-footprint" || f.rule === DUPLICATE_PIPE_RULE.id || f.rule === NEARBY_FAMILY_RULE.id) &&
         !f.elementIds.some((id) => idSet.has(id))) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
+    if (idPrefix !== undefined && !f.elementIds.some((id) => id.startsWith(idPrefix))) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
@@ -713,7 +755,8 @@ function evaluateScopedClashes(
     ...(options.level ? { level: options.level } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
   }, scoped);
-  return [...kept, ...[...ends.runEnds, ...ends.partConnectors].map((e) => openEndFinding(model, e))];
+  const open = [...ends.runEnds, ...ends.partConnectors].filter((e) => idPrefix === undefined || e.elementId.startsWith(idPrefix));
+  return [...kept, ...open.map((e) => openEndFinding(model, e))];
 }
 
 /** The finding id checks.clashReport gives an open run end or free part connector. */
@@ -781,7 +824,7 @@ function junctionsNotChecked(model: ModelState, options: RawClashReportOptions, 
   };
 }
 
-/** The most findings `checks.clashes` and `checks.clashReport` list at once (`maxFindings` is held to it; `total` still counts every finding). */
+/** The most findings `checks.clashes` and `checks.clashReport` list at once (`maxFindings` is held to it; `total` still counts every finding, and `clashReport`'s `offset` reads the rest). */
 export const MAX_CLASH_FINDINGS = 1000;
 
 function clashFindingCap(asked: number): number {
@@ -873,8 +916,14 @@ function clashSummary(
       ? "This report is limited to a level or zone. Remove the level and zone filters to check the whole model."
       : undefined;
   const capped = options.maxFindings !== undefined && options.maxFindings > MAX_CLASH_FINDINGS && all.length > MAX_CLASH_FINDINGS
-    ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Narrow with types, level, ids or onlyRules to list the rest.`
+    ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Read the rest with offset, or narrow with types, level, ids or onlyRules.`
     : undefined;
+  const offset = options.offset ?? 0;
+  const past = offset > 0 && offset >= all.length ? `offset ${offset} is past the last finding: there ${all.length === 1 ? "is 1" : `are ${all.length}`}.` : undefined;
+  const filters = clashFilters(options);
+  const { idPrefix } = options;
+  const unmatched = idPrefix !== undefined && !elementValues(model.elements).some((el) => el.id.startsWith(idPrefix))
+    ? `No element id starts with ${JSON.stringify(idPrefix)}.` : undefined;
   const reachCut = touchedScopeWarning(reach);
   const failed = notCheckedWords(all);
   const turnedOff = clashRulesTurnedOff(model, options);
@@ -884,19 +933,20 @@ function clashSummary(
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
     ...(notChecked ? { not_checked: [notChecked] } : {}),
-    scope, detail, total: all.length,
+    scope, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
     ...(givenIds ? { ids: { match: options.involving ? "involving" as const : "near" as const, given: givenIds.length, ...(notFound.length > 0 ? { notFound: notFound.slice(0, 20) } : {}) } } : {}),
-    ...(warning || capped || reachCut || failed ? { warning: [failed, warning, capped, reachCut].filter(Boolean).join(" ") } : {}),
+    ...(warning || capped || reachCut || failed || past || unmatched ? { warning: [failed, warning, capped, reachCut, past, unmatched].filter(Boolean).join(" ") } : {}),
   };
   if (detail === "summary") return { ...report, shown: 0 };
-  const sliced = all.slice(0, maxFindings);
+  const sliced = all.slice(offset, offset + maxFindings);
   const findings = detail === "full" ? sliced : sliced.map(compactClashFinding);
-  return { ...report, shown: findings.length, findings };
+  const next = offset + findings.length;
+  return { ...report, shown: findings.length, ...(offset > 0 ? { offset } : {}), ...(next < all.length ? { next_offset: next } : {}), ...(offset > 0 || next < all.length ? { revision: model.revision } : {}), findings };
 }
 
-function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLevel }): RawClashReportOptions {
+function toRawOptions(spec: ClashReportSpec): RawClashReportOptions {
   // A severity, scope or type the check doesn't take used to pass unread ("hard" kept every severity); now it is refused by name.
   const issue = clashOptionsIssue(spec, "script");
   if (issue) throw new ScriptBuildError(issue);
@@ -909,6 +959,8 @@ function toRawOptions(spec: ClashCheckSpec & { readonly detail?: ClashDetailLeve
     ...(spec.level ? { level: spec.level } : {}),
     ...(spec.ids ? { ids: spec.ids } : {}),
     ...(spec.involving !== undefined ? { involving: spec.involving } : {}),
+    ...(spec.idPrefix !== undefined ? { idPrefix: spec.idPrefix } : {}),
+    ...(spec.offset !== undefined ? { offset: spec.offset } : {}),
     ...(spec.includeLinked !== undefined ? { includeLinked: spec.includeLinked } : {}),
     ...(spec.tolerance ? { toleranceIn: inches(spec.tolerance, "Tolerance") } : {}),
     ...(spec.softClearance ? { softClearanceIn: inches(spec.softClearance, "Soft clearance") } : {}),

@@ -40,13 +40,20 @@ it("shares motion only between walkers on one branch, clears on exit and disconn
   await settle();
   expect(late.people.get(avery.id)?.activity).toEqual({ kind: "idle" });
   b.client.publishPresence(walking);
-  a.client.publishPresence({ ...walking, walk: { ...walk, x: 6 } });
+  const action = { id: "door-1", kind: "door" as const, value: 1, seq: 0 };
+  a.client.publishPresence({ ...walking, walk: { ...walk, x: 6, action } });
   await settle();
   expect(a.people.get(jordan.id)).toEqual({ actor: jordan, activity: walking });
-  expect(b.people.get(avery.id)?.activity).toMatchObject({ walk: { x: 6 } });
+  expect(b.people.get(avery.id)?.activity).toMatchObject({ walk: { x: 6, action } });
   expect(a.people.has(avery.id)).toBe(false);
   expect(elsewhere.people.has(avery.id)).toBe(false);
   expect(late.people.get(avery.id)?.activity).toEqual({ kind: "idle" });
+  const arrival = watch(copy.hub, branch.modelId, { ...avery, id: "new-arrival" });
+  await settle();
+  expect(arrival.people.get(avery.id)?.activity).toEqual({ kind: "idle" });
+  a.client.publishPresence(walking);
+  await settle();
+  expect(b.people.get(avery.id)?.activity).toEqual(walking);
   a.client.publishPresence({ kind: "idle" });
   await settle();
   expect(b.people.get(avery.id)?.activity).toEqual({ kind: "idle" });
@@ -54,11 +61,24 @@ it("shares motion only between walkers on one branch, clears on exit and disconn
   await settle();
   expect(a.people.has(jordan.id)).toBe(false);
   expect((await copy.store.head()).revision).toBe(before.revision);
-  for (const c of [main, elsewhere, a, late]) c.client.dispose();
+  for (const c of [main, elsewhere, a, late, arrival]) c.client.dispose();
 });
 
 it("rejects malformed positions and implausible orientations", () => {
   for (const patch of [{ x: Infinity }, { z: "north" }, { pitch: 2 }, { eyeHeight: -1 }]) {
     expect(presenceSchema.safeParse({ actor: avery, activity: { ...walking, walk: { ...walk, ...patch } } }).success).toBe(false);
   }
+});
+
+it("bounds transient actions and accepts the existing pose without an action", () => {
+  const parse = (action?: unknown) => presenceSchema.safeParse({ actor: avery, activity: { ...walking, walk: { ...walk, action } } }).success;
+  const door = { id: "a", kind: "door", value: 0, seq: 0 };
+  const thermostat = { ...door, kind: "thermostat", value: 72 };
+  expect(parse()).toBe(true);
+  expect(parse(door)).toBe(true);
+  expect(parse(thermostat)).toBe(true);
+  for (const patch of [{ kind: "unknown" }, { seq: -1 }, { seq: 1.2 }, { seq: Infinity }, { id: " " }, { id: "a".repeat(201) }, { value: .5 }, { value: 2 }]) {
+    expect(parse({ ...door, ...patch })).toBe(false);
+  }
+  for (const value of [0, 121, Infinity, "72"]) expect(parse({ ...thermostat, value })).toBe(false);
 });

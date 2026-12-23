@@ -3201,7 +3201,7 @@
   },
   "packages/bim-viewer-3d/src/game-walk.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/bim-viewer-3d/src/hdri-environment.ts": {

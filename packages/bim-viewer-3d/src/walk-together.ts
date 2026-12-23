@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import type { WalkInteraction } from "@permitzip/bim-sync";
 import type { GameWalkController } from "./game-walk";
 
-export type WalkPose = NonNullable<ReturnType<GameWalkController["pose"]>>;
+export type { WalkInteraction };
+export type WalkPose = NonNullable<ReturnType<GameWalkController["pose"]>> & { readonly action?: WalkInteraction };
 export type Walker = { id: string; name: string; pose: WalkPose };
 
 function nameTag(name: string, accent: THREE.Color) {
@@ -33,7 +35,7 @@ function nameTag(name: string, accent: THREE.Color) {
 }
 
 /** A small, articulated site robot. Local forward is -Z, just like the walk camera. */
-function avatar(person: Walker, now: number) {
+export function avatar(person: Walker, now: number) {
   let hue = 0;
   for (const c of person.id) hue = (hue * 31 + c.charCodeAt(0)) % 360;
   const shell = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(hue / 360, 0.82, 0.49) });
@@ -129,12 +131,20 @@ function avatar(person: Walker, now: number) {
 export class WalkTogether {
   private readonly peers = new Map<string, ReturnType<typeof avatar>>();
   private last: WalkPose | null = null;
+  private lastSentSeq = -1;
+  private readonly lastReceivedSeq = new Map<string, number>();
   private sent = -Infinity;
   private sampled = -Infinity;
 
   readonly group = new THREE.Group();
 
-  constructor(scene: THREE.Scene, private publish: (pose: WalkPose | null) => void, private count: (n: number) => void) {
+  constructor(
+    scene: THREE.Scene,
+    private publish: (pose: WalkPose | null) => void,
+    private count: (n: number) => void,
+    private readAction?: () => WalkInteraction | undefined,
+    private receiveAction?: (action: WalkInteraction, pose: WalkPose) => void,
+  ) {
     this.group.visible = false;
     scene.add(this.group);
   }
@@ -145,15 +155,24 @@ export class WalkTogether {
       if (!peer) return;
       peer.dispose();
       this.peers.delete(connection);
+      this.lastReceivedSeq.delete(connection);
       this.count(this.peers.size);
-    } else if (peer) {
-      peer.target = person.pose;
+      return;
+    }
+    // Keep only the pose for interpolation. Never relay a peer's action to the next walker.
+    const { action, ...pose } = person.pose;
+    if (peer) {
+      peer.target = pose;
       peer.seen = now;
     } else {
-      const next = avatar(person, now);
+      const next = avatar({ ...person, pose }, now);
       this.group.add(next.root);
       this.peers.set(connection, next);
       this.count(this.peers.size);
+    }
+    if (action && action.seq > (this.lastReceivedSeq.get(connection) ?? -1)) {
+      this.lastReceivedSeq.set(connection, action.seq);
+      this.receiveAction?.(action, pose);
     }
   }
 
@@ -163,11 +182,15 @@ export class WalkTogether {
       this.sampled = now;
       const p = controller.pose();
       const l = this.last;
-      if (p && (!l || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
+      // A new action wakes a stationary walker for one sample only. No heartbeat or replay.
+      const pending = p ? this.readAction?.() : undefined;
+      const action = pending && pending.seq > this.lastSentSeq ? pending : undefined;
+      if (p && (action || !l || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
           Math.abs(p.yaw-l.yaw) + Math.abs(p.pitch-l.pitch) > .002)) {
         this.sent = now;
         this.last = p;
-        this.publish(p);
+        if (action) this.lastSentSeq = action.seq;
+        this.publish(action ? { ...p, action } : p);
       }
     }
     const hadPeers = this.peers.size > 0;
@@ -181,6 +204,7 @@ export class WalkTogether {
   dispose() {
     for (const peer of this.peers.values()) peer.dispose();
     this.peers.clear();
+    this.lastReceivedSeq.clear();
     this.group.removeFromParent();
     this.publish(null);
   }

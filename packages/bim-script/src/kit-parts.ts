@@ -76,6 +76,9 @@ import {
   ENERGY_CODE_PARAM_DEFS,
   ENERGY_CODE_PARAMS,
   energyCodeValueIssue,
+  VENTILATION_CONTROL_PARAM_DEFS,
+  VENTILATION_CONTROL_PARAMS,
+  type VentilationControl,
   type ECONOMIZER_RELIEFS,
   statedEconomizerType,
   type ECONOMIZER_TYPES,
@@ -700,6 +703,32 @@ export interface EnergyCodeData {
 }
 const ENERGY_CODE_DATA_OPTIONS = knownOptionKeys<EnergyCodeData>(Object.fromEntries(Object.keys(ENERGY_CODE_PARAMS).map((k) => [k, true])) as Record<keyof EnergyCodeData, true>);
 
+/**
+ * How a unit sets its outdoor airflow, from its submittal or controls
+ * (`PartBuilder.ventilationControl`). The energy model reads it when a run
+ * asks for `ventilation`. Airflows in cfm.
+ */
+export interface VentilationControlData {
+  readonly control: VentilationControl;
+  /** A linear reset: indoor minus outdoor CO2 where the airflow starts to open, and where it is fully open, ppm. */
+  readonly lowDifferencePpm?: number;
+  readonly highDifferencePpm?: number;
+  /** Two steps instead: the room or return CO2 that opens the airflow, and the one that releases it, ppm. */
+  readonly setpointPpm?: number;
+  readonly releasePpm?: number;
+  readonly contaminantSetpointPpm?: number;
+  /** Least and most outdoor airflow. Without `maximumCfm`, the unit's stated outdoor airflow is the most. */
+  readonly minimumCfm?: number;
+  readonly maximumCfm?: number;
+  /** A different least airflow at low fan speed, or while heating, when the unit's controls have one. */
+  readonly lowFanMinimumCfm?: number;
+  readonly heatingMinimumCfm?: number;
+}
+const VENTILATION_CONTROL_OPTIONS = knownOptionKeys<VentilationControlData>({
+  control: true, lowDifferencePpm: true, highDifferencePpm: true, setpointPpm: true, releasePpm: true, contaminantSetpointPpm: true,
+  minimumCfm: true, maximumCfm: true, lowFanMinimumCfm: true, heatingMinimumCfm: true,
+});
+
 /** `EnergyCodeData` and `HvacRatings` keys as the stored parameter values, each checked. */
 export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings>, keyof EnergyCodeData>, where: string): Record<string, ParamValue> {
   const names: Readonly<Record<string, string>> = { ...HVAC_RATING_KEYS, heating: HVAC_RATING_PARAMS.heatingType, ...ENERGY_CODE_PARAMS };
@@ -1208,6 +1237,28 @@ export class PartBuilder {
       const value = values[d.name];
       if (value === undefined) continue;
       this.#sharedParam(d.name, { kind: d.kind, label: d.label, ...(d.unit ? { unit: d.unit } : {}), ...(d.choices ? { choices: d.choices } : {}), ...(d.max !== undefined ? { max: d.max } : {}), value });
+    }
+    return this;
+  }
+
+  /**
+   * How the unit sets its outdoor airflow, as type parameters the energy model
+   * reads (`thermal.runEnergyPlus` with `ventilation`): fixed, by the occupancy
+   * schedule, from a CO2 sensor in its return air or in rooms, or by
+   * EnergyPlus's indoor air quality procedure.
+   */
+  ventilationControl(data: VentilationControlData): this {
+    assertKnownOptions(data, VENTILATION_CONTROL_OPTIONS, "PartBuilder.ventilationControl");
+    const given = new Map<string, unknown>(Object.entries(data));
+    for (const [key, name] of Object.entries(VENTILATION_CONTROL_PARAMS)) {
+      const value = given.get(key);
+      const def = VENTILATION_CONTROL_PARAM_DEFS.find((d) => d.name === name);
+      if (value === undefined || !def) continue;
+      const max = def.max ?? Number.MAX_VALUE;
+      if (def.kind === "choice" ? !def.choices?.includes(value as string) : typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) {
+        throw new PartBuildError(`ventilationControl: ${key} is ${def.kind === "choice" ? `one of ${(def.choices ?? []).join(", ")}` : `a number from 0 to ${max.toLocaleString("en-US")}`} (got ${describeInvalidValue(value)}).`);
+      }
+      this.#sharedParam(def.name, { kind: def.kind, label: def.label, ...(def.unit ? { unit: def.unit } : {}), ...(def.choices ? { choices: def.choices } : {}), ...(def.max !== undefined ? { max: def.max } : {}), value: value as string | number });
     }
     return this;
   }

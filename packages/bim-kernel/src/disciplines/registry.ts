@@ -122,6 +122,11 @@ export function disciplineCovers(scope: string, id: string, set?: PackSet): bool
   return scope === id || disciplineAncestors(id, set).includes(scope);
 }
 
+/** Whether a view's list of disciplines (`showReferenceDisciplines`, `showInDisciplines`) takes in `id`: it lists `"all"`, the id itself or a parent. */
+export function disciplineListCovers(list: readonly string[], id: string): boolean {
+  return list.some((d) => d === "all" || disciplineCovers(d, id));
+}
+
 /** The protocol feature a writer needs the peers to advertise before storing `id`; null for the six frozen ids. */
 export function disciplineWriteFeature(id: string): "partition:class_disciplines" | "disciplines:registry" | null {
   if (FROZEN.has(id)) return null;

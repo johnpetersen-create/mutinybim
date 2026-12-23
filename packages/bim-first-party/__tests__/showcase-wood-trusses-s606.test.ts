@@ -6,7 +6,7 @@
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { buildSheetSceneFor, elementClass, explainPlanVisibility, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, elementClass, explainPlanVisibility, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { readWoodTruss } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { WOOD_TRUSS_GROUP, WOOD_TRUSS_IDS, WOOD_TRUSS_SHEET, WOOD_TRUSS_VIEWS } from "../src/seed/showcase-wood-trusses";
@@ -48,6 +48,12 @@ describe("Showcase S-606: prefabricated wood trusses", () => {
     const drawn = (viewId: string) => withModelStatePacks(model, () => explainPlanVisibility(model, viewId))?.elements.filter((e) => e.drawn).map((e) => e.id) ?? [];
     expect(drawn(WOOD_TRUSS_VIEWS.plan)).toEqual(expect.arrayContaining([...trusses, ...WOOD_TRUSS_IDS.walls]));
     expect(drawn(WOOD_TRUSS_VIEWS.floor).filter((id) => id.startsWith("s606-")).sort()).toEqual([...WOOD_TRUSS_IDS.walls]);
+  });
+
+  it("brings the trusses, their marks and the section marks back on the plan that asks for every discipline", () => {
+    const words = (viewId: string) => withModelStatePacks(model, () => buildViewScene(model, viewId)).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    expect(words(WOOD_TRUSS_VIEWS.every)).toEqual(expect.arrayContaining(["T1", "T2", "S-606"]));
+    expect(words(WOOD_TRUSS_VIEWS.floor)).not.toContain("S-606");
   });
 
   it("prints with nothing overlapping or cut off", () => {

@@ -77,6 +77,8 @@ import {
   activeClassRegistry,
   classSolidsOf,
   hasClassSolids,
+  asElementId,
+  fittingsShowingFinishOf,
   instanceMaterial,
   materialOf,
   resolveElementFaceMaterials,
@@ -1562,7 +1564,8 @@ function fastMaterialId(model: ModelState, el: BimElement): string | undefined {
   // material values nor a type reference; avoids scanning the active pack set.
   const hasValues = "values" in el && el.values !== undefined;
   const hasType = "typeId" in el && el.typeId !== undefined;
-  if (!hasValues && !hasType && el.kind !== "ceiling" && el.kind !== "column") {
+  // A run fitting with neither still takes the finish of the runs it joins.
+  if (!hasValues && !hasType && el.kind !== "ceiling" && el.kind !== "column" && el.kind !== "run_fitting") {
     return undefined;
   }
   if (el.kind === "slab" || el.kind === "wall") {
@@ -1802,6 +1805,26 @@ function collectRunLinkIds(el: BimElement, into: Set<string>): void {
   }
 }
 
+/** The fittings that look different because a run piece they join was painted, joined or taken away, past the links `modelSolids` already follows (a tap on a painted trunk). */
+function repaintedFittings(changed: Iterable<string>, before: ModelState["elements"], now: ModelState["elements"]): Set<string> {
+  const out = new Set<string>();
+  const checked = new Set<string>();
+  for (const id of changed) {
+    for (const elements of [before, now]) {
+      const el = elements[id];
+      if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") continue;
+      for (const fittingId of fittingsShowingFinishOf(elements, el.id)) {
+        if (checked.has(fittingId)) continue;
+        checked.add(fittingId);
+        const was = before[fittingId];
+        const is = now[fittingId];
+        if (was && is && resolveElementSurfaceMaterial({ elements: before }, was)?.id !== resolveElementSurfaceMaterial({ elements: now }, is)?.id) out.add(fittingId);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Solids for every element, optionally only for elements in `levels`.
  *
@@ -1885,6 +1908,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
 
     // Only take the incremental path when a small fraction changed (saves copying the map on whole-model swaps).
     if (allLocal && dirtyIds.size + removedIds.length <= Math.max(64, totalNow >> 3)) {
+      const repainted = repaintedFittings([...dirtyIds, ...removedIds], prevElements, elements);
       // Expand routed-link neighbours by 2 hops so fittingBody, segmentCutback
       // and insulationEnvelope always reflect neighbouring segment/fitting edits.
       const frontier = new Set<string>();
@@ -1907,6 +1931,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
       for (const id of hop2) {
         if (id in elements) dirtyIds.add(id);
       }
+      for (const id of repainted) dirtyIds.add(id);
 
       const nextById = new Map(snap.byId);
       for (const id of removedIds) nextById.delete(id);
@@ -2010,5 +2035,10 @@ export function changedElements(before: ModelState | null, after: ModelState): {
     }
   }
   if (before) for (const [id, el] of elementEntries(before.elements)) if (!(id in after.elements)) removed.push(el.id);
+  // A fitting without a finish of its own takes the one its runs share.
+  if (before) {
+    const listed = new Set(changed);
+    for (const id of repaintedFittings([...changed, ...removed], before.elements, after.elements)) if (!listed.has(asElementId(id))) changed.push(asElementId(id));
+  }
   return { changed, removed };
 }

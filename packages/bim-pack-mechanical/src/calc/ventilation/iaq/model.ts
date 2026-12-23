@@ -39,6 +39,9 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
     else exhaust.set(only, (exhaust.get(only) ?? 0) + to(c.value, "cfm"));
   }
 
+  const supply = rate.ezCases?.governing;
+  const otherSupply = supply === "heating" ? "cooling" : "heating";
+  const worseMixed: string[] = [];
   const zones = rate.zones.map((z) => {
     let people = 0;
     let areaFt2 = 0;
@@ -52,12 +55,15 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
         continue;
       }
       if (noPeople) uncounted.push(read.label);
+      const cases = imc?.ezCases;
+      if (supply && cases && cases[otherSupply].ez < cases[supply].ez) worseMixed.push(`${read.label} (Ez ${cases[otherSupply].ez}, not ${cases[supply].ez})`);
       people += read.occupants ?? 0;
       areaFt2 += convert(read.areaM2, "m2", "ft2");
     }
     return { id: z.zoneId, name: z.name, people, areaFt2, supplyCfm: z.primaryAirflowVpzCfm, exhaustCfm: exhaust.get(z.zoneId) ?? 0, ez: z.ez };
   });
   if (uncounted.length > 0) issues.push({ severity: "info", message: `No people are counted in ${uncounted.join(", ")}: 403.3 has no rate per person for ${uncounted.length === 1 ? "its use" : "their uses"} and no count is stated. Give the space a people count if people stay there.`, cite: [] });
+  if (worseMixed.length > 0) issues.push({ severity: "warning", message: `The balance uses the Ez of ${supply} supply, which sets the 403.3 outdoor air. With ${otherSupply} supply, air mixes less well in ${worseMixed.join(", ")}: test that case too, with the zones given by hand.`, cite: [] });
   if (design.outdoorAirCfm !== undefined && rate.unitOutdoorAirCfm !== null && Math.abs(design.outdoorAirCfm - rate.unitOutdoorAirCfm) > 0.5) {
     issues.push({ severity: "warning", message: `This calculation proposes ${Math.round(design.outdoorAirCfm).toLocaleString("en-US")} cfm of outdoor air, but ${rate.systemLabel} is scheduled for ${Math.round(rate.unitOutdoorAirCfm).toLocaleString("en-US")} cfm.`, cite: [] });
   }

@@ -132,6 +132,8 @@ export type ModelArgs = {
   level?: string;
   zone?: string;
   base_revision?: number;
+  /** Where the branch's numbers started when `base_revision` was read (`branchStartOf`). `edit` saves nothing once a rebase moved it. */
+  branch_start?: string | undefined;
 };
 
 export interface ModelAccess {

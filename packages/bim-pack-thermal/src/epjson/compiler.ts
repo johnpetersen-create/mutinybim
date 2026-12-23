@@ -88,6 +88,7 @@ import {
 } from "./ideal-loads-report";
 import { hvacReportOutputVariables, type HvacReportSystem } from "./hvac-report";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
+import { applyVentilation, type CompiledVentilation, type VentilationRunOptions } from "./ventilation-export";
 import { plenumGeometry, type ReturnPlenumInput } from "./return-plenum";
 import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
 import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
@@ -184,6 +185,11 @@ export interface EpJsonCompileOptions {
   readonly supplyAirDeltaTC?: number;
   /** Supply air less room air that EnergyPlus sizes each zone's heating airflow on, K. Default: 40 °C (104 °F) supply air. */
   readonly supplyAirHeatingDeltaTC?: number;
+  /**
+   * Simulate CO2, one other contaminant and each unit's outdoor airflow control.
+   * Omit it and the document is the same as without this option.
+   */
+  readonly ventilation?: VentilationRunOptions;
 }
 
 export interface EpJsonCompileCounts {
@@ -289,6 +295,8 @@ export interface EpJsonCompileResult {
   readonly coilLoadReport: boolean;
   /** Packaged units whose coils, airflows and nodes the document asks EnergyPlus to report. Empty for ideal-loads and weather-file runs. */
   readonly hvacReport: readonly HvacReportSystem[];
+  /** CO2 and outdoor airflow control, when the run asked for them (`ventilation`). */
+  readonly ventilation?: CompiledVentilation;
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -1799,7 +1807,20 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   };
 
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
-  const docWithHvac = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
+  const docWithoutVentilation = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
+  const ventilation = opts.ventilation
+    ? applyVentilation({
+        doc: docWithoutVentilation,
+        model,
+        options: opts.ventilation,
+        zoneNameToSpaceId,
+        weatherFileRun: opts.annual !== undefined || opts.runWeatherFilePeriod === true,
+        ...(hvacCompiled ? { topology: hvacCompiled.summary } : {}),
+        ...(opts.timestepsPerHour !== undefined ? { timestepsPerHour: opts.timestepsPerHour } : {}),
+      })
+    : undefined;
+  if (ventilation) warnings.push(...ventilation.warnings);
+  const docWithHvac = ventilation?.doc ?? docWithoutVentilation;
 
   let epJson: Record<string, unknown>;
   let jsonText: string;
@@ -1835,7 +1856,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     model,
     sortedSpaces,
     sortedShadings,
-    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds],
+    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds, ...(ventilation?.watchedElementIds ?? [])],
   );
 
   const counts: EpJsonCompileCounts = {
@@ -1876,6 +1897,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     indoorRelativeHumidity,
     coilLoadReport,
     hvacReport,
+    ...(ventilation ? { ventilation: ventilation.report } : {}),
   };
 }
 
@@ -1921,6 +1943,8 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
       : undefined;
   const hvacOptions = isOptionRecord(opts.hvacOptions) ? (opts.hvacOptions as HvacTopologyOptions) : undefined;
   const annual = isOptionRecord(opts.annual) ? (opts.annual as AnnualRunPeriodOptions) : undefined;
+  // Checked where it is compiled, so a missing input is refused in words.
+  const ventilation = typeof opts.ventilation === "object" && opts.ventilation !== null ? (opts.ventilation as VentilationRunOptions) : undefined;
 
   return {
     ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
@@ -1935,6 +1959,7 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
     ...(hvacMode !== undefined ? { hvacMode } : {}),
     ...(hvacOptions !== undefined ? { hvacOptions } : {}),
     ...(annual !== undefined ? { annual } : {}),
+    ...(ventilation !== undefined ? { ventilation } : {}),
   };
 }
 

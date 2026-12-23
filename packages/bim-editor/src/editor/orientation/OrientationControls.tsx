@@ -56,7 +56,7 @@ function WalkTogetherButton({ session }: { session: WalkSession }) {
           onClick={(event) => {
             setOthers(0)
             setActive(!active)
-            event.currentTarget.blur()
+            if (event.detail > 0) event.currentTarget.blur()
           }}
         >
           <Users data-icon="inline-start" />
@@ -198,8 +198,8 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
                   } else {
                     viewer.setWalk(!walking)
                   }
-                  // The keyboard belongs to the walk now: Space must not press this button again.
-                  e.currentTarget.blur()
+                  // Pointer activation hands the keys to Walk. Keyboard activation keeps focus.
+                  if (e.detail > 0) e.currentTarget.blur()
                 }}
               >
                 <Footprints className="size-3.5" />

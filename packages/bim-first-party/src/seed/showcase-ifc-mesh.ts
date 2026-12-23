@@ -5,10 +5,13 @@ import {
   meshFileBodyOf,
   meshFileInfoOf,
   planIfcImport,
+  primitivePlanSymbol,
   type Command,
   type ImportPoint,
   type ImportProduct,
   type ModelState,
+  type PartPrimitive,
+  type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -31,6 +34,25 @@ const SOURCE_KEY = "showcase-mesh";
 /** North of the G-912 partition and G-914's wall and slab, clear of the buildings and the site lighting grid. */
 export const IFC_MESH_X0 = -200_000;
 export const IFC_MESH_Y0 = 290_000;
+
+/**
+ * A native part beside the meshes: an L-shaped plate laid on a 25 degree slope, its outline pushed square to the slope
+ * (an `oriented_extrusion`, as the importer makes a sloped plate). Its plan symbol, worked out when the type is made,
+ * keeps the L's inside corner open; the hull of the two ends would fill it in.
+ */
+export const IFC_MESH_L_PLATE_ID = "g921-l-plate";
+export const IFC_MESH_L_PLATE: PartPrimitive = {
+  kind: "oriented_extrusion",
+  profile: [[0, 0], [2400, 0], [2400, 900], [900, 900], [900, 2400], [0, 2400]],
+  z: 0, height: 200, axis: [0, -0.4226, 0.9063], material: "concrete",
+};
+const L_PLATE_TYPE: PartTypeDefinition = {
+  familyName: "Sloped plate", typeName: "L-shaped plate 2400 × 2400 on a 25° slope", category: "generic",
+  typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+  geometry: [IFC_MESH_L_PLATE],
+  symbol: [primitivePlanSymbol(IFC_MESH_L_PLATE)],
+  source: { kind: "builtin", libraryVersion: "1" },
+};
 export const IFC_MESH_PART_IDS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003"] as const;
 
 type V = readonly [number, number, number];
@@ -123,6 +145,7 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
     }];
   });
   if (rows.length === 0) return [];
+  const levelId = (model.elements[IFC_MESH_PART_IDS[0]] as { levelId?: string } | undefined)?.levelId;
   const columns = [
     { key: "mark", label: "MARK" },
     { key: "object", label: "OBJECT" },
@@ -148,10 +171,12 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         },
       },
     },
+    // West of the planters and the section's start: the L in plan, its inside corner open.
+    ...(levelId ? [{ type: "place_part", partId: IFC_MESH_L_PLATE_ID, typeId: "g921-l-plate-type", partType: L_PLATE_TYPE, levelId, position: { x: IFC_MESH_X0 - 4900, y: IFC_MESH_Y0 - 1100 }, mark: "SP-1" } as Command] : []),
     // The three objects in plan and in a section through them, drawn from their mesh files.
     {
       type: "create_view", viewId: PLAN, name: "Imported meshes plan", viewType: "floor_plan",
-      crop: { min: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 + 1500 } },
+      crop: { min: { x: IFC_MESH_X0 - 5000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 + 1500 } },
       props: { level: "Level 1", scale: 48, discipline: "architecture" },
     },
     {
@@ -170,10 +195,12 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
       paragraphs: [
         { runs: [{ text: "OBJECTS SHAPED BY A MESH IN THEIR IFC FILE: NATIVE PARTS, EACH SHAPE KEPT EXACTLY AS A MESH FILE.", bold: true }] },
         { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back." }] },
+        { runs: [{ text: "SP-1 is an L-shaped plate on a slope: its plan keeps the L's inside corner open." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 240, y: 185 } },
+    // Its crop reaches 4 m further west, for SP-1 clear of the section mark: moved west by half of that on paper, its east edge stays where it was.
+    { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 198.33, y: 185 } },
     { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 75 } },
   ];
 }

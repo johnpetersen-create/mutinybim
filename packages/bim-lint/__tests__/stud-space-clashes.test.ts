@@ -41,12 +41,12 @@ function wall({ layers = BOTH_SIDES, side, profile, turn = 0, thicknessMm: state
   m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1", values: { ...(layers.length ? { "material.layer_set": "project.w" } : {}), ...(side ? { "material.exterior_side": side } : {}) }, placement: { kind: "line", start: { x: 0, y: 0 }, end: at(20 * FT, 0) }, size: { thicknessMm, heightMm: height } });
   const pipe = (id: string, points: readonly (readonly [x: number, y: number, z: number])[], inches = 1) =>
     m.ok({ type: "route_run", idPrefix: id, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: inches * IN, material: "copper" }, elevationMm: (points[0]?.[2] ?? 0) * FT, system: { id: `sys-${id}`, kind: "domestic_cold_water", name: "Cold water" }, points: points.map(([x, y, z]) => ({ ...at(x * FT, y * IN), elevationMm: z * FT })) });
-  /** A box `depthIn` deep on the wall's left face, its plate on the face. */
-  const device = (depthIn: number, host: "left" | "none" = "left", heightIn = 4) => {
+  /** A box `depthIn` deep on the wall's left face, its plate on the face. `pocketIn`: the width and depth of the pocket its type declares, as high as the box. */
+  const device = (depthIn: number, host: "left" | "none" = "left", heightIn = 4, pocketIn?: readonly [width: number, depth: number]) => {
     const depth = depthIn * IN;
     m.ok({
       type: "place_part", partId: "box", typeId: "box-type", levelId: "L1", mark: "BOX", position: at(10 * FT, thicknessMm / 2), offsetMm: 4 * FT,
-      partType: { familyName: "Box", typeName: "Box", category: "electrical_device", hosting: "wall_face", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"], geometry: [{ kind: "box", center: [0, -depth / 2, 0], size: [3 * IN, depth, heightIn * IN] }, { kind: "box", center: [0, 2, 0], size: [4 * IN, 4, 5 * IN] }], symbol: [{ kind: "rect", center: [0, 0], size: [76, 76] }], source: { kind: "script" } },
+      partType: { familyName: "Box", typeName: "Box", category: "electrical_device", hosting: "wall_face", typeParams: (pocketIn ? ["width", "height", "depth"] : []).map((name) => ({ name: `wall_recess_${name}`, label: name, kind: "length" as const, unit: "mm" as const })), typeValues: pocketIn ? { wall_recess_width: pocketIn[0] * IN, wall_recess_height: heightIn * IN, wall_recess_depth: pocketIn[1] * IN } : {}, instanceParams: [], connectors: [], tagFields: ["mark"], geometry: [{ kind: "box", center: [0, -depth / 2, 0], size: [3 * IN, depth, heightIn * IN] }, { kind: "box", center: [0, 2, 0], size: [4 * IN, 4, 5 * IN] }], symbol: [{ kind: "rect", center: [0, 0], size: [76, 76] }], source: { kind: "script" } },
       ...(host === "left" ? { host: { kind: "wall_face", elementId: "wall", stationMm: 10 * FT, side: 1, faceOffsetMm: 0 } } : { rotationDeg: 0 }),
     });
   };
@@ -256,5 +256,29 @@ describe("a device box in a stud wall", () => {
     const w = wall();
     w.device(3, "none");
     expect(w.found()).toEqual([expect.stringMatching(/^clash-hard error: BOX/)]);
+  });
+
+  it("may stand past the pocket its type declares while it stays in the studs", () => {
+    const w = wall();
+    w.device(3, "left", 4, [3, 2]);
+    expect(w.found()).toEqual([]);
+    const far = wall();
+    far.device(4.5, "left", 4, [3, 2]);
+    expect(far.found()).toEqual([expect.stringMatching(NOT_FIT)]);
+  });
+
+  it("says how far it stands past its pocket in block, in brick and in a plain wall", () => {
+    for (const setup of [{ layers: [] }, { layers: [["project.gyp", GYP], ["project.cmu", 3.625], ["project.gyp", GYP]] }, { layers: [["project.brick", 3.625], STUDS_2X4, ["project.gyp", GYP]], side: "left" }] satisfies Setup[]) {
+      const w = wall(setup);
+      w.device(3, "left", 4, [3, 2.5]);
+      expect(w.found()).toEqual([expect.stringMatching(/^clash-hard error: BOX stands 0\.5" past its .* pocket in wall/)]);
+    }
+  });
+
+  it("still reports a pocket that meets an opening, though the box itself is in the studs", () => {
+    const w = wall();
+    w.m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", mark: "D1", hostId: "wall", s: 11.75 * FT, side: 1, size: { widthMm: 3 * FT, heightMm: 7 * FT } });
+    w.device(3, "left", 4, [8, 2]);
+    expect(w.found()).toEqual([expect.stringMatching(SOLID)]);
   });
 });

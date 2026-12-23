@@ -78,6 +78,9 @@ import {
   siteMapConversion,
   siteOf,
   roomsOfSpace,
+  occupancyApprovalLabel,
+  occupancyOf,
+  OCCUPANTS_BASIS_SOURCE_LABELS,
   spaceAreaM2,
   spaceOutlines,
   specOfSize,
@@ -1158,6 +1161,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
     if (height) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: height, unit: "mm" });
     if (sp.occupants !== undefined) bag.set("Pset_SpaceOccupancyRequirements", { kind: "number", name: "OccupancyNumber", value: sp.occupants, unit: "ea" });
+    // A justified count carries its reason, the table's count and the approval beside it.
+    const occupancy = sp.occupantsBasis ? occupancyOf(els, sp.id) : null;
+    if (occupancy?.basis) {
+      const { basis, tablePeople } = occupancy;
+      if (tablePeople !== null) bag.set("MutinyBIM_Space", { kind: "number", name: "TableOccupancyNumber", value: tablePeople, unit: "ea" });
+      const words = { OccupancyBasis: OCCUPANTS_BASIS_SOURCE_LABELS[basis.source], OccupancyJustification: basis.justification, OccupancyReference: basis.reference, OccupancyApproval: occupancyApprovalLabel(occupancy) };
+      for (const [name, value] of Object.entries(words)) if (value) bag.set("MutinyBIM_Space", { kind: "text", name, value });
+    }
     if (sp.use?.name) bag.set("Pset_SpaceOccupancyRequirements", { kind: "text", name: "OccupancyType", value: sp.use.name });
     if (sp.use) bag.set("MutinyBIM_Space", { kind: "text", name: "Use", value: `${sp.use.libraryId}/${sp.use.useId}` });
     bag.set("MutinyBIM_Space", { kind: "text", name: "Origin", value: sp.origin.kind });

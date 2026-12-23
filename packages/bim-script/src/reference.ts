@@ -210,7 +210,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   {
     name: "thermal.runEnergyPlus",
     searchPhrases: ["infiltration", "air changes per hour", "ACH", "run energyplus", "energyplus worker", "energyplus simulation", "energyplus infiltration", "envelope infiltration", "latent load from energyplus", "native loads zone or coil", "outdoor air in energyplus loads", "writeback skipped"],
-    summary: "Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with optional `hvacMode` (`\"ideal_loads\" | \"auto\" | \"detailed\"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`). The result's summary says what each space's loads cover: `loadBasis: \"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `\"zone\"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: \"auto\"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance.",
+    summary: "Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with optional `hvacMode` (`\"ideal_loads\" | \"auto\" | \"detailed\"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`). The result's summary says what each space's loads cover: `loadBasis: \"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `\"zone\"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: \"auto\"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance. With `ventilation` it simulates CO2, one other contaminant and each unit's outdoor airflow control.",
     topics: ["thermal", "energyplus", "run", "simulate", "hvac", "hvacMode", "annual", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather", "latent", "outdoor air", "loadBasis", "coil load", "unavailable"],
     signature: "runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });\n  },\n});\n`,
@@ -222,6 +222,22 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     searchPhrases: ["state point table", "leaving air temperature by mode", "which energyplus object is the coil", "is the simulation out of date", "dehumidification with reheat results"],
     signature: "unitAirStates(ctx: ScriptContext, unit: string | { id: string }): UnitAirStatesSummary",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const units = ctx.model.ofKind("part").filter((p) => p.mark === "RTU-1");\n    const [unit] = units;\n    if (!unit || units.length !== 1) {\n      ctx.report("RTU-1 air states", { issue: unit ? "More than one part is marked RTU-1. Select a unit by ID." : "Place RTU-1 first." });\n      return;\n    }\n    const { status, run, values } = thermal.unitAirStates(ctx, unit.id);\n    ctx.report("RTU-1 air states", { status, run, cooling: values.filter((v) => v.mode === "cooling") });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.ventilationResult",
+    summary: "Read the saved CO2 and outdoor airflow of a unit, or the CO2 of a room, from an EnergyPlus run with `ventilation` and `writeback: true`. Each design day has `values` and `hours`. A unit's `values` hold its least, most and mean outdoor airflow, the most its rooms need, hours short of that, hours set by the minimum, free cooling or exhaust, and its sensor against the most crowded room where they differ most. A room's hold its CO2 peak, the clock hour of it and the hours above the run's limit, and the same for the other contaminant. A null value is explained in `reasons`. `status` says when the model changed after the run. Ask for a run with `ventilation: { outdoorCo2Ppm, co2LimitPpm, contaminant, units }`. A unit's control comes from its type (`PartBuilder.ventilationControl`) or its sequence of operation settings, and `units` tries another by mark or id for one run. A CO2 control with no settings, a sensor nobody placed and a unit without an air loop are refused in words. The contaminant's source, outdoor level and limit are inputs. None is built in. Needs licensed review.",
+    topics: ["thermal", "energyplus", "CO2", "carbon dioxide", "ppm", "demand control ventilation", "DCV", "return air sensor", "room CO2 sensor", "outdoor air", "ventilation", "indoor air quality", "IAQ procedure", "contaminant", "formaldehyde", "hours above limit", "saved result", "runEnergyPlus"],
+    searchPhrases: ["simulate demand controlled ventilation", "co2 level in a room over the day", "does the return sensor see the crowded room", "outdoor air reset on co2", "simulate a contaminant in energyplus", "energyplus iaq procedure"],
+    signature: "ventilationResult(ctx: ScriptContext, unitOrRoom: string | { id: string }): SavedVentilation",
+    example: kitExampleSource("co2-outdoor-air-control"),
+  },
+  {
+    name: "thermal.placeVentilationChart",
+    summary: "Place a live chart of a unit's saved EnergyPlus run on a sheet, over one design day. `show: \"co2\"` draws its CO2 sensor against its most crowded room. `show: \"outdoor_air\"` draws the outdoor airflow against what the rooms need for the people in them, and the minimum the control asks for. `designDay` defaults to the one with the most CO2. It says so when no run is saved, or when the model changed after it.",
+    topics: ["chart", "sheet", "CO2", "outdoor air", "demand control ventilation", "DCV", "energyplus", "thermal"],
+    searchPhrases: ["chart co2 on a sheet", "outdoor air over the day"],
+    signature: "placeVentilationChart(ctx: ScriptContext, sheet: string, box: { x: Measure; y: Measure; width: Measure; height: Measure }, spec: VentilationChartSpec): string",
+    example: kitExampleSource("co2-outdoor-air-control"),
   },
   {
     name: "thermal.verifyEquipmentCutSheet",
@@ -1715,6 +1731,17 @@ export interface HvacRatings {
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
   readonly economizer?: boolean; readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number;
 }
+export type VentilationControl = "fixed" | "occupancy_schedule" | "return_co2" | "room_co2" | "iaq_co2" | "iaq_contaminant";
+/** How a unit sets its outdoor airflow (\`PartBuilder.ventilationControl\`). Airflows in cfm, CO2 in ppm. */
+export interface VentilationControlData {
+  readonly control: VentilationControl;
+  /** Linear reset: indoor minus outdoor CO2 where the airflow starts to open, and where it is fully open. */
+  readonly lowDifferencePpm?: number; readonly highDifferencePpm?: number;
+  /** Two steps: the CO2 that opens the airflow, and the one that releases it. \`setpointPpm\` alone is the \`iaq_co2\` setpoint. */
+  readonly setpointPpm?: number; readonly releasePpm?: number; readonly contaminantSetpointPpm?: number;
+  /** Without \`maximumCfm\` the unit's stated outdoor airflow is the most. */
+  readonly minimumCfm?: number; readonly maximumCfm?: number; readonly lowFanMinimumCfm?: number; readonly heatingMinimumCfm?: number;
+}
 /** What \`mechanical.energyCodeCheck\` needs beyond \`HvacRatings\`. Give only what the submittal states. */
 export interface EnergyCodeData {
   readonly equipmentClass?: "split_air_conditioner" | "packaged_air_conditioner" | "split_heat_pump" | "packaged_heat_pump" | "ptac" | "pthp" | "other";
@@ -3168,6 +3195,34 @@ export type ScheduleCategory = "mechanical_equipment" | "air_terminal" | "duct_a
 export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_item" }>["tag"]>["template"];
 export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
 export type SpaceUseInput = string | PinnedSpaceUse;
+export interface OccupantsBasis {
+  readonly source: "owner_count" | "statistical_data" | "fixed_seats" | "code_official" | "engineer";
+  readonly justification: string;
+  readonly reference?: string;
+  readonly approval?: { readonly status: "not_required" | "required" | "requested" | "approved"; readonly by?: string; readonly date?: string; /** Filled in when an approval is recorded: the table count it was for. A value you send is ignored. */ readonly tablePeople?: number };
+}
+export interface OccupancyCite { readonly text: string; readonly verified: boolean }
+/** relation: "table" when nobody typed a count, "unknown" (see unknownReason) when there is no table count to compare with. statement is the footnote the ventilation table prints. */
+export interface SpaceOccupancy {
+  readonly spaceId: string;
+  readonly label: string;
+  readonly category: { readonly name: string; readonly libraryId: string; readonly useId: string } | null;
+  readonly areaM2: number | null;
+  readonly density: { readonly perM2: number; readonly per1000Ft2: number; readonly cite: OccupancyCite | null; readonly note: string | null } | null;
+  readonly tablePeople: number | null;
+  readonly designPeople: number | null;
+  readonly typed: boolean;
+  readonly relation: "table" | "above" | "equal" | "below" | "unknown";
+  readonly unknownReason: string | null;
+  readonly basis: OccupantsBasis | null;
+  readonly justification: string | null;
+  readonly approval: "not_required" | "required" | "requested" | "approved";
+  /** Why a recorded approval doesn't cover the count: the table's count grew past the one approved, or none was recorded with it. */
+  readonly approvalLapse: "outgrown" | "unconfirmed" | null;
+  readonly needsApproval: boolean;
+  readonly approvalClause: OccupancyCite | null;
+  readonly statement: string;
+}
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number; readonly lpdWPerFt2?: number; readonly plugLoadWPerFt2?: number; readonly outdoorAirCfmPerPerson?: number; readonly outdoorAirCfmPerFt2?: number; readonly exhaustCfmPerFt2?: number; readonly recirculation?: { readonly maxSupplyFraction: number; readonly why: string; readonly cite: string }; readonly ventilationCite?: string; readonly note?: string }
 export interface SpaceRegionRedraw {
   readonly levelId: string;
@@ -3217,7 +3272,7 @@ export type SpaceRegionLayoutReport =
     readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
     readonly editBasis?: SpaceRegionEditBasis;
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
-export interface SpaceEditSpec { readonly retrace?: true; readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
+export interface SpaceEditSpec { readonly retrace?: true; readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly occupantsBasis?: OccupantsBasis | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
 export interface TagStylePresetSummary {
@@ -3604,7 +3659,7 @@ export interface Slope { readonly rise: Measure; readonly per: Measure }
 export interface RouteSelectionReview {
   readonly kind: "native_route_review";
   readonly revision: number;
-  readonly system: { readonly id: string; readonly name: string; readonly kind: string; readonly domain: string; readonly discipline: string };
+  readonly system: { readonly id: string; readonly name: string; readonly kind: string; readonly domain: string; readonly discipline: string; readonly reviewDiscipline: string };
   readonly standing: "incomplete" | "continuous_selection";
   readonly members: readonly { readonly id: string; readonly kind: "run_segment" | "run_fitting"; readonly levelId: string; readonly size?: unknown; readonly axisLength?: Measure; readonly fitting?: string; readonly family?: string | null; readonly ports?: readonly unknown[]; readonly turnDegrees?: number | null }[];
   readonly components: readonly (readonly string[])[];
@@ -4586,6 +4641,8 @@ export interface ClashCheckSpec {
   readonly ids?: readonly string[];
   /** With ids: only findings that name one of the ids (the panel and the duct in its space), not every finding near them. */
   readonly involving?: boolean;
+  /** Only findings that name an element whose id starts with this. */
+  readonly idPrefix?: string;
   readonly includeLinked?: boolean;
   readonly tolerance?: Measure;
   readonly softClearance?: Measure;
@@ -4677,8 +4734,17 @@ export interface ClashReport {
   readonly warning?: string;
   readonly scope: "touched" | "level" | "all";
   readonly detail: "summary" | "compact" | "full";
+  /** Every finding that passes the filters, listed or not. */
   readonly total: number;
+  /** The filters total and the counts are held to. Absent: none. */
+  readonly filtered_by?: readonly ("types" | "severity" | "level" | "ids" | "id prefix" | "rules" | "skipped rules")[];
   readonly shown: number;
+  /** Findings skipped before the first one listed. */
+  readonly offset?: number;
+  /** More remain: ask again with this offset. Absent: the list reaches the last one. */
+  readonly next_offset?: number;
+  /** Given with offset or next_offset: the model revision this part was read at. If it changes between parts, start again from the first. */
+  readonly revision?: number;
   readonly include_linked?: boolean;
   readonly linked_models?: number;
   readonly by_severity: { readonly error: number; readonly warning: number; readonly info: number };
@@ -6640,6 +6706,8 @@ export interface VentilationMultiZoneResult {
   readonly vpsCfm: number | null;
   readonly votCfm: number | null;
   readonly criticalZoneName: string | null;
+  readonly occupantDiversity: { readonly value: number; readonly stored: number; readonly reason: string; readonly used: boolean } | null;
+  readonly supplyCases: { readonly cooling: VentilationSupplyCase; readonly heating: VentilationSupplyCase; readonly governing: "cooling" | "heating" } | null;
   readonly unitComparison: string;
   readonly conflicts: readonly string[];
   readonly recirculation: VentilationRecirculationCheck | null;
@@ -6647,6 +6715,11 @@ export interface VentilationMultiZoneResult {
   readonly detail: unknown;
   readonly raw: unknown;
 }
+export interface VentilationSupplyCase { readonly ev: number | null; readonly votCfm: number | null; readonly criticalZoneName: string | null }
+/** A value kept with the reason it stands. */
+export interface JustifiedValue { readonly value: number; readonly reason: string }
+/** Ez for cool and for warm supply air, 0.5 to 1.2. null clears one. */
+export interface AirDistributionSpec { readonly cooling?: JustifiedValue | null; readonly heating?: JustifiedValue | null }
 export interface VentilationRecirculationCheck {
   readonly status: "not_applicable" | "within" | "over";
   readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
@@ -7639,6 +7712,27 @@ export interface CostSourceDef {
   rates(): readonly CostRate[];
 }
 export type ReaderCostSources = readonly CostSourceDef[];
+export interface AssemblyPattern {
+  /** Axis across the repeats. Each member runs along the other axis. */
+  readonly across: "x" | "y";
+  readonly width: Measure;
+  readonly pitch?: Measure;
+  readonly convention?: "full_modules";
+  /** One unspliced piece per run, with no cutting or offcut reuse. */
+  readonly stockLength: Measure;
+  /** Non-negative percent of installed length. Use 10 for 10%, or 0 for no waste. */
+  readonly allowancePct: number;
+}
+
+export type AssemblyTakeoff = {
+  readonly faceId: string;
+  readonly pattern: AssemblyPattern;
+} & (
+  | { readonly status: "not_assessed"; readonly faceArea: Measure | null; readonly reason: string }
+  | { readonly status: "assessed"; readonly faceArea: Measure; readonly count: number; readonly installedLength: Measure;
+      readonly allowanceLength: Measure; readonly requiredLength: Measure; readonly stockPieces: number; readonly buyLength: Measure }
+);
+
 export interface TakeoffOptions {
   readonly system?: string; readonly stageId?: string;
 }
@@ -7962,6 +8056,78 @@ export interface HvacTopologySummary {
   readonly compiledCurveNames: readonly string[];
   readonly simulationControlOverrides: Readonly<Record<string, string>>;
 }
+/** A trial control for one unit in one run, in place of what the model says. Airflows in m³/s, CO2 in ppm. */
+export interface UnitVentilationControlInput {
+  readonly control: VentilationControl;
+  readonly lowDifferencePpm?: number; readonly highDifferencePpm?: number; readonly setpointPpm?: number; readonly releasePpm?: number; readonly contaminantSetpointPpm?: number;
+  readonly minimumM3PerS?: number; readonly maximumM3PerS?: number; readonly lowFanMinimumM3PerS?: number; readonly heatingMinimumM3PerS?: number;
+}
+export interface RoomContaminantInput {
+  readonly spaceId: string;
+  readonly generationM3PerS: number;
+  /** Taken out in the room, as the airflow of clean air that would do the same. */
+  readonly removalM3PerS?: number;
+  readonly follows?: "always_on" | "occupancy";
+}
+/** The one contaminant besides CO2 a run carries. Every number is yours: none is built in. */
+export interface ContaminantRunInput {
+  readonly name: string;
+  readonly outdoorPpm: number;
+  readonly limitPpm?: number;
+  readonly rooms: readonly RoomContaminantInput[];
+}
+export interface VentilationRunOptions {
+  /** Required: measured, or from a source you name. */
+  readonly outdoorCo2Ppm: number;
+  readonly co2LimitPpm?: number;
+  /** CO2 from each person, m³/s for each watt of activity. Default EnergyPlus's 3.82e-8. */
+  readonly peopleCo2M3PerSPerW?: number;
+  readonly contaminant?: ContaminantRunInput;
+  /** Trial controls by unit mark or element id. */
+  readonly units?: Readonly<Record<string, UnitVentilationControlInput>>;
+}
+export interface CompiledUnitVentilation {
+  readonly equipmentId: string; readonly equipmentMark: string; readonly airLoopName: string;
+  readonly control: VentilationControl;
+  readonly response: "fixed" | "occupancy" | "linear_reset" | "two_position" | "iaq_procedure";
+  /** Where the control was read. */
+  readonly from: string;
+  readonly minimumM3PerS: number | null; readonly maximumM3PerS: number | null;
+  /** What the rooms' floor area needs. The control never asks for less. */
+  readonly areaFloorM3PerS: number | null;
+  readonly lowPpm: number | null; readonly highPpm: number | null; readonly contaminantSetpointPpm: number | null;
+  readonly sensorZoneNames: readonly string[];
+  readonly rooms: readonly { readonly spaceId: string; readonly zoneName: string; readonly label: string; readonly perPersonM3PerS: number; readonly areaM3PerS: number; readonly standardLabel: string }[];
+  readonly notes: readonly string[];
+}
+export interface CompiledVentilation {
+  readonly outdoorCo2Ppm: number; readonly co2LimitPpm: number | null; readonly peopleCo2M3PerSPerW: number;
+  readonly contaminant: { readonly name: string; readonly outdoorPpm: number; readonly limitPpm: number | null } | null;
+  readonly timestepsPerHour: number;
+  readonly units: readonly CompiledUnitVentilation[];
+  /** False for a weather-file run: the control runs, but CO2 isn't reported. */
+  readonly reported: boolean;
+}
+export interface SavedVentilationDay {
+  readonly designDay: string;
+  /** By quantity, in m³/s, ppm or hours. */
+  readonly values: Readonly<Record<string, number | null>>;
+  readonly hours: readonly (Readonly<Record<string, number>> & { readonly hour: number })[];
+}
+export interface SavedVentilation {
+  readonly status: "current" | "out_of_date" | "not_simulated";
+  readonly run: string | null;
+  readonly days: readonly SavedVentilationDay[];
+  readonly reasons: readonly string[];
+  readonly notes: readonly string[];
+}
+export interface VentilationChartSpec {
+  readonly unit: string | { readonly id: string };
+  readonly show: "co2" | "outdoor_air";
+  readonly designDay?: string;
+  readonly id?: string;
+  readonly title?: string;
+}
 export interface CompileEpJsonSpec {
   /** Trial envelope ACH (0–50) for exposed zones. Zero leaves ventilation unchanged. */
   readonly infiltrationAch?: number;
@@ -7977,6 +8143,8 @@ export interface CompileEpJsonSpec {
   readonly annual?: boolean | CompileEpJsonAnnualSpec;
   /** Indoor design relative humidity, a fraction in (0, 1). Default 0.5. */
   readonly indoorRelativeHumidity?: number;
+  /** Simulate CO2, one other contaminant and each unit's outdoor airflow control. */
+  readonly ventilation?: VentilationRunOptions;
   readonly includeEpJson?: boolean;
   readonly maxAssemblies?: number;
   readonly maxWarnings?: number;
@@ -8046,6 +8214,8 @@ export interface CompileEpJsonSummary {
   /** Rooms split into sub-rooms, written as their sub-rooms' zones and never as a zone of their own (counts.zones leaves them out). First 50. */
   readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly hvacTopology?: HvacTopologySummary;
+  /** Each unit's outdoor airflow control as compiled, when \`ventilation\` was given. */
+  readonly ventilation?: CompiledVentilation;
   readonly annualRunPeriod?: {
     readonly name: string;
     readonly beginMonth: number;
@@ -8122,6 +8292,8 @@ export interface RunEnergyPlusSpec {
   readonly supplyAirDeltaTC?: number;
   readonly supplyAirHeatingDeltaTC?: number;
   readonly infiltrationAch?: number;
+  /** Simulate CO2, one other contaminant and each unit's outdoor airflow control. Design-day runs report them (\`summary.ventilation\`). */
+  readonly ventilation?: VentilationRunOptions;
   readonly timeoutMs?: number;
   /** Writes coil loads with outdoor air only; a room-only or partly solved space is left alone (summary.writebackSkipped). */
   readonly writeback?: boolean;
@@ -8582,6 +8754,13 @@ export interface RenderingRealisticViewSpec {
   readonly level?: string; readonly discipline?: string;
 }
 export interface RenderingWalkthroughPresetSpec {
+  /** Reach checkpoints in order. Offsets are east and north from the same interior point as startOffset.
+   * Check paths for obstructions. The optional guide moves in straight lines, independently of live participants. */
+  readonly course?: {
+    readonly checkpoints: readonly { readonly label: string; readonly offset: readonly [Measure, Measure] }[];
+    readonly radius?: Measure;
+    readonly guide?: { readonly name: string; readonly speedMps?: number };
+  };
   /** Offset east and north from the interior point. Use opposite offsets for Walk together. */
   readonly startOffset?: readonly [Measure, Measure];
   /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */

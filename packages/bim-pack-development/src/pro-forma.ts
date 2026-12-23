@@ -144,8 +144,8 @@ export function proForma(model: ModelState, options: ProFormaOptions = {}): ProF
   } else missing.push("No price list chosen, so no money lines");
 
   const perArea = (assumption: string, area: number): MoneyAmount | null => {
-    // No area is nothing to multiply, not a cost of zero.
-    if (!currency || !moneyAssumed.has(assumption) || area <= 0) return null;
+    // A recorded zero rentable share still gives zero rent on a building with gross area.
+    if (!currency || !moneyAssumed.has(assumption) || grossArea <= 0) return null;
     const r = rateFor(rates, assumption);
     if (!r) {
       missing.push(`The price list has no ${assumption.replace(/_/g, " ")} rate`);

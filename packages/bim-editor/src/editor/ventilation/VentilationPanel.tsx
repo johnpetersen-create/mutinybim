@@ -240,6 +240,11 @@ export function VentilationPanel(props: VentilationPanelProps) {
             <DialogDescription>{governing.text}</DialogDescription>
           </DialogHeader>
           {view && <FullTable view={view} />}
+          {view?.rows.some((r) => r.peopleNote) && (
+            <ul className="flex flex-col gap-1 text-xs" aria-label="Entered occupant counts" data-testid="ventilation-people-notes">
+              {view.rows.flatMap((r) => (r.peopleNote ? [<li key={r.spaceId}>{`${r.label}: ${r.peopleNote}`}</li>] : []))}
+            </ul>
+          )}
         </DialogContent>
       </Dialog>
     </section>
@@ -280,6 +285,7 @@ function SpaceDetail({ row, onSelectSpace }: { readonly row: VentilationRow; rea
           <FragmentPair key={s.id} label={`${s.label}${s.governing ? ' (governing)' : ''}`} value={s.voz} />
         ))}
       </dl>
+      {row.peopleNote && <p data-testid="ventilation-people-note">{row.peopleNote}</p>}
       {row.exhaustNote && <p className="text-muted-foreground">Exhaust: {row.exhaustNote}</p>}
       {row.cites.length > 0 && <p className="text-muted-foreground">{row.cites.join(' · ')}</p>}
     </div>

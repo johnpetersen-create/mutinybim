@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asElementId, builtinPartType, wallRecessOf, withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, builtinPartType, wallRecessOf, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition, type WallBodyPoint } from "@permitzip/bim-kernel";
 import { config, engineFor, linkedBuilding, Model } from "./fixtures";
 
 function partition(horizontal = false) {
@@ -272,4 +272,122 @@ it("keeps an exact half-inch overlap at the configured tolerance on either wall 
     expect(hardAt(12.7)).toBe(false);
     expect(hardAt(12.701)).toBe(false);
   }
+});
+
+/** The front device as a change to the saved wall or part leaves it: the commands would seat it again. */
+function patched(m: Model, wall: Partial<Extract<BimElement, { kind: "wall" }>>, part: (p: Extract<BimElement, { kind: "part" }>) => Partial<Extract<BimElement, { kind: "part" }>> = () => ({})) {
+  const w = m.head.elements["partition"], p = m.head.elements["front"];
+  if (w?.kind !== "wall" || p?.kind !== "part") throw new Error("Missing wall or part");
+  const model: ModelState = { ...m.head, elements: { ...m.head.elements, partition: { ...w, ...wall }, front: { ...p, ...part(p) } } };
+  return engineFor(model).check({ config: config({ ruleset: "issue" }) })
+    .filter(f => f.rule === "clash-hard" && f.elementIds.includes(asElementId("front")) && f.elementIds.includes(asElementId("partition")))
+    .map(f => `${f.message} | ${f.fix?.hint ?? ""}`);
+}
+
+describe("a recess in a wall whose top or base isn't level", () => {
+  // Along a 4 m wall. The device stands at 1000 mm, its pocket 450 to 550 mm up unless a test says otherwise.
+  const at = (atMm: number, topMm: number, baseMm = 0): WallBodyPoint => ({ atMm, topMm, baseMm });
+  const slope = [at(0, 3000), at(4000, 1000)];
+  const step = [at(0, 1000), at(1000, 1000), at(1000, 3000), at(4000, 3000)];
+  const inShaped = (bodyProfile: readonly WallBodyPoint[], offsetMm = 500, type = device()) => {
+    const m = partition();
+    place(m, type, 1, 1000, 0, offsetMm);
+    return patched(m, { bodyProfile });
+  };
+
+  it.each([["sloped", slope, 2400], ["stepped", step, 900], ["peaked", [at(0, 1000), at(1000, 3000), at(4000, 1000)], 2800]] as const)(
+    "lets the box into its pocket below a %s top", (_, profile, highest) => {
+      expect(inShaped(profile)).toEqual([]);
+      expect(inShaped(profile, highest)).toEqual([]);
+    });
+
+  it.each<[string, readonly WallBodyPoint[], number]>([
+    ["a sloped top crosses the pocket", slope, 2440],
+    ["a step crosses the pocket", step, 960],
+    ["a top valley dips into the pocket", [at(0, 3000), at(950, 3000), at(1000, 540), at(1050, 3000), at(4000, 3000)], 500],
+    ["a base peak rises into the pocket", [at(0, 3000), at(980, 3000), at(1000, 3000, 460), at(1020, 3000), at(4000, 3000)], 500],
+    ["a notch between the pocket's sides cuts it", [at(0, 3000), at(990, 3000), at(990, 520), at(1010, 520), at(1010, 3000), at(4000, 3000)], 500],
+    ["a sloped base rises into the pocket", [at(0, 3000), at(4000, 3000, 2000)], 500],
+  ])("still reports when %s", (_, profile, offsetMm) => {
+    expect(inShaped(profile, offsetMm)).toEqual([expect.stringContaining("into wall Wall")]);
+  });
+
+  it("clears a pocket above a sloped base", () => {
+    expect(inShaped([at(0, 3000), at(4000, 3000, 2000)], 600)).toEqual([]);
+  });
+
+  it("still reports a box deeper than its pocket and a pocket that meets a door", () => {
+    expect(inShaped(slope, 500, device(60, 100, 60))).toHaveLength(1);
+    const m = partition();
+    withUpgradePolicy(() => true, () => m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", mark: "D1", hostId: "partition", s: 1490, side: 1, size: { widthMm: 900, heightMm: 2000 } }));
+    place(m, device(90));
+    expect(patched(m, { bodyProfile: slope })).toHaveLength(1);
+  });
+
+  it("gives no fit advice at a linked wall: its bounds can't show the slope", () => {
+    const m = partition();
+    place(m, device());
+    const w = m.head.elements["partition"];
+    if (w?.kind !== "wall") throw new Error("Missing wall");
+    const link = { ...linkedBuilding(), elements: [{ globalId: "aligned", name: "aligned", ifcClass: "IFCWALL", kind: "wall" as const, storey: "Level 1", box: [-60, 0, 0, 60, 4000, 3000] as const }] };
+    const advice = (model: ModelState) => engineFor(model, [link]).check({ config: config({ ruleset: "issue", include_linked: true }) })
+      .filter(f => f.rule === "clash-hard" && f.linked?.length).map(f => f.message.includes("native recess"));
+    expect(advice(m.head)).toEqual([true]);
+    expect(advice({ ...m.head, elements: { ...m.head.elements, partition: { ...w, bodyProfile: slope } } })).toEqual([false]);
+  });
+});
+
+describe("a device that sits a little into its wall", () => {
+  /** Its saved position `mm` further into the wall than the face. */
+  const pushed = (mm: number, type = device()) => {
+    const m = partition();
+    place(m, type);
+    return patched(m, {}, p => ({ position: { x: p.position.x + mm, y: p.position.y } }));
+  };
+
+  it.each([0.33, 1.58])("lets it through %d mm in, trim and all", mm => {
+    expect(pushed(mm)).toEqual([]);
+  });
+
+  it("lets it through when the wall's thickness was rounded, on either face", () => {
+    for (const side of [1, -1] as const) {
+      const m = partition();
+      place(m, device(), side);
+      if (side === 1) expect(patched(m, { thickness: 120.66 })).toEqual([]);
+      else {
+        const w = m.head.elements["partition"];
+        if (w?.kind !== "wall") throw new Error("Missing wall");
+        const model: ModelState = { ...m.head, elements: { ...m.head.elements, partition: { ...w, thickness: 120.66 } } };
+        expect(engineFor(model).check({ config: config({ ruleset: "issue" }) }).filter(f => f.rule === "clash-hard")).toEqual([]);
+      }
+    }
+  });
+
+  it("says how far it is past its pocket, not its whole depth", () => {
+    expect(pushed(1.93)).toEqual([expect.stringMatching(/stands 0\.076" past its .* pocket in wall Wall.* \| seat it on the wall's face/)]);
+    // Further in than any host counts as seated.
+    expect(pushed(20)).toEqual([expect.stringMatching(/stands 0\.787" past its .* pocket in wall Wall/)]);
+  });
+
+  it("says how far it is in from the face when its pocket is deep enough", () => {
+    expect(pushed(3, device(60, 100, 80))).toEqual([expect.stringMatching(/sits 0\.118" in from the face of wall Wall.* \| seat it on the wall's face/)]);
+  });
+
+  it("adds no allowance for a body deeper than its own pocket", () => {
+    const deeper = pushed(0, device(60, 100, 69.8));
+    expect(deeper).toEqual([expect.stringMatching(/stands 0\.008" past its .* pocket in wall Wall.* \| deepen its pocket/)]);
+    expect(pushed(0.33, device(60, 100, 69.8))).toHaveLength(1);
+  });
+
+  it("keeps the plain clash for a box out of the far face", () => {
+    expect(pushed(55)).toEqual([expect.stringContaining("into wall Wall")]);
+  });
+
+  it("says when it no longer stands where it is mounted along the wall", () => {
+    const m = partition();
+    place(m, device());
+    const [found, ...rest] = patched(m, {}, p => ({ position: { x: p.position.x + 0.33, y: p.position.y + 97 } }));
+    expect(rest).toEqual([]);
+    expect(found).toMatch(/stands .* along wall Wall.* from its saved mounting point.* \| mount it again/);
+  });
 });
