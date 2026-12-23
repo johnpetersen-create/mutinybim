@@ -26,7 +26,7 @@ export default defineScript({
     }
     for (const i of imports) {
       ctx.report(i.label, { schema: i.schema, digest: i.digest, movedBy: i.placement, objectsLeft: i.objects });
-      ctx.report(`${i.label}: storeys`, i.storeys.map((s) => ({ storey: s.ifcGlobalId, level: s.levelName })));
+      ctx.report(`${i.label}: storeys`, i.storeys.map((s) => ({ storey: s.ifcGlobalId, level: s.levelName ?? s.state })));
     }
   },
 });

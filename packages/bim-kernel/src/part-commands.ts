@@ -1001,7 +1001,8 @@ function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>
 function refuseNamedImports(model: ModelState, removed: ReadonlySet<ElementId>): void {
   const records = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_IMPORT_KIND);
   if (records.length === 0) return;
-  const going = new Set(records.map((id) => importIdPrefix(id)));
+  // One whose id doesn't say which import it is of holds nothing back.
+  const going = new Set<string | null>(records.flatMap((id) => importIdPrefix(id) ?? []));
   const left = elementValues(model.elements).filter((el) => !removed.has(el.id) && !("deleted" in el && el.deleted) && String(el.kind) !== IFC_IMPORT_KIND && going.has(importIdPrefix(el.id)));
   if (left.length === 0) return;
   refuse("has_dependents", `Nothing deleted: ${plural(left.length, "record")} of this IFC import ${left.length === 1 ? "is" : "are"} still in the model, and this one says which file ${left.length === 1 ? "it" : "they"} came from. Delete ${left.length === 1 ? "that" : "those"} first; then it may go.`, [...left.slice(0, 50).map((el) => el.id), ...records]);

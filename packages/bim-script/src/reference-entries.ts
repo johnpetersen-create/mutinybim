@@ -5973,7 +5973,7 @@ export default defineScript({
   },
   {
     name: "ifc.imports",
-    summary: "The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one's objects went on, and `objects`, how many of them are still in the model (null unless the script reads the whole model). Needs `ifc_import` in `reads.kinds` or `reads.all`, and `reads.levels` for the level names. Imports from before MutinyBIM kept this aren't listed. Read-only.",
+    summary: "The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` (\"here\", \"gone\", \"not read\" without `reads.levels`, or \"not known\"), and `objects`, how many of them are still in the model (null unless the script reads the whole model). Needs `ifc_import` in `reads.kinds` or `reads.all`, and `reads.levels` for the level names. Imports from before MutinyBIM kept this aren't listed. Read-only.",
     signature: "imports(ctx: ScriptContext): readonly IfcImportRead[]",
     example: kitExampleSource("ifc-imports"),
     searchPhrases: ["which IFC file was this model imported from", "digest of the imported IFC file", "where was the linked model placed when it was imported", "which level did each IFC storey become", "how many imported objects are left", "list the imports of this model"],

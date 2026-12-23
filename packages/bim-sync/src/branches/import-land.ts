@@ -3,6 +3,7 @@ import {
   IMPORT_CHUNK_SIZE,
   IMPORT_RETRIES,
   canStoreDiscipline,
+  canonicalJson,
   checkImportFields,
   disciplineLabel,
   elementValues,
@@ -229,6 +230,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
 async function recordImport(sequencer: Pick<Sequencer, "head" | "submit">, input: ImportLandInput,
   done: { readonly plan: IfcImportPlan; readonly session: string; readonly landedRevision: number; readonly blocked: Iterable<string>; readonly meshFiles: boolean }): Promise<number> {
   const { landedRevision, session } = done;
+  let sent: BimElement | null = null;
   try {
     const landed = await sequencer.head();
     // Someone is at work on the branch already: what it holds is no longer what the import made.
@@ -238,7 +240,9 @@ async function recordImport(sequencer: Pick<Sequencer, "head" | "submit">, input
       meshFiles: done.meshFiles, blockedPartDisciplines: done.blocked,
       ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
     });
-    if (!record) return landedRevision;
+    // A record the model has already can't show below that this write went in.
+    if (!record || landed.elements[record.id]) return landedRevision;
+    sent = record;
     const outcome = await sequencer.submit(
       {
         idempotencyKey: `${session}-record`, baseRevision: landed.revision, actor: input.actor, clientSessionId: session,
@@ -249,9 +253,24 @@ async function recordImport(sequencer: Pick<Sequencer, "head" | "submit">, input
     if (outcome.status === "committed") return outcome.revision === landedRevision + 1 ? outcome.revision : landedRevision;
     console.warn("[bim-sync/import-land] the import's record was refused; the import itself is done", { modelId: landed.modelId, error: outcome.error });
   } catch (error) {
+    // The answer can be lost after the write went in.
+    if (sent && (await wroteRecord(sequencer, sent, landedRevision))) return landedRevision + 1;
     console.warn("[bim-sync/import-land] couldn't write the import's record; the import itself is done", { error });
   }
   return landedRevision;
+}
+
+/** Whether the branch's next revision is the one that added `record`, just as it was sent. */
+async function wroteRecord(sequencer: Pick<Sequencer, "head">, record: BimElement, landedRevision: number): Promise<boolean> {
+  try {
+    const head = await sequencer.head();
+    const stored = head.elements[record.id];
+    const said = (el: BimElement) => canonicalJson({ ...el, version: 0, authoredRev: {} });
+    return head.revision === landedRevision + 1 && stored !== undefined && said(stored) === said(record);
+  } catch {
+    // The first error is the one to report.
+    return false;
+  }
 }
 
 /** Only finished runs have a receipt. A refused record no longer has a native element in the proposal. */

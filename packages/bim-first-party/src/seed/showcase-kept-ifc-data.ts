@@ -169,7 +169,7 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
     { fact: "Schema", value: from.schema },
     { fact: "Digest (SHA-384)", value: `${from.digest.slice(0, 31)}…` },
     { fact: "Link moved by", value: from.placement ? `${metres(from.placement.dx)}, ${metres(from.placement.dy)}, ${metres(from.placement.dz)}, turned ${from.placement.rotationDeg}°` : "Not moved" },
-    { fact: "Storeys went on", value: from.storeys.map((l) => l.levelName ?? "A deleted level").join(", ") },
+    { fact: "Storeys went on", value: from.storeys.map((l) => l.levelName ?? (l.state === "gone" ? "A deleted level" : "Not known")).join(", ") },
     { fact: "Objects still here", value: String(from.objects) },
   ] : [];
   return [

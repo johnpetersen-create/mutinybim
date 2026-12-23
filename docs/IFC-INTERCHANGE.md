@@ -44,17 +44,17 @@ Known limits: the export can stop although nothing would be lost, when the model
 When an IFC import has landed on its branch, the server adds one more record to it, of kind `ifc_import`. It holds what the import knew when it ran:
 
 - the file: its SHA-384, taken from the very bytes that were read, and its schema
-- where the link sat, and which level the objects of each storey went on
+- where the link sat, and which level each storey went on, or that it isn't known
 - the active phase and group, fingerprints of the phases, groups and grid lines the model had, its true north, add-ons and connector tolerance
 - copies of the levels the model had, and of its materials and layer sets that the import used or whose name it wanted
 - fingerprints of what the import made that carries no mark of its own, and what the model refused
 
 Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn or scheduled. The export onto the original doesn't use it yet.
 
-- It comes with the architecture part of a merge. A model without one works as before, and so does one whose record is damaged.
+- In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. A model without one works as before, and so does one whose record is damaged.
 - It is the last change of the import, and the history calls it "IFC import record". The editor's Undo covers only your own changes, so it reaches neither the import nor the record.
-- It can be deleted once nothing the import made is left in the model.
-- A record is at most 512 KB. Above that it leaves out the copies first, then other lists, and names them in `leftOut`.
+- It can be deleted once no object, level, type or property set of that import is left in the model. Materials and layer sets don't hold it.
+- A record is at most 512 KB. Above that it leaves out the copies first, then other lists, as few as it can, and names them in `leftOut`.
 - An older version of MutinyBIM keeps the record as it is. An ordinary IFC export there counts it among the records it didn't write, and it can be deleted there at any time.
 
 ## Try it on synthetic data

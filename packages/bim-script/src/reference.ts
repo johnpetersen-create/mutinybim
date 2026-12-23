@@ -8710,8 +8710,12 @@ export interface IfcImportRead {
   readonly digest: string; readonly schema: string;
   /** Where the link sat, mm and degrees; null: where the file has it. */
   readonly placement: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } | null;
-  /** The level each storey's objects went on; levelName is its name now, null when it is gone. */
-  readonly storeys: readonly { readonly ifcGlobalId: string; readonly levelId: string; readonly levelName: string | null }[];
+  /**
+   * The level each storey of the file went on. state is "here" with the level's name now, "gone" when the level was
+   * deleted since, "not read" when the script doesn't read the levels (reads.levels), and "not known" when the import
+   * couldn't tell which level it was (then levelId is null).
+   */
+  readonly storeys: readonly { readonly ifcGlobalId: string; readonly levelId: string | null; readonly levelName: string | null; readonly state: "here" | "gone" | "not read" | "not known" }[];
   /** How many of its objects are still in the model; null when the script doesn't read the whole model (reads.all). */
   readonly objects: number | null;
 }

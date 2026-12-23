@@ -164,6 +164,90 @@ describe("what the record says", () => {
   });
 });
 
+describe("the level each storey went on", () => {
+  /** Storeys with a wall and an air terminal each; the terminal's record names its level by id, so it says where the storey went. */
+  const storeys = (...of: Array<readonly [string, number]>) => {
+    const t = IfcText.start();
+    of.forEach(([name, z], i) => {
+      t.storey(name, z);
+      t.wall(name, `W${i}`, [0, 0], 5000, 200, 2500);
+      t.product(name, "IFCAIRTERMINAL", `T${i}`, [1000, 1000, 2000], t.body([t.extrude(t.rect(300, 300), 100)]), ".DIFFUSER.");
+    });
+    return t.text();
+  };
+  const level = (id: string, name: string, elevationMm: number) => ({ id, name, elevationMm });
+  const truth = ({ source, model }: ReturnType<typeof importInto>, key: string) => Object.fromEntries(source.products.flatMap((p) => {
+    const el = Object.values(model.elements).find((e) => e.id.startsWith(`imp.${key}.`) && "provenance" in e && e.provenance?.ifcGlobalId === p.sourceId);
+    return el && "levelId" in el && p.storeyId ? [[p.storeyId, el.levelId]] : [];
+  }));
+
+  it("two levels share a name, and the storey is at the upper one: the one it went on", () => {
+    const host = hostModel([level("L1", "Level 1", 0), level("L1b", "Level 1", 10_000)]);
+    const got = importInto(host, storeys(["Fifth", 10_000]));
+    expect(Object.values(got.read.storeys ?? {})).toEqual(["L1b"]);
+    expect(got.read.storeys).toEqual(truth(got, "v1"));
+  });
+
+  it("a level renamed to another's name between two imports", () => {
+    const text = storeys(["Level 1", 0], ["Level 2", 3500]);
+    const first = importInto(hostModel(), text, "one").model;
+    const upper = Object.values(first.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
+    const got = importInto(run(first, { type: "update_level", levelId: upper, name: "Level 1" } as Command), text, "two");
+    expect(Object.keys(got.read.storeys ?? {})).toHaveLength(2);
+    expect(got.read.storeys).toEqual(truth(got, "two"));
+  });
+
+  it("one the import made keeps its id also when its name was taken", () => {
+    const got = importInto(hostModel([level("L1", "Level 1", 0)]), storeys(["Level 1", 0], ["Level 2", 3500]));
+    expect(got.read.storeys).toEqual(truth(got, "v1"));
+    expect(Object.values(got.read.storeys ?? {})).toEqual(["L1", expect.stringMatching(/^imp\.v1\./)]);
+  });
+
+  it("a storey with only a door, in a wall of the storey below: its own level, not the wall's", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.storey("Mezzanine", 1500);
+    const wall = t.wall("Level 1", "Tall", [0, 0], 5000, 200, 5000);
+    t.door("Mezzanine", wall, [0, 0], 1500, 900, 2100, "D-1");
+    const { read, source } = importInto(hostModel([level("L1", "Level 1", 0), level("M", "Mezzanine", 1500)]), t.text());
+    expect(read.storeys?.[source.storeys.find((s) => s.name === "Mezzanine")?.sourceId ?? ""]).toBe("M");
+    expect(read.storeysUnknown).toBeUndefined();
+  });
+
+  it("says it isn't known when two storeys share a GlobalId, or the level didn't land, and never guesses", () => {
+    const { plan, landed, source } = importInto(hostModel(), storeys(["Level 1", 0], ["Level 2", 3500], ["Level 3", 7000]));
+    const [one, two, three] = source.storeys;
+    const third = plan.records.find((r) => r.kind === "level" && r.name === "Level 3");
+    if (!one || !two || !three || !third) throw new Error("no storeys");
+    const { [third.id]: _gone, ...rest } = landed.elements;
+    const twice = { ...source, storeys: [one, two, three, { ...two, name: "Annex", elevationMm: 9000 }] };
+    const record = ifcImportRecord({ main: hostModel(), landed: { ...landed, elements: rest }, source: twice, referenceId: "ref", sourceKey: "v1", planned: plan.records });
+    const read = ifcImportOf(record ?? undefined);
+    expect(read?.storeys).toEqual({ [one.sourceId]: "L1" });
+    expect(read?.storeysUnknown).toEqual([two.sourceId, three.sourceId]);
+    const [said] = ifcImportSummaries({ ...landed.elements, ...(record ? { [record.id]: record } : {}) });
+    expect(said?.storeys.map((s) => [s.levelId, s.levelName, s.state])).toEqual([["L1", "Level 1", "here"], [null, null, "not known"], [null, null, "not known"]]);
+  });
+});
+
+describe("the discipline it merges with", () => {
+  const record = (disciplines: readonly string[]) => {
+    const { source, plan, landed } = importInto(hostModel(), scene());
+    const present = plan.records.slice(0, disciplines.length);
+    const elements = Object.fromEntries(present.map((r, i) => [r.id, { ...r, partition: { level: "Level 1", zone: "Z1", discipline: disciplines[i] } } as BimElement]));
+    return ifcImportRecord({ main: hostModel(), landed: { ...landed, elements }, source, referenceId: "ref", sourceKey: "v1", planned: present });
+  };
+  it("is architecture when anything that landed is, else the first of theirs by name, on no level or zone", () => {
+    expect(record(["mechanical", "architecture", "acoustics"])?.partition).toEqual({ level: "*", zone: "*", discipline: "architecture" });
+    expect(record(["structure", "mechanical"])?.partition).toEqual({ level: "*", zone: "*", discipline: "mechanical" });
+    expect(record(["mechanical", "structure"])?.partition?.discipline).toBe("mechanical");
+    expect(record([])?.partition?.discipline).toBe("architecture");
+    // Two that merge with different disciplines are two records, never one id with two contents.
+    expect(record(["mechanical"])?.id).not.toBe(record(["structure"])?.id);
+    expect(record(["mechanical"])?.id).toBe(record(["mechanical"])?.id);
+  });
+});
+
 describe("the summary for a table or a script", () => {
   it("counts each import's own objects that are left, and gives a level's name as it is now", () => {
     const both = importInto(importInto(hostModel(), scene(), "one").model, scene(), "two").model;
@@ -177,7 +261,7 @@ describe("the summary for a table or a script", () => {
     expect([after?.objects, same?.objects]).toEqual([own("one").length - 1, own("two").length]);
     expect(after?.storeys.find((s) => s.levelId === "L1")?.levelName).toBe("Ground");
     const [gone] = ifcImportSummaries({ ...both.elements, L1: { ...L1, deleted: true } as BimElement });
-    expect(gone?.storeys.find((s) => s.levelId === "L1")?.levelName).toBeNull();
+    expect(gone?.storeys.find((s) => s.levelId === "L1")).toMatchObject({ levelName: null, state: "gone" });
   });
 });
 
@@ -199,11 +283,26 @@ describe("the record's size", () => {
   });
 
   it("leaves out list after list until it fits, and always keeps the file", () => {
-    const { read, stored } = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: 600 });
+    const { read, stored } = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: 1 });
     expect(read.leftOut).toEqual(expect.arrayContaining(["met", "made"]));
     for (const list of read.leftOut ?? []) expect(Object.keys(read)).not.toContain(list);
     expect(read.file).toEqual({ digest: sha384(scene()), schema: "IFC4", placement: LINK });
     expect(size(stored)).toBeLessThan(1000);
+  });
+});
+
+describe("the record's size, when one list alone is too big", () => {
+  it("leaves out that list only, not the smaller ones that go before it", () => {
+    const small = importInto(hostModel(), scene());
+    const { met: _met, made: _made, ...others } = small.read;
+    const bytes = (v: unknown) => Buffer.byteLength(canonicalJson(v));
+    // Room for the copies and everything else, not for the fingerprints.
+    const made = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`imp.v1.extra-${i}`, { ...small.plan.records.find((r) => r.kind === "level"), id: `imp.v1.extra-${i}` } as BimElement]));
+    const planned = [...small.plan.records, ...Object.values(made)];
+    const input = { main: hostModel(), landed: { ...small.landed, elements: { ...small.landed.elements, ...made } }, source: small.source, referenceId: "ref", sourceKey: "v1", planned };
+    const read = ifcImportOf(ifcImportRecord({ ...input, maxBytes: bytes(others) + bytes(small.read.met) + 100 }) ?? undefined);
+    expect(read?.leftOut).toEqual(["made"]);
+    expect(read?.met).toEqual(small.read.met);
   });
 });
 
@@ -270,6 +369,14 @@ describe("deleting it", () => {
     const twin = { ...stored, id: asElementId("imp.v1.import.0000000000000000") };
     const two: ModelState = { ...bare, elements: { ...bare.elements, [twin.id]: twin } };
     expect(ifcImportsOf(run(two, { type: "delete_elements", ids: [stored.id], policy: "refuse" } as Command).elements).map((i) => i.id)).toEqual([twin.id]);
+  });
+
+  it("one whose id doesn't say which import it is of can always go", () => {
+    const { model, stored } = importInto(hostModel(), scene());
+    const odd = { ...stored, id: asElementId("odd-record") };
+    const two: ModelState = { ...model, elements: { ...model.elements, [odd.id]: odd } };
+    const left = run(two, { type: "delete_elements", ids: [odd.id], policy: "refuse" } as Command);
+    expect(ifcImportsOf(left.elements).map((i) => i.id)).toEqual([stored.id]);
   });
 
   it("another import in the model doesn't hold it", () => {

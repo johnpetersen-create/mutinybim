@@ -12,7 +12,7 @@ import {
 import { InMemoryBranchHost, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage } from "@permitzip/bim-sync";
 import { readIfcFile } from "@permitzip/bim-ifc";
 import { confirmedProposalObject, proposalObjectFocus } from "../../../../packages/bim-editor/src/editor/ifc-import/proposal-object-focus";
-import { architectureAndStructure, hostModel } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { architectureAndStructure, hostModel, mechanicalAndSprinkler } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { attach, avery, settle } from "../../../../packages/bim-sync/__tests__/support/b8-branch-host";
 import { ConvertRefusal, fetchAndRead, landImportOnBranch, type ImportLandDeps, type ImportLandInput } from "../import";
 
@@ -114,6 +114,75 @@ describe("landing it", () => {
     }
   });
 
+  /** The host's sequencer, with what happens to the record's own write replaced. */
+  const onRecord = (host: InMemoryBranchHost, write: (real: Awaited<ReturnType<ImportLandDeps["openBranch"]>>, send: () => Promise<unknown>) => Promise<never>): ImportLandDeps => {
+    const base = depsFor(host);
+    return {
+      ...base,
+      openBranch: async (id) => {
+        const real = await base.openBranch(id);
+        return {
+          head: () => real.head(),
+          submit: (request, context) => (request.idempotencyKey.endsWith("-record") ? write(real, () => real.submit(request, context)) : real.submit(request, context)),
+        };
+      },
+    };
+  };
+  const quietly = async <T>(work: (warn: jest.SpyInstance) => Promise<T>): Promise<T> => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      return await work(warn);
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it("when the write went in and its answer was lost, the report still opens objects", () => quietly(async (warn) => {
+    const host = await InMemoryBranchHost.start(main());
+    const done = await land(host, {}, onRecord(host, async (_real, send) => { await send(); throw new Error("connection reset"); }));
+    expect(recordsIn(done.head)).toHaveLength(1);
+    expect(done.result.report.objectEvidence?.landing?.revision).toBe(done.head.revision);
+    expect(shown(done)).not.toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  }));
+
+  it("when the write failed and someone else's change is the next revision, that one isn't taken for it", () => quietly(async (warn) => {
+    const host = await InMemoryBranchHost.start(main());
+    const rename = async (real: Awaited<ReturnType<ImportLandDeps["openBranch"]>>) => real.submit({ idempotencyKey: "someone", baseRevision: (await real.head()).revision, actor: avery, clientSessionId: "s", command: { type: "update_level", levelId: "L1", name: "Ground" } as Command });
+    const other = await land(host, {}, onRecord(host, async (real) => { await rename(real); throw new Error("the store is full"); }));
+    expect(recordsIn(other.head)).toEqual([]);
+    expect(other.result.report.objectEvidence?.landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    // The record went in, but another change has followed: its revision isn't the branch's any more.
+    const after = await land(host, { branchName: "Again" }, onRecord(host, async (real, send) => { await send(); await rename(real); throw new Error("connection reset"); }));
+    expect(recordsIn(after.head)).toHaveLength(1);
+    expect(after.result.report.objectEvidence?.landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+  }));
+
+  it("when the next revision holds another record under its id, that one isn't taken for it", () => quietly(async (warn) => {
+    const host = await InMemoryBranchHost.start(main());
+    const base = depsFor(host);
+    const done = await land(host, {}, {
+      ...base,
+      openBranch: async (id) => {
+        const real = await base.openBranch(id);
+        return {
+          head: () => real.head(),
+          submit: async (request, context) => {
+            if (!request.idempotencyKey.endsWith("-record")) return real.submit(request, context);
+            const records = (context?.importLanding?.records ?? []).map((r) => ({ ...r, label: "Another" }) as BimElement);
+            await real.submit(request, { ...context, importLanding: { records } });
+            throw new Error("connection reset");
+          },
+        };
+      },
+    });
+    expect(recordsIn(done.head)).toEqual([expect.objectContaining({ label: "Another" })]);
+    expect(done.result.report.objectEvidence?.landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  }));
+
   it("isn't written when someone edited the branch before it, nor without knowing the file", async () => {
     const host = await InMemoryBranchHost.start(main());
     const base = depsFor(host);
@@ -172,6 +241,14 @@ describe("the bytes it names", () => {
     expect(got.products.some((p) => p.name === "Wall A")).toBe(true);
   });
 
+  it("not the text decoded from them: a byte that isn't UTF-8 reads as a question mark, and the digest is still the file's", async () => {
+    const latin = Buffer.from(TEXT.replace("Wall A", "W\u00e4nd A"), "latin1");
+    const digest = (data: Buffer | string) => createHash("sha384").update(data).digest("hex");
+    expect(digest(latin.toString("utf8"))).not.toBe(digest(latin));
+    const got: ReadImportSource = await fetchAndRead({ ...input, sha256: createHash("sha256").update(latin).digest("hex") }, (async () => new Response(latin)) as unknown as typeof fetch);
+    expect(got.file?.digest).toBe(`sha384:${digest(latin)}`);
+  });
+
   it("a file changed between the upload and the read is refused, so it never gets a digest", async () => {
     await expect(fetchAndRead(input, (async () => bytes(other)) as unknown as typeof fetch)).rejects.toThrow(ConvertRefusal);
   });
@@ -195,13 +272,13 @@ describe("after it landed", () => {
 
   const ACCEPTED = "2026-11-01T05:00:00Z";
   const lead = (n: string, discipline: string): Responsibility => ({ id: `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`, party: { kind: "person", ref: `user-${n}`, label: `Person ${n}` }, discipline, acceptedAt: ACCEPTED });
-  const [arch, struct] = [lead("1", "architecture"), lead("2", "structure")];
+  const [arch, struct, mech, fire] = [lead("1", "architecture"), lead("2", "structure"), lead("3", "mechanical"), lead("4", "fire_protection")];
   const PROPOSAL = "33333333-3333-4333-8333-333333333333";
 
-  async function merging() {
+  async function merging(named: readonly Responsibility[] = [arch, struct]) {
     const approvals: MergeApprovalRecord[] = [];
     let branchId = "";
-    const base = (): ApprovalSnapshot => ({ responsibilities: [arch, struct], approvals: [...approvals], leads: [], rules: {} });
+    const base = (): ApprovalSnapshot => ({ responsibilities: named, approvals: [...approvals], leads: [], rules: {} });
     const from: MergeApprovalSource = {
       responsibilitiesFor: async () => base(),
       proposalFor: async () => ({ ...base(), proposal: { id: PROPOSAL, baseModelId: "site-1", branchId, status: "open", proposedBy: avery.id } }),
@@ -249,6 +326,39 @@ describe("after it landed", () => {
     const rest = await merge(done, [arch]);
     expect(rest.applied.allLanded).toBe(true);
     expect(recordsIn(rest.main)).toHaveLength(1);
+  });
+
+  describe("an import of building services onto levels the model has", () => {
+    const services = mechanicalAndSprinkler().text;
+    const input = { source: readIfcFile(services, `sha384:${hash("sha384", services)}`, { sourceId: "ver-mep-1", label: "Services", disciplines: ["mechanical", "fire_protection"] }) };
+
+    it("needs the approvals it needed without the record, and no architect's", async () => {
+      const { host, merge } = await merging([mech, fire]);
+      const without = await land(host, { source: { ...input.source, file: undefined }, branchName: "No record", sourceKey: "v0" });
+      const plain = await merge(without, []);
+      const done = await land(host, input);
+      expect(recordsIn(done.head)).toHaveLength(1);
+      const first = await merge(done, []);
+      const needed = (m: typeof plain) => m.preview.parts.map((p) => p.discipline).sort();
+      expect(needed(first)).toEqual(needed(plain));
+      expect(needed(first)).not.toContain("architecture");
+      const all = await merge(done, [mech, fire]);
+      expect(all.applied.allLanded).toBe(true);
+      expect(recordsIn(all.main).map((el) => el.id)).toEqual(recordsIn(done.head).map((el) => el.id));
+    });
+
+    it("comes with the discipline it was given, and two like branches make one record", async () => {
+      const { host, merge } = await merging([mech, fire]);
+      const [one, two] = [await land(host, input), await land(host, { ...input, branchName: "Twin" })];
+      expect(recordsIn(one.head)[0]).toMatchObject({ id: recordsIn(two.head)[0]?.id, partition: { level: "*", zone: "*", discipline: recordsIn(two.head)[0]?.partition?.discipline } });
+      const own = recordsIn(one.head)[0]?.partition?.discipline;
+      const [mine, other] = own === mech.discipline ? [mech, fire] : [fire, mech];
+      expect(recordsIn((await merge(one, [other])).main)).toEqual([]);
+      expect(recordsIn((await merge(one, [mine])).main)).toHaveLength(1);
+      const again = await merge(two, [mech, fire]);
+      expect(again.preview.conflicts).toEqual([]);
+      expect(recordsIn(again.main)).toHaveLength(1);
+    });
   });
 
   it("two proposals of one file made from different versions of Main never conflict over it", async () => {
