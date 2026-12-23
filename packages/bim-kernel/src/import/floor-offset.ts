@@ -43,8 +43,8 @@ export interface FloorsBefore {
   readonly kept: (storey: ImportStorey) => Level | undefined;
   /** Whether a floor at this height, mm, lands on a level an earlier import made. */
   readonly onImportedLevel: (elevationMm: number) => boolean;
-  /** Whether anything stands on its levels, drawn there or imported. */
-  readonly placed: boolean;
+  /** Whether anything stands on its levels, drawn there or imported. Reads the whole model, so it is asked only when the note needs it. */
+  readonly placed: () => boolean;
 }
 
 /**
@@ -99,7 +99,7 @@ export function floorOffsetNote(storeys: readonly ImportStorey[], before: Floors
   const move = `${now < 0 ? "up" : "down"} ${distance(now)}${units === "metric" ? "" : ` (${metresText(Math.abs(now))})`}`;
   const where = inPlace ? `${storeys.length === 1 ? "It" : "They"} came in lined up with the linked model.` : moved;
   const note = `${fact}. ${where} To read the stated ${heights} instead, leave this import unmerged, move the linked model ${move}, and import it again from Main.`;
-  const unless = before.placed
+  const unless = before.placed()
     ? ` What is already in this model stays where it is. If it lines up with this file now, leave the linked model where it is, or the two will end up ${distance(now)} apart.`
     : "";
   // Only one that lines up now: another linked model may have been moved already.

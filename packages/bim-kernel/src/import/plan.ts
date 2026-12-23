@@ -8,7 +8,7 @@ import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
 import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
-import { elementsOfKind } from "../store";
+import { elementsOfKind, readonlyElementValues } from "../store";
 import { elementClass } from "../categories/element";
 import { datumRow } from "../datums/point";
 import { kindRowOf } from "../kinds/rows";
@@ -368,7 +368,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     },
     onImportedLevel: (mm) => importedLevels.some((l) => Math.abs(l.elevationMm - mm) <= LEVEL_MATCH_MM),
     // A physical thing on a level; a level, grid or reference plane is a datum.
-    placed: Object.values(opts.model.elements).some((e) => kindRowOf(e.kind)?.nature === "physical" && !datumRow(e.kind) && elementLevel(opts.model.elements, e) !== null),
+    placed: () => readonlyElementValues(opts.model.elements).some((e) => kindRowOf(e.kind)?.nature === "physical" && !datumRow(e.kind) && elementLevel(opts.model.elements, e) !== null),
   };
   const byElevation = [...levels].sort((a, b) => a.elevationMm - b.elevationMm);
   const levelFor = (p: ImportProduct): Level | null => {
