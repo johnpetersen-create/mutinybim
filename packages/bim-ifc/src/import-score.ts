@@ -242,6 +242,8 @@ export interface ScoreIfcImportOptions {
 
 /** Products that are not objects of their own: spatial structure, zones, voids, ports, grids, positioning and analysis items. */
 const NOT_OBJECTS = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPATIALZONE|EXTERNALSPATIALELEMENT|FACILITY|FACILITYPART\w*|BRIDGE|BRIDGEPART|ROAD|ROADPART|RAILWAY|RAILWAYPART|MARINEFACILITY|MARINEPART|TUNNEL|TUNNELPART|OPENINGELEMENT|OPENINGSTANDARDCASE|VOIDINGFEATURE|EARTHWORKSCUT|VIRTUALELEMENT|DISTRIBUTIONPORT|PORT|GRID|GRIDAXIS|ALIGNMENT\w*|REFERENT|LINEARPOSITIONINGELEMENT|POSITIONINGELEMENT|STRUCTURAL\w+)$/;
+/** False for an entity that is never an object of its own (`NOT_OBJECTS`). */
+export const isObjectEntity = (type: string): boolean => !NOT_OBJECTS.test(type);
 const PLACEMENTS = new Set(["IFCLOCALPLACEMENT", "IFCGRIDPLACEMENT", "IFCLINEARPLACEMENT"]);
 /** Objects we redraw as our own type rather than keep their shape: compared on position, width and height. */
 const REDRAWN = new Set(["IfcDoor", "IfcWindow", "IfcStair", "IfcStairFlight", "IfcSpace"]);
@@ -262,7 +264,7 @@ function refIds(t: StepToken | undefined): number[] {
   return [];
 }
 
-interface FileObject {
+export interface FileObject {
   readonly e: ReadEntity;
   readonly globalId: string;
   readonly entity: string;
@@ -278,7 +280,7 @@ interface FileObject {
  * entity with a valid GlobalId first and a placement (or one of the element
  * entities, placed or not), and is not spatial structure or a non-thing.
  */
-function fileObjects(step: StepFile): { readonly objects: readonly FileObject[]; readonly children: ReadonlyMap<string, readonly string[]> } {
+export function fileObjects(step: StepFile): { readonly objects: readonly FileObject[]; readonly children: ReadonlyMap<string, readonly string[]> } {
   const typeOf = new Map<number, ReadEntity>();
   for (const e of step.entities.values()) {
     if (e.type !== "IFCRELDEFINESBYTYPE") continue;
@@ -361,12 +363,12 @@ const round = (n: number, places = 1): number => {
 };
 
 /** Defaults to every registered discipline, as the export score does. */
-function defaultDisciplines(): readonly string[] {
+export function defaultDisciplines(): readonly string[] {
   return listDisciplines().map((d) => d.id);
 }
 
 /** A new model, as the app makes one: one level, Level 1 at 0, which a file with no storey of its own lands on. */
-function newModel(): ModelState {
+export function newModel(): ModelState {
   const level = { id: asElementId("L1"), kind: "level" as const, version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 };
   return { modelId: "import-score", revision: asRevision(1), elements: { [level.id]: level }, connections: [], settings: DEFAULT_SETTINGS };
 }
