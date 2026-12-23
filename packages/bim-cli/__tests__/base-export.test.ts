@@ -135,7 +135,9 @@ it("a link that was moved: --base-placement in metres, as the app keeps it", asy
   const r = await run("same.model.json");
   expect(r.code).toBe(1);
   expect(r.err).toContain("--base-placement 12.3456,-7.0123,0,30");
-  expect((await run("same.model.json", "--base-placement", "12.3456,-7.0123,0,30")).code).toBe(0);
+  const placed = await run("same.model.json", "--base-placement", "12.3456,-7.0123,0,30");
+  expect(placed.code).toBe(0);
+  expect(placed.out).toContain("link placed at 12.3456,-7.0123,0,30 (--base-placement");
   expect(bytes("new.ifc")).toEqual(bytes("original.ifc"));
 });
 

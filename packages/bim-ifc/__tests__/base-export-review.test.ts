@@ -6,10 +6,11 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { executeCommand, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
+import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
 import { names, scene } from "./base-fixtures";
-import { hostModel } from "./i9-fixtures";
+import { IfcText, hostModel } from "./i9-fixtures";
 
 /** What this version makes of an object that the fixtures' files don't show. Off unless a test sets it. */
 let mockMade: ((el: Record<string, unknown>) => Record<string, unknown>) | null = null;
@@ -36,7 +37,7 @@ const run = (m: ModelState, command: object): ModelState => {
   return r.model;
 };
 const imported = (text: string, host = hostModel()): ModelState => withUpgradePolicy(() => true, () => landImport(host, importIfc(text, { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Sample", disciplines: [] }).records).model);
-const back = (m: ModelState, text: string, keepOriginal = false): IfcBaseExportResult => exportIfcOntoBase({ model: JSON.parse(JSON.stringify(m)) as ModelState, base: bytesOfText(text), keepOriginal });
+const back = (m: ModelState, text: string, keepOriginal = false, placement?: BasePlacement): IfcBaseExportResult => exportIfcOntoBase({ model: JSON.parse(JSON.stringify(m)) as ModelState, base: bytesOfText(text), keepOriginal, ...(placement ? { placement } : {}) });
 function refusal(m: ModelState, text: string, keepOriginal = false): string {
   try {
     back(m, text, keepOriginal);
@@ -200,5 +201,58 @@ describe("an object reading the file again doesn't give, or gives otherwise", ()
     expect(r.keptOriginal).toHaveLength(1);
     expect(r.unchanged).toBe(all - 1);
     expect(back(ramp(), text, true).report.unchanged).toBe(all);
+  });
+});
+
+describe("what the messages say", () => {
+  it("a level that differs: what the model has, then what the file has", () => {
+    const text = scene("mm");
+    const m = imported(text);
+    const level = (fields: object) => refusal(run(m, { type: "update_level", levelId: "L1", ...fields }), text);
+    expect(level({ elevationMm: 300 })).toContain('Level "Level 1" is at 300 mm; the file has it at 0 mm.');
+    expect(level({ name: "Ground" })).toContain('Level "Ground" is named "Level 1" in the file.');
+    const both = run(m, { type: "update_level", levelId: "L1", name: "Ground" });
+    expect(refusal({ ...both, elements: { ...both.elements, L1: { ...both.elements.L1, buildingStory: false } as BimElement } }, text)).toContain('Level "Ground" is not a building storey; the file has it named "Level 1" and as a building storey.');
+  });
+
+  it("a storey shifted sideways in the original reads like a moved link: the error says when its numbers are wrong, and the report names the place used", () => {
+    // Everything stands on this one storey.
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    for (const [name, x, y] of [["Table", 4000, 2000], ["Desk", 9000, 6000]] as const) t.product("Level 1", "IFCFURNISHINGELEMENT", name, [x, y, 0], t.body([t.extrude(t.rect(1800, 900), 750)]));
+    const text = t.text();
+    const m = imported(text);
+    const placementId = /=IFCBUILDINGSTOREY\('[^']*',[^,]*,'Level 1',[^,]*,[^,]*,#(\d+)/.exec(text)?.[1];
+    const axis = new RegExp(`#${placementId}=IFCLOCALPLACEMENT\\([^,]*,#(\\d+)\\)`).exec(text)?.[1];
+    const point = new RegExp(`#${axis}=IFCAXIS2PLACEMENT3D\\(#(\\d+)`).exec(text)?.[1];
+    const shifted = text.replace(`#${point}=IFCCARTESIANPOINT((0.,`, `#${point}=IFCCARTESIANPOINT((700.,`);
+    expect(shifted).not.toBe(text);
+    expect(refusal(m, shifted)).toMatch(/Try --base-placement -0\.7,0,0,0 .*right only if the link was moved or turned in the app: if it wasn't, the file was edited since the import/);
+    const r = back(m, shifted, false, { dx: -700, dy: 0, dz: 0, rotationDeg: 0 });
+    expect(r.report.warnings.join("\n")).toMatch(/link placed at -0\.7,0,0,0 \(--base-placement.*edited since/);
+    expect(back(m, text).report.warnings.join("\n")).not.toContain("--base-placement");
+  });
+
+  it.each([["the import made", undefined], ["the import made beside the model's own of that name", "#a6a6a6"]])("an edited material %s, after the only wall that used it was deleted, is named", (_name, own) => {
+    const text = scene("mm", (t, _k, ids) => {
+      const brick = t.add("IFCMATERIAL", "'Brick',$,$");
+      const shade = t.add("IFCSURFACESTYLESHADING", `#${t.add("IFCCOLOURRGB", "$,0.7,0.2,0.1")},$`);
+      const item = t.add("IFCSTYLEDITEM", `$,(#${t.add("IFCSURFACESTYLE", `'Brick',.BOTH.,(#${shade})`)}),$`);
+      t.add("IFCMATERIALDEFINITIONREPRESENTATION", `$,$,(#${t.add("IFCSTYLEDREPRESENTATION", `#${t.context},'Style','Material',(#${item})`)}),#${brick}`);
+      t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.b}),#${brick}`);
+    });
+    const m = imported(text, own ? run(hostModel(), { type: "save_catalog_entry", entry: { type: "material", id: "project.brick", name: "Brick", color: own } }) : hostModel());
+    const wall = byName(m, text, "Wall B");
+    const id = (rec(wall).values as Record<string, string>)["material.id"];
+    const { [wall.id]: _wall, ...rest } = m.elements;
+    const edited = run({ ...m, elements: rest }, { type: "save_catalog_entry", entry: { type: "material", id, name: "Clay", color: "#00ff00" } });
+    for (const keep of [false, true]) {
+      const r = back(edited, text, keep);
+      expect(textOfBytes(r.bytes)).toBe(text);
+      expect(r.report.warnings.join("\n")).toMatch(/No object uses .*material "Clay".*an edit to (it|them) isn't in the file/);
+    }
+    // With nothing deleted, a material nobody uses is only counted.
+    const spare = run(m, { type: "save_catalog_entry", entry: { type: "material", id: "project.spare", name: "Spare" } });
+    expect(back(spare, text, true).report.warnings.join("\n")).not.toContain("No object uses");
   });
 });

@@ -208,7 +208,7 @@ describe("several edits, and small ones", () => {
     const r = back(m, text);
     expect(textFrom(r)).toBe(text);
     // The import gave that name to its own level, so it isn't one that differs.
-    expect(r.report.warnings.join("\n")).not.toContain('Level "');
+    expect(r.report.warnings.join("\n")).not.toMatch(/level "/i);
   });
 
   it("a roof made of its slabs moves with them", () => {
@@ -519,19 +519,19 @@ describe("the model's own records the file has something for", () => {
     const alone = t.text();
     const r = back(run(imported(alone), { type: "update_level", levelId: "L1", name: "Ground" } as Command), alone);
     expect(textFrom(r)).toBe(alone);
-    expect(r.report.warnings.join("\n")).toContain('Level "Ground" is "Level 1" in the file. The file keeps its own.');
-    expect(back(imported(alone), alone).report.warnings.join("\n")).not.toContain('Level "');
+    expect(r.report.warnings.join("\n")).toContain('Level "Ground" is named "Level 1" in the file. The file keeps its own.');
+    expect(back(imported(alone), alone).report.warnings.join("\n")).not.toMatch(/level "/i);
   });
 
   it("a renamed level that imported walls name: stops and names it", () => {
-    expect(refusal(run(imported(text), { type: "update_level", levelId: "L1", name: "Ground" } as Command), text)).toMatch(/the likely reason is a level.*: Level "Ground" is "Level 1" in the file\. Undo that/);
+    expect(refusal(run(imported(text), { type: "update_level", levelId: "L1", name: "Ground" } as Command), text)).toMatch(/the likely reason is a level.*: Level "Ground" is named "Level 1" in the file\. Undo that/);
   });
 
   it("two levels with one name: the one the import used is meant", () => {
     const m = imported(text);
     const r = back({ ...m, elements: { ...m.elements, L9: { ...m.elements["L1"], id: "L9", elevationMm: 90_000 } as BimElement } }, text);
     expect(r.report.warnings.join("\n")).toMatch(/No object of the import stands on 1 level of the model.*: Level 1\./);
-    expect(r.report.warnings.join("\n")).not.toContain('Level "');
+    expect(r.report.warnings.join("\n")).not.toMatch(/level "/i);
   });
 
   it("grid lines, new or older than the import: stops and counts them", () => {
@@ -559,7 +559,7 @@ describe("untouched objects that don't read back: says what probably caused it",
 
   it("the model's own level was moved after the import: names the level, and doesn't blame the file first", () => {
     const words = refusal(run(imported(text), { type: "update_level", levelId: "L1", elevationMm: 400 } as Command), text);
-    expect(words).toMatch(/don't read back.*the likely reason is a level changed after the import.*: Level "Level 1" is at 0 mm, not 400 mm in the file/);
+    expect(words).toMatch(/don't read back.*the likely reason is a level changed after the import.*: Level "Level 1" is at 400 mm; the file has it at 0 mm\./);
     expect(words).not.toContain("changed: ");
   });
 
@@ -568,7 +568,7 @@ describe("untouched objects that don't read back: says what probably caused it",
     expect(other).not.toBe(text);
     const m = imported(other);
     expect(textFrom(back(m, other))).toBe(other);
-    expect(refusal(run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command), other)).toContain('Level "Ground" is "Floor 0" in the file');
+    expect(refusal(run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command), other)).toContain('Level "Ground" is named "Floor 0" in the file');
     // At that height the import has no reason to use it, so only the general causes can be given.
     expect(refusal(run(m, { type: "update_level", levelId: "L1", elevationMm: 400 } as Command), other)).toMatch(/a level or material the model had before the import was changed or deleted/);
   });
@@ -777,7 +777,7 @@ describe("a file another version of MutinyBIM imported", () => {
       asIs(mine, table.id);
       const r = back(mine, text);
       expect(textFrom(r)).toBe(text);
-      expect(r.report.warnings.join("\n")).toContain('Level "Mine" is "Level 1" in the file');
+      expect(r.report.warnings.join("\n")).toContain('Level "Mine" is named "Level 1" in the file');
       const upper = Object.values(older.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))!;
       const theirs = renamed(upper.id);
       asIs(theirs, objectOf(theirs, "Diffuser").id);
@@ -993,15 +993,15 @@ describe("what the model does to everything it reads: not taken for the file's",
     t.product("Level 2", "IFCFURNISHINGELEMENT", "Shelf", [4000, 2000, 0], t.body([t.extrude(t.rect(1800, 900), 750)]));
     const two = t.text();
     const m = run(without(imported(two), byName(imported(two), two, "Desk").id), { type: "update_level", levelId: "L1", name: "Ground" } as Command);
-    expect(said(back(without(m, byName(m, two, "Table").id), two))).toContain('Level "Ground" is "Level 1" in the file');
+    expect(said(back(without(m, byName(m, two, "Table").id), two))).toContain('Level "Ground" is named "Level 1" in the file');
     const r = back(move(m, byName(m, two, "Table"), 300, 0), two);
     expect(r.report.moved).toHaveLength(1);
-    expect(said(r)).toContain('Level "Ground" is "Level 1" in the file');
+    expect(said(r)).toContain('Level "Ground" is named "Level 1" in the file');
   });
 
   it("a level that no longer counts as a storey: says so", () => {
     const r = back(run(imported(text), { type: "update_level", levelId: "L1", buildingStory: false } as Command), text);
-    expect(said(r)).toMatch(/Level "Level 1" is a building storey in the file/);
+    expect(said(r)).toMatch(/Level "Level 1" is not a building storey; the file has it as a building storey/);
   });
 
   it("a material the import reused, recoloured or given a density since: named, with what differs", () => {
