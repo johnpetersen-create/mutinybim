@@ -1,5 +1,6 @@
 import { activePackSet } from "../packs/scope";
 import { PIPE_BODY_MATCH_MM, pipeDims, pipeProductTable, pipeRow, pipeSpec, reviewPipeBody } from "../routing/pipe/specs";
+import { inchesOfDn } from "../routing/pipe/nominal-size";
 import { PIPE_MATERIAL_POINT, pipeMaterialRow, type PipeMaterialRow } from "../routing/pipe/material-rows";
 import { runSizeSchema, type RunSize } from "../routing/types";
 import type { ImportRuleContext } from "./rule-point";
@@ -36,6 +37,16 @@ function namedMaterial(name: string): MaterialMatch | null {
   return names.get(nameKey(name)) ?? null;
 }
 
+/** A stated diameter this near the drawn one is the drawn one, mm. */
+const SAME_DIAMETER_MM = 0.1;
+
+/** The nominal, as this model stores it (inches in mm), that a diameter stated as a DN names (100 is 4 in, 101.6), or null. */
+function inchMmOfDn(statedMm: number): number | null {
+  const dn = Math.round(statedMm);
+  const inches = Math.abs(dn - statedMm) < 1e-6 ? inchesOfDn(dn) : null;
+  return inches === null ? null : Number((inches * 25.4).toPrecision(15));
+}
+
 /** A stated nominal diameter wins. Otherwise preserve the drawn outside diameter of a listed size. */
 export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: ImportRuleContext["reviewPipeSize"]): RunSize | string {
   const stated = p.runSizing;
@@ -57,12 +68,23 @@ export function importedPipeSize(p: ImportProduct, outsideMm: number, review?: I
   if (nominalMm !== undefined) {
     // A typed IFC nominal outranks the label, but neither authorizes widening the body.
     const claim = stated?.nominalFromLabel ? "the size its label gives" : "its stated nominal diameter";
-    const size = { shape: "pipe" as const, nominalMm, ...selection };
-    const result = reviewPipeBody(size, outsideMm);
+    let size = { shape: "pipe" as const, nominalMm, ...selection };
+    let result = reviewPipeBody(size, outsideMm);
+    const nativeSize = (stated?.materialId || (stated?.material && !stated.materialWords)) && !stated?.nominalFromLabel;
+    // This model's own stored size is never a DN; another tool's may be.
+    const dnMm = !result && product && !nativeSize ? inchMmOfDn(nominalMm) : null;
+    const named = dnMm === null ? null : reviewPipeBody({ ...size, nominalMm: dnMm }, outsideMm);
+    if (dnMm !== null && named) {
+      // A tube is often sold by its outside diameter (15 mm copper): drawn nearer that than the DN's own width, it is no DN.
+      const asOutside = named.status === "matches" ? Math.abs(named.outsideMm - outsideMm) : SAME_DIAMETER_MM;
+      if (Math.abs(nominalMm - outsideMm) < asOutside) return `${claim} is the outside diameter it is drawn with, so it doesn't say which nominal size it is`;
+      nominalMm = dnMm;
+      size = { ...size, nominalMm };
+      result = named;
+    }
     if (!product || !result) {
       // Native sizes can exist without a catalog row. Restore one only if the same
       // stored identity draws the same envelope. Labels alone cannot establish this.
-      const nativeSize = (stated?.materialId || (stated?.material && !stated.materialWords)) && !stated?.nominalFromLabel;
       if (!nativeSize || Math.abs(pipeDims(size).odMm - outsideMm) >= PIPE_BODY_MATCH_MM) {
         return `${claim} isn't one this model lists for ${product?.name ?? material.label}`;
       }
