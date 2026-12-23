@@ -322,6 +322,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   }
 
   const drawStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
+    if (!Number.isFinite(p.widthMm) || p.widthMm <= 0) return;
     const strokeColor = p.preserveColor ? hexColor(p.color ?? "#dc2626") : toneColor(undefined, p.color);
     const opacity = p.opacity ?? 1;
     if (p.points.length === 1) {
@@ -404,6 +405,8 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       overlayStrokes.push(p);
       continue;
     }
+    if ((p.kind === "line" || p.kind === "rect" || p.kind === "circle") && !(Number.isFinite(lineWidthMm(p)) && lineWidthMm(p) > 0)) continue;
+    if (p.kind === "stroke" && !(Number.isFinite(p.widthMm) && p.widthMm > 0)) continue;
     setPdfClip(p.clipId);
     if (p.kind === "line") {
       if (!Number.isFinite(p.a.x) || !Number.isFinite(p.a.y) || !Number.isFinite(p.b.x) || !Number.isFinite(p.b.y)) continue;

@@ -71,10 +71,10 @@ export function createArchOverhaulDemoModel(modelId = "arch-overhaul-demo"): Mod
   const GUARD_H = Math.round(3.5 * FT);
 
   const stairwellHole: Vec2[] = [
-    pt(24.8 * FT, 21.5 * FT),
+    pt(25 * FT, 21.5 * FT),
     pt(37.2 * FT, 21.5 * FT),
     pt(37.2 * FT, 28.9 * FT),
-    pt(24.8 * FT, 28.9 * FT),
+    pt(25 * FT, 28.9 * FT),
   ];
 
   const wall = (
@@ -396,6 +396,9 @@ export function createArchOverhaulDemoModel(modelId = "arch-overhaul-demo"): Mod
       size: { widthMm: Math.round(3.25 * FT) },
       values: {
         "architecture.stair_form": "u_shape",
+        // Equal flights return to the slab edge. Nineteen risers leave the upper flight one tread short.
+        "architecture.risers": 20,
+        "architecture.arrival_slab": "slab-l2-main",
         "architecture.stair_turn": "right",
         "architecture.landing_depth_mm": Math.round(3.5 * FT),
         "architecture.well_gap_mm": Math.round(0.5 * FT),

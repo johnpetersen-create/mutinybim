@@ -1,4 +1,4 @@
-import { sizeLabel, type MeasureRuleDef, type RunSize } from "@permitzip/bim-kernel";
+import { segmentAxisLengthMm, sizeLabel, type MeasureRuleDef, type RunSize } from "@permitzip/bim-kernel";
 
 /**
  * The Mechanical add-on's measure rule (`MEASURE_RULE_POINT`): duct length
@@ -38,7 +38,7 @@ export const MECHANICAL_MEASURE_RULE: MeasureRuleDef = {
   sizeGroup: (el) => (el.kind === "run_segment" && el.domain === "duct" ? sizeLabel(el.size) : null),
   measure(el) {
     if (el.kind !== "run_segment" || el.domain !== "duct") return {};
-    const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z) / MM_PER_M;
+    const length = segmentAxisLengthMm(el) / MM_PER_M;
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
     const p = perimeterMm(el.size);
     if (p !== null) out["qto.area_surface"] = (p / MM_PER_M) * length;

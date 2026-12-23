@@ -44,6 +44,19 @@ it('overrides a glazed door type, restores it and hides the switch for other ope
   expect(screen.queryByLabelText('Vertical dividers')).toBeNull()
 })
 
+it('shows a storefront door as glazed until it is switched off, single or double', () => {
+  const { m, ui, panel } = glazedDoor()
+  m.ok({ type: 'set_element_values', elementIds: ['w'], values: { 'architecture.wall_function': 'CURTAIN' } })
+  m.ok({ type: 'set_element_values', elementIds: ['type'], values: { 'architecture.glazed_leaf': null, 'architecture.door_operation': 'DOUBLE_DOOR_SINGLE_SWING' } })
+  ui.rerender(panel())
+  const toggle = () => screen.getByRole('switch', { name: 'Glazed leaf' })
+  expect(toggle()).toBeChecked()
+  fireEvent.click(toggle())
+  ui.rerender(panel())
+  expect(toggle()).not.toBeChecked()
+  expect(m.head.elements.d).toMatchObject({ values: { 'architecture.glazed_leaf': false } })
+})
+
 it.each([
   ['imperial', `0'-0 13/16"`, `0'-1 3/16"`],
   ['metric', '20 mm', '30 mm'],

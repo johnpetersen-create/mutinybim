@@ -88,6 +88,7 @@ import {
 } from "./ideal-loads-report";
 import { hvacReportOutputVariables, type HvacReportSystem } from "./hvac-report";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
+import { applyVentilation, type CompiledVentilation, type VentilationRunOptions } from "./ventilation-export";
 import { plenumGeometry, type ReturnPlenumInput } from "./return-plenum";
 import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
 import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
@@ -184,6 +185,11 @@ export interface EpJsonCompileOptions {
   readonly supplyAirDeltaTC?: number;
   /** Supply air less room air that EnergyPlus sizes each zone's heating airflow on, K. Default: 40 °C (104 °F) supply air. */
   readonly supplyAirHeatingDeltaTC?: number;
+  /**
+   * Simulate CO2, one other contaminant and each unit's outdoor airflow control.
+   * Omit it and the document is the same as without this option.
+   */
+  readonly ventilation?: VentilationRunOptions;
 }
 
 export interface EpJsonCompileCounts {
@@ -289,6 +295,8 @@ export interface EpJsonCompileResult {
   readonly coilLoadReport: boolean;
   /** Packaged units whose coils, airflows and nodes the document asks EnergyPlus to report. Empty for ideal-loads and weather-file runs. */
   readonly hvacReport: readonly HvacReportSystem[];
+  /** CO2 and outdoor airflow control, when the run asked for them (`ventilation`). */
+  readonly ventilation?: CompiledVentilation;
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -927,6 +935,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const humidistatObj: Record<string, Record<string, unknown>> = {};
   const designOutdoorAir = new Map<ElementId, SpaceDesignOutdoorAir>();
   const sizingZoneObj: Record<string, Record<string, unknown>> = {};
+  const idealInlets: Record<string, Record<string, unknown>> = {};
   const idealLoadsObj: Record<string, Record<string, unknown>> = {};
   const equipListObj: Record<string, Record<string, unknown>> = {};
   const equipConnObj: Record<string, Record<string, unknown>> = {};
@@ -1145,6 +1154,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       const returnNode = `${zoneName}_ReturnNode`;
       const equipListName = `EquipList_${zoneName}`;
 
+      const outdoorAirInlet = `${zoneName}_OANode`;
+      idealInlets[outdoorAirInlet] = {};
       idealLoadsObj[idealName] = {
         zone_supply_air_node_name: supplyNode,
         maximum_heating_supply_air_temperature: 40.0,
@@ -1157,7 +1168,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         cooling_sensible_heat_ratio: 0.7,
         humidification_control_type: "None",
         design_specification_outdoor_air_object_name: dsoaName,
-        outdoor_air_inlet_node_name: `${zoneName}_OANode`,
+        outdoor_air_inlet_node_name: outdoorAirInlet,
         demand_controlled_ventilation_type: "None",
         outdoor_air_economizer_type: "NoEconomizer",
         heat_recovery_type: "None",
@@ -1602,6 +1613,25 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       })
     : undefined;
   if (hvacCompiled) {
+    // IdealLoads reads the zone's own DSOA even when other rooms have real equipment.
+    // Put this ahead of per-surface notices so a capped script report retains the warning.
+    if (hvacCompiled.summary.mode === "hybrid") {
+      let fallbackM3PerS = 0;
+      const names: string[] = [];
+      for (const zone of hvacCompiled.summary.zoneEquipments) {
+        if (zone.equipmentKind !== "ideal_loads") continue;
+        const flow = designOutdoorAir.get(zone.spaceId)?.m3PerS ?? 0;
+        if (flow <= 0) continue;
+        fallbackM3PerS += flow;
+        names.push(zone.zoneName);
+      }
+      if (names.length > 0) {
+        const rooms = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+        warnings.unshift(
+          `Ideal loads include ${roundN(fallbackM3PerS, 6)} m³/s of design outdoor air for ${rooms}. This is part of the zone design total. Check whether a dedicated outdoor air system already covers these rooms before adding ventilation loads or sizing equipment.`,
+        );
+      }
+    }
     warnings.push(...hvacCompiled.warnings);
     for (const unit of hvacCompiled.summary.airLoops) {
       if (unit.scheduleName === "AlwaysOn") continue;
@@ -1757,7 +1787,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     "ThermostatSetpoint:DualSetpoint": dualSetpointObj,
     ...(Object.keys(thermostatObj).length > 0 ? { "ZoneControl:Thermostat": thermostatObj } : {}),
     ...(coilLoadReport ? { "ZoneControl:Humidistat": humidistatObj } : {}),
-    ...(!hvacCompiled && Object.keys(idealLoadsObj).length > 0 ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj } : {}),
+    ...(!hvacCompiled && Object.keys(idealLoadsObj).length > 0
+      ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj, "OutdoorAir:Node": idealInlets }
+      : {}),
     ...(!hvacCompiled && Object.keys(equipListObj).length > 0 ? { "ZoneHVAC:EquipmentList": equipListObj } : {}),
     ...(!hvacCompiled && Object.keys(equipConnObj).length > 0 ? { "ZoneHVAC:EquipmentConnections": equipConnObj } : {}),
     "Output:Table:SummaryReports": {
@@ -1775,7 +1807,20 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   };
 
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
-  const docWithHvac = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
+  const docWithoutVentilation = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
+  const ventilation = opts.ventilation
+    ? applyVentilation({
+        doc: docWithoutVentilation,
+        model,
+        options: opts.ventilation,
+        zoneNameToSpaceId,
+        weatherFileRun: opts.annual !== undefined || opts.runWeatherFilePeriod === true,
+        ...(hvacCompiled ? { topology: hvacCompiled.summary } : {}),
+        ...(opts.timestepsPerHour !== undefined ? { timestepsPerHour: opts.timestepsPerHour } : {}),
+      })
+    : undefined;
+  if (ventilation) warnings.push(...ventilation.warnings);
+  const docWithHvac = ventilation?.doc ?? docWithoutVentilation;
 
   let epJson: Record<string, unknown>;
   let jsonText: string;
@@ -1811,7 +1856,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     model,
     sortedSpaces,
     sortedShadings,
-    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds],
+    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds, ...(ventilation?.watchedElementIds ?? [])],
   );
 
   const counts: EpJsonCompileCounts = {
@@ -1852,6 +1897,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     indoorRelativeHumidity,
     coilLoadReport,
     hvacReport,
+    ...(ventilation ? { ventilation: ventilation.report } : {}),
   };
 }
 
@@ -1897,6 +1943,8 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
       : undefined;
   const hvacOptions = isOptionRecord(opts.hvacOptions) ? (opts.hvacOptions as HvacTopologyOptions) : undefined;
   const annual = isOptionRecord(opts.annual) ? (opts.annual as AnnualRunPeriodOptions) : undefined;
+  // Checked where it is compiled, so a missing input is refused in words.
+  const ventilation = typeof opts.ventilation === "object" && opts.ventilation !== null ? (opts.ventilation as VentilationRunOptions) : undefined;
 
   return {
     ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
@@ -1911,6 +1959,7 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
     ...(hvacMode !== undefined ? { hvacMode } : {}),
     ...(hvacOptions !== undefined ? { hvacOptions } : {}),
     ...(annual !== undefined ? { annual } : {}),
+    ...(ventilation !== undefined ? { ventilation } : {}),
   };
 }
 

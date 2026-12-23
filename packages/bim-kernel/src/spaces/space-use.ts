@@ -85,7 +85,7 @@ export function designOccupants(space: Pick<Space, "occupants" | "use">, areaM2:
   const density = pinnedUse(space)?.occupantsPerM2;
   if (density === undefined || areaM2 === null) return null;
   // The epsilon keeps 600 ft² × 70/1,000 ft² at 42, not 43 from float noise.
-  return { value: Math.ceil(areaM2 * density - 1e-9), basis: "use_default" };
+  return { value: Math.max(0, Math.ceil(areaM2 * density - 1e-9)), basis: "use_default" };
 }
 
 export interface DensityInputs {

@@ -8,8 +8,11 @@ import type { ObjectClass, Registry } from "../registry/types";
 import { fieldProviderRegistry } from "../fields/providers";
 import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
-import { elementsOfKind } from "../store";
+import { elementsOfKind, readonlyElementValues } from "../store";
 import { elementClass } from "../categories/element";
+import { datumRow } from "../datums/point";
+import { kindRowOf } from "../kinds/rows";
+import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
@@ -17,6 +20,7 @@ import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext,
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
+import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
@@ -65,8 +69,6 @@ export interface PlanImportOptions {
 }
 
 const LEVEL_MATCH_MM = 50;
-/** A storey this far or more from the level it matched gets a report note: what stands on it sits off that level. */
-const LEVEL_OFFSET_NOTE_MM = 1;
 /** Group names a report note spells out before "and N more". */
 const GROUP_NAMES_SHOWN = 5;
 /** A group name longer than this is cut short in the note, so one name can't fill the report. */
@@ -168,6 +170,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (linkedRows && linkedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(linkedRows, product, { outcome: "linked", reason });
   };
   const notes = new Set<string>();
+  const units = unitSystemOf(opts.model);
+  /** The note on each storey whose level is at another height, by the storey's source id. */
+  const levelNotes = new Map<string, string>();
   const shared = new Map<string, BimElement | string>();
   const exists = (id: ElementId) => byId.has(id) || opts.model.elements[id] !== undefined;
   /** The first of a rule's records whose id is already planned or in the model, or repeated among them. */
@@ -314,7 +319,11 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       if (datum && !datum.assigned.has(match.id)) datum.assigned.set(match.id, storey.elevationMm);
       // Everything on the storey keeps the file's heights, so a level at another height puts that difference on all of it.
       const off = storey.elevationMm - match.elevationMm;
-      if (Math.abs(off) >= LEVEL_OFFSET_NOTE_MM) notes.add(`Level "${match.name}" is at ${lengthText(match.elevationMm)} here but ${lengthText(storey.elevationMm)} in the file, so everything on it came in ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} the level, where the file has it; check the level's height`);
+      if (Math.abs(off) >= LEVEL_OFFSET_NOTE_MM) {
+        const text = `Level "${match.name}" is at ${lengthText(match.elevationMm, units)} here but ${lengthText(storey.elevationMm, units)} in the file, so everything on it came in ${lengthText(Math.abs(off), units)} ${off > 0 ? "above" : "below"} the level, where the file has it; check the level's height`;
+        notes.add(text);
+        levelNotes.set(storey.sourceId, text);
+      }
       continue;
     }
     const baseName = storey.name.trim() || `Level at ${Math.round(storey.elevationMm)} mm`;
@@ -348,6 +357,17 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     levels.push(level);
     levelsAdded.push(name);
   }
+  /** What the model had before this import, for the note on the file's floor heights. */
+  const importedLevels = levels.filter((l) => l.source && !byId.has(l.id));
+  const floorsBefore: FloorsBefore = {
+    kept: (storey) => {
+      const level = storeyLevel.get(storey.sourceId);
+      return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || levelName(level.name) === levelName(storey.name)) ? level : undefined;
+    },
+    onImportedLevel: (mm) => importedLevels.some((l) => Math.abs(l.elevationMm - mm) <= LEVEL_MATCH_MM),
+    // A physical thing on a level; a level, grid or reference plane is a datum.
+    placed: () => readonlyElementValues(opts.model.elements).some((e) => kindRowOf(e.kind)?.nature === "physical" && !datumRow(e.kind) && elementLevel(opts.model.elements, e) !== null),
+  };
   const byElevation = [...levels].sort((a, b) => a.elevationMm - b.elevationMm);
   const levelFor = (p: ImportProduct): Level | null => {
     const direct = p.storeyId ? storeyLevel.get(p.storeyId) : undefined;
@@ -438,7 +458,6 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (notes.size < 200) notes.add(text);
   };
   // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
-  const units = unitSystemOf(opts.model);
   const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units });
   const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
@@ -762,6 +781,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     .map((l) => ({ classId: l.classId, label: l.label, converted: l.converted, linked: [...l.linked].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) }))
     .sort((a, b) => b.converted - a.converted || a.label.localeCompare(b.label));
   const convertedCount = classes.reduce((s, c) => s + c.converted, 0);
+  // Floors all one distance from the heights the file states: ahead of every other note, since it is about the whole import. Nothing to say of an import that brought nothing in.
+  const floors = convertedCount > 0 ? floorOffsetNote(source.storeys, floorsBefore, units) : null;
+  // The move it suggests brings these floors to their levels, so the levels' own heights are right.
+  for (const id of floors?.settledByMove ?? []) notes.delete(levelNotes.get(id) ?? "");
   const linkedCount = classes.reduce((s, c) => s + c.linked.reduce((t, r) => t + r.count, 0), 0);
   const did = classes.filter((c) => c.converted > 0).map((c) => plural(c.converted, c.label));
   const left = classes.map((c) => ({ c, n: c.linked.reduce((t, r) => t + r.count, 0) })).filter((x) => x.n > 0).map((x) => plural(x.n, x.c.label));
@@ -778,7 +801,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
+    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
     summary,
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {

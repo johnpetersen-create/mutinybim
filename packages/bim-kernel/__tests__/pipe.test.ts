@@ -62,6 +62,45 @@ function partType(name: string, category: PartTypeDefinition["category"], system
   };
 }
 
+describe("short straight pieces beside an offset", () => {
+  const jog = { type: "offset_run", idPrefix: "jog", segmentId: "run-s1", atMm: 100, offset: { x: 0, y: 0, z: 127 }, style: "90" } as const;
+  const run = {
+    type: "route_run" as const, levelId: "lvl-1", idPrefix: "run", elevationMm: 1500,
+    points: [{ x: 0, y: 0 }, { x: 200, y: 0 }],
+  };
+  const pipe = () => commit(emptyModel(), {
+    ...run, domain: "pipe", size: { shape: "pipe", nominalMm: IN / 2, material: "pex", spec: "sdr9" },
+    system: { id: "cold", kind: "domestic_cold_water", name: "Cold water" },
+  });
+
+  it("accepts 100 mm each side of a 127 mm rise for both commands", () => {
+    const start = pipe();
+    const offset = commit(start, jog);
+    const raised = commit(start, { type: "change_elevation", segmentId: "run-s1", idPrefix: "jog", fromMm: 100, elevationMm: 1627, style: "90" });
+    for (const model of [offset, raised]) {
+      expect(seg(model, "run-s1").end).toEqual({ x: 100, y: 0, z: 1500 });
+      expect(seg(model, "jog-s1").start).toEqual({ x: 100, y: 0, z: 1627 });
+      expect(seg(model, "jog-s1").end).toEqual({ x: 200, y: 0, z: 1627 });
+      expect(validateModel(model)).toEqual([]);
+    }
+  });
+
+  it("still refuses less than one outside diameter or too little room for the elbows", () => {
+    const start = pipe();
+    expect(refusal(start, { ...jog, atMm: 15 })).toMatch(/straight pipe/);
+    expect(refusal(start, { ...jog, atMm: 185 })).toMatch(/The offset needs/);
+    expect(refusal(start, { ...jog, offset: { x: 0, y: 0, z: 20 } })).toMatch(/fittings/);
+  });
+
+  it("keeps the project minimum on duct", () => {
+    const duct = commit(emptyModel(), {
+      ...run, domain: "duct", size: { shape: "round", diameter: 100 },
+      system: { id: "air", kind: "supply_air", name: "Supply" },
+    });
+    expect(refusal(duct, jog)).toMatch(/straight duct/);
+  });
+});
+
 // ------------------------------------------------------------------ dimension data
 
 describe("pipe dimension data (published dimensional standards)", () => {
@@ -412,6 +451,20 @@ const SERVICE = partType("Water service", "mechanical_equipment", "domestic_cold
 const FIXTURE = partType("Test fixture", "plumbing_fixture", "domestic_cold_water", [-1, 0, 0], IN, { flow: 5 });
 const CW = { id: "sys-cw", kind: "domestic_cold_water" as const, name: "Domestic Cold Water" };
 const copper = (inches: number): RunSize => ({ shape: "pipe", nominalMm: inches * IN, material: "copper" });
+
+it("distinguishes a short leg from a fitting minimum that rounds to the same sixteenth", () => {
+  const part = partType("Test outlet", "mechanical_equipment", CW.kind, [1, 0, 0], 0.375 * IN);
+  const m = commit(emptyModel(), { type: "place_part", partId: "out", typeId: "test:out", partType: part, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "OUT" });
+  const leg = (x: number): Command => ({
+    type: "route_run", idPrefix: "stub", levelId: "lvl-1", domain: "pipe", system: CW, size: copper(0.5), elevationMm: 0,
+    from: { kind: "part", partId: "out", connectorId: "c" },
+    points: [{ x, y: 0 }, { x, y: 8 * IN }, { x, y: 8 * IN, elevationMm: 60 * IN }],
+    fittings: { pipe_elbow_90: { family: "pipe.water.elbow_90", params: { joint: "sweat", r_over_d: 3.6 } }, pipe_reducer: { family: "pipe.water.reducer", params: { joint: "sweat" } } },
+  });
+  // 3.6 × 5/8" OD plus the 9/16" reducer needs 2 13/16". A 2.79" stub misses by 0.0225".
+  expect(refusal(m, leg(2.79 * IN))).toMatch(/^Leg 1 is 2\.79" long, but .* need 0'-2 13\/16"/);
+  expect(seg(commit(m, leg(2.8125 * IN)), "stub-s1").end.x / IN).toBeCloseTo(2.8125, 4);
+});
 
 /** Hazen-Williams written out: 4.52 Q^1.852 / (C^1.852 d^4.8704), psi per ft. */
 const hwPsiPerFt = (gpm: number, c: number, d: number) => (4.52 * Math.pow(gpm, 1.852)) / (Math.pow(c, 1.852) * Math.pow(d, 4.8704));

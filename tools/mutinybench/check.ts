@@ -1,3 +1,4 @@
+import { ELEMENT_KINDS } from "@permitzip/bim-kernel/registry";
 import { diffFingerprints, fingerprintElement, fingerprintModel, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
 import { V34_PROFILE, v34Checks } from "./case-checks-v34";
 import { appliedScriptTexts } from "./trace-scripts";
@@ -1280,13 +1281,24 @@ export function parseAllowance(text: string, kinds: KindSet): Allowance[] | null
   return last.length > 0 && out.slice(0, -1).every((a) => a.systems.length === 0) ? out.map((a) => ({ ...a, systems: last })) : out;
 }
 
+/** The forms of a `may_change` piece this checker reads (pieces are split on commas). Anything else is `unchecked`. */
+export const MAY_CHANGE_FORMS: readonly string[] = [
+  "nothing                                    (a trailing '(note)' is ignored on every form)",
+  "KIND                                       (every element of that kind: drawing_items)",
+  "[the] NAME KIND                            (one element by its name or id, NAME without spaces: the LP-1 part)",
+  "SYSTEM [and SYSTEM] KIND [and KIND]        (by system id: dcw-1 and dhw-1 run_segments and run_fittings)",
+];
+
+const NAMED_CHANGE = /^(?:the\s+)?(\S+)\s+([a-z_]+)$/;
+const SYSTEMS_CHANGE = /^([a-z0-9-]+(?:\s+and\s+[a-z0-9-]+)*)\s+([a-z_]+(?:\s+and\s+[a-z_]+)*)$/;
+
 /** "nothing", "the LP-1 part (its feeds list)", "dcw-1 and dhw-1 run_segments and run_fittings", "drawing_items". Null when a piece isn't read. */
 export function parseMayChange(text: string, view: ModelView, kinds: KindSet): ((el: El) => boolean) | null {
   const t = stripNote(text.trim());
-  if (/^nothing\b/i.test(t)) return () => false;
+  if (/^nothing$/i.test(t)) return () => false;
   const whole = singular(t, kinds);
   if (whole) return (el) => el.kind === whole;
-  const named = /^(?:the\s+)?(\S+)\s+([a-z_]+)$/.exec(t);
+  const named = NAMED_CHANGE.exec(t);
   if (named?.[1] && named[2] && kinds.has(named[2])) {
     const els = view.named(named[1], named[2]);
     if (els.length === 1) {
@@ -1294,13 +1306,56 @@ export function parseMayChange(text: string, view: ModelView, kinds: KindSet): (
       return (el) => el.id === id;
     }
   }
-  const sys = /^([a-z0-9-]+(?:\s+and\s+[a-z0-9-]+)*)\s+([a-z_]+(?:\s+and\s+[a-z_]+)*)$/.exec(t);
+  const sys = SYSTEMS_CHANGE.exec(t);
   if (sys?.[1] && sys[2]) {
     const systems = sys[1].split(/\s+and\s+/);
     const ks = sys[2].split(/\s+and\s+/).map((k) => singular(k, kinds));
     if (ks.every((k) => k !== null) && systems.every((s) => view.byId.has(s))) return (el) => ks.includes(String(el.kind)) && systems.includes(String(el.systemId));
   }
   return null;
+}
+
+/** A `may_change` piece the checker can't read: the request, the whole line and the piece. */
+export interface UnreadableMayChange {
+  readonly id: string;
+  readonly text: string;
+  readonly piece: string;
+}
+
+/**
+ * Whether a `may_change` piece has a form `parseMayChange` reads, before any model is loaded. A KIND is any kind a
+ * stored model of this release may hold (the run adds its models' kinds the same way), so "slabs" passes here even
+ * though no common kind is a slab. A NAME or SYSTEM is only looked up in the run's model, so a piece read here can
+ * still be unchecked on a model that has no element by that name.
+ */
+function mayChangeReadable(text: string, kinds: KindSet): boolean {
+  const t = stripNote(text.trim());
+  if (/^nothing$/i.test(t) || singular(t, kinds)) return true;
+  const named = NAMED_CHANGE.exec(t);
+  if (named?.[2] && kinds.has(named[2])) return true;
+  const sys = SYSTEMS_CHANGE.exec(t);
+  return Boolean(sys?.[2] && sys[2].split(/\s+and\s+/).every((k) => singular(k, kinds) !== null));
+}
+
+/**
+ * The bank lint: every request's `nothing_else_changed.may_change`, split as the checker splits it, and each piece
+ * no form reads (MAY_CHANGE_FORMS). A run of such a request leaves `may_change` unchecked; this lists them when
+ * the bank is written, not after the runs. A `may_change` that isn't text is listed whole. Pure.
+ */
+export function unreadableMayChange(requests: readonly { readonly id: string; readonly [field: string]: unknown }[]): UnreadableMayChange[] {
+  const kinds: KindSet = new Set<string>([...COMMON_KINDS, ...ELEMENT_KINDS]);
+  const out: UnreadableMayChange[] = [];
+  for (const r of requests) {
+    const spec = r.nothing_else_changed;
+    if (spec === null || typeof spec !== "object" || !("may_change" in spec)) continue;
+    const value = (spec as Record<string, unknown>).may_change;
+    if (typeof value !== "string") {
+      out.push({ id: r.id, text: JSON.stringify(value) ?? String(value), piece: "(not text)" });
+      continue;
+    }
+    for (const piece of splitTop(value, ",")) if (!mayChangeReadable(piece, kinds)) out.push({ id: r.id, text: value, piece });
+  }
+  return out;
 }
 
 function baseKind(entry: ElementEntry): string {
@@ -1342,7 +1397,7 @@ export function evaluateNothingElse(spec: Record<string, unknown>, diff: ModelDi
     items.push(item("may_remove", left.length > 0 ? "fail" : "pass", left.length > 0 ? `removed: ${left.map((r) => r.label || r.id).slice(0, 8).join(", ")}` : ""));
   }
 
-  const changeSpec = typeof spec.may_change === "string" ? spec.may_change : "nothing";
+  const changeSpec = typeof spec.may_change === "string" ? spec.may_change : "may_change" in spec ? "" : "nothing";
   const tests = splitTop(changeSpec, ",").map((p) => parseMayChange(p, base, kinds));
   if (tests.some((t) => t === null)) items.push(item("may_change", "unchecked", "may_change isn't in a form this checker reads"));
   else {
@@ -1431,6 +1486,8 @@ export interface RunChecks {
   readonly rep: number;
   /** Where the checks came from: a request set file, or "trace" (the request line the run was started with). */
   readonly checks_from: string;
+  /** That set's digest (`sha384:<hex>` of its exact bytes), when the checks came from one (`check --requests`). */
+  readonly checks_from_digest?: string;
   readonly attribution: string;
   readonly verdict: CheckStatus;
   readonly counts: { readonly pass: number; readonly fail: number; readonly unchecked: number };

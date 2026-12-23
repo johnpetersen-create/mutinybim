@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mergeResolutionInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
+import { mergeResolutionInputSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
 import type { BimElement, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
@@ -91,7 +91,7 @@ export const branchClientMessageSchemas = [
     target: branchRef,
     preview: z.boolean().optional(),
     summary: z.string().trim().min(1).max(400).optional(),
-    resolutions: mergeResolutionsInputSchema.optional(),
+    resolutions: mergeIntoResolutionsInputSchema.optional(),
     closeSource: z.boolean().optional(),
     expect: z.object({ sourceHead: revision, targetHead: revision }).strict().optional(),
   }),

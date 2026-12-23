@@ -1,5 +1,5 @@
 import { convert, qty, to, UNIT_CODES, type Quantity, type UnitCode } from "@permitzip/bim-units";
-import type { SpaceStandardVentilation, VentilationCite, VentilationInput, VentilationStandardId } from "./kernel-seam";
+import type { EzCaseId, SpaceStandardVentilation, VentilationCite, VentilationInput, VentilationStandardId } from "./kernel-seam";
 import { ventilationCite, DEFAULT_EZ, EZ_RANGE, standardCite, VENTILATION_STANDARDS, type VentilationStandard } from "./standards";
 
 /**
@@ -52,6 +52,8 @@ export interface VentilationOverride {
 export interface SpaceVentilationOverrides {
   /** Zone air distribution effectiveness (0.5–1.2, the tables' range). */
   readonly ez?: VentilationOverride;
+  /** Ez stored on the space for cooling and heating supply. `ez` above, a caller's own, wins over both. */
+  readonly ezCases?: { readonly cooling?: VentilationOverride; readonly heating?: VentilationOverride };
 }
 
 export interface SpaceCalcInputs {
@@ -103,13 +105,26 @@ function rateIn(rate: UseRowRate, target: "cfm/occ" | "cfm/ft2"): number | strin
   }
 }
 
-function ezInput(s: VentilationStandard, override: VentilationOverride | undefined, reasons: string[]): VentilationInput<"ratio"> {
+function ezInput(s: VentilationStandard, override: VentilationOverride | undefined, reasons: string[], what = "The Ez override"): VentilationInput<"ratio"> {
   if (override) {
-    if (override.reason.trim() === "") reasons.push("The Ez override has no reason. Say why it differs from the table.");
+    if (override.reason.trim() === "") reasons.push(`${what} has no reason. Say why it differs from the table.`);
     else if (!(override.value >= EZ_RANGE.min && override.value <= EZ_RANGE.max)) reasons.push(`Ez ${override.value} is outside the table's ${EZ_RANGE.min}–${EZ_RANGE.max}.`);
     else return { value: qty("ratio", override.value, "1"), from: "override", reason: override.reason.trim(), cite: standardCite(s, "ez", "engineer's override") };
   }
   return { value: qty("ratio", DEFAULT_EZ, "1"), from: "default", cite: standardCite(s, "ez", "ceiling supply of cool air") };
+}
+
+interface EzPair {
+  readonly cooling: VentilationInput<"ratio">;
+  readonly heating: VentilationInput<"ratio">;
+  readonly governing: EzCaseId;
+}
+
+/** The Ez for cooling and for heating supply. The lower one needs more outdoor air at the zone, so it governs. */
+function ezPair(s: VentilationStandard, stored: NonNullable<SpaceVentilationOverrides["ezCases"]>, reasons: string[]): EzPair {
+  const cooling = ezInput(s, stored.cooling, reasons, "The Ez stored for cooling supply");
+  const heating = ezInput(s, stored.heating, reasons, "The Ez stored for heating supply");
+  return { cooling, heating, governing: to(heating.value, "1") < to(cooling.value, "1") ? "heating" : "cooling" };
 }
 
 /** One standard's result for one space. */
@@ -118,7 +133,9 @@ export function ventilateUnderStandard(standard: VentilationStandardId, inputs: 
   const { row, areaM2, occupants, useName } = inputs;
   const reasons: string[] = [];
   const cites: VentilationCite[] = [];
-  const ez = ezInput(s, inputs.overrides?.ez, reasons);
+  const stored = inputs.overrides?.ez ? undefined : inputs.overrides?.ezCases;
+  const pair = stored ? ezPair(s, stored, reasons) : null;
+  const ez = pair ? pair[pair.governing] : ezInput(s, inputs.overrides?.ez, reasons);
   const areaFt2 = areaM2 === null ? null : convert(areaM2, "m2", "ft2");
 
   const people = rateFor(row, OA_PEOPLE, s);
@@ -172,6 +189,7 @@ export function ventilateUnderStandard(standard: VentilationStandardId, inputs: 
   const vbzCfm = round6(rpCfm * pz + raCfm * az);
   const ezValue = to(ez.value, "1");
   const vozCfm = round6(vbzCfm / ezValue);
+  const ezCase = (id: EzCaseId, p: EzPair) => ({ ez: to(p[id].value, "1"), reason: p[id].reason ?? null, voz: qty("flow_air", round6(vbzCfm / to(p[id].value, "1")), "cfm") });
   const terms = [rp ? `${fmt(rpCfm)} cfm/person × ${fmt(pz, 0)} people` : null, ra ? `${fmt(raCfm)} cfm/ft² × ${fmt(az, 0)} ft²` : null].filter((t): t is string => t !== null);
   cites.push(standardCite(s, "vbz"), ez.cite, standardCite(s, "voz"));
   return {
@@ -184,6 +202,7 @@ export function ventilateUnderStandard(standard: VentilationStandardId, inputs: 
     ez,
     vbz: qty("flow_air", vbzCfm, "cfm"),
     voz: qty("flow_air", vozCfm, "cfm"),
+    ...(pair ? { ezCases: { cooling: ezCase("cooling", pair), heating: ezCase("heating", pair), governing: pair.governing } } : {}),
     exhaust,
     exhaustReason,
     arithmetic: `Vbz = ${terms.join(" + ")} = ${fmt(vbzCfm, 0)} cfm`,

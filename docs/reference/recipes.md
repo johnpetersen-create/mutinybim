@@ -485,7 +485,8 @@ Bringing an IFC model in is a step the person takes in the app, not a script cal
 
 1. Ask the person to use Link a model in the app. An app that doesn't keep linked model files shows Link a model switched off and says why.
 2. Once the model is linked, a script reads and edits around the linked reference.
-3. To send the model out as IFC, a script can make the file: search: "ifc export".
+3. Imported levels come in at the heights the file places them, which can differ from the heights it states for them (Elevation). When they all differ by one distance, the import report says how far and which way to move the linked model to read the stated heights.
+4. To send the model out as IFC, a script can make the file: search: "ifc export".
 
 Uses: `ctx.model`, `ctx.report`
 
@@ -877,11 +878,12 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 3. Run subsequent read and edit scripts on the new branch by passing its id or exact name as the optional `branch` parameter on core MCP tools. Creating a branch never moves the connection: other agents sharing it stay where they were. Land each preview with its `apply_with.args` unchanged; the saved answer's `landed_on` names the branch it landed on, and an apply whose line differs from its preview's is refused.
 4. Switch the connection's current branch with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`; every agent on the connection then reads there when it names no branch), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
 5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge`.
-6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
-7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
-8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
+6. Leave a message for the agent on another branch by asking on your own: `documents.addQuestion` with `askOf` set to that branch's name. `bim_model_summary` tells each branch what is waiting for it; read it with `branches.questions(ctx)` and answer with `documents.replyQuestion`.
+7. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+8. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+9. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
 
 ## Path of travel past furniture
 
@@ -920,7 +922,7 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 3. When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: "project.<word>", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).
 4. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
 5. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
-6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`. Add course for a game with ordered checkpoints and an optional NPC guide.
 
 Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 

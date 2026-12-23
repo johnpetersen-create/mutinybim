@@ -21,6 +21,7 @@ import {
   runLabel,
   scaleLabel,
   unitSystemOf,
+  segmentAxisLengthMm,
   sizeLabel,
   systemRules,
   validateModel,
@@ -54,6 +55,8 @@ import {
   loadAnchorOf,
   pinnedUse,
   runEndOf,
+  departsFromTable,
+  occupancyOf,
   spaceBasis,
   linkAdapterId,
   linkServing,
@@ -273,7 +276,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...runLevelFacts(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
-        length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
+        length_ft: ft(segmentAxisLengthMm(el)),
         flow: unit ? `${el.flow} ${unit}` : el.flow,
         start: el.links.start ? `connected to ${el.links.start.elementId}` : openEnd(model, el.id, "start"),
         end: el.links.end ? `connected to ${el.links.end.elementId}` : openEnd(model, el.id, "end"),
@@ -330,6 +333,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
     case "space": {
       const level = el.levelId ? model.elements[el.levelId] : undefined;
       const basis = spaceBasis(model.elements, el);
+      const occupancy = occupancyOf(model.elements, el.id);
       const use = pinnedUse(el);
       return {
         number: el.number,
@@ -339,6 +343,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(basis.occupants !== null
           ? { occupants: basis.occupants, occupants_from: basis.occupantsBasis === "typed" ? "typed" : "use default" }
           : {}),
+        ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
         ...(use ? { use: use.name, use_id: use.useId } : {}),
       };
     }

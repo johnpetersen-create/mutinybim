@@ -166,6 +166,28 @@ it("roof-profile and soffit enclosures reach above their old nominal tops, but c
   expect(a.prefix.distanceMm).toBeCloseTo(50,2);
 });
 
+it("a ceiling's stated thickness limits travel above it; an unstated one keeps the 20 mm default", () => {
+  const m = bay(400);
+  // The jaw spans z 280 to 380 and travels +X from x 900 towards a ceiling that starts at x 1400, underside 200.
+  const check = (thicknessMm?: number, form = "flat") => {
+    const ceiling = rec("board", "ceiling", { levelId: "floor", form, heightMm: 200, ...(thicknessMm === undefined ? {} : { thicknessMm }),
+      outline: [{ x: 1400, y: 200 }, { x: 1600, y: 200 }, { x: 1600, y: 400 }, { x: 1400, y: 400 }] });
+    const elements = Object.fromEntries([m.elements.floor!, m.elements.jaw!, part("carriage", "jaw", 500, 300, 330), ceiling].map(e => [e.id, e]));
+    return checkStraightMove({ ...m, elements }, request, NATIVE_ONLY);
+  };
+  for (const thin of [undefined, 20, 57]) expect(check(thin).state).toBe("clear");
+  // 80 mm just touches the jaw, and touching counts.
+  for (const [thick, form] of [[80, "flat"], [100, "flat"], [300, "flat"], [300, "cloud"]] as const) {
+    const answer = check(thick, form);
+    expect(answer.state).toBe("not-proven");
+    expect(answer.unresolved).toEqual(["board"]);
+    expect(answer.prefix.distanceMm).toBeCloseTo(500, 2);
+    expect(answer.prefix.includesLimit).toBe(false);
+  }
+  // Two thicknesses are two geometries, so one's answer cannot stand in for the other's.
+  expect(isMoveAnswerCurrent(check(57), check(300))).toBe(false);
+});
+
 it("prefix names earlier and later uncertainty and never marks a touching endpoint clear", () => {
   const m=bay(0);
   const bound=(id:string,x:number)=>({id,revision:"r1",bound:{min:{x,y:285,z:125},max:{x:x+20,y:315,z:175}}});

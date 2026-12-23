@@ -13,6 +13,7 @@
   "type": "module",
   "description": "MutinyBIM connected-network engine: domain model, intent commands, propagation solver, validation, airflow, commit policy and sheet scene graph. Runs identically in the browser, on the sequencer and in workers. Must not import any host app's code.",
   "exports": {
+    "./audience": "./src/audience.ts",
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./geometry": "./src/geometry.ts",

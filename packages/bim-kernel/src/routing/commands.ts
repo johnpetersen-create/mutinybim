@@ -602,6 +602,15 @@ interface LegIssue {
   readonly message: string;
 }
 
+/** Keep the advised minimum rounded up. If the measured leg would print the same, show more precision. */
+function shortLegLengths(actualMm: number, minimumMm: number, units: UnitSystem) {
+  const minimum = lengthText(minimumMm, units, { round: "up" });
+  const measured = lengthText(actualMm, units);
+  if (measured !== minimum) return { actual: measured, minimum };
+  const fine = fineLengthText(actualMm, units);
+  return { actual: fine === fineLengthText(minimumMm, units) ? `just under ${minimum}` : fine, minimum };
+}
+
 function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, joinedDeg: readonly number[] = []): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
@@ -618,7 +627,10 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     if (planWhy) return geometry(planWhy);
   }
   const length = len3(v);
-  if (length < minStraight - 1e-3) return { code: "min_straight_length", message: `Leg ${i + 1} would be ${lengthText(length, units)}; the shortest straight piece is ${lengthText(minStraight, units, { round: "up" })}` };
+  if (length < minStraight - 1e-3) {
+    const { actual, minimum } = shortLegLengths(length, minStraight, units);
+    return { code: "min_straight_length", message: `Leg ${i + 1} would be ${actual}; the shortest straight piece is ${minimum}` };
+  }
   return null;
 }
 
@@ -1421,6 +1433,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   }
   const what = words.length === 2 && words[0] === words[1] ? `two ${words[0]}s` : words.join(" and ");
   const need = piece.cutStart + piece.cutEnd;
+  const { actual, minimum } = shortLegLengths(need + piece.lengthMm, need, units);
   const used = names.length > 0 ? ` (${names.join(" and ")})` : "";
   const swap = shorter?.(elements, seg);
   const lastResort = swap?.find((o) => o.lastResort)?.lastResort?.trim().replace(/[.\s]+$/, "");
@@ -1428,7 +1441,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   const hint = swap && swap.length > 0
     ? `: ${routeFittingsWords(swap)} (${swap.map((o) => familyWords(o.family) ?? o.family).join(" and ")}) ${swap.length > 1 ? "leave" : "leaves"} room${lastResort ? `, but only as a last resort: ${lastResort}` : ""}`
     : "";
-  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}${used}. Move the point or pick a shorter fitting${hint}.`;
+  return `Leg ${i + 1} is ${actual} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${minimum}${used}. Move the point or pick a shorter fitting${hint}.`;
 }
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */
@@ -1436,7 +1449,8 @@ export function roomForFittings(elements: Readonly<Record<string, BimElement>>, 
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
   const need = piece.cutStart + piece.cutEnd;
-  return `is ${lengthText(need + piece.lengthMm, units)} long, but the fittings at its ends need ${lengthText(need, units, { round: "up" })}; make it longer or choose tighter fittings`;
+  const { actual, minimum } = shortLegLengths(need + piece.lengthMm, need, units);
+  return `is ${actual} long, but the fittings at its ends need ${minimum}; make it longer or choose tighter fittings`;
 }
 
 /** The largest branch of `size`'s shape that `trunk` takes on `face`, to whole inches (null when none does). */

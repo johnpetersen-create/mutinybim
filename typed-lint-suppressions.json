@@ -228,33 +228,6 @@
       "count": 1
     }
   },
-  "packages/bim-script-runner/src/child.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
-  "packages/bim-script-runner/src/discovery.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    }
-  },
-  "packages/bim-script-runner/src/part-preview.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    }
-  },
   "packages/bim-ui/src/theme.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1

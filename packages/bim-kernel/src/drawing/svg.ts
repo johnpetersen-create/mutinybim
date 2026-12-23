@@ -79,6 +79,7 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       );
   }
   const emitStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
+    if (!Number.isFinite(p.widthMm) || p.widthMm <= 0) return;
     const color = p.preserveColor ? (p.color ?? "#dc2626") : (ink(p.color) ?? "#000");
     const opacity = p.opacity !== undefined && p.opacity < 1 ? ` stroke-opacity="${p.opacity.toFixed(2)}"` : "";
     const fillOpacity = p.opacity !== undefined && p.opacity < 1 ? ` fill-opacity="${p.opacity.toFixed(2)}"` : "";
@@ -112,6 +113,8 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       overlayStrokes.push(p);
       continue;
     }
+    if ((p.kind === "line" || p.kind === "rect" || p.kind === "circle") && !(Number.isFinite(lineWidthMm(p)) && lineWidthMm(p) > 0)) continue;
+    if (p.kind === "stroke" && !(Number.isFinite(p.widthMm) && p.widthMm > 0)) continue;
     setClip(p.clipId);
     if (p.kind === "line") {
       const dot = detectSquareJunctionDot(scene.primitives, i, skipHidden);

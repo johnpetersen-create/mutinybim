@@ -51,6 +51,8 @@ export interface Piece {
   /** Draw the r0 / r1 ring outline (an open end, a joint, a box face). Interior rings of a smooth bend are not drawn. */
   readonly edge0: boolean;
   readonly edge1: boolean;
+  /** Its own material and look, when a body has more than one (a frame beside its glass). Pieces that differ keep the line where they meet flush. */
+  readonly finish?: string;
 }
 
 const EQUIPMENT_CATEGORY = "equipment" as const;
@@ -398,12 +400,15 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];
   if (!first) return null;
+  const finishOf = (part: ClassSolidPart) => `${part.look ?? "solid"}:${part.materialId ?? ""}`;
+  const several = parts.some((part) => finishOf(part) !== finishOf(first));
   const pieces: Piece[] = [];
   let mesh: WorldMesh | undefined;
   for (const part of parts) {
     const s = solidOfShape(owner, part.shape);
     if (!s) continue;
-    pieces.push(...s.pieces);
+    const finish = finishOf(part);
+    pieces.push(...(several ? s.pieces.map((p) => ({ ...p, finish })) : s.pieces));
     if (s.mesh && !mesh) mesh = s.mesh;
   }
   if (pieces.length === 0 && !mesh) return null;

@@ -10,9 +10,12 @@
 import {
   DEFAULT_SETTINGS,
   MERGE_INTO_MAIN_REFUSED,
+  asConnectionId,
   asElementId,
   asRevision,
   buildHistoryGraph,
+  expandMergeIntoResolutions,
+  groupedKeepRefusal,
   lastMergeInto,
   mergeIntoBase,
   mergeIntoPlanHasWrites,
@@ -21,6 +24,7 @@ import {
   type BimElement,
   type BranchRef,
   type Changeset,
+  type Connection,
   type ElementAt,
   type ElementId,
 } from "../src/index";
@@ -160,6 +164,86 @@ describe("planBranchMergeInto (#1339)", () => {
   test("Main is never a target: the refusal points to proposeMerge", () => {
     expect(MERGE_INTO_MAIN_REFUSED).toMatch(/reviewed merge/);
     expect(MERGE_INTO_MAIN_REFUSED).toMatch(/branches\.proposeMerge/);
+  });
+
+  test("expandMergeIntoResolutions expands grouped target ids in order alongside single choices", () => {
+    expect(expandMergeIntoResolutions(undefined)).toEqual({ resolutions: [], groupedKeepIds: new Set() });
+    const expanded = expandMergeIntoResolutions([
+      { choose: "ours", elementIds: ["p1", "p2"] },
+      { elementId: "p3", field: "values.cfm", choose: "theirs" },
+    ]);
+    expect(expanded.resolutions).toEqual([
+      { elementId: asElementId("p1"), choose: "ours" },
+      { elementId: asElementId("p2"), choose: "ours" },
+      { elementId: asElementId("p3"), field: "values.cfm", choose: "theirs" },
+    ]);
+    expect([...expanded.groupedKeepIds]).toEqual(ids("p1", "p2"));
+  });
+
+  test("grouped target keep applies whole-element ours and refuses unapplied or unmatched ids", () => {
+    const source = [part("p1", { cfm: 150 }), part("p2", { cfm: 250 }), part("p3", { cfm: 350 })];
+    const target = [part("p1", { cfm: 120 }), base[1]!, base[2]!];
+    const kept = planBranchMergeInto({
+      base: reader(base),
+      target: reader(target),
+      source: reader(source),
+      changedOnSource: ids("p1", "p2", "p3"),
+      changedOnTarget: ids("p1"),
+      resolutions: [{ choose: "ours", elementIds: ["p1", "p2"] }],
+    });
+    expect(kept.groupedKeepRefusal).toBeUndefined();
+    expect(kept.conflicts).toEqual([]);
+    expect(kept.edits).toEqual(ids("p3"));
+    expect(kept.resolutions.map((r) => [r.elementId, r.outcome])).toEqual([
+      [asElementId("p1"), "applied"],
+      [asElementId("p2"), "applied"],
+    ]);
+
+    const unmatched = planBranchMergeInto({
+      base: reader(base),
+      target: reader(target),
+      source: reader(source),
+      changedOnSource: ids("p1", "p2", "p3"),
+      changedOnTarget: ids("p1"),
+      resolutions: [{ choose: "ours", elementIds: ["p2", "missing"] }],
+    });
+    expect(unmatched.groupedKeepRefusal).toMatch(/Could not keep "missing"/);
+  });
+
+  test("grouped target keep refuses residual addConnections or removeConnections touching a kept id", () => {
+    const conn: Connection = {
+      id: asConnectionId("c-p1-p2"),
+      a: { elementId: asElementId("p1"), end: "start" },
+      b: { elementId: asElementId("p2"), end: "end" },
+    };
+    // Target edits p1 while source deletes p1 and removes its connection: settling the record conflict leaves removeConnections touching p1.
+    const plan = planBranchMergeInto({
+      base: reader(base),
+      target: reader([part("p1", { cfm: 120 }), base[1]!, base[2]!]),
+      source: reader([base[1]!, base[2]!]),
+      changedOnSource: ids("p1"),
+      changedOnTarget: ids("p1"),
+      connections: {
+        source: { added: [], removed: [conn] },
+        target: { added: [], removed: [] },
+      },
+      resolutions: [{ choose: "ours", elementIds: ["p1"] }],
+    });
+    expect(plan.resolutions).toEqual([expect.objectContaining({ elementId: asElementId("p1"), outcome: "applied" })]);
+    expect(plan.removeConnections).toEqual([conn]);
+    expect(plan.groupedKeepRefusal).toMatch(/connection between "p1" and "p2"/);
+
+    // Direct check for residual addConnections too.
+    expect(
+      groupedKeepRefusal(
+        {
+          resolutions: [{ elementId: asElementId("p1"), choose: "ours", outcome: "applied", words: "Kept" }],
+          addConnections: [conn],
+          removeConnections: [],
+        },
+        new Set(ids("p1")),
+      ),
+    ).toMatch(/connection between "p1" and "p2"/);
   });
 });
 

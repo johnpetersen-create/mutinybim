@@ -220,6 +220,9 @@
     "duct-ceiling-clearance",
     "duct-rated-crossing"
   ],
+  "packages/bim-pack-mechanical/__tests__/occupancy-basis.test.ts": [
+    "occupancy-below-table"
+  ],
   "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
     "duct-opposed-takeoffs"
   ],

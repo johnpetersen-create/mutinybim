@@ -9,7 +9,7 @@ import type { RichTextNote } from "./annotation/rich-text";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera, WalkProfile } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkCourse, WalkProfile } from "./view3d";
 import type { ViewAtmosphere } from "./view-atmosphere";
 import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
@@ -251,7 +251,7 @@ export interface SectionCut {
   readonly splitGap?: boolean;
   /** Optional explicit source plan view id this section/elevation references back to (overrides automatic sheet lookup). */
   readonly referencingViewId?: string;
-  /** Optional discipline ids of plans on which this section/elevation mark should appear (absent: all matching-level plans). */
+  /** Optional discipline ids of plans on which this section/elevation mark should appear, a parent covering its children (absent, empty or `"all"`: all matching-level plans). */
   readonly showInDisciplines?: readonly string[];
 }
 
@@ -330,7 +330,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -420,6 +420,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lastReviewedRevision",
   "camera3d",
   "cropBox3d",
+  "walkCourse",
   "atmosphere",
   "flythrough",
   "workingFor",
@@ -649,9 +650,11 @@ export interface ViewProps extends ViewGraphicsHints {
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
   /**
-   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan, a parent covering its children
+   * (absent or `"all"`: all allowed by each vertical view; empty: none).
    * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   * A floor plan also shows a listed discipline's framing above its cut, which it otherwise leaves out (`planCutLeavesOut`).
    */
   readonly showReferenceDisciplines?: readonly string[];
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
@@ -720,6 +723,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly camera3d?: View3dCamera;
   /** Foot-relative collision probes for first-person navigation. */
   readonly walkProfile?: WalkProfile;
+  /** 3D views only. Checkpoint locations and optional guide for a first-person walk. */
+  readonly walkCourse?: WalkCourse;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */

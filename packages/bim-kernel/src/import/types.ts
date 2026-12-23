@@ -462,6 +462,11 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /**
+   * The height the file states for the floor (`Elevation`), mm, and how far above it (below: negative) the file's own
+   * placement puts the floor, before the linked model is moved. Absent: the file states none that can be read.
+   */
+  readonly stated?: { readonly elevationMm: number; readonly offsetMm: number };
 }
 
 /**

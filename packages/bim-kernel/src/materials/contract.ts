@@ -392,6 +392,9 @@ export function materialLayerSetRowProblems(items: readonly MaterialLayerSet[]):
       } else if (typeof layer.function === "string" && !isMaterialLayerFunction(layer.function)) {
         out.push(`material layer set ${item.id} layer ${i + 1} function "${layer.function}" is not one of ${KNOWN_MATERIAL_LAYER_FUNCTIONS.join(", ")}, or an add-on's <pack>.<word>`);
       }
+      if (layer.studSpace !== undefined && typeof layer.studSpace !== "boolean") {
+        out.push(`material layer set ${item.id} layer ${i + 1} studSpace must be true or false`);
+      }
     }
   }
   return out;

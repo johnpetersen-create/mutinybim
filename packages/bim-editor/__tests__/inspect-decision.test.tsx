@@ -27,9 +27,20 @@ const review: DecisionReview = {
 }
 
 describe('InspectDecisionPanel', () => {
+  it.each([
+    ['imperial', `-1'-0", 0'-0", 2'-0"`],
+    ['metric', '-305 mm, 0 mm, 610 mm'],
+  ] as const)('shows reconstructed coordinates in %s model units', (units, expected) => {
+    const pointMm = { x: -304.8, y: 0, z: 609.6 }
+    const decision = { ...review.decision, focus: { ...review.decision.focus, pointMm } }
+    const props = { units, review: { ...review, decision }, stale: false, onPreview: jest.fn(), onBack: jest.fn(), blocked: null }
+    render(<InspectDecisionPanel {...props} />)
+    expect(screen.getByText(/Reconstructed focus/)).toHaveTextContent('Reconstructed focus · ' + expected)
+  })
+
   it('samples witness, plan, labels, and playback controls from the shared path', async () => {
     const onPreview = jest.fn()
-    render(<InspectDecisionPanel review={review} stale={false} onPreview={onPreview} onBack={() => undefined} blocked={null} />)
+    render(<InspectDecisionPanel units="imperial" review={review} stale={false} onPreview={onPreview} onBack={() => undefined} blocked={null} />)
     expect(screen.getByRole('region', { name: 'Inspect decision' })).toContainElement(
       screen.getByRole('slider', { name: 'Decision frame' }),
     )
@@ -48,12 +59,12 @@ describe('InspectDecisionPanel', () => {
     expect(command).toEqual(expect.objectContaining({ type: 'record_determination', key: STORYBOOK_CHANGE_NOTE_KEY, subject: { kind: 'element', id: 'duct-1' }, value: 'Raise 650 mm' }))
     expect(() => decisionNote(review, 'elsewhere', 'note')).toThrow()
     const submit = jest.fn(() => 'revision changed')
-    const { rerender } = render(<InspectDecisionPanel review={review} stale={false} onPreview={() => undefined} onBack={() => undefined} submit={submit} blocked={null} />)
+    const { rerender } = render(<InspectDecisionPanel units="imperial" review={review} stale={false} onPreview={() => undefined} onBack={() => undefined} submit={submit} blocked={null} />)
     fireEvent.change(screen.getByLabelText('Shared Storybook note for load-1'), { target: { value: 'Check the load path' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ subject: { kind: 'element', id: 'load-1' } }), 'Add clash review note')
     expect(screen.getByRole('alert').textContent).toContain('revision changed')
-    rerender(<InspectDecisionPanel review={review} stale onPreview={() => undefined} onBack={() => undefined} submit={submit} blocked={null} />)
+    rerender(<InspectDecisionPanel units="imperial" review={review} stale onPreview={() => undefined} onBack={() => undefined} submit={submit} blocked={null} />)
     expect(screen.getByText(/model or check changed/)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Save note' }) as HTMLButtonElement).disabled).toBe(true)
@@ -76,13 +87,13 @@ it('retries a failed local check without a service or a model edit', async () =>
 it('reveals the active witness only for the lifetime of a current inspection', () => {
   const onWitness = jest.fn()
   const props = { review, onWitness, onPreview: jest.fn(), onBack: jest.fn(), blocked: null }
-  const { rerender, unmount } = render(<InspectDecisionPanel {...props} stale={false} />)
+  const { rerender, unmount } = render(<InspectDecisionPanel units="imperial" {...props} stale={false} />)
   expect(onWitness).toHaveBeenLastCalledWith('load-1')
   fireEvent.click(screen.getByRole('button', { name: 'duct-1' }))
   expect(onWitness).toHaveBeenLastCalledWith('duct-1')
-  rerender(<InspectDecisionPanel {...props} stale />)
+  rerender(<InspectDecisionPanel units="imperial" {...props} stale />)
   expect(onWitness).toHaveBeenLastCalledWith(null)
-  rerender(<InspectDecisionPanel {...props} stale={false} />)
+  rerender(<InspectDecisionPanel units="imperial" {...props} stale={false} />)
   expect(onWitness).toHaveBeenLastCalledWith('duct-1')
   unmount()
   expect(onWitness).toHaveBeenLastCalledWith(null)

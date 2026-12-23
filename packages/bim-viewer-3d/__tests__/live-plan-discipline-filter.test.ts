@@ -47,6 +47,7 @@ describe("the live plan of a discipline plan", () => {
 
   it("the free 3D model and a plan for every discipline leave nothing out", () => {
     expect(liveViewRangeExcludes(m, plumbing, false)).toBeNull();
-    expect(liveViewRangeExcludes(m, { props: { level: "Level 1" } }, true)).toBeNull();
+    const live = liveViewRangeExcludes(m, { props: { level: "Level 1" } }, true);
+    expect(Object.values(m.elements).filter((el) => live?.(el))).toEqual([]);
   });
 });

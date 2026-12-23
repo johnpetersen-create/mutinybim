@@ -490,7 +490,7 @@ export default defineScript({
 
 ## equipment.hostOnWall
 
-Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth. Optional signed length wall_recess_offset shifts the recess centre vertically from the insertion point (default 0, positive up). The pocket must fit on one face, clear of openings. See example wall-recess.
+Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth. Optional signed length wall_recess_offset shifts the recess centre vertically from the insertion point (default 0, positive up). The pocket must fit on one face, below a sloped or stepped wall top and clear of openings. A box set more than 1/16 in. in from the face is a hard clash that says how far it stands past its pocket, unless it still fits between the wall's studs. Host it again to seat it on the face. See example wall-recess.
 
 ```ts
 hostOnWall(ctx: ScriptContext, partIds: string | readonly string[], onWall?: WallMountSpec | "nearest", opts?: { maxDistance?: Measure }): readonly { partId: string; wallId: string; side: 1 | -1; stationMm: number }[]

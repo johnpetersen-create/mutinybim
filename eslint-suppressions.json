@@ -47,16 +47,6 @@
       "count": 2
     }
   },
-  "apps/mutinybim-web/src/ifc-elevations.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 15
-    }
-  },
-  "apps/mutinybim-web/src/ifc-faces.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "apps/mutinybim-web/src/ifc-plan-backgrounds.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -67,24 +57,6 @@
   },
   "apps/mutinybim-web/src/ifc-plan-package.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/mutinybim-web/src/ifc-stated.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
-    }
-  },
-  "apps/mutinybim-web/src/ifc-surface-worker.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "apps/mutinybim-web/src/ifc-surfaces.ts": {
-    "no-restricted-syntax": {
       "count": 1
     }
   },
@@ -1286,7 +1258,7 @@
   },
   "packages/bim-kernel/src/drawing/projection.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 6
+      "count": 5
     }
   },
   "packages/bim-kernel/src/drawing/runs.ts": {
@@ -1304,7 +1276,7 @@
   },
   "packages/bim-kernel/src/drawing/sheet-proof.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 12
+      "count": 10
     }
   },
   "packages/bim-kernel/src/drawing/solids.ts": {
@@ -2082,6 +2054,34 @@
   "packages/bim-mcp/src/branches.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 7
+    }
+  },
+  "packages/bim-mcp/src/linked-ifc/elevations.ts": {
+    "@typescript-eslint/no-non-null-assertion": {
+      "count": 15
+    }
+  },
+  "packages/bim-mcp/src/linked-ifc/faces.ts": {
+    "@typescript-eslint/no-non-null-assertion": {
+      "count": 2
+    }
+  },
+  "packages/bim-mcp/src/linked-ifc/stated.ts": {
+    "@typescript-eslint/no-non-null-assertion": {
+      "count": 12
+    }
+  },
+  "packages/bim-mcp/src/linked-ifc/surface-worker.ts": {
+    "@typescript-eslint/no-non-null-assertion": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "packages/bim-mcp/src/linked-ifc/surfaces.ts": {
+    "no-restricted-syntax": {
+      "count": 1
     }
   },
   "packages/bim-mcp/src/local/host.ts": {
@@ -3201,7 +3201,7 @@
   },
   "packages/bim-viewer-3d/src/game-walk.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/bim-viewer-3d/src/hdri-environment.ts": {

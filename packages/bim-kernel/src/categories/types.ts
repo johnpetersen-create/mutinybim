@@ -64,3 +64,6 @@ export const VIEW_SYMBOL_SCALE_FEATURE = "graphics:symbol_scale";
 
 /** The protocol feature a peer must advertise before a writer stores multi-vertex spline waypoints, arc flips, per-span hash-mark placement, or movable terminal arrow hints on a plan view. */
 export const VIEW_LINK_ROUTING_FEATURE = "graphics:link_routing";
+
+/** Per-view paper-space radius for rounded corners on link paths. */
+export const VIEW_LINK_CORNER_RADIUS_FEATURE = "graphics:link_corner_radius";

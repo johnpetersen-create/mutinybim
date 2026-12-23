@@ -15,6 +15,8 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
 import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
+import { runLabel } from "../routing/run-label";
+import type { RunFitting } from "../routing/types";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import "../part-model/unit-gate";
 import "./discipline-gate";
@@ -43,7 +45,7 @@ import { voidAboveWallTop } from "../hosting/voids";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
-import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
+import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, FITTING_FINISH_FEATURE, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
 import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
@@ -304,6 +306,15 @@ function classTarget(reader: TrackedReader, id: string): CoreElement | Classifie
   if (!isCoreElement(el) && !isClassifiedElement(el)) refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}; classes are for building elements, zones, spaces, systems, run segments and parts`, [el.id]);
   writable(el);
   return el;
+}
+
+/**
+ * Why a run fitting can't store this value, or null. A fitting takes a material and its texture as a straight does;
+ * what it is and its size come from its family and the runs it joins, so nothing else is stored on it.
+ */
+function fittingValueRefusal(model: ModelState, fitting: RunFitting, key: string, value: ParamValue | null): string | null {
+  if (isKernelMaterialValueKey(key)) return validateKernelMaterialValue(key, value);
+  return `${key} can't be set on the ${runLabel(model.elements, fitting)}: a fitting takes only a material and its texture (material.id, material.uv_scale_u, ...). Set ${key} on the runs it joins, or change the fitting's type with swap_fitting`;
 }
 
 /** Anything that takes element-core values: the building kinds, zones, spaces, systems and run segments. Parts take theirs through their type's parameters. */
@@ -984,7 +995,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const touched: ElementId[] = [];
-    const write = (el: CoreElement | ClassifiedElement, next: CoreElement | ClassifiedElement): void => {
+    const write = (el: CoreElement | ClassifiedElement | RunFitting, next: CoreElement | ClassifiedElement | RunFitting): void => {
       working[el.id] = next;
       touched.push(el.id);
     };
@@ -1171,6 +1182,10 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         const targets = ids.map((id) => {
           const found = reader.find(asElementId(id));
+          if (found?.kind === "run_fitting") {
+            if (!peerReads(FITTING_FINISH_FEATURE)) refuse("invalid_value", `The ${runLabel(model.elements, found)} can't take a finish of its own yet: the model server this model is open on, or someone connected to it, is on an older version. Try again once it is updated, or set the finish on the runs it joins: a fitting looks like its runs when they agree`, [found.id]);
+            return found;
+          }
           if (found && (found.kind === "ceiling" || !isCoreElement(found) && !isClassifiedElement(found) && found.kind.includes("."))) {
             return found;
           }
@@ -1212,6 +1227,19 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
               else values[k] = v;
             }
             write(el, { ...el, values });
+            continue;
+          }
+          if (el.kind === "run_fitting") {
+            const effValues = resolveChangesFor(el, el.values ?? {});
+            const values: Record<string, ParamValue> = { ...el.values };
+            for (const [k, v] of Object.entries(effValues)) {
+              const why = fittingValueRefusal(model, el, k, v);
+              if (why) refuse("invalid_value", why, [el.id]);
+              if (v === null) delete values[k];
+              else values[k] = v;
+            }
+            const { values: _cleared, ...bare } = el;
+            write(el, Object.keys(values).length === 0 ? bare : { ...el, values });
             continue;
           }
           if (!isCoreElement(el) && !isClassifiedElement(el)) {

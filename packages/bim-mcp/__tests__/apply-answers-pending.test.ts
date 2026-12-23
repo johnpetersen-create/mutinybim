@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalDecision, type ApprovalGate, type BimToolHost, type ToolResult } from "../src";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "../src/local";
-import { createApplyLedger } from "../src/scripts/apply-ledger";
+import { createApplyLedger, type ReplayAllowed } from "../src/scripts/apply-ledger";
 
 type Body = Record<string, unknown>;
 
@@ -60,7 +60,7 @@ describe("an apply that ended before anyone was told it was pending", () => {
   const result = (status: string): ToolResult => ({ content: [{ type: "text", text: JSON.stringify({ status, revision: 1 }) }] });
   const branchAction = (action: string, version: number): ToolResult => ({ content: [{ type: "text", text: JSON.stringify({ status: "saved", kind: "branch_action", action, version }) }] });
   const status = (answer: ToolResult) => (JSON.parse((answer.content[0] as { text: string }).text) as { status: string }).status;
-  const callWith = (work: () => Promise<ToolResult>, stillAllowed = async () => true) => ({ key: "same", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed });
+  const callWith = (work: () => Promise<ToolResult>, stillAllowed: () => Promise<ReplayAllowed> = async () => true) => ({ key: "same", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed });
 
   it("gives a saved result to the same call again, without running it twice", async () => {
     const ended = jest.fn();
@@ -132,6 +132,25 @@ describe("an apply that ended before anyone was told it was pending", () => {
     expect(JSON.parse((await ledger.answer(callWith(work))).content.map((c) => c.type === "text" ? c.text : "").join(""))).toMatchObject({ status: "saved", version: 1 });
     expect(work).toHaveBeenCalledTimes(1);
     expect(await ledger.answer(callWith(work))).toEqual(branchAction("rebase_from_main", 2));
+  });
+
+  it("won't replay an edit on a branch rebased since, but still reads the rebase itself", async () => {
+    const renumbered = async () => "renumbered" as const;
+    const edit = jest.fn(async () => result("saved"));
+    const edits = createApplyLedger();
+    expect(status(await edits.answer({ ...callWith(edit), stillAllowed: renumbered }))).toBe("saved");
+    const again = await edits.answer({ ...callWith(edit), stillAllowed: renumbered });
+    expect(JSON.parse((again.content[0] as { text: string }).text)).toMatchObject({ status: "refused", code: "branch_rebased", nothing_changed: true });
+    expect(edit).toHaveBeenCalledTimes(1);
+
+    const rebases = createApplyLedger({ answerMs: 5 });
+    const first = Promise.withResolvers<ToolResult>();
+    const rebase = { ...callWith(jest.fn(() => first.promise)), stillAllowed: renumbered };
+    expect(status(await rebases.answer(rebase))).toBe("pending");
+    first.resolve(branchAction("rebase", 1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(status(await rebases.answer(rebase))).toBe("saved");
+    expect(rebase.work).toHaveBeenCalledTimes(1);
   });
 
   it.each(["saved", "refused"])("retains a pending action ending as %s until a waiting caller can read it", async (ending) => {

@@ -13,15 +13,23 @@ import { promisify } from "node:util";
 import { linkedIfcKind, type LinkedSurfaceElement, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import type { LinkedPointSample } from "@permitzip/bim-script";
-import type { Column, Probe } from "./ifc-elevations";
-import type { ManagedFiles } from "./managed-files";
+import type { Column, Probe } from "./elevations";
 
 type Index = { elements: LinkedSurfaceElement[]; skipped: number; columns?: Column[] };
-type Read = (id: string, bytes: number, adjustment: IfcReference["adjustment"], points?: readonly Probe[]) => Promise<Index>;
+export type Read = (id: string, bytes: number, adjustment: IfcReference["adjustment"], points?: readonly Probe[]) => Promise<Index>;
 const unavailable = { sources: [], note: "Linked IFC geometry unavailable or changed. Linked clashes are unverified." } as const;
 
-export function fragmentReader(files: Pick<ManagedFiles, "open">): Read {
-  const worker = fileURLToPath(new URL("./ifc-surface-worker.ts", import.meta.url));
+/** Where a host keeps each linked version's Fragments file: the hosted app's managed files, or the local demo's folder. */
+export interface FragmentFiles {
+  open(id: string, bytes: number): Promise<{ readonly body: ReadableStream<Uint8Array> | NodeReadableStream<Uint8Array> | null } | null | undefined>;
+}
+
+/**
+ * Index one linked version's Fragments in its own process, at the link's placement, as the viewer draws it.
+ * The hosted app and the local dev server both read links through this one reader.
+ */
+export function fragmentReader(files: FragmentFiles): Read {
+  const worker = fileURLToPath(new URL("./surface-worker.ts", import.meta.url));
   let active = 0;
   return async (id, bytes, { x, y, z, rotationDeg }, points) => {
     if (active >= 2) throw new Error("Reference readers busy.");
@@ -30,7 +38,7 @@ export function fragmentReader(files: Pick<ManagedFiles, "open">): Read {
       const folder = await mkdtemp(join(tmpdir(), "mutiny-reference-"));
       try {
         const file = await files.open(id, bytes);
-        if (!file) throw new Error("Missing reference.");
+        if (!file?.body) throw new Error("Missing reference.");
         const input = join(folder, "model.frag");
         await pipeline(Readable.fromWeb(file.body as NodeReadableStream<Uint8Array>), createWriteStream(input, { flags: "wx" }));
         if ((await stat(input)).size !== bytes) throw new Error("Incomplete reference.");
@@ -52,7 +60,8 @@ export function fragmentReader(files: Pick<ManagedFiles, "open">): Read {
   };
 }
 
-function sourceRevision(model: string, ref: IfcReference): string {
+/** A link's revision: its model, its id, the version it shows and where it is placed. */
+export function sourceRevision(model: string, ref: IfcReference): string {
   return createHash("sha256").update(JSON.stringify([model, ref.id, ref.currentVersionId, ref.adjustment])).digest("hex");
 }
 
@@ -131,9 +140,9 @@ export function hostedSurfaces(list: (model: string) => Promise<readonly IfcRefe
       if (!await verify()) return unavailable;
       const guard = expected ? { verify } : {};
       if (faceCount) return { sources, ...guard, ...(samples ? { samples } : {}), note:
-        `Hosted IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for straight-run hard clashes, static clearance zones and stated host elevations. Other clash checks use bounds. Verify openings and partial samples.` };
+        `Linked IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for straight-run hard clashes, static clearance zones and stated host elevations. Other clash checks use bounds. Verify openings and partial samples.` };
       if (samples) return { sources, ...guard, samples, note: "Only linkedPointSamples reads mesh elevations. Linked clash checks and surfacesAt use bounds. Verify partial or ambiguous samples." };
-      return { sources, ...guard, note: `Hosted IFC review uses viewer geometry bounds only. ${count} indexed, ${skipped} skipped. Check precise clearances separately.` };
+      return { sources, ...guard, note: `Linked IFC review uses viewer geometry bounds only. ${count} indexed, ${skipped} skipped. Check precise clearances separately.` };
     } catch { return unavailable; }
   };
 }

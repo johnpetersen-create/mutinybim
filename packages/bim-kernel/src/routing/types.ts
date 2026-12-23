@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { SystemKind } from "../parts";
-import type { AuthoredRevisions, ElementId, ImportProvenance, Partition, ValuedCore } from "../types";
+import type { AuthoredRevisions, ElementId, ImportProvenance, ParamValue, Partition, ValuedCore } from "../types";
 import type { PipeDesign } from "./pipe/design";
 import type { RunInsulation, RunSizingCriteria } from "./run-insulation";
 import type { SystemGraphics } from "./system-graphics";
@@ -262,6 +262,8 @@ export interface RunFitting extends RunElementBase {
   readonly insulation?: RunInsulation;
   /** Set on a fitting that came in from a linked model (import/): the file's id for it and the linked model version, as on the runs it joins. */
   readonly provenance?: ImportProvenance;
+  /** Authored: its own material and texture (`material.*` keys only; feature `routing:fitting_finish`). Absent: it looks like the runs it joins when those agree (`instanceMaterial`). */
+  readonly values?: Readonly<Record<string, ParamValue>>;
 }
 
 export interface CoefficientOverride {

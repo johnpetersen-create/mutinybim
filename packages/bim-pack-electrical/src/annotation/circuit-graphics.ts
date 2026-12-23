@@ -24,6 +24,7 @@ import {
   type ViewElement,
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
+import { roundWireCorners } from "./wire-corners";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
@@ -80,6 +81,7 @@ export type CircuitHashMarkStyle = HashMarkStyle;
 
 export interface ResolvedCircuitGraphics {
   readonly style: CircuitGraphicStyle;
+  readonly chamferRadiusMm?: number;
   readonly showCircuits: boolean;
   readonly homeRuns: boolean;
   readonly switchLegs: boolean;
@@ -105,6 +107,8 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
   const marksOn: unknown = p.hashMarksOn;
   return {
     style,
+    ...(style === "chamfered" && p.chamferRadiusMm !== undefined && Number.isFinite(p.chamferRadiusMm) && p.chamferRadiusMm > 0
+      ? { chamferRadiusMm: p.chamferRadiusMm } : {}),
     showCircuits: p.showCircuits ?? true,
     homeRuns: p.homeRuns ?? true,
     switchLegs: p.switchLegs ?? true,
@@ -209,6 +213,7 @@ export function bendKey(a: string, b: string): string {
 }
 
 function cleanHint(hint: CircuitGraphicHint): CircuitGraphicHint | null {
+  const chamferRadiiMm = hint.chamferRadiiMm && Object.keys(hint.chamferRadiiMm).length > 0 ? hint.chamferRadiiMm : undefined;
   const bends = hint.bends && Object.keys(hint.bends).length > 0 ? hint.bends : undefined;
   const waypoints = hint.waypoints && Object.keys(hint.waypoints).length > 0 ? hint.waypoints : undefined;
   const flipArc = hint.flipArc && Object.keys(hint.flipArc).length > 0 ? hint.flipArc : undefined;
@@ -217,13 +222,15 @@ function cleanHint(hint: CircuitGraphicHint): CircuitGraphicHint | null {
     (hint.homeRun.memberId !== undefined ||
       hint.homeRun.tipOffset !== undefined ||
       hint.homeRun.bendOffset !== undefined ||
-      hint.homeRun.labelOffset !== undefined)
+      hint.homeRun.labelOffset !== undefined ||
+      hint.homeRun.note !== undefined)
       ? hint.homeRun
       : undefined;
   const memberLabelOffsets = hint.memberLabelOffsets && Object.keys(hint.memberLabelOffsets).length > 0 ? hint.memberLabelOffsets : undefined;
   const mwbcGroup = hint.mwbcGroup && hint.mwbcGroup.trim() !== "" ? hint.mwbcGroup.trim() : undefined;
-  if (!bends && !waypoints && !flipArc && !homeRun && !memberLabelOffsets && !mwbcGroup && hint.priority === undefined) return null;
+  if (!chamferRadiiMm && !bends && !waypoints && !flipArc && !homeRun && !memberLabelOffsets && !mwbcGroup && hint.priority === undefined) return null;
   return {
+    ...(chamferRadiiMm ? { chamferRadiiMm } : {}),
     ...(bends ? { bends } : {}),
     ...(waypoints ? { waypoints } : {}),
     ...(flipArc ? { flipArc } : {}),
@@ -274,6 +281,26 @@ export function withCircuitWaypoints(view: ViewElement, hintKey: string, a: stri
   if (cleaned) nextHints[hintKey] = cleaned;
   else delete nextHints[hintKey];
   return { ...props, hints: nextHints };
+}
+
+/** Set the paper radius for one span, or pass null to inherit the plan radius. */
+export function withCircuitChamferRadius(view: ViewElement, linkId: string, fromId: string, toId: string, radiusMm: number | null): CircuitGraphicsProps {
+  const props = view.props?.circuitGraphics ?? {};
+  const hints = { ...props.hints };
+  const hint = hints[linkId] ?? {};
+  const key = bendKey(fromId, toId);
+  const chamferRadiiMm = { ...hint.chamferRadiiMm };
+  if (radiusMm === null) delete chamferRadiiMm[key];
+  else chamferRadiiMm[key] = radiusMm;
+  const cleaned = cleanHint({ ...hint, chamferRadiiMm });
+  if (cleaned) hints[linkId] = cleaned;
+  else delete hints[linkId];
+  return { ...props, hints };
+}
+
+function spanRadiusOverride(settings: ResolvedCircuitGraphics, hint: CircuitGraphicHint | undefined, key: string): number | undefined {
+  const value = hint?.chamferRadiiMm?.[key];
+  return settings.style === "chamfered" && value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /** Flip (or set) the automatic arc bulge direction on one wire span. */
@@ -346,6 +373,8 @@ export function withCircuitMwbcGroup(view: ViewElement, linkIds: readonly string
 
 /** One drawn connection, in model mm. */
 export interface CircuitGraphic {
+  /** The actual storage key when a single controller uses a pre-existing switch-letter hint. */
+  readonly hintKey?: string;
   /** Link id (and `@copy` for a typical's copy), or `switch:<leg>`. */
   readonly key: string;
   readonly linkId: string | null;
@@ -648,6 +677,7 @@ export function previewWireCurve(
   waypoints: readonly Vec2[],
   end: Vec2,
   style: CircuitGraphicStyle = "arcs",
+  chamferRadiusMm?: number,
 ): Vec2[] {
   if (waypoints.length === 0) return [start, end];
   if (style === "orthogonal" || style === "chamfered") {
@@ -675,7 +705,8 @@ export function previewWireCurve(
       if (Math.abs(end.x - prev.x) > 0.2 && Math.abs(end.y - prev.y) > 0.2) corners.push({ x: prev.x, y: end.y });
     }
     const raw = [start, ...corners, end].filter((q, i, arr) => i === 0 || dist(q, arr[i - 1] ?? q) > 0.15);
-    return style === "chamfered" ? chamferOrthogonalPath(raw, 3.2, 0.5) : raw;
+    if (style !== "chamfered") return raw;
+    return chamferRadiusMm === undefined ? chamferOrthogonalPath(raw, 3.2, 0.5) : roundWireCorners(raw, chamferRadiusMm);
   }
   if (waypoints.length === 1) return arcThrough(start, waypoints[0]!, end);
   return splineThrough([start, ...waypoints, end]);
@@ -944,10 +975,11 @@ function chamferOrthogonalPath(pts: readonly Vec2[], radiusMm: number, minRadius
 }
 
 /** The orthogonal (or filleted) line a..b that stacks on the fewest drawn runs (then the shortest, then the first L). */
-function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, drawn: DrawnRuns, step: number, chamfer: boolean): Vec2[] {
-  // Filleted corner radius (~3.4 mm on paper, scaled cleanly with view scale so bends read unmistakably as rounded 90° corners).
-  const chamferMm = Math.max(220, step * 1.35);
-  const finish = (pts: Vec2[]) => (chamfer ? chamferOrthogonalPath(pts, chamferMm) : pts);
+function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, drawn: DrawnRuns, step: number, chamfer: boolean, radiusMm?: number): Vec2[] {
+  const finish = (pts: Vec2[]) => {
+    if (!chamfer) return pts;
+    return radiusMm === undefined ? chamferOrthogonalPath(pts, Math.max(220, step * 1.35)) : roundWireCorners(pts, radiusMm);
+  };
   if (waypoints && waypoints.length === 1) {
     const bend = waypoints[0]!;
     const dxSpan = Math.abs(b.point.x - a.point.x);
@@ -976,6 +1008,13 @@ function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, dr
   let bestLength = Infinity;
   for (const corners of squareCandidates(a, b, step, chamfer)) {
     const path = squarePath(a, b, corners);
+    // An L between wall stubs can double back over either stub. Try the other
+    // turn before scoring against other wires, even when the plan is empty.
+    if (chamfer && path.some((p, i) => {
+      const prev = path[i - 1];
+      const next = path[i + 1];
+      return prev && next && collinearOverlap(prev, p, p, next, 1e-6) > 0;
+    })) continue;
     const over = drawn.overlap(path);
     const length = pathLength(path);
     if (over < bestOverlap - 1e-6 || (Math.abs(over - bestOverlap) <= 1e-6 && length < bestLength - 1e-6)) {
@@ -990,8 +1029,11 @@ function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, dr
 }
 
 /** The joining line between two members in the view's style, trimmed cleanly at each symbol's rendered boundary. */
-function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: readonly Vec2[] | undefined, flip: boolean, drawn: DrawnRuns, step: number, powerArc?: readonly Vec2[]): Vec2[] {
-  if (style === "orthogonal" || style === "chamfered") return squareJoin(a, b, waypoints, drawn, step, style === "chamfered");
+function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: readonly Vec2[] | undefined, flip: boolean, drawn: DrawnRuns, scale: number, chamferRadiusMm?: number, powerArc?: readonly Vec2[]): Vec2[] {
+  const step = SQUARE_RUN_OFFSET_MM * scale;
+  if (style === "orthogonal" || style === "chamfered") {
+    return squareJoin(a, b, waypoints, drawn, step, style === "chamfered", chamferRadiusMm === undefined ? undefined : chamferRadiusMm * scale);
+  }
   if (waypoints && waypoints.length === 1) return trimPolylineEnds(arcThrough(a.point, waypoints[0]!, b.point), a.outline, b.outline);
   if (waypoints && waypoints.length > 1) return trimPolylineEnds(splineThrough([a.point, ...waypoints, b.point]), a.outline, b.outline);
   const pa = exitPoint(a.outline, a.point, b.point);
@@ -1283,7 +1325,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
   if (settings.style === "arcs" || settings.style === "orthogonal" || settings.style === "chamfered") {
     for (const [a, b] of joinPairs(settings.style, home, nodes.filter((n) => n !== home))) {
       const k = bendKey(a.id, b.id);
-      const path = joinPath(settings.style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, SQUARE_RUN_OFFSET_MM * scale);
+      const path = joinPath(settings.style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, scale, spanRadiusOverride(settings, hint, k) ?? settings.chamferRadiusMm);
       if (settings.style === "orthogonal" || settings.style === "chamfered") drawn.add(path);
       paths.push(path);
       joins.push([a.id, b.id]);
@@ -1397,14 +1439,16 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
     const loads = [...(loadsByLeg.get(leg) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
     if (ctrls.length === 0 || loads.length === 0) continue;
     const key = ctrls.length === 1 ? `switch:${ctrls[0]!.id}` : `switch:${leg}`;
-    const hint = settings.hints[key] ?? settings.hints[`switch:${leg}`];
+    const byLetter = `switch:${leg}`;
+    const hintKey = !settings.hints[key] && settings.hints[byLetter] ? byLetter : key;
+    const hint = settings.hints[hintKey];
     const ctrlNodes = ctrls.map((c) => nodeOf(model, c, "power", scale, detail, symbolScale));
     const loadNodes = loads.map((f) => nodeOf(model, f, "power", scale, detail, symbolScale));
     const paths: Vec2[][] = [];
     const joins: Array<[string, string]> = [];
     const join = (a: Node, b: Node) => {
       const k = bendKey(a.id, b.id);
-      const path = joinPath(style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, SQUARE_RUN_OFFSET_MM * scale, powerArcs.get(k));
+      const path = joinPath(style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, scale, spanRadiusOverride(settings, hint, k) ?? settings.chamferRadiusMm, powerArcs.get(k));
       if (style === "orthogonal" || style === "chamfered") drawn.add(path);
       paths.push(path);
       joins.push([a.id, b.id]);
@@ -1424,6 +1468,7 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       : [];
     out.push({
       key,
+      ...(hintKey !== key ? { hintKey } : {}),
       linkId: null,
       kind: "switch_leg",
       priority: hint?.priority ?? 0,
@@ -1679,6 +1724,10 @@ export interface CircuitJoinOnPaper {
   readonly kind: "circuit" | "switch_leg";
   /** Active drawing style for this wire span (`"arcs"`, `"orthogonal"`, or `"chamfered"`) so interactive drag previews match committed geometry. */
   readonly style: CircuitGraphicStyle;
+  /** Effective radius in paper mm. Absent when rounding is automatic. */
+  readonly chamferRadiusMm?: number;
+  /** Present only when this span overrides the view radius. */
+  readonly chamferRadiusOverrideMm?: number;
   /** The circuit or switch leg as drawings name it ("L1-1", "Switch leg a"). */
   readonly name: string;
   readonly a: string;
@@ -1699,7 +1748,7 @@ export function circuitJoinsOnPaper(model: ModelState, rawView: ViewElement, sho
   const out: CircuitJoinOnPaper[] = [];
   for (const g of deriveCircuitGraphics(model, view, shown, scale)) {
     if (g.key.includes("@")) continue;
-    const hintKey = g.linkId ?? g.key;
+    const hintKey = g.hintKey ?? g.linkId ?? g.key;
     const hint = settings.hints[hintKey];
     const link = g.linkId ? model.elements[g.linkId] : undefined;
     const name =
@@ -1713,10 +1762,14 @@ export function circuitJoinsOnPaper(model: ModelState, rawView: ViewElement, sho
       if (!a || !b) return;
       const wps = spanWaypoints(hint, a, b) ?? [];
       const k = bendKey(a, b);
+      const chamferRadiusOverrideMm = spanRadiusOverride(settings, hint, k);
+      const chamferRadiusMm = chamferRadiusOverrideMm ?? settings.chamferRadiusMm;
       out.push({
         linkId: hintKey,
         kind: g.kind,
         style: settings.style === "chamfered" ? "chamfered" : settings.style === "orthogonal" ? "orthogonal" : "arcs",
+        ...(chamferRadiusMm !== undefined ? { chamferRadiusMm } : {}),
+        ...(chamferRadiusOverrideMm !== undefined ? { chamferRadiusOverrideMm } : {}),
         name,
         a,
         b,

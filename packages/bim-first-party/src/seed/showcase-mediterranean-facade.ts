@@ -18,6 +18,9 @@ import { RAILING_KIND, SWEEP_KIND, encodeSweepPoints, trimProfileSection } from 
  *   128 corners, the most a section takes, whose text is longer than the 400 characters an undeclared value holds
  *   (the sweep declares its section long enough, `elements:create_long_values`).
  *
+ * Its roof, cornice and ridge cap are filed on Level 1, above the floor plan's 4 ft cut, so that plan leaves them out and
+ * keeps the sill course and the basin. The roof plan beside it is the same level cut above the ridge (`planCutLeavesOut`).
+ *
  * The same pavilion is the `mediterranean-facade` script example. Synthetic, far from the campus, in its own group
  * shown only on A-1110.
  */
@@ -33,6 +36,7 @@ export const MEDITERRANEAN_GROUP = "group-a1110-mediterranean";
 export const MEDITERRANEAN_SHEET = "sheet-a1110-mediterranean";
 export const MEDITERRANEAN_VIEWS = {
   plan: "view-a1110-plan",
+  roofPlan: "view-a1110-roof-plan",
   south: "view-a1110-south-elevation",
   axon: "view-a1110-axon",
   realistic: "view-a1110-realistic",
@@ -189,6 +193,11 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
       props: { level: "Level 1", discipline: "architecture", scale: 96, groupDisplay: show },
     },
     {
+      type: "create_view", viewId: MEDITERRANEAN_VIEWS.roofPlan, name: "Pavilion roof plan", viewType: "floor_plan",
+      crop: { min: at(-4, -5), max: at(W + 4, D + 4) },
+      props: { level: "Level 1", discipline: "architecture", scale: 192, cutHeightMm: mm(20), hiddenCategories: ["walls", "doors_windows", "opening_tags"], groupDisplay: show },
+    },
+    {
       type: "create_view", viewId: MEDITERRANEAN_VIEWS.south, name: "Mediterranean pavilion south elevation", viewType: "elevation",
       crop: { min: { x: 0, y: -mm(1) }, max: { x: mm(W + 8), y: mm(16) } },
       props: {
@@ -221,7 +230,8 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1110-south", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.south, center: { x: 255, y: 64 }, scale: 64 },
     { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 262, y: 178 }, scale: 96 },
     { type: "place_viewport", viewportId: "vp-a1110-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.plan, center: { x: 95, y: 196 }, scale: 96 },
-    { type: "place_viewport", viewportId: "vp-a1110-trim", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.trim, center: { x: 95, y: 118 } },
+    { type: "place_viewport", viewportId: "vp-a1110-trim", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.trim, center: { x: 65, y: 118 } },
+    { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, scale: 192 },
     {
       type: "create_text_note", itemId: "note-a1110-mediterranean", ownerId: MEDITERRANEAN_SHEET, at: { x: 19, y: 20 },
       width: 150, textSize: 2.5,
@@ -229,6 +239,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
         { runs: [{ text: "SHOWCASE: FACADE TRIM AND A BARREL TILE ROOF", bold: true }] },
         { runs: [{ text: "CR-1 is one cornice swept all the way round the outside faces, mitred at each corner. SC-1 is a sloped sill course under the south windows. RC-1 is a half-round ridge cap. BF-1 is a fountain basin's curb, one sweep round all 40 corners of its ring; BR-1, the rail on it, is one closed railing round the same 40 corners. BF-2 is a round bead along the curb's inside foot, its section a circle of 128 corners." }] },
         { runs: [{ text: "The roof is clay barrel tile, drawn in 3D as half-round courses. The trim schedule reads each sweep's length and section." }] },
+        { runs: [{ text: "The roof, CR-1 and RC-1 are above the pavilion plan's cut, so that plan leaves them out. It keeps SC-1 and the basin. The roof plan is the same level, cut above the ridge." }] },
         { runs: [{ text: "In BIMScript, use building.sweep, building.sweepAlongWall and building.trimProfile (examples mediterranean-facade, rotunda-cornice and column-cap-torus), and building.railing with closed: true (curved-balcony-railing). Demonstration only. Do not use for construction." }] },
       ],
     },

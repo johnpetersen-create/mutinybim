@@ -10,7 +10,8 @@ import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
-import { straightPiece } from "./fittings/geometry";
+import { fittingBody, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
+import { isBranchTakeoff } from "./topology";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
@@ -290,7 +291,8 @@ function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split
 
 const ELBOW_FITTING_TYPE = "elbow" as const;
 const BODY_FITTINGS: ReadonlySet<RunFitting["fittingType"]> = new Set([ELBOW_FITTING_TYPE, "offset", "cap"]);
-const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set(["tap", "tee", "wye"]);
+const TAP_FITTING_TYPE = "tap" as const;
+const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);
 
 /** The branch rule: delegated to the shared kernel face-fit contract. */
 function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string, offsetMm?: number): string | null {
@@ -811,8 +813,9 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
   const sys = systemOf(ctx, seg);
   const rules = systemRules(sys.systemKind);
   const uJog = scale3(d, 1 / dist);
-  const movedStart = round3(add3(seg.start, d));
-  const movedEnd = round3(add3(seg.end, d));
+  let movedStart = round3(add3(seg.start, d));
+  let movedEnd = round3(add3(seg.end, d));
+  let startTrim = 0;
   const prop = new RunPropagator(ctx.reader, ctx.working, ctx.touched, new Set([seg.id]));
 
   const nextLinks: { start?: PortRef; end?: PortRef } = {
@@ -827,8 +830,8 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       prop.translateInto(link, d);
       continue;
     }
-    const pOld = end === "start" ? seg.start : seg.end;
-    const pNew = end === "start" ? movedStart : movedEnd;
+    let pOld = seg[end];
+    let pNew = end === "start" ? movedStart : movedEnd;
     const uOut = end === "start" ? scale3(u, -1) : u;
     const jogSegId = newId(ctx, "s");
     const elbow1Id = newId(ctx, "f");
@@ -837,7 +840,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     const choice = chooseFitting(sys, ELBOW_FITTING_TYPE, seg.domain, [seg.size, seg.size], 90, undefined);
     const label = fittingLabel(ELBOW_FITTING_TYPE, rules, null, 90);
     const inheritedPartition = seg.partition ? { partition: seg.partition } : {};
-    const elbow1: RunFitting = {
+    let elbow1: RunFitting = {
       id: elbow1Id,
       kind: "run_fitting",
       domain: seg.domain,
@@ -856,6 +859,32 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       ],
       ...choice.fields,
     };
+    const neighbor = current(ctx, link.elementId);
+    let neighborLink: PortRef = { elementId: elbow1Id, port: "a" };
+    if (neighbor.kind === "run_fitting" && isBranchTakeoff(neighbor) && segmentCutback(ctx.working, seg, end) > 0) {
+      // A takeoff port sits on or near the host face. Leave the takeoff and
+      // elbow their actual cutbacks plus a straight piece before turning away.
+      const bend = fittingBody(ctx.working, elbow1).takeoffs.a ?? 0;
+      const reach = segmentCutback(ctx.working, seg, end) + bend + Math.max(model.settings.minStraightMm, shortestStraightMm(model.settings, seg.size));
+      const corner = round3(sub3(pOld, scale3(uOut, reach)));
+      const leadId = newId(ctx, "s");
+      const inner = end === "start" ? "end" : "start";
+      put(ctx, {
+        ...withoutOpenEndMark(seg, inner), id: leadId, version: 0, authoredRev: {}, branches: [],
+        [inner]: corner, links: { [end]: link, [inner]: neighborLink },
+      });
+      neighborLink = { elementId: leadId, port: end };
+      pOld = corner;
+      pNew = round3(add3(corner, d));
+      if (end === "start") {
+        movedStart = pNew;
+        startTrim = reach;
+      } else movedEnd = pNew;
+      elbow1 = {
+        ...elbow1, position: corner,
+        ports: elbow1.ports.map(p => ({ ...p, position: corner, ...(p.id === "a" ? { link: { elementId: leadId, port: inner } } : {}) })),
+      };
+    }
     const elbow2: RunFitting = {
       id: elbow2Id,
       kind: "run_fitting",
@@ -895,7 +924,6 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       branches: [],
       ...(seg.insulation ? { insulation: seg.insulation } : {}),
     };
-    const neighbor = current(ctx, link.elementId);
     // When the blocked neighbor is an unhosted 2-port 90° elbow whose other port is perpendicular to `uJog`
     // (e.g. a horizontal branch meeting a vertical riser elbow down to an anchored unit), re-aim that existing
     // elbow directly into `jogSeg` instead of stacking two 90° elbows at the exact same point `pOld`!
@@ -923,7 +951,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       nextLinks[end] = { elementId: elbow2Id, port: "b" };
       continue;
     }
-    const updatedNeighbor = withLink(neighbor, link.port, { elementId: elbow1Id, port: "a" });
+    const updatedNeighbor = withLink(neighbor, link.port, neighborLink);
     if (!updatedNeighbor) return null;
     put(ctx, updatedNeighbor);
     put(ctx, elbow1);
@@ -932,19 +960,34 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     nextLinks[end] = { elementId: elbow2Id, port: "b" };
   }
 
+  const remaining = dot3(sub3(movedEnd, movedStart), u);
+  if (remaining <= 0) refuse("min_straight_length", "Leave more room between the takeoff and the next fitting before adding an offset", [seg.id]);
+  const moved = { ...seg, start: movedStart, end: movedEnd, links: nextLinks };
+  // Measure the new straight limits in the original station frame.
+  const first = seg.branches.length && blockedEnds.includes("start") ? startTrim + segmentCutback(ctx.working, moved, "start") : -Infinity;
+  const last = seg.branches.length && blockedEnds.includes("end") ? startTrim + remaining - segmentCutback(ctx.working, moved, "end") : Infinity;
   // Move hosted branches along with `seg` and push `d` into their downstream legs.
   for (const bid of seg.branches) {
     const b = current(ctx, bid);
     if (b.kind !== "run_fitting") continue;
+    const station = b.host ? Math.round((b.host.s - startTrim) * 1000) / 1000 : 0;
+    const rim = takeoffRimSpan(model.elements, seg, b);
+    const overlapsBend = rim
+      ? rim.start < first - 0.001 || rim.end > last + 0.001
+      : b.host !== undefined && (b.host.s < first - 0.001 || b.host.s > last + 0.001);
+    if (b.host && (station <= 0 || station >= remaining || overlapsBend)) {
+      refuse("outside_host", "Slide the branch clear of the offset first", [b.id, seg.id]);
+    }
     put(ctx, {
       ...b,
+      ...(b.host && startTrim ? { host: { ...b.host, s: station } } : {}),
       position: round3(add3(b.position, d)),
       ports: b.ports.map((p) => ({ ...p, position: round3(add3(p.position, d)) })),
     });
     for (const p of b.ports) if (p.link) prop.translateInto(p.link, d);
   }
 
-  put(ctx, { ...seg, start: movedStart, end: movedEnd, links: nextLinks });
+  put(ctx, moved);
 
   for (const id of ctx.touched) {
     const piece = ctx.working[id];

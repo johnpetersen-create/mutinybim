@@ -28,7 +28,7 @@ describe("search: a namespace's own name finds its functions", () => {
       "branches.create", "branches.checkout", "branches.proposeMerge", "branches.close",
       "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase",
       "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges",
-      "branches.approvals", "branches.setApprovals",
+      "branches.approvals", "branches.setApprovals", "branches.questions",
     ].sort());
   });
 
@@ -49,6 +49,7 @@ describe("search: a namespace's own name finds its functions", () => {
     ["which branch am I on?", "branches.current"],
     ["request review before merging to Main", "branches.proposeMerge"],
     ["submit branch for approval", "branches.proposeMerge"],
+    ["leave a message for another branch", "branches.questions"],
   ])("finds the hosted branch action for '%s'", (query, target) => {
     expect(names(query)[0]).toBe(target);
   });

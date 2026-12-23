@@ -178,12 +178,6 @@ const trunkEdges = (x0 = TRUNK_X0, x1 = TRUNK_X1): Array<[Vec2, Vec2]> => [-1, 1
 /** The round branch's two long edges in plan, clear of the tap at the trunk. */
 const branchEdges = (): Array<[Vec2, Vec2]> => [-1, 1].map((s) => [{ x: BRANCH_X + (s * BRANCH_D) / 2, y: BRANCH_Y0 }, { x: BRANCH_X + (s * BRANCH_D) / 2, y: BRANCH_Y1 }]);
 
-/** A line of the roof's own footprint (printed by the roof's kind), which lies outside the walls. */
-function onRoofFootprint(l: ModelLine): boolean {
-  const onEdge = (p: Vec2) => [ROOF.x0, ROOF.x1].some((x) => Math.abs(p.x - x) < 1) || [ROOF.y0, ROOF.y1].some((y) => Math.abs(p.y - y) < 1);
-  return onEdge(l.ma) && onEdge(l.mb);
-}
-
 describe("a floor plan looks down from its cut plane", () => {
   const bare = withPlan(building({ branch: true }), "plan", "floor_plan", 14);
 
@@ -202,27 +196,14 @@ describe("a floor plan looks down from its cut plane", () => {
       expect(covered(withIt.lines, a, b, "hidden")).toBe(0);
     }
     expect(withIt.lines.filter(hiddenDash)).toEqual([]);
-    // Everything but the roof's own footprint prints exactly as it does with no roof: every duct, fitting and damper line, every white mask, every label.
-    const rest = withIt.prims.filter((p) => !(p.kind === "line" && onRoofFootprint(withIt.inModel(p))));
-    expect(withIt.prims.length - rest.length).toBe(4);
-    expect(rest).toEqual(without.prims);
+    // The roof is above the cut, so its own footprint doesn't print either: every duct, fitting and damper line, every white mask, every label and nothing more.
+    expect(withIt.prims).toEqual(without.prims);
   });
 
   it("prints the same plan with that roof hidden in the view as with no roof at all", () => {
     const roofed = withPlan(withRoof(bare, 17), "plan-roof-off", "floor_plan", 14, { hiddenElementIds: ["roof"] });
     const control = withPlan(bare, "plan-roof-off", "floor_plan", 14);
     expect(printed(roofed, "plan-roof-off").prims).toEqual(printed(control, "plan-roof-off").prims);
-  });
-
-  it("still hides that roof's own footprint under equipment standing above it", () => {
-    // A unit on the roof, astride the roof's east edge: the roof hides nothing, but it is still under the unit.
-    const UNIT: PartTypeDefinition = { ...DAMPER, familyName: "Rooftop Unit", typeName: "Test", category: "mechanical_equipment", connectors: [], geometry: [{ kind: "box", center: [0, 0, 500], size: [2000, 2000, 1000] }], symbol: [{ kind: "rect", center: [0, 0], size: [2000, 2000] }] };
-    const m = run(withRoof(bare, 17), [{ type: "place_part", partId: "unit", typeId: "pt-unit", partType: UNIT, levelId: "L1", position: { x: ROOF.x1, y: TRUNK_Y }, offsetMm: 19 * FT, mark: "RTU-1" }]);
-    const { lines } = printed(m, "plan");
-    const underUnit: [Vec2, Vec2] = [{ x: ROOF.x1, y: TRUNK_Y - 900 }, { x: ROOF.x1, y: TRUNK_Y + 900 }];
-    expect(covered(lines, ...underUnit, "solid")).toBe(0);
-    expect(covered(lines, ...underUnit, "hidden")).toBeCloseTo(1800, 0);
-    for (const [a, b] of trunkEdges()) expect(covered(lines, a, b, "solid")).toBeCloseTo(TRUNK_X1 - TRUNK_X0, 0);
   });
 
   it("still hides the ductwork under a roof that lies below the cut plane", () => {
@@ -297,6 +278,20 @@ function withDeck(m: ModelState, deck: DeckRecord & { undrawn?: boolean }): Mode
 }
 
 const OVER_TRUNK = rect(TRUNK_X0, 10 * FT, TRUNK_X1, 20 * FT);
+
+describe("a floor plan and a drawn deck above its cut plane", () => {
+  it("still hides the deck's own footprint under equipment standing above it", () => {
+    // A unit on the deck, astride its east edge: the deck hides nothing, but it is still under the unit.
+    const UNIT: PartTypeDefinition = { ...DAMPER, familyName: "Rooftop Unit", typeName: "Test", category: "mechanical_equipment", connectors: [], geometry: [{ kind: "box", center: [0, 0, 500], size: [2000, 2000, 1000] }], symbol: [{ kind: "rect", center: [0, 0], size: [2000, 2000] }] };
+    const bare = withPlan(building({ branch: true }), "plan", "floor_plan", 14);
+    const m = run(withDeck(bare, { outline: rect(ROOF.x0, ROOF.y0, ROOF.x1, ROOF.y1), z0: 17 * FT, z1: 18 * FT }), [{ type: "place_part", partId: "unit", typeId: "pt-unit", partType: UNIT, levelId: "L1", position: { x: ROOF.x1, y: TRUNK_Y }, offsetMm: 19 * FT, mark: "RTU-1" }]);
+    const { lines } = withDecks(() => printed(m, "plan"));
+    const underUnit: [Vec2, Vec2] = [{ x: ROOF.x1, y: TRUNK_Y - 900 }, { x: ROOF.x1, y: TRUNK_Y + 900 }];
+    expect(covered(lines, ...underUnit, "solid")).toBe(0);
+    expect(covered(lines, ...underUnit, "hidden")).toBeCloseTo(1800, 0);
+    for (const [a, b] of trunkEdges()) expect(covered(lines, a, b, "solid")).toBeCloseTo(TRUNK_X1 - TRUNK_X0, 0);
+  });
+});
 
 describe("a ceiling plan looks up from its cut plane", () => {
   const bare = withPlan(building({ branch: false }), "rcp", "ceiling_plan", 9);

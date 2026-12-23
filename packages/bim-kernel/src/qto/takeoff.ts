@@ -22,7 +22,7 @@ import type { MeasureDef } from "./types";
 type Elements = Readonly<Record<string, BimElement>>;
 
 export interface TakeoffTotal {
-  /** Stable key of the line: group, size, stage, type, measure and (when present) system. */
+  /** Stable key of the line: group, size, stage, type, measure, optional system and (when requested) class. */
   readonly key: string;
   readonly group: QtoGroup;
   /** Element class id resolved for this line, or null when unclassed. */
@@ -200,9 +200,37 @@ function systemKey(system: string | undefined): string {
   return system ?? "";
 }
 
+interface TakeoffOptions {
+  readonly system?: string;
+  /** Keep contributors of different classes separate for these codes in the selected system. */
+  readonly splitByClass?: ReadonlySet<string>;
+}
+
+function splitContribution(c: Contribution | null, codes: ReadonlySet<string> | undefined): Contribution | null {
+  const code = c?.lines[0]?.group.classification?.code;
+  if (!c || code === undefined || !codes?.has(code)) return c;
+  const lines = c.lines.map((l) => ({ ...l, key: `${l.key}\u0000class\u0000${l.classId ?? ""}` }));
+  return { lines, lineKeys: lines.map((l) => l.key) };
+}
+
 /** The takeoff totals of a model record in the set in force. `system`: group codes from this classification system; absent, each element's first code. */
-export function takeoffTotals(elements: Elements, options: { readonly system?: string } = {}): readonly TakeoffTotal[] {
-  return [...indexFor(elements, options.system).totals.values()];
+export function takeoffTotals(elements: Elements, options: TakeoffOptions = {}): readonly TakeoffTotal[] {
+  const index = indexFor(elements, options.system);
+  const codes = options.splitByClass;
+  if (!codes?.size) return [...index.totals.values()];
+  // Reuse the measured contributions. A class filter in one book must not change the shared totals.
+  const totals = new Map(index.totals);
+  for (const [key, line] of totals) {
+    const c = line.group.classification;
+    if (c && codes.has(c.code)) totals.delete(key);
+  }
+  if (totals.size === index.totals.size) return [...totals.values()];
+  const contributions = index.lines.parent ? fold(index.lines).own : index.lines.own;
+  for (const c of contributions.values()) {
+    const split = splitContribution(c, codes);
+    if (split !== c) apply(totals, split, 1);
+  }
+  return [...totals.values()];
 }
 
 function indexFor(elements: Elements, system?: string): TakeoffIndex {
@@ -221,11 +249,15 @@ function indexFor(elements: Elements, system?: string): TakeoffIndex {
   return index;
 }
 
+/** What one element adds to each takeoff line, in the same grouping as `takeoffTotals`. Empty when it isn't measured. */
+export function takeoffElementLines(elements: Elements, elementId: string, options: TakeoffOptions = {}): readonly Omit<TakeoffTotal, "elementCount">[] {
+  return splitContribution(contributionOf(indexFor(elements, options.system).lines, elementId), options.splitByClass)?.lines ?? [];
+}
+
 /** Look up one measured line for a named contributor without materializing
  * the reverse list for every takeoff line in the model. */
-export function takeoffContribution(elements: Elements, elementId: string, key: string, options: { readonly system?: string } = {}) {
-  const index = indexFor(elements, options.system);
-  return contributionOf(index.lines, elementId)?.lines.find((line) => line.key === key);
+export function takeoffContribution(elements: Elements, elementId: string, key: string, options: TakeoffOptions = {}) {
+  return takeoffElementLines(elements, elementId, options).find((line) => line.key === key);
 }
 
 /** Requested evidence only: materialize the contributors without adding work to ordinary schedule reads. */

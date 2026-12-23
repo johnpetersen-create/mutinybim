@@ -1,10 +1,10 @@
 import type { Changeset } from "../changeset";
-import type { BimElement, ElementId, ModelSettings, ModelState } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
 import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
 import { mergeTargetLocks } from "./merge-locks";
 import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
-import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
+import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeIntoResolutionInput, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
 import type { Connection } from "../types";
 
 /**
@@ -93,8 +93,10 @@ export interface BranchMergeIntoInput {
    * `ours` = target, `theirs` = source, `custom` = `value`. Each settles a conflict on its element (or field). `ours` on
    * the whole element also applies to an element without a conflict (created, changed, auto-merged or removed by the
    * source): it keeps the target's copy and leaves that element's incoming change, and its connections, out.
+   * A grouped `{ choose: "ours", elementIds }` entry expands into whole-element `"ours"` choices and refuses the plan
+   * if any listed target is not applied or still has a residual connection change.
    */
-  readonly resolutions?: readonly MergeResolution[];
+  readonly resolutions?: readonly MergeIntoResolutionInput[];
   readonly settings?: { readonly base: ModelSettings; readonly target: ModelSettings; readonly source: ModelSettings };
   /**
    * The target's model now. The landing is refused when it changes an element a lock there holds (pinned or locked
@@ -111,6 +113,59 @@ export interface BranchMergeIntoInput {
 
 /** Conflict words' names when a caller gives none. */
 const UNNAMED_SIDES: MergeSideNames = { receiving: "the target branch", incoming: "the source branch" };
+
+/** Result of expanding branch-to-branch resolution entries (including an optional grouped `{ choose: "ours", elementIds }` entry). */
+export interface ExpandedMergeIntoResolutions {
+  /** Individual element/field resolutions in the order supplied, with grouped target ids expanded into whole-element `"ours"` entries. */
+  readonly resolutions: readonly MergeResolution[];
+  /** Deduplicated element ids from the grouped `{ choose: "ours", elementIds }` entry (empty when none was supplied). */
+  readonly groupedKeepIds: ReadonlySet<ElementId>;
+}
+
+/**
+ * Expands branch-to-branch resolution entries (single-element choices plus an optional
+ * `{ choose: "ours", elementIds }` group) into flat kernel `MergeResolution`s and the set
+ * of grouped target ids that must be kept intact.
+ */
+export function expandMergeIntoResolutions(entries?: readonly MergeIntoResolutionInput[]): ExpandedMergeIntoResolutions {
+  if (!entries || entries.length === 0) return { resolutions: [], groupedKeepIds: new Set() };
+  const resolutions: MergeResolution[] = [];
+  const groupedKeepIds = new Set<ElementId>();
+  for (const entry of entries) {
+    if ("elementIds" in entry) {
+      for (const rawId of entry.elementIds) {
+        const elementId = asElementId(rawId);
+        groupedKeepIds.add(elementId);
+        resolutions.push({ elementId, choose: "ours" });
+      }
+    } else {
+      resolutions.push({ ...entry, elementId: asElementId(entry.elementId) });
+    }
+  }
+  return { resolutions, groupedKeepIds };
+}
+
+/**
+ * Validates the grouped-target-keep invariant on a planned branch-to-branch merge:
+ * every grouped target id must have `outcome === "applied"`, and no residual
+ * `addConnections` or `removeConnections` may touch a kept grouped id.
+ * Returns a plain-English refusal message when violated, or `null` when satisfied.
+ */
+export function groupedKeepRefusal(
+  plan: Pick<BranchMergeIntoPlan, "resolutions" | "addConnections" | "removeConnections">,
+  groupedKeepIds: ReadonlySet<ElementId>,
+): string | null {
+  if (groupedKeepIds.size === 0) return null;
+  const missed = plan.resolutions.find((r) => groupedKeepIds.has(r.elementId) && r.outcome !== "applied");
+  if (missed) return `Could not keep "${missed.elementId}". ${missed.words}`;
+  // An element conflict can be settled while a separate connection still changes.
+  for (const c of [...plan.addConnections, ...plan.removeConnections]) {
+    if (groupedKeepIds.has(c.a.elementId) || groupedKeepIds.has(c.b.elementId)) {
+      return `Keeping the listed targets would still change the connection between "${c.a.elementId}" and "${c.b.elementId}". Nothing was changed.`;
+    }
+  }
+  return null;
+}
 
 /** What a merge from source into target would land, and what stops it. */
 export interface BranchMergeIntoPlan {
@@ -129,6 +184,8 @@ export interface BranchMergeIntoPlan {
   readonly conflicts: readonly MergeConflict[];
   /** What became of each supplied resolution, in the order given (empty when none were supplied). */
   readonly resolutions: readonly MergeResolutionOutcome[];
+  /** Present when a grouped `{ choose: "ours", elementIds }` entry could not keep every listed target intact. */
+  readonly groupedKeepRefusal?: string;
 }
 
 function isLive(el: BimElement | null): el is BimElement {
@@ -160,7 +217,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     if (!onTarget.has(id) && !sameMergeContent(input.target(id), input.base(id))) onTarget.add(id);
   }
   const connections = input.connections ? { branch: input.connections.source, main: input.connections.target } : undefined;
-  const resolutions = input.resolutions ?? [];
+  const { resolutions, groupedKeepIds } = expandMergeIntoResolutions(input.resolutions);
   // Read twice when resolutions settle duplicates: never a one-shot iterator.
   const documents = input.targetDocuments && resolutions.length > 0 && !Array.isArray(input.targetDocuments) ? [...input.targetDocuments] : input.targetDocuments;
   const sides = input.sides ?? UNNAMED_SIDES;
@@ -273,6 +330,8 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     } else if (!isLive(before)) creates.push(w.elementId);
     else edits.push(w.elementId);
   }
+  const outcomes = resolutionOutcomes(resolutions, { conflicted, open: new Map(resolved.conflicts.map((c) => [c.elementId, c] as const)), changed, kept, settingsInitial, keepSettings });
+  const keepRefusal = groupedKeepRefusal({ resolutions: outcomes, addConnections, removeConnections }, groupedKeepIds);
   return {
     writes,
     addConnections,
@@ -283,7 +342,8 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     deletes,
     autoMergedIds: [...autoMerged, ...(settings && settings.autoMergedKeys.length > 0 ? [MODEL_SETTINGS_MERGE_ID] : [])],
     conflicts: identifyMergeConflicts([...conflicts, ...(settings?.conflict ? [settings.conflict] : [])].map(boundedConflict), (id) => input.source(id) ?? input.target(id) ?? input.base(id)),
-    resolutions: resolutionOutcomes(resolutions, { conflicted, open: new Map(resolved.conflicts.map((c) => [c.elementId, c] as const)), changed, kept, settingsInitial, keepSettings }),
+    resolutions: outcomes,
+    ...(keepRefusal ? { groupedKeepRefusal: keepRefusal } : {}),
   };
 }
 

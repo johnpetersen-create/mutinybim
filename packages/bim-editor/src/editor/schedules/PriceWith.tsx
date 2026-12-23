@@ -450,6 +450,24 @@ export function BreakdownGapsNotice({ gaps }: { readonly gaps: PricedTakeoff['br
   )
 }
 
+/** Elements one code priced by two measures, such as pipe by length and by count. The total includes both; null when none. */
+export function PricedTwiceNotice({ items }: { readonly items: PricedTakeoff['pricedTwice'] }) {
+  if (!items || items.length === 0) return null
+  return (
+    <Alert data-testid="price-with-priced-twice">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>Some elements are priced two ways under one code</AlertTitle>
+      <AlertDescription className="flex flex-col gap-1 text-xs">
+        {items.map((t) => (
+          <span key={`${t.system}-${t.code}-${t.classId ?? ''}-${t.measures.join('-')}`} data-testid="price-with-priced-twice-item">
+            {t.message}
+          </span>
+        ))}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function PricedTable({ model, readable, priced }: { readonly model: ModelState; readonly readable: ReadablePriceBook; readonly priced: PricedTakeoff }) {
   const { book } = readable
   const owner = book.owner.name ?? 'another company'
@@ -464,6 +482,7 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
   return (
     <div className="flex flex-col gap-2">
       <BreakdownGapsNotice gaps={priced.breakdownGaps} />
+      <PricedTwiceNotice items={priced.pricedTwice} />
       {priced.breakdownTotals && (
         <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-2 text-xs sm:grid-cols-6" data-testid="price-with-breakdown-summary">
           <div>

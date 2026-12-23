@@ -78,6 +78,7 @@ import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
+import { indoorAirQuality, saveIndoorAirQualityDesign, type IndoorAirQualityReport, type IndoorAirQualitySpec } from "./kit-indoor-air-quality";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -160,6 +161,22 @@ function isControlDesign(design: LinkMechanicalSystemsSpec["design"]): boolean {
   const raw = asRecord(design);
   const kind = (asRecord(raw?.mechanical) ?? raw)?.kind;
   return kind === "control" || kind === "signal";
+}
+
+function supplyCase(v: unknown): VentilationSupplyCase | null {
+  const r = asRecord(v);
+  if (!r) return null;
+  const number = (x: unknown): number | null => (typeof x === "number" ? x : null);
+  return { ev: number(r.ev), votCfm: number(r.votCfm), criticalZoneName: typeof r.criticalZoneName === "string" ? r.criticalZoneName : null };
+}
+
+/** The value and its trimmed reason, both null to clear; refuses a value out of range or without a reason. */
+function justified(helper: string, given: JustifiedValue | null, inRange: (v: number) => boolean, range: string): { readonly value: number | null; readonly reason: string | null } {
+  if (given === null) return { value: null, reason: null };
+  if (!Number.isFinite(given.value) || !inRange(given.value)) throw new ScriptRunError(`${helper}: ${given.value} isn't ${range}.`);
+  const reason = given.reason.trim();
+  if (reason === "") throw new ScriptRunError(`${helper}: give the reason. It prints beside the value.`);
+  return { value: given.value, reason };
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -751,6 +768,7 @@ export interface VentilationMultiZoneSpec {
   readonly systemLabel?: string;
   readonly standard?: "ashrae_62_1" | "imc";
   readonly method?: "simplified" | "appendix_a";
+  /** This run's D. Left out: the value stored on the unit with its reason (`mechanical.setOccupantDiversity`), else 1.0. */
   readonly occupantDiversityD?: number;
   /** Override system primary airflow Vps (`Measure` of `flow_air` or cfm number). */
   readonly systemPrimaryAirflow?: Measure | number;
@@ -769,6 +787,10 @@ export interface VentilationMultiZoneResult {
   readonly vpsCfm: number | null;
   readonly votCfm: number | null;
   readonly criticalZoneName: string | null;
+  /** The occupant diversity D this run used, and the unit's stored one with its reason. Null when the unit stores none. */
+  readonly occupantDiversity: { readonly value: number; readonly stored: number; readonly reason: string; readonly used: boolean } | null;
+  /** The system for cooling and for heating supply, and which one the result is. Null when no served space stores an Ez. */
+  readonly supplyCases: { readonly cooling: VentilationSupplyCase; readonly heating: VentilationSupplyCase; readonly governing: "cooling" | "heating" } | null;
   readonly unitComparison: string;
   readonly conflicts: readonly string[];
   /**
@@ -780,6 +802,25 @@ export interface VentilationMultiZoneResult {
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: unknown;
+}
+
+export interface VentilationSupplyCase {
+  readonly ev: number | null;
+  readonly votCfm: number | null;
+  readonly criticalZoneName: string | null;
+}
+
+/** A value kept with the reason it stands. */
+export interface JustifiedValue {
+  readonly value: number;
+  readonly reason: string;
+}
+
+export interface AirDistributionSpec {
+  /** Ez while supplying cool air, 0.5 to 1.2, and the configuration it is for. `null` clears it. */
+  readonly cooling?: JustifiedValue | null;
+  /** Ez while supplying warm air. `null` clears it. */
+  readonly heating?: JustifiedValue | null;
 }
 
 export interface VentilationRecirculationCheck {
@@ -2506,6 +2547,8 @@ export const mechanical = {
         vpsCfm: null,
         votCfm: null,
         criticalZoneName: null,
+        occupantDiversity: null,
+        supplyCases: null,
         unitComparison: "unknown",
         conflicts: [],
         recirculation: null,
@@ -2522,6 +2565,10 @@ export const mechanical = {
       recirc && (recirc.status === "not_applicable" || recirc.status === "within" || recirc.status === "over") && Array.isArray(recirc.groups)
         ? { status: recirc.status, groups: recirc.groups as VentilationRecirculationCheck["groups"] }
         : null;
+    const diversity = asRecord(detailRec?.occupantDiversity);
+    const cases = asRecord(detailRec?.ezCases);
+    const [cooling, heating] = [supplyCase(cases?.cooling), supplyCase(cases?.heating)];
+    const governing = cases?.governing;
     return {
       ok: true,
       ev: typeof val("ev") === "number" ? (val("ev") as number) : null,
@@ -2530,6 +2577,11 @@ export const mechanical = {
       vpsCfm: typeof val("vps_cfm") === "number" ? (val("vps_cfm") as number) : null,
       votCfm: typeof val("vot_cfm") === "number" ? (val("vot_cfm") as number) : null,
       criticalZoneName: typeof val("critical_zone") === "string" ? (val("critical_zone") as string) : null,
+      occupantDiversity:
+        diversity && typeof detailRec?.occupantDiversityD === "number" && typeof diversity.stored === "number"
+          ? { value: detailRec.occupantDiversityD, stored: diversity.stored, reason: typeof diversity.reason === "string" ? diversity.reason : "", used: diversity.used === true }
+          : null,
+      supplyCases: cooling && heating && (governing === "cooling" || governing === "heating") ? { cooling, heating, governing } : null,
       unitComparison: typeof val("unit_comparison") === "string" ? (val("unit_comparison") as string) : "unknown",
       conflicts,
       recirculation,
@@ -2537,6 +2589,50 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /**
+   * Stores a serving unit's occupant diversity D (the most people its system serves at once over the sum of its zones'
+   * people) with the reason, for `mechanical.ventilationMultiZone` and every read of the unit. `null` clears both.
+   */
+  setOccupantDiversity(ctx: ScriptContext, unitId: string, diversity: JustifiedValue | null): void {
+    const { value, reason } = justified("mechanical.setOccupantDiversity", diversity, (v) => v > 0 && v <= 1, "above 0 and at most 1");
+    ctx.edit({ type: "set_element_values", elementIds: [unitId], values: { "mechanical.occupant_diversity": value, "mechanical.occupant_diversity_reason": reason } });
+  },
+
+  /**
+   * Stores a space's zone air distribution effectiveness Ez for cooling and heating supply, each with its reason. The
+   * case that needs more outdoor air governs; one left out stays as stored, and nothing stored counts as 1.0.
+   */
+  setAirDistribution(ctx: ScriptContext, spaceId: string, spec: AirDistributionSpec): void {
+    if (spec.cooling === undefined && spec.heating === undefined) throw new ScriptRunError("mechanical.setAirDistribution: give cooling, heating or both.");
+    const values: Record<string, number | string | null> = {};
+    for (const supply of ["cooling", "heating"] as const) {
+      const given = spec[supply];
+      if (given === undefined) continue;
+      const { value, reason } = justified(`mechanical.setAirDistribution ${supply}`, given, (v) => v >= 0.5 && v <= 1.2, "from 0.5 to 1.2");
+      values[`mechanical.ez_${supply}`] = value;
+      values[`mechanical.ez_${supply}_reason`] = reason;
+    }
+    ctx.edit({ type: "set_element_values", elementIds: [spaceId], values });
+  },
+
+  /**
+   * Engineered ventilation: a steady contaminant balance over a unit's zones,
+   * and two tests reported apart, IMC 403.2's exception against the 403.3 rate
+   * and ASHRAE 62.1's IAQ procedure limits. Emission rates and outdoor levels
+   * are inputs with their sources. A cleaner with no test for a contaminant
+   * gets no credit, and a missing input is never a pass. The code official has
+   * to accept an engineered design. Needs `mech.indoor_air_quality` in
+   * reads.calc.
+   */
+  indoorAirQuality(ctx: ScriptContext, spec: IndoorAirQualitySpec | { readonly saved: string }): IndoorAirQualityReport {
+    return indoorAirQuality(ctx, spec);
+  },
+
+  /** Keeps an indoor air quality design in the project under a name, to run again with `{ saved: name }`. Gives back the name. */
+  saveIndoorAirQualityDesign(ctx: ScriptContext, name: string, design: IndoorAirQualitySpec): string {
+    return saveIndoorAirQualityDesign(ctx, name, design);
   },
 
   /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */

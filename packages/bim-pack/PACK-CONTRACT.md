@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.21.0
+# MutinyBIM pack contract, version 1.24.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -98,6 +98,7 @@ are gone: what they installed is a contribution read per model.
 | `kernel.field_provider` | `FIELD_PROVIDER_POINT` | `FieldProviderRow` (`id`, `provider`, `rank?`) | Lower `rank` first; a pack's default `FIELD_PROVIDER_DEFAULT_RANK` (after every built-in and first-party provider). `fieldProviderRegistry()` is built once per set. |
 | `kernel.demand_rule_set` | `DEMAND_RULE_SET_POINT` | `ElectricalRules` | No `idOf` (stored ids like `nec-2023`); the first row with an id wins, in set order. |
 | `kernel.outdoor_air_reader` | `OUTDOOR_AIR_READER_POINT` | `VentilationReader` | The last row in set order is in force (a model's pack overrides the first-party engine). |
+| `kernel.occupant_density_source` | `OCCUPANT_DENSITY_SOURCE_POINT` | `OccupantDensitySource` (`id`, `libraryId`, `row(useId)` → density and its citation or null, `minimum`, `exception`) | 1.24.0. The table a space-use library's occupant densities come from, and the clauses `occupancyOf` prints beside a count that departs from it. The last row for a library is in force. |
 | `kernel.pressure_target` | `PRESSURE_TARGET_POINT` | `PressureTargetRow` (`id`, `target`) | The last row in set order is in force. |
 | `kernel.drawn_source` | `DRAWN_SOURCE_POINT` | `DrawnSourceRow` (`id`, `check(elements, hostId, sourceId)` → true, false or null) | Whether the network drawn to a piped load comes from the source it names (`load-status-mismatch`). The first row that can tell answers; with none, a piped load is never a mismatch for that reason. |
 | `kernel.network_coupling` | `NETWORK_COUPLING_POINT` | `NetworkCouplingDef` (`id`, `couples(elements, part)`, `isOutlet(elements, part, connector)`, `carry?(input)`) | A part that is the source of one system and a load on another (a water heater; a heat exchanger, a pump skid). The run walks root a system at a coupler's outlet, walk on through a coupler's other connectors, and add what `carry` puts into a walked tree's own loads; `serves` treats a coupler as a source. No built-ins. |
@@ -629,7 +630,11 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
 - `kernel.gravity_outfall` v1: a node a gravity walk ends at (invert, rim, backwater).
   `outfallOf`, `walkToOutfall` (lane P13).
 - Element kind rows' `planGraphics` face: model-space lines, polylines, arcs, texts and tag places
-  (`PlanGraphic`), or null to fall back to today's drawing.
+  (`PlanGraphic`), or null to fall back to today's drawing. `hiddenAboveCut` (additive, no version
+  bump: a row without it behaves as before) marks a cover, such as a roof or the trim along it: a floor plan leaves a
+  record out when its whole `solid` is above the cut plane, and a ceiling plan when it is overhead.
+  A class's `hiddenAboveCut` (additive too, inherited by subclasses) marks framing: a floor plan of
+  another discipline leaves out a member that is wholly above its cut.
 - Spaces: `bounds.kind = "bounded"` (seed, derived outline and boundary, stored so bare readers
   show the area; `spaces:bounded`); `space_separator` records (`spaces:separators`); `parentId` on
   spaces and zones, read through `parentOf`, `childrenOf`, `ancestorsOf`, `nestingRefusal` and
@@ -1197,6 +1202,21 @@ own words. Every name is trade-neutral.
   table row (`SpaceUseRow.tableRows`). A space's pinned use stores `builtinUseId` (written only to
   peers advertising `spaces:builtin_use`). Mechanical takes its people, lights and equipment
   defaults by it.
+- 1.22.0 (Dec 23 2026), additive: `ClassSolidsRow.framing` says how a framed host of the class (a
+  storefront) is framed: bay, face width, exact uprights and rails (`FramedSettings`). Its plan
+  then matches its body. Optional; without it the usual frame stands. No model record changes.
+- 1.23.0 (Dec 23 2026), additive: `MaterialLayer.studSpace` says a layer is studs with open or
+  insulated space between them (`isStudSpaceLayer`), so the clash checks let what fits stand there.
+  Optional; without it a layer reads as before. A project layer set stores it when a script gives it.
+- 1.24.0 (Dec 23 2026), additive: `occupancyOf(elements, spaceId)` reads a space's people beside
+  its use's table count: the density, both counts, whether the design count is above or below, the
+  recorded reason and whether approval is still needed. `kernel.occupant_density_source`
+  (`OCCUPANT_DENSITY_SOURCE_POINT`) supplies the density's citation and the exception's clause.
+  `Space.occupantsBasis` stores why a typed count stands, and the table count an approval was
+  recorded against, so a higher one needs approval again (written only to peers advertising
+  `spaces:occupants_basis`); a record without it reads as before. `SpaceStandardVentilation.ezCases`
+  gives the cooling and heating supply cases when a space stores an Ez. The `occupancy.*` field
+  paths read on spaces in schedules, tags and templates.
 
 ## Version plan
 
@@ -1210,6 +1230,9 @@ own words. Every name is trade-neutral.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
 - 1.18.0: joints and IFC pieces of an assembled part.
+- 1.24.0: a space's people beside its use's table count, with the reason for a difference.
+- 1.22.0: how a class of framed host sets out its uprights and rails.
+- 1.23.0: which material layer is stud space.
 - 1.20.0: a material for each part of a class body, and the view's detail level.
 - 1.19.0: a check on what a saved load may replace.
 - 1.21.0: the built-in use a library use stands for.

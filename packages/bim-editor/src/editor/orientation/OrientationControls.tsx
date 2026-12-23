@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, ChevronDown, Footprints, Home, LayoutTemplate, Scan } from 'lucide-react'
+import { Camera, ChevronDown, Footprints, Home, Users, LayoutTemplate, Scan } from 'lucide-react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
   isElevationSide,
@@ -34,7 +34,44 @@ const RAD_TO_DEG = 180 / Math.PI
 /** Keys that adjust a slider thumb; stop them from bubbling to the menu's roving focus or the window's geometry nudge, while leaving Escape and Tab alone. */
 const SLIDER_ADJUST_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
+interface WalkSession {
+  shareWalk(count: (n: number) => void): (() => void) | undefined
+}
+
+function WalkTogetherButton({ session }: { session: WalkSession }) {
+  const [active, setActive] = useState(false)
+  const [others, setOthers] = useState(0)
+  useEffect(() => {
+    return active ? session.shareWalk(setOthers) : undefined
+  }, [active, session])
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="sm"
+          variant={active ? 'secondary' : 'outline'}
+          className="mt-2 w-full"
+          aria-pressed={active}
+          aria-label="Walk together"
+          onClick={(event) => {
+            setOthers(0)
+            setActive(!active)
+            if (event.detail > 0) event.currentTarget.blur()
+          }}
+        >
+          <Users data-icon="inline-start" />
+          {active ? (others ? `Walking with ${others}` : 'Sharing · Just you') : 'Walk together'}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>
+        {active ? 'Stop sharing your position and hide other walkers' : 'Share your position with other walkers on this branch until you exit Walk'}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 interface Props {
+  readonly walkSession?: WalkSession | null
   readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'> &
     Partial<Pick<ModelViewer3D, 'gameWalking' | 'setGameWalk' | 'onGameWalkChange'>>
   /** Space to leave on the right (the properties panel), px. */
@@ -66,7 +103,7 @@ export const otherProjection = (p: Projection): Projection => (p === 'orthograph
  * dial whose N is true north, and a concise options menu (saved 3D walkthroughs,
  * projection, FOV, and plan/elevation creation).
  */
-export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen, saved3dViews, onOpen3dView, walkDropActive = false, onWalkToggle }: Props) {
+export function OrientationControls({ viewer, rightInset, canCreateViews, blockedReason, onCreatePlan, onCreateElevation, trueNorthDeg, projection, onProjectionChange, onCameraTools, cameraToolsOpen, saved3dViews, onOpen3dView, walkDropActive = false, onWalkToggle, walkSession }: Props) {
   const dialRef = useRef<HTMLSpanElement | null>(null)
   const [squareOn, setSquareOn] = useState<Side | null>(null)
   const [available, setAvailable] = useState(true)
@@ -161,8 +198,8 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
                   } else {
                     viewer.setWalk(!walking)
                   }
-                  // The keyboard belongs to the walk now: Space must not press this button again.
-                  e.currentTarget.blur()
+                  // Pointer activation hands the keys to Walk. Keyboard activation keeps focus.
+                  if (e.detail > 0) e.currentTarget.blur()
                 }}
               >
                 <Footprints className="size-3.5" />
@@ -330,6 +367,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
               viewer.setWalkSpeed(Math.pow(10, next))
             }}
           />
+          {gameWalking && walkSession && <WalkTogetherButton session={walkSession} />}
         </div>
       )}
       {(onTop || side) && (

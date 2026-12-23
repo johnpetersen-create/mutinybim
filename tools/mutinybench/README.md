@@ -361,6 +361,20 @@ By default the checks are the request line the run was started with (the
 trace's first line). `--requests` uses another set's lines by id, for example
 reworded checks on runs made before the rewording.
 
+**Repairs as an overlay.** A fix to a case ships as a dated overlay file of
+the repaired lines, given to `check --requests`; the pinned bank stays as it
+was scored. Every score says what it was checked against: `check` prints it
+first ("Checked against bank … (sha256 …) and overlay … (sha384 …, 3
+requests, 2 of them in these runs)", or "and no overlay"), `pass_k.json`
+keeps both under `sources` as `<alg>:<hex>` digests, and each `checks.json`
+whose checks came from the overlay has its `checks_from_digest`. The overlay
+digest is SHA-384 of the exact file bytes, including line endings. The bank
+digest is the SHA-256 the original run manifest recorded. `check` reads the
+manifest's fields against a schema first; if one is the wrong type, or the
+manifest records the bank hash twice and the two disagree, it stops before
+replacing any existing scores. Older runs without either value show “hash
+not recorded”.
+
 `checks.json` also says, under `required`, which of the checks the run must
 answer were missing or unchecked. Those ids are the `required_checks` saved in
 the trace when the run started (for an older trace, the ids its own request
@@ -384,7 +398,17 @@ that drops or blurs a check can't make a run complete.
   "script change notes" allows the record an applied script's `notes` adds),
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
-  unchecked.
+  unchecked. `npm run mutinybench -- lint [--requests <file.jsonl>]` lists,
+  before any run, every `may_change` piece the checker can't read, with the
+  forms it reads (`MAY_CHANGE_FORMS` in `check.ts`), and exits 1 when it lists
+  any. A name or system id is looked up only in a run's model, so a piece the
+  lint passes can still be unchecked on a model without that name.
+  Both run and gate controls validate the entire bank before selecting requests
+  or starting agents. Invalid rules stop execution with exit code 2 and list
+  line numbers, request IDs and accepted forms. Only the exact historical pilot,
+  v2 and v3 banks (SHA-384 after CRLF normalization) can continue with warnings.
+  Changing those files removes the exception. Lint still rejects their invalid
+  rules. Run lint locally because it prints the rule text.
 
 **Repetitions.** With `--reps k`, `check` also prints, per request, how many
 of its k runs passed and pass^k (whether all k did), then per family (the

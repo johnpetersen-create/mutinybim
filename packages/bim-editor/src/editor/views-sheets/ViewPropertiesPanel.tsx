@@ -461,7 +461,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
               </SelectContent>
             </Select>
             {(lockHint('discipline') || props.discipline) && (
-              <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs.'}</FieldDescription>
+              <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs, and beams, columns and trusses above the cut.'}</FieldDescription>
             )}
           </Field>
         )}

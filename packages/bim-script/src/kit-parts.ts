@@ -20,6 +20,9 @@ import {
   partTypeDefinitionSchema,
   partTypeIssues,
   previewPartReloadImpact,
+  previewTypeChangeImpact,
+  type TypeChangeImpact,
+  type TypeChangeImpactSpec,
   type PartReloadImpact,
   type ClearanceZone,
   type ConnectorDisposition,
@@ -73,6 +76,9 @@ import {
   ENERGY_CODE_PARAM_DEFS,
   ENERGY_CODE_PARAMS,
   energyCodeValueIssue,
+  VENTILATION_CONTROL_PARAM_DEFS,
+  VENTILATION_CONTROL_PARAMS,
+  type VentilationControl,
   type ECONOMIZER_RELIEFS,
   statedEconomizerType,
   type ECONOMIZER_TYPES,
@@ -85,7 +91,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny } from "./working";
+import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -696,6 +703,32 @@ export interface EnergyCodeData {
 }
 const ENERGY_CODE_DATA_OPTIONS = knownOptionKeys<EnergyCodeData>(Object.fromEntries(Object.keys(ENERGY_CODE_PARAMS).map((k) => [k, true])) as Record<keyof EnergyCodeData, true>);
 
+/**
+ * How a unit sets its outdoor airflow, from its submittal or controls
+ * (`PartBuilder.ventilationControl`). The energy model reads it when a run
+ * asks for `ventilation`. Airflows in cfm.
+ */
+export interface VentilationControlData {
+  readonly control: VentilationControl;
+  /** A linear reset: indoor minus outdoor CO2 where the airflow starts to open, and where it is fully open, ppm. */
+  readonly lowDifferencePpm?: number;
+  readonly highDifferencePpm?: number;
+  /** Two steps instead: the room or return CO2 that opens the airflow, and the one that releases it, ppm. */
+  readonly setpointPpm?: number;
+  readonly releasePpm?: number;
+  readonly contaminantSetpointPpm?: number;
+  /** Least and most outdoor airflow. Without `maximumCfm`, the unit's stated outdoor airflow is the most. */
+  readonly minimumCfm?: number;
+  readonly maximumCfm?: number;
+  /** A different least airflow at low fan speed, or while heating, when the unit's controls have one. */
+  readonly lowFanMinimumCfm?: number;
+  readonly heatingMinimumCfm?: number;
+}
+const VENTILATION_CONTROL_OPTIONS = knownOptionKeys<VentilationControlData>({
+  control: true, lowDifferencePpm: true, highDifferencePpm: true, setpointPpm: true, releasePpm: true, contaminantSetpointPpm: true,
+  minimumCfm: true, maximumCfm: true, lowFanMinimumCfm: true, heatingMinimumCfm: true,
+});
+
 /** `EnergyCodeData` and `HvacRatings` keys as the stored parameter values, each checked. */
 export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings>, keyof EnergyCodeData>, where: string): Record<string, ParamValue> {
   const names: Readonly<Record<string, string>> = { ...HVAC_RATING_KEYS, heating: HVAC_RATING_PARAMS.heatingType, ...ENERGY_CODE_PARAMS };
@@ -1204,6 +1237,28 @@ export class PartBuilder {
       const value = values[d.name];
       if (value === undefined) continue;
       this.#sharedParam(d.name, { kind: d.kind, label: d.label, ...(d.unit ? { unit: d.unit } : {}), ...(d.choices ? { choices: d.choices } : {}), ...(d.max !== undefined ? { max: d.max } : {}), value });
+    }
+    return this;
+  }
+
+  /**
+   * How the unit sets its outdoor airflow, as type parameters the energy model
+   * reads (`thermal.runEnergyPlus` with `ventilation`): fixed, by the occupancy
+   * schedule, from a CO2 sensor in its return air or in rooms, or by
+   * EnergyPlus's indoor air quality procedure.
+   */
+  ventilationControl(data: VentilationControlData): this {
+    assertKnownOptions(data, VENTILATION_CONTROL_OPTIONS, "PartBuilder.ventilationControl");
+    const given = new Map<string, unknown>(Object.entries(data));
+    for (const [key, name] of Object.entries(VENTILATION_CONTROL_PARAMS)) {
+      const value = given.get(key);
+      const def = VENTILATION_CONTROL_PARAM_DEFS.find((d) => d.name === name);
+      if (value === undefined || !def) continue;
+      const max = def.max ?? Number.MAX_VALUE;
+      if (def.kind === "choice" ? !def.choices?.includes(value as string) : typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) {
+        throw new PartBuildError(`ventilationControl: ${key} is ${def.kind === "choice" ? `one of ${(def.choices ?? []).join(", ")}` : `a number from 0 to ${max.toLocaleString("en-US")}`} (got ${describeInvalidValue(value)}).`);
+      }
+      this.#sharedParam(def.name, { kind: def.kind, label: def.label, ...(def.unit ? { unit: def.unit } : {}), ...(def.choices ? { choices: def.choices } : {}), ...(def.max !== undefined ? { max: def.max } : {}), value: value as string | number });
     }
     return this;
   }
@@ -2109,6 +2164,10 @@ function fixedPoint(frame: ReturnType<typeof planeFrame>, u: number, v: number):
   return [frame.origin[0] + frame.uAxis[0] * u + frame.vAxis[0] * v, frame.origin[1] + frame.uAxis[1] * u + frame.vAxis[1] * v, frame.origin[2] + frame.uAxis[2] * u + frame.vAxis[2] * v];
 }
 
+export type { TypeChangeImpact, TypeChangeImpactSpec, TypeChangeInstance, TypeChangeValue } from "@permitzip/bim-kernel";
+
+const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
+
 export interface PartTypeReloadSpec {
   readonly typeId: string;
   readonly partId: string;
@@ -2186,6 +2245,20 @@ export const parts = {
         typeId: spec.typeId, partId: spec.partId, reason: "The replacement does not read as a native part definition." };
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
+  },
+  /**
+   * Before changing a part type's values: every placed part of the type, with the parameters and
+   * connector flows, voltages and sizes each would read differently, and the parts that
+   * would read the same. Stages nothing.
+   */
+  typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact {
+    assertKnownOptions(spec, TYPE_CHANGE_IMPACT_OPTIONS, "parts.typeChangeImpact");
+    // Every placed part of the type, or the report would understate what the change reaches.
+    const slice = sliceOf(ctx);
+    if (slice && !slice.complete && !sliceHoldsAll(slice, "part")) {
+      throw new ScriptReadError('parts.typeChangeImpact lists every placed part of the type, but this script reads only some parts. Add "part" to reads.kinds (or set reads.all) and run it again.');
+    }
+    return onWorking(ctx, "parts.typeChangeImpact", (model) => previewTypeChangeImpact(model, spec, "parts.typeChangeImpact"));
   },
   /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {

@@ -1,5 +1,5 @@
 import {
-  activeClassRegistry, classSolidsOf, elementTypeValue, hostSolidBlocks, kindRowOf, levelElevationIn, levelOf, nextStoryLevel, resolveBoundBody, surfaceBoundPlacement, tiedHeightMm, topTieOf, withBoundBody,
+  activeClassRegistry, ceilingThicknessMm, classSolidsOf, elementTypeValue, hostSolidBlocks, kindRowOf, levelElevationIn, levelOf, nextStoryLevel, resolveBoundBody, surfaceBoundPlacement, tiedHeightMm, topTieOf, withBoundBody,
   wallBaseAtMm, wallBodyProfile, type BimElement, type KindSolidShape, type ModelState, type Tilt, type Vec2,
 } from "@permitzip/bim-kernel";
 import { moveEnvelopePad, movePrismCorners, moveTiltedPrism, type MovePrism } from "./move-oriented-envelope";
@@ -95,7 +95,7 @@ export function moveCeilingEnvelope(m: ModelState, e: Extract<BimElement,{kind:"
     (e.form !== "soffit" && e.form !== "flat" && e.form !== "cloud")) return null;
   const out = new MoveEnvelope(0);
   const z0 = floor.elevationMm + e.heightMm;
-  let top = z0 + 20;
+  let top = z0 + ceilingThicknessMm(e);
   let skirt = 0;
   if (e.form === "soffit") {
     const next = nextStoryLevel(levels, floor.elevationMm);

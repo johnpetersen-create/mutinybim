@@ -22,6 +22,9 @@ describe("@permitzip/bim-pack-thermal epJSON 26.1 compiler (#306)", () => {
     expect(a.counts.surfaces).toBeGreaterThanOrEqual(40);
     expect(a.counts.fenestrations).toBeGreaterThanOrEqual(10);
     expect(a.counts.designDays).toBe(3);
+    const ideals = Object.values(a.epJson["ZoneHVAC:IdealLoadsAirSystem"] as Record<string, { outdoor_air_inlet_node_name: string }>);
+    expect(ideals.length).toBeGreaterThan(0);
+    expect(a.epJson["OutdoorAir:Node"]).toEqual(Object.fromEntries(ideals.map((system) => [system.outdoor_air_inlet_node_name, {}])));
     expect(Object.values(a.epJson.GlobalGeometryRules as Record<string, unknown>)).toEqual([
       expect.objectContaining({ starting_vertex_position: "LowerLeftCorner", vertex_entry_direction: "Counterclockwise" }),
     ]);

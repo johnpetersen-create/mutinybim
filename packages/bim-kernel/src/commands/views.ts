@@ -111,7 +111,7 @@ import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
 import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements } from "../reference-display";
 import { viewVisibilityFields } from "../view-visibility";
-import { boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
+import { VIEW_WALK_COURSE_FEATURE, boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
 import { MIN_MEASURABLE_RATIO, dimension3d, lockedViewWords, unmeasurableWords, view3dAnnotationProblem, view3dDimensionProblem } from "../annotation/view3d-anchors";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
@@ -543,6 +543,15 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  if (restored.props && "walkCourse" in restored.props && restored.props.walkCourse !== undefined) {
+    if (restored.kind !== "view" || restored.viewType !== "three_d") return "Only a 3D view can carry a walk course.";
+    if (!peersReadStoredFeature(VIEW_WALK_COURSE_FEATURE)) {
+      const prior = current?.kind === "view" && !current.deleted ? current.props?.walkCourse : undefined;
+      if (!prior || canonicalJson(prior) !== canonicalJson(restored.props.walkCourse)) {
+        return "Update the model server and all open pages before saving a walk course.";
+      }
+    }
+  }
   if (restored.props?.gridHeads && !peersReadStoredFeature(VIEW_GRID_HEADS_FEATURE)) {
     if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
   }
@@ -2204,6 +2213,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (view.viewType === "profile" && command.props.profile && command.props.scale === undefined && props.scale !== view.props?.scale) {
           authored.push({ elementId: view.id, field: F.prop("scale"), value: canonicalJson(props.scale) });
         }
+        // Browser filing never changes the drawing window. Recomputing a placed
+        // frame here would move a live table whose rows grew since placement.
+        if (!command.crop && writtenPropKeys.size > 0 && [...writtenPropKeys].every(key => key === "browserGroup" || key === "sortOrder")) break;
         // The window a live diagram fills is what it draws from the model now, not just its own drafting.
         const items = viewContentItems(model, view);
         const syncedScale =

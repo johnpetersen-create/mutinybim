@@ -47,7 +47,7 @@ import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { createUploads } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
-import { hostedSurfaces } from "../src/ifc-surfaces";
+import { hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";

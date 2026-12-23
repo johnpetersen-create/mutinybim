@@ -72,6 +72,8 @@ export interface PriceBookRate {
   readonly code: string
   readonly stageId: string | null
   readonly typeKey: string | null
+  /** Only objects of this class ("mep.mechanical_equipment"). Absent: every object with the code. */
+  readonly classId?: string
   /** The model quantity it prices (`qto.length`). */
   readonly measure: string
   /** One unit of that quantity (`ft`). */

@@ -204,6 +204,21 @@ describe("gap 6: a v2 schedule that names no display profile", () => {
     return { headings: paper.table.evaluated.headings, rows: paper.table.evaluated.rows };
   };
 
+  it("prints the stored flex path in both versions of a duct schedule", () => {
+    const m = metric(duct());
+    const segment = m.elements["trunk-s1"];
+    if (segment?.kind !== "run_segment") throw new Error("missing duct");
+    // Two 500 mm legs measured in 3D, with the midpoint 300 mm below the ends.
+    const flex = {
+      ...segment, size: { shape: "round" as const, diameter: 200 },
+      end: { ...segment.start, x: 800 },
+      flex: { path: [{ ...segment.start, x: 400, z: segment.start.z - 300 }] },
+    };
+    const model = { ...m, elements: { ...m.elements, [segment.id]: flex } };
+    expect(evaluateSchedule(model, { category: "duct", columns: [{ field: "length" }] }).rows).toEqual([["1 000 mm"]]);
+    expect(printed(model).rows).toEqual([["1 000 mm"]]);
+  });
+
   it("prints millimetres on a metric model", () => {
     expect(printed(metric(duct()))).toEqual({ headings: ["LENGTH"], rows: [["3 810 mm"]] });
   });

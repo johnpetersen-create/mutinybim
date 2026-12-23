@@ -225,6 +225,21 @@ export function elementDrawsJoints(elements: Elements, el: BimElement, categorie
   return false;
 }
 
+const overheadClasses = new WeakMap<CategoryRegistry, ReadonlyMap<ClassId, string>>();
+
+/** Every class whose members a plan leaves out above its cut (`hiddenAboveCut`, its own or the nearest up the line that says), with its discipline. */
+export function classesHiddenAboveCut(categories: CategoryRegistry = activeCategoryRegistry()): ReadonlyMap<ClassId, string> {
+  const held = overheadClasses.get(categories);
+  if (held) return held;
+  const out = new Map<ClassId, string>();
+  for (const cls of categories.classes.listClasses({ includeAbstract: true })) {
+    const says = categories.classes.ancestors(cls.id).map((id) => categories.classes.getClass(id)?.hiddenAboveCut).find((flag) => flag !== undefined);
+    if (says) out.set(cls.id, cls.discipline);
+  }
+  overheadClasses.set(categories, out);
+  return out;
+}
+
 const NO_CHAIN: readonly CategoryId[] = [];
 const NO_PROPS: ViewProps = Object.freeze({});
 const HIDDEN_ELEMENT_LOOK: CategoryLook = Object.freeze({ ...DEFAULT_LOOK, visible: false });

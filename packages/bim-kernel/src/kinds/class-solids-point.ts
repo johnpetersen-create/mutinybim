@@ -1,3 +1,4 @@
+import type { FramedSettings } from "../hosting/framed-layout";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -54,6 +55,8 @@ export interface ClassSolidsRow {
   readonly classId: string;
   readonly label: string;
   readonly solids: ClassSolidsFace;
+  /** Contract 1.22.0. How a framed host of this class (a storefront) is framed, so its plan matches its body. Absent or null: the usual frame. */
+  readonly framing?: (el: BimElement, elements: Readonly<Record<string, BimElement>>) => FramedSettings | null;
   /** A catalogue also used by plain members through this field. Null for a free-form name. */
   readonly sectionCatalogue?: {
     readonly kind: "beam" | "column";
@@ -85,6 +88,7 @@ export function classSolidsRowProblems(rows: readonly ClassSolidsRow[]): string[
       out.push(`class body ${row.classId}: a section catalogue needs a member kind, field and lookup`);
     }
     if (typeof row.solids !== "function") out.push(`class body ${row.classId}: solids must be a function`);
+    if (row.framing !== undefined && typeof row.framing !== "function") out.push(`class body ${row.classId}: framing must be a function`);
   }
   return out;
 }
@@ -139,15 +143,25 @@ function candidates(registry: Registry, table: Table, kind: string): readonly Ca
   return out;
 }
 
-/** The face that builds `el`'s body by its class under `registry`: its explicit class's row, else the deepest recognised class's; null when none has a row. */
-export function classSolidsFace(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsFace | null {
+/** `el`'s class body row under `registry`: its explicit class's, else the deepest recognised class's; null when none has one. */
+function classRowOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsRow | null {
   const table = activePackSet().memo("kernel.class_solids#table", tableOf);
   if (table.rows.size === 0) return null;
   const explicit = "classId" in el && typeof el.classId === "string" ? rowFor(registry, table.rows, el.classId) : null;
-  if (explicit) return explicit.solids;
+  if (explicit) return explicit;
   const found = candidates(registry, table, el.kind);
-  for (const c of found) if (recognizes(c.cls, el, elements)) return c.row.solids;
+  for (const c of found) if (recognizes(c.cls, el, elements)) return c.row;
   return null;
+}
+
+/** The face that builds `el`'s body by its class under `registry`, or null when its classes have no row. */
+export function classSolidsFace(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsFace | null {
+  return classRowOf(el, elements, registry)?.solids ?? null;
+}
+
+/** How `el`'s class frames it (`ClassSolidsRow.framing`), for `framedLayoutOf`; undefined for the usual frame. */
+export function classFramingOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): FramedSettings | undefined {
+  return classRowOf(el, elements, registry)?.framing?.(el, elements) ?? undefined;
 }
 
 export type ClassSolidPurpose = "display" | "check";

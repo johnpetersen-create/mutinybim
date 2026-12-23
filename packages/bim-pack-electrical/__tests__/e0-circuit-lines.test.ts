@@ -9,9 +9,9 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { builtinPartType, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { builtinPartType, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { circuitJoinNear, circuitJoinsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
-import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const SCALE = 48;
 /** Runs closer than this side by side (paper mm) read as one line on the print. */
@@ -87,6 +87,45 @@ function lRoom(): Building {
 }
 
 describe("square circuit lines never stack or retrace", () => {
+  it("turns between perpendicular wall stubs without doubling back through either receptacle", () => withUpgradePolicy(() => true, () => {
+    const b = new Building();
+    b.ok({ type: "add_architecture", levelId: "lvl-1", openings: [], rooms: [], casework: [], walls: [
+      { wallId: "west", start: { x: -75, y: -625 }, end: { x: -75, y: 2000 }, thicknessMm: 150, heightMm: 3000 },
+      { wallId: "north", start: { x: -2000, y: -625 }, end: { x: -75, y: -625 }, thicknessMm: 150, heightMm: 3000 },
+    ] });
+    b.place("p", "panel208", { panel_name: "P" }, "P", { x: 3000, y: 0 });
+    b.ok({
+      type: "place_part", partId: "a", typeId: "round", levelId: "lvl-1", position: { x: 0, y: 0 }, rotationDeg: 270,
+      partType: { ...TYPES.receptacle, symbol: [{ kind: "circle", center: [0, 0], radius: 70 }] },
+      host: { kind: "wall_face", elementId: "west", side: -1, stationMm: 625 },
+    });
+    b.ok({
+      type: "place_part", partId: "b", typeId: "round", levelId: "lvl-1", position: { x: -600, y: -700 }, rotationDeg: 180,
+      host: { kind: "wall_face", elementId: "north", side: -1, stationMm: 1400 },
+    });
+    b.ok({ type: "create_service_link", linkId: "c", sourceId: "p", positions: [1], members: [{ elementId: "a" }, { elementId: "b" }] });
+    plan(b, { style: "chamfered", homeRuns: false });
+    const v = view(b.head);
+    const shown = shownParts(b.head);
+    const graphics = deriveCircuitGraphics(b.head, v, shown, 60);
+    const path = graphics[0]!.paths[0]!;
+    expect(path[0]!.x).toBeCloseTo(70);
+    expect(path.at(-1)!.y).toBeCloseTo(-770);
+    expect(stacked(graphics)).toEqual([]);
+    // The automatic turn stays outside both wall faces. Printing and picking agree.
+    expect(path.every(p => p.x > 0 || p.y < -700)).toBe(true);
+    const paper = ({ x, y }: Vec2) => ({ x: x / 60, y: y / 60 });
+    const [join] = circuitJoinsOnPaper(b.head, v, shown, 60, paper);
+    expect(join?.points).toEqual(layoutCircuitGraphics(graphics, paper)[0]!.lines[0]);
+
+    // Explicitly pinned vertices still win, even if the author chose the other turn.
+    const pins = [{ x: 250, y: 0 }, { x: -600, y: 0 }, { x: -600, y: -950 }];
+    const hints = { c: { waypoints: { "a|b": pins } } };
+    const pinned = { ...v, props: { ...v.props, circuitGraphics: { ...v.props?.circuitGraphics, hints } } };
+    const manual = deriveCircuitGraphics(b.head, pinned, shown, 60)[0]!.paths[0]!;
+    expect(manual).toEqual(expect.arrayContaining([pins[0], pins[2]]));
+  }));
+
   it("five receptacles in an L-shaped room: no two runs on top of each other", () => {
     const b = lRoom();
     plan(b, { style: "orthogonal" });

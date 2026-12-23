@@ -20,13 +20,15 @@ VERSION = next(c for c in EXPECTED["checks"] if c["id"] == "eplus.version")["exp
 failures = 0
 
 
-def run(severes):
+def run(severes, reported=None):
+    if reported is None:
+        reported = len(severes)
     with TemporaryDirectory() as d:
         out = Path(d)
         (out / "compile-summary.json").write_text(json.dumps({
             "modelSha256": "0" * 64, "epJsonSha256": "0" * 64, "validateOk": True, "zones": 55,
             "surfaces": 364, "fenestration": 88, "doors": 46, "bayDoorsInEpJson": 1, "bayZone": "Z"}))
-        (out / "eplusout.end").write_text(f"EnergyPlus Completed Successfully-- 0 Warning; {len(severes)} Severe Errors; Elapsed Time=00hr 00min  1.00sec\n")
+        (out / "eplusout.end").write_text(f"EnergyPlus Completed Successfully-- 0 Warning; {reported} Severe Errors; Elapsed Time=00hr 00min  1.00sec\n")
         err = [f"Program Version,{VERSION}, YMD=2026.12.03 21:37"]
         for s in severes:
             err += [f"   ** Severe  ** {s}", "   **   ~~~   ** a continuation line, not a new severe"]
@@ -38,9 +40,9 @@ def run(severes):
         return {x["id"]: x["outcome"] for x in r["results"]}, r.get("severeLines"), p.returncode
 
 
-def case(name, severes, want_count, want_messages):
+def case(name, severes, want_count, want_messages, reported=None):
     global failures
-    rows, lines, rc = run(severes)
+    rows, lines, rc = run(severes, reported)
     bad = [f"{k} {rows.get(k)}, wanted {v}" for k, v in (("eplus.severe", want_count), ("eplus.severe-messages", want_messages)) if rows.get(k) != v]
     if lines is None or len(lines) != len(severes):
         bad.append(f"results.json severeLines {lines!r}")
@@ -50,6 +52,8 @@ def case(name, severes, want_count, want_messages):
 
 case("the recorded severe", [RECORDED], "PASS", "PASS")
 case("no severe", [], "PASS", "PASS")
+case("end file reports a severe missing from the log", [], "PASS", "FAIL", reported=1)
+case("end file reports zero but the log contains the recorded severe", [RECORDED], "PASS", "FAIL", reported=0)
 case("a different severe at the same count", ["GetSurfaceData: Surface X has a zero-area polygon."], "PASS", "FAIL")
 case("the recorded severe plus another", [RECORDED, "SizingManager: a zone has no design day."], "FAIL", "FAIL")
 case("the recorded severe twice", [RECORDED, RECORDED], "FAIL", "FAIL")

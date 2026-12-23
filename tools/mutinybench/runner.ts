@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { DEFAULT_PROMPT_TEMPLATE } from "./command";
 import { CONTROL_KINDS, controlAgent, controlKindOf, controlTarget, defaultControlsDir } from "./controls";
 import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
+import { checkChangeRules } from "./change-preflight";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
 import { repetitionRecords, type RepetitionRecord } from "./reps";
@@ -167,6 +168,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const requestsBytes = readFileSync(requestsFile);
   const requestsText = requestsBytes.toString("utf8");
   const all = parseRequestSet(requestsText);
+  if (!checkChangeRules(requestsText, all, log)) return 2;
   const requestsDir = path.dirname(requestsFile);
 
   const builtin = options.agentCommand === null && BUILTIN_AGENTS.includes(options.agent);

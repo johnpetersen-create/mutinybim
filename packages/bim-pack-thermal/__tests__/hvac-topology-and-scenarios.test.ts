@@ -391,7 +391,24 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
 
     // ERV, DX two-speed (on DOAS), CHW & HW coils, VAV Reheat terminals, and VFD fan coefficients
     expect(Object.keys(resA.objects["HeatExchanger:AirToAir:SensibleAndLatent"] ?? {}).length).toBe(1);
-    expect(Object.keys(resA.objects["Coil:Cooling:DX:TwoSpeed"] ?? {}).length).toBe(1);
+    const [coilName, coil] = one(resA.objects, "Coil:Cooling:DX:TwoSpeed");
+    expect(coil.low_speed_rated_air_flow_rate).toBe("Autosize");
+    expect(coil).not.toHaveProperty("rated_low_speed_air_flow_rate");
+    const [systemName, system] = one(resA.objects, "CoilSystem:Cooling:DX");
+    expect(system).toMatchObject({
+      cooling_coil_object_type: "Coil:Cooling:DX:TwoSpeed",
+      cooling_coil_name: coilName,
+      availability_schedule_name: coil.availability_schedule_name,
+      dx_cooling_coil_system_inlet_node_name: coil.air_inlet_node_name,
+      dx_cooling_coil_system_outlet_node_name: coil.air_outlet_node_name,
+      dx_cooling_coil_system_sensor_node_name: coil.air_outlet_node_name,
+    });
+    const components = Object.values(resA.objects.Branch ?? {}).flatMap((b) => Array.isArray(b.components) ? b.components : []);
+    expect(components).toContainEqual(expect.objectContaining({
+      component_object_type: "CoilSystem:Cooling:DX", component_name: systemName,
+      component_inlet_node_name: coil.air_inlet_node_name, component_outlet_node_name: coil.air_outlet_node_name,
+    }));
+    expect(components).not.toContainEqual(expect.objectContaining({ component_object_type: "Coil:Cooling:DX:TwoSpeed" }));
     expect(Object.keys(resA.objects["Coil:Cooling:Water"] ?? {}).length).toBe(1);
     expect(Object.keys(resA.objects["AirTerminal:SingleDuct:VAV:Reheat"] ?? {}).length).toBe(2);
     const vfdFan = Object.values(resA.objects["Fan:VariableVolume"] ?? {})[0];
@@ -452,6 +469,9 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(Object.keys(res.objects["ZoneHVAC:FourPipeFanCoil"] ?? {}).length).toBe(1);
     expect(Object.keys(res.objects["ZoneHVAC:PackagedTerminalHeatPump"] ?? {}).length).toBe(1);
     expect(Object.keys(res.objects["ZoneHVAC:IdealLoadsAirSystem"] ?? {}).length).toBe(1);
+    const inlet = `${zones[2]!.zoneName}_OANode`;
+    expect(res.objects["OutdoorAir:Node"]?.[inlet]).toEqual({});
+    expect(res.objects["OutdoorAir:Node"]?.[`${zones[0]!.zoneName}_OANode`]).toBeUndefined();
     // Synthesized CHW/HW loops for FCU coils + IdealLoads fallback warning
     expect(res.objects["PlantLoop"]?.["CHW_PlantLoop"]).toBeDefined();
     expect(res.objects["PlantLoop"]?.["HW_PlantLoop"]).toBeDefined();
@@ -597,6 +617,25 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(ideal.summary.airLoops).toEqual([]);
     expect(Object.keys(ideal.objects["ZoneHVAC:IdealLoadsAirSystem"] ?? {}).length).toBe(2);
     expect(ideal.summary.simulationControlOverrides.do_system_sizing_calculation).toBe("No");
+  });
+
+  it("reports just the ideal systems' share of design outdoor air in a mixed model", () => {
+    const base = freshShowcase("hybrid-outdoor-air");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 1);
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("unit-type", { familyName: "Packaged Terminal Heat Pump", typeName: "PTHP", category: "mechanical_equipment" }),
+      makePart("unit", "unit-type", levelId, "PTHP-1", { x: 0, y: 0 }, { space_id: zones[0]!.spaceId }),
+    ]);
+    const mixed = compileModelToEpJson(model, { hvacMode: "auto" });
+    expect(mixed.hvacTopology?.mode).toBe("hybrid");
+    const otherRooms = [...mixed.designOutdoorAir].filter(([id]) => id !== zones[0]!.spaceId);
+    const flow = otherRooms.reduce((sum, [, oa]) => sum + oa.m3PerS, 0);
+    expect(flow).toBeGreaterThan(0);
+    expect(mixed.warnings[0]).toContain(`Ideal loads include ${Math.round(flow * 1e6) / 1e6} m³/s of design outdoor air`);
+    expect(mixed.warnings[0]).not.toContain(zones[0]!.zoneName);
+    const disabled = compileModelToEpJson(model, { hvacMode: "auto", hvacOptions: { includeIdealLoadsFallback: false } });
+    expect(disabled.warnings.join(" ")).not.toContain("Ideal loads include");
+    expect(compileModelToEpJson(model).warnings.join(" ")).not.toContain("Ideal loads include");
   });
 
   it("merges the compiled HVAC topology into the compileModelToEpJson document (auto mode) and keeps every zone equipped", () => {

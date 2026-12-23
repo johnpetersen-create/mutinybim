@@ -540,7 +540,7 @@ export const routes = {
     const link = serviceLink(ctx, linkId);
     return linkAdapterId(link) === adapter ? linkDesign(link, adapter) : undefined;
   },
-  /** Review the selected native graph without modifying it or assuming its open ends are faults. */
+  /** Review the selected graph and its system’s drawing and review disciplines without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
   },
