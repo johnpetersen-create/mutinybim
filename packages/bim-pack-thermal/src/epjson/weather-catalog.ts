@@ -7,6 +7,7 @@ import {
   type WeatherAssetRef,
   type WeatherAssetResolver,
 } from "@permitzip/bim-kernel";
+import { isLibraryMap } from "./library";
 
 /**
  * Offline EnergyPlus EPW weather-file parser, representative ASHRAE climate-zone
@@ -665,8 +666,7 @@ export function createDefaultWeatherAssetResolver(
 ): WeatherAssetResolver {
   const overrideMap = new Map<string, WeatherAssetData>();
   if (overrides) {
-    const entries: Array<[string, WeatherAssetData | string]> =
-      overrides instanceof Map ? [...overrides.entries()] : Object.entries(overrides);
+    const entries = isLibraryMap(overrides) ? overrides.entries() : Object.entries(overrides);
     for (const [key, val] of entries) {
       overrideMap.set(key, normalizeOverrideEntry(key, val));
     }

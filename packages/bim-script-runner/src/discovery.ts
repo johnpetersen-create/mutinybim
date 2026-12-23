@@ -61,7 +61,8 @@ function page(output: string, offset: number): string {
   if (output.length <= DISCOVERY_LIMIT && offset === 0) return output;
   const narrow = "Discovery exceeds 6000 characters. Use text.slice(0, 2000) or return a list of short rows such as kit.lines('WallSpec'). Repeat with offset=next_offset to page lists.";
   if (output.length > 256_000) throw new Error(narrow);
-  const batch: unknown = JSON.parse(output).result;
+  const parsed: unknown = JSON.parse(output);
+  const batch = parsed && typeof parsed === "object" && "result" in parsed ? parsed.result : undefined;
   if (!batch || typeof batch !== "object") {
     throw new Error(offset ? "Offset requires a list or object." : narrow + " Wrap long text in [text] to page it.");
   }
@@ -179,15 +180,20 @@ export function discover(source: string, offset: number): string {
       return rows;
     } });
   }
-  const globals = Object.create(null);
+  function isQuery(value: unknown): value is (input: Readonly<typeof kit>) => unknown {
+    return typeof value === "function";
+  }
+  const globals = { __proto__: null };
   for (const key of binaryGlobals) {
     Object.defineProperty(globals, key, { get: () => refuse("Discovery's memory limit excludes binary buffers. Use plain arrays or strings.") });
   }
   let output: string | undefined;
   try {
-    const query = runInNewContext(`"use strict"; (\n${source}\n)`, globals, { filename: "discover.js" });
+    const query: unknown = runInNewContext(`"use strict"; (\n${source}\n)`, globals, { filename: "discover.js" });
+    if (!isQuery(query)) throw new TypeError("query is not a function");
     const value = query(Object.freeze(kit));
-    if (value !== undefined && typeof value?.then !== "function") output = JSON.stringify({ result: value });
+    const then: unknown = value !== null && (typeof value === "object" || typeof value === "function") ? Reflect.get(value, "then") : undefined;
+    if (value !== undefined && typeof then !== "function") output = JSON.stringify({ result: value });
   } catch (err) {
     if (refusal) throw new Error(refusal);
     let detail = "";

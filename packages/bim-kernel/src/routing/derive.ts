@@ -8,11 +8,11 @@ import { adapterForService } from "../connections/model";
 import { balancedSegmentPeaks } from "./balanced-flow";
 import { declaredLoadPointDemand, loadPointLoad, loadPointSystemKind, primaryQuantity } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
-import { linksOf, samePoint } from "./geometry";
+import { linkAt, linksOf, samePoint } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
 import { levelElevationOf } from "./levels-across";
 import { isGravity } from "./pipe/design";
-import type { RunFitting, RunPoint } from "./types";
+import type { PortRef, RunFitting, RunPoint } from "./types";
 import { drainSystemKinds, serviceById } from "../services/registry";
 import { packConnectorLoad } from "../fields/pack-parameters";
 
@@ -430,7 +430,7 @@ function localLoadEdits(forest: NonNullable<ReturnType<typeof flowForestOf>>, ba
     const tree = forest.treeOf.get(id);
     if (!tree || tree.coupled || !tree.index.has(b.elementId)) return null;
     let changes = out.get(tree);
-    if (!changes) out.set(tree, (changes = new Map()));
+    if (!changes) out.set(tree, (changes = new Map<string, number>()));
     changes.set(id, loadPointLoad(elements, now));
   }
   return out;
@@ -601,9 +601,47 @@ export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly
   return best?.n;
 }
 
+/** A node-level walk alone cannot see a link pointing to the wrong port. */
+function returnsTo(elements: Readonly<Elements>, id: string, port: string, link: PortRef | undefined): boolean {
+  if (!link) return true;
+  const other = elements[link.elementId];
+  if (!other) return false;
+  const back = other.kind === "load_point" && link.port === "load" ? other.joinedTo : linkAt(other, link.port);
+  return back?.elementId === id && back.port === port;
+}
+
+function readableRunNode(elements: Readonly<Elements>, node: Node): boolean {
+  const hash = node.indexOf("#");
+  if (hash >= 0) {
+    const part = elements[node.slice(0, hash)];
+    if (part?.kind !== "part") return false;
+    const type = elements[part.typeId];
+    const port = node.slice(hash + 1);
+    return type?.kind === "part_type" && type.definition.connectors.some(c => c.id === port)
+      && returnsTo(elements, part.id, port, part.links?.[port]);
+  }
+  const el = elements[node];
+  if (el?.kind === "load_point") {
+    const at = runEndOf(el);
+    return at ? !!elements[at.elementId] : returnsTo(elements, el.id, "load", el.joinedTo);
+  }
+  if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") return false;
+  if (elements[el.systemId]?.kind !== "mep_system") return false;
+  return el.kind === "run_segment"
+    ? returnsTo(elements, el.id, "start", el.links.start) && returnsTo(elements, el.id, "end", el.links.end)
+    : el.ports.every(p => returnsTo(elements, el.id, p.id, p.link));
+}
+
 /** Walk once from a known root, including point loads and network coupling overrides. */
 export function runLoadTree(elements: Readonly<Elements>, root: Node) {
+  const { order, parent, points, incomplete } = walkRunLoads(elements, root, false);
+  return { order, parent, points, incomplete };
+}
+
+/** Check path integrity only when keeping the walk or answering an upstream query. */
+function walkRunLoads(elements: Readonly<Elements>, root: Node, checkPath: boolean) {
   let incomplete = false;
+  let pathInvalid = false;
   const parent = new Map<Node, Node | null>([[root, null]]);
   const order: Node[] = [];
   const queue: Node[] = [root];
@@ -611,8 +649,16 @@ export function runLoadTree(elements: Readonly<Elements>, root: Node) {
     const n = queue[i];
     if (n === undefined) break;
     order.push(n);
+    // Verify each reverse edge while already visiting the node. Loads
+    // still use the same spanning walk, even when no unique path exists.
+    if (checkPath && !pathInvalid && !readableRunNode(elements, n)) pathInvalid = true;
+    let back = checkPath ? parent.get(n) : null;
     for (const m of runNeighbours(elements, n).sort()) {
-      if (parent.has(m)) continue;
+      if (parent.has(m)) {
+        if (back === m) back = null;
+        else if (checkPath) pathInvalid = true;
+        continue;
+      }
       if (!m.includes("#") && !elements[m]) {
         incomplete = true;
         continue;
@@ -620,11 +666,12 @@ export function runLoadTree(elements: Readonly<Elements>, root: Node) {
       parent.set(m, n);
       queue.push(m);
     }
+    if (back != null) pathInvalid = true;
   }
   const rootEl = elements[root.includes("#") ? root.slice(0, root.indexOf("#")) : root];
   const systemEl = rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? elements[rootEl.systemId] : undefined;
   const points = loadPointLoads(elements, { order, parent }, systemEl?.kind === "mep_system" ? systemEl.systemKind : systemKindNear(elements, order), (n) => runNeighbours(elements, n));
-  return { order, parent, points, incomplete };
+  return { order, parent, points, incomplete, incompletePath: incomplete || pathInvalid };
 }
 
 /** An additive supply tree can use design flows stated on all source ports.
@@ -691,8 +738,8 @@ export function parallelSupplyBalance(elements: Readonly<Elements>, tree: Return
   return { demand, complete, peaks };
 }
 
-/** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
-function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
+/** Pick the same root for flow derivation and reads of an existing network. */
+function flowRoot(elements: Readonly<Elements>, start: Node, visited: Set<Node>): Node | undefined {
   const nodes: Node[] = [];
   const stack: Node[] = [start];
   visited.add(start);
@@ -713,11 +760,55 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   const kind = sourceNode ? null : systemKindNear(elements, nodes);
   const outfall = kind && isGravity(kind) ? gravityOutfallNode(elements, nodes) : undefined;
   const supply = kind && !outfall ? inlineSupplyRoot(elements, nodes, kind) : undefined;
-  const root = sourceNode ?? outfall ?? supply ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
+  return sourceNode ?? outfall ?? supply ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
+}
+
+/**
+ * The segment nearest the flow root on each requested node's own path.
+ * A complete path without a segment maps to null. Incomplete paths are omitted.
+ * On a warm tree visit only the union of requested paths, sharing their ancestors.
+ * On a cold snapshot build the same rooted tree as derivation once per component.
+ */
+export function upstreamRunSegments(elements: Readonly<Elements>, starts: readonly RunGraphNode[]): ReadonlyMap<RunGraphNode, ElementId | null> {
+  const cached = flowForestOf(elements)?.treeOf;
+  const built = new Map<Node, Pick<FlowTree, "parent" | "incomplete">>();
+  const memo = new Map<Node, ElementId | null>();
+  const result = new Map<Node, ElementId | null>();
+  for (const start of starts) {
+    let tree = cached?.get(start) ?? built.get(start);
+    if (!tree) {
+      const root = flowRoot(elements, start, new Set());
+      if (root === undefined) continue;
+      const walk = walkRunLoads(elements, root, true);
+      tree = { parent: walk.parent, incomplete: walk.incompletePath };
+      for (const node of walk.order) built.set(node, tree);
+    }
+    if (tree.incomplete || !tree.parent.has(start)) continue;
+
+    const path: Node[] = [];
+    let node: Node | null = start;
+    while (node !== null && !memo.has(node)) {
+      path.push(node);
+      node = tree.parent.get(node) ?? null;
+    }
+    let segment = node === null ? null : memo.get(node) ?? null;
+    for (const ancestor of path.reverse()) {
+      const el = elements[ancestor];
+      if (segment === null && el?.kind === "run_segment") segment = el.id;
+      memo.set(ancestor, segment);
+    }
+    result.set(start, segment);
+  }
+  return result;
+}
+
+/** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
+function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
+  const root = flowRoot(elements, start, visited);
   if (root === undefined) return [];
 
-  const walk = runLoadTree(elements, root);
-  const { order, parent, points } = walk;
+  const walk = walkRunLoads(elements, root, capture !== null);
+  const { order, parent, points, incompletePath } = walk;
   let shared = false;
   const sum = new Map<Node, number>();
   const ownOf = capture ? new Map<Node, number>() : null;
@@ -746,7 +837,7 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   // outside its path to the root. Keep single-source edits on the local path.
   const peaks = shared ? parallelSupplyBalance(elements, walk).peaks : null;
   if (capture && ownOf) {
-    const tree = captureTree(order, parent, ownOf, sum, coupled || shared);
+    const tree = captureTree(order, parent, ownOf, sum, coupled || shared, incompletePath);
     capture.push(peaks ? { ...tree, peaks } : tree);
   }
   const changed: ElementId[] = [];

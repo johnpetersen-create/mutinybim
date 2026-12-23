@@ -9,8 +9,9 @@
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, dimensionLabels, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type DrawingItem, type ModelState, type ScheduleDefinition, type Tag, type ViewElement } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, dimensionLabels, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetBaseSceneStats, sheetProof, withUpgradePolicy, type DrawingItem, type ModelState, type ScheduleDefinition, type Tag, type ViewElement } from "../src";
 
+import * as anchors from "../src/reference-geometry/linked-anchors";
 import { referenceBuilding } from "./fixtures/electrical-building";
 
 const FT = 304.8;
@@ -40,6 +41,36 @@ function withDrains(m: ModelState): ModelState {
 const kinds = (m: ModelState, kind: string) => sheetProof(m, "s-1").findings.filter((f) => f.kind === kind);
 
 describe("sheetProof", () => {
+  it.each([false, true])("draws once per viewport on cold and warm proof (labelsOnly=%s)", (labelsOnly) => {
+    let m = withDrains(sheetWithPlan());
+    for (const id of ["fd-1", "fd-2"]) {
+      m = run(m, { type: "add_drawing_item", itemId: `tag-${id}`, ownerId: "v-plan", shape: "tag", points: [{ x: 10 * FT, y: 14 * FT }], tag: { elementId: id, template: "mark", leader: false } });
+    }
+    m = run(m, { type: "create_view", viewId: "other", name: "Other", viewType: "floor_plan", props: { level: "Level 1", scale: 48 }, crop: { min: { x: 0, y: 0 }, max: { x: 20 * FT, y: 20 * FT } } });
+    m = run(m, { type: "place_viewport", viewportId: "vp-2", sheetId: "s-1", viewId: "other", center: { x: 320, y: 250 } });
+    m = withUpgradePolicy(() => true, () => run(m, { type: "add_sheet_markup", itemId: "review", sheetId: "s-1", points: [{ x: 440, y: 246 }, { x: 424, y: 246 }, { x: 400, y: 262 }], markup: { tool: "marker", status: "open", markupKind: "callout", note: "Verify tags" } }));
+    // Every drawView enters this scope once, including calls local to views.ts.
+    const draws = jest.spyOn(anchors, "withLinkedReferenceModels");
+    try {
+      const { builds, hits } = sheetBaseSceneStats();
+      const cold = sheetProof(m, "s-1", { labelsOnly });
+      expect(sheetBaseSceneStats()).toEqual({ builds: builds + 1, hits });
+      expect(draws).toHaveBeenCalledTimes(2);
+      expect(cold.findings).toContainEqual(expect.objectContaining({ kind: "collision", ids: expect.arrayContaining(["tag-fd-1", "tag-fd-2"]) }));
+      if (!labelsOnly) expect(cold.counts.viewport_overlap).toBe(1);
+      draws.mockClear();
+      const warm = sheetProof(m, "s-1", { labelsOnly });
+      expect(draws).toHaveBeenCalledTimes(2);
+      expect(sheetBaseSceneStats()).toEqual({ builds: builds + 1, hits: hits + 1 });
+      expect(JSON.stringify(cold)).toBe(JSON.stringify(warm));
+      const other = sheetProof(m, "s-1", { labelsOnly: !labelsOnly });
+      const collisions = (proof: typeof cold) => proof.findings.filter(f => f.kind === "collision" || f.kind === "tight");
+      expect(collisions(cold)).toEqual(collisions(other));
+    } finally {
+      draws.mockRestore();
+    }
+  });
+
   it("attributes coincident space labels only to the visible space in that view", () => {
     const outline = [{ x: 0, y: 0 }, { x: 2400, y: 0 }, { x: 2400, y: 2400 }, { x: 0, y: 2400 }];
     // The two alternatives have the same printed name and anchor. A third label forces a collision.
@@ -206,6 +237,22 @@ describe("sheetProof", () => {
     expect(hits[0]!.message).toContain(`: "10 ft" (`);
   });
 
+  it("reports literal notes and expanded table cells once each, exactly as printed", () => {
+    let m = sheetWithPlan();
+    m = run(m, { type: "create_view", viewId: "v-detail", name: "Hose detail", viewType: "detail", props: { scale: 1 } });
+    m = run(m, { type: "place_viewport", viewportId: "vp-detail", sheetId: "s-1", viewId: "v-detail", center: { x: 650, y: 400 } });
+    m = run(m, { type: "create_text_note", itemId: "note-table", ownerId: "v-detail", at: { x: 10, y: 60 }, width: 80, paragraphs: [{ runs: [{ text: "Item: HOSE | Length" }] }, { runs: [{ text: "HOSE | 10 ft" }] }] });
+    const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    const both = run(metric, {
+      type: "add_field_block", sheetId: "s-1", itemId: "hose-table", at: { x: 40, y: 350 },
+      block: { title: "Hose lengths", template: "ITEM | LENGTH\nHOSE | 10 ft" },
+    });
+    const messages = kinds(both, "unit_leak").map((f) => f.message).filter((text) => text.includes("10 ft"));
+    expect(messages).toHaveLength(2);
+    expect(messages).toContainEqual(expect.stringContaining(': "HOSE | 10 ft" ('));
+    expect(messages).toContainEqual(expect.stringContaining(': "10 ft" ('));
+  });
+
   it("on a metric model, counts a live diagram's labels as generated: the kernel writes them from the model, no person typed them", () => {
     const b = referenceBuilding();
     b.ok({ type: "create_view", viewId: "v-one-line", name: "One-line diagram", viewType: "detail", props: { diagram: { kind: "one_line", hints: { lengthMode: "shortest" } } } });
@@ -237,7 +284,12 @@ describe("sheetProof", () => {
       paragraphs: [{ runs: [{ text: "Check this" }] }], textSize: 2.5,
     });
     for (const labelsOnly of [true, false]) {
-      const hits = (model: ModelState) => sheetProof(model, "s-1", { labelsOnly }).findings.filter((f) => f.kind === "collision" && f.ids.includes("v-sched"));
+      const hits = (model: ModelState) => {
+        const options = { labelsOnly, projectName: labelsOnly ? "Lint" : "Proof" };
+        const cold = sheetProof(model, "s-1", options);
+        expect(JSON.stringify(cold)).toBe(JSON.stringify(sheetProof(model, "s-1", options)));
+        return cold.findings.filter((f) => f.kind === "collision" && f.ids.includes("v-sched"));
+      };
       expect(hits(m)).toEqual([]);
       expect(hits(note(x))).toEqual([expect.objectContaining({ ids: expect.arrayContaining(["check", "v-sched"]), message: expect.stringContaining("FD-1") })]);
       expect(hits(rich)).toEqual([expect.objectContaining({ ids: expect.arrayContaining(["rich", "v-sched"]), message: expect.stringContaining("FD-1") })]);

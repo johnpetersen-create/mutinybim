@@ -34,11 +34,11 @@ import {
   withPackServices,
   withSymbolRows,
 } from "@permitzip/bim-kernel";
-import { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
+import { CONNECTION_QUANTITY_CHECK_POINT, LOAD_SAVE_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
 import { CLASSIFICATION_POINT, COST_SOURCE_POINT, MEASURE_RULE_POINT, KNOWN_COST_PARTIES } from "@permitzip/bim-kernel";
 import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef } from "@permitzip/bim-kernel";
 import { z } from "zod";
-import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, SCHEMATIC_ROLE_GLYPH_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
+import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, SCHEMATIC_ROLE_GLYPH_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OCCUPANT_DENSITY_SOURCE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
 import { PART_TYPE_POINT } from "@permitzip/bim-kernel";
 import { ELEMENT_KIND_POINT, KERNEL_ELEMENT_KINDS, elementKindRowProblems } from "@permitzip/bim-kernel";
 import { CONNECTOR_END_TYPE_POINT, connectorEndTypeRowProblems } from "@permitzip/bim-kernel";
@@ -245,6 +245,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   ),
   known(PACK_READ_POINT, (items) => items.flatMap((r) => (isFunction(r.run) ? [] : [`pack read ${r.id} has no run`])), null),
   known(OUTDOOR_AIR_READER_POINT, (items) => items.flatMap((r) => (isFunction(r.space) && isFunction(r.zone) ? [] : [`outdoor-air reader ${r.id} needs space and zone`])), null),
+  known(OCCUPANT_DENSITY_SOURCE_POINT, (items) => items.flatMap((r) => (isFunction(r.row) && r.libraryId !== "" && r.minimum && r.exception ? [] : [`occupant densities ${r.id} need a libraryId, a row reader and the minimum and exception clauses`])), null),
   known(PRESSURE_TARGET_POINT, (items) => items.flatMap((r) => (isFunction(r.target) ? [] : [`pressure targets ${r.id} has no target`])), null),
   known(DRAWN_SOURCE_POINT, (items) => items.flatMap((r) => (isFunction(r.check) ? [] : [`drawn-source check ${r.id} has no check`])), null),
   known(NETWORK_COUPLING_POINT, (items) => items.flatMap((r) => (isFunction(r.couples) && isFunction(r.isOutlet) && (r.carry === undefined || isFunction(r.carry)) ? [] : [`network coupling ${r.id} needs couples and isOutlet`])), null),
@@ -270,6 +271,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(PIPE_RUN_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.segment) || isFunction(c.fitting) ? [] : [`pipe run check ${c.id} needs segment or fitting`])), null),
   known(SERVES_RULE_POINT, (items) => items.flatMap((r) => (isFunction(r.served) && Number.isFinite(r.rank) ? [] : [`serves rule ${r.id} needs served and rank`])), null),
   known(CONNECTION_QUANTITY_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.warning) && c.systemKinds.length > 0 ? [] : [`connection quantity check ${c.id} needs warning and systemKinds`])), null),
+  known(LOAD_SAVE_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.refusal) ? [] : [`load save check ${c.id} has no refusal`])), null),
   known(STARTER_CONNECTION_TYPE_POINT, (items) => items.flatMap((e) => (e.type === "connection_type" && e.designator.trim() ? [] : [`starter connection type ${e.designator} isn't a connection type`])), null),
   known(
     LINT_RULE_POINT,

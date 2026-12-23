@@ -18,7 +18,7 @@ import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
-import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
+import { newViewGraphicsHints, viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
 import { SCHEDULE_LIST_FILTER_OPS, SCHEDULE_VALUE_FILTER_OPS, normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
 import { SCHEDULE_AUTO_COUNT_FEATURE } from "../schedules/definition";
 import { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, listFilterValues, singleFilterValue } from "../schedules/filter-list";
@@ -26,6 +26,7 @@ import { SCHEDULE_FOOTER_NOTE_MAX_LENGTH, SCHEDULE_FOOTER_NOTES_MAX_ITEMS } from
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
+  DEFAULT_RCP_CUT_HEIGHT_MM,
   DEFAULT_DETAIL_SCALE,
   LINE_WEIGHTS,
   VISUAL_STYLES,
@@ -39,6 +40,7 @@ import {
   HIDE_DRAFTING,
   KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
   bakeResolvedTemplateProps,
+  resolveViewProps,
   partitionHideDrafting,
   sheetPaperSize,
   SCHEDULE_CATEGORIES,
@@ -79,6 +81,7 @@ import { disciplineWriteProblem } from "../disciplines/registry";
 import { draftElements } from "../store";
 import { canonicalViewLevel } from "../levels";
 import { fieldBlockSpecSchema } from "../blocks/schema";
+import { sheetsWithoutViews } from "./sheet-placements";
 import { checkEdit } from "../validate";
 import {
   asElementId,
@@ -108,7 +111,7 @@ import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
 import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements } from "../reference-display";
 import { viewVisibilityFields } from "../view-visibility";
-import { boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
+import { VIEW_WALK_COURSE_FEATURE, boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
 import { MIN_MEASURABLE_RATIO, dimension3d, lockedViewWords, unmeasurableWords, view3dAnnotationProblem, view3dDimensionProblem } from "../annotation/view3d-anchors";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
@@ -540,6 +543,15 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  if (restored.props && "walkCourse" in restored.props && restored.props.walkCourse !== undefined) {
+    if (restored.kind !== "view" || restored.viewType !== "three_d") return "Only a 3D view can carry a walk course.";
+    if (!peersReadStoredFeature(VIEW_WALK_COURSE_FEATURE)) {
+      const prior = current?.kind === "view" && !current.deleted ? current.props?.walkCourse : undefined;
+      if (!prior || canonicalJson(prior) !== canonicalJson(restored.props.walkCourse)) {
+        return "Update the model server and all open pages before saving a walk course.";
+      }
+    }
+  }
   if (restored.props?.gridHeads && !peersReadStoredFeature(VIEW_GRID_HEADS_FEATURE)) {
     if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
   }
@@ -1365,7 +1377,7 @@ function defaultViewProps(viewType: ViewElement["viewType"], patch: z.infer<type
             ? { scale: DEFAULT_DETAIL_SCALE }
             : viewType === "floor_plan" || viewType === "ceiling_plan"
               ? {
-                  scale: DEFAULT_PLAN_SCALE, cutHeightMm: viewType === "ceiling_plan" ? 2743.2 : DEFAULT_CUT_HEIGHT_MM,
+                  scale: DEFAULT_PLAN_SCALE, cutHeightMm: viewType === "ceiling_plan" ? DEFAULT_RCP_CUT_HEIGHT_MM : DEFAULT_CUT_HEIGHT_MM,
                   viewDepthMm: 0, detailLevel: "medium",
                   // Persist the choice only at creation. Reading an older plan must never reposition its labels.
                   ...(peerReads(VIEW_GRID_HEADS_FEATURE) ? { gridHeads: gridHeadSettings(true) } : {}),
@@ -1951,6 +1963,12 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       touched.push(el.id);
     };
     const docs = () => documentIndex(model);
+    const unplace = (viewId: ElementId, except?: ElementId) => {
+      for (const updated of sheetsWithoutViews(docs().sheets, new Set([viewId]), except)) {
+        reader.get(updated.id);
+        write(updated);
+      }
+    };
     refuseDiagramFrameEdit(model, command);
     if ((command.type === "create_view_template" || command.type === "update_view_template") && command.props?.detailSource != null) {
       fail("A library detail source belongs to a placed detail, not a view template.", [command.viewTemplateId]);
@@ -2068,7 +2086,8 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             fail(`View template "${tpl.name}" does not apply to ${command.viewType} views.`, [command.viewId, tpl.id]);
           }
         }
-        const props = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
+        const given = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
+        const props: ViewProps = { ...given, ...newViewGraphicsHints(command.viewType, resolveViewProps(model.elements, { props: given }).props) };
         checkProps(command.viewType, props, command.viewId, unitSystemOf(model));
         if (props.viewTemplateId) checkProps(command.viewType, bakeResolvedTemplateProps(model.elements, { viewType: command.viewType, props }), command.viewId, unitSystemOf(model));
         uniqueViewName(docs(), command.name, null);
@@ -2124,8 +2143,8 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           reader.find(vp.id);
           write({ ...vp, deleted: true });
           authored.push({ elementId: vp.id, field: F.deleted, value: "true" });
-          if (sheet?.kind === "sheet") write({ ...sheet, viewIds: sheet.viewIds.filter((v) => v !== view.id) });
         }
+        unplace(view.id);
         write({ ...view, deleted: true });
         authored.push({ elementId: view.id, field: F.deleted, value: "true" });
         break;
@@ -2194,6 +2213,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (view.viewType === "profile" && command.props.profile && command.props.scale === undefined && props.scale !== view.props?.scale) {
           authored.push({ elementId: view.id, field: F.prop("scale"), value: canonicalJson(props.scale) });
         }
+        // Browser filing never changes the drawing window. Recomputing a placed
+        // frame here would move a live table whose rows grew since placement.
+        if (!command.crop && writtenPropKeys.size > 0 && [...writtenPropKeys].every(key => key === "browserGroup" || key === "sortOrder")) break;
         // The window a live diagram fills is what it draws from the model now, not just its own drafting.
         const items = viewContentItems(model, view);
         const syncedScale =
@@ -2447,7 +2469,8 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         };
         checkViewport(sheet, vp);
         write(vp);
-        write({ ...sheet, viewIds: [...sheet.viewIds, view.id] });
+        unplace(view.id, sheet.id);
+        write({ ...sheet, viewIds: [...sheet.viewIds.filter((id) => id !== view.id), view.id] });
         break;
       }
       case "move_viewport": {
@@ -2567,10 +2590,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "remove_viewport": {
         const vp = live(reader, command.viewportId, "viewport", "The viewport");
-        const sheet = reader.find(vp.sheetId);
         write({ ...vp, deleted: true });
         authored.push({ elementId: vp.id, field: F.deleted, value: "true" });
-        if (sheet?.kind === "sheet") write({ ...sheet, viewIds: sheet.viewIds.filter((v) => v !== vp.viewId) });
+        unplace(vp.viewId);
         break;
       }
       case "add_drawing_item": {

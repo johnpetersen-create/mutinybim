@@ -21,9 +21,11 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
-import { KIT_ENTRIES, RUNNER_CONTRACT, SLICE_FORMAT, runRunnerConformance, type ModelSlice } from "@permitzip/bim-script";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { KIT_ENTRIES, RUNNER_CONTRACT, SLICE_FORMAT, parseScriptOutput, runRunnerConformance, sliceModel, type ModelSlice } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { CONTAINER_PROBE_REPORT_SCHEMA, CONTAINER_PROBE_SOURCE, ContainerScriptRunner, DEFAULT_SCRIPT_RUNNER_IMAGE, containerArgs, containerMemoryMb, containerProbeProblem, type ContainerProbeReport } from "@permitzip/bim-script-runner/container";
+import { ONE_ANSWER, READ_CLASHES, hardClashes, hollowUnitModel } from "./fixtures/hollow-unit";
 
 const IMAGE = process.env.MUTINYBIM_SCRIPT_RUNNER_IMAGE ?? DEFAULT_SCRIPT_RUNNER_IMAGE;
 const REQUIRED = process.env.MUTINYBIM_SCRIPT_CONTAINER === "required";
@@ -120,6 +122,15 @@ describe("container-sealed", () => {
       expect(PART).toContain("defineScript");
       const result = await runner.run({ source: PART, scriptHash: "sha256:container-sealed", values: {}, slice: EMPTY });
       expect(result).toMatchObject({ ok: true, output: { kind: "part_types" } });
+    }, 120_000);
+
+    it("reads a modeled part's solid in the container, as the host does", async () => {
+      installFirstPartyAddOns();
+      const runner = new ContainerScriptRunner({ image: IMAGE, workDir: join(dir, "requests") });
+      const result = await runner.run({ source: READ_CLASHES, scriptHash: "sha256:container-solid", values: {}, slice: sliceModel(hollowUnitModel("sealed"), { all: true }) });
+      expect(result).toMatchObject({ ok: true });
+      const output = result.ok ? parseScriptOutput(result.output) : null;
+      expect(hardClashes(output?.kind === "edits" ? output.report?.[0]?.value : null)).toEqual(ONE_ANSWER);
     }, 120_000);
 
     it("keeps an escaped script and the kit's conformance suite from a server a container with a network does reach", async () => {

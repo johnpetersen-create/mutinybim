@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTable } from "./showcase-table";
 import { elementsOfKind, SPACE_ROLE_KEY, type AnalyticalSurface, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { compileModelToEpJson, sharedReturnReview } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
@@ -96,8 +97,8 @@ export function showcaseReturnPlenumSheet(model: ModelState): readonly Command[]
       study.returnReview ?? "Check room exhaust and make-up air separately. The return path alone does not establish whether recirculation is permitted.",
       "A script draws one with thermal.returnPlenum(ctx, { rooms, outline, ceilingHeight, depth, number }). A room that returns in duct is named in ductedRooms.",
     ]),
-    note("path", 45, 80, 280, `RETURN PATH OF ${study.airLoopName.replace(/^RTU_/, "")}`, ["Room | Return air goes", ...study.rooms.map((r) => `${r.label} | ${r.through === "plenum" ? "through PL-1" : r.through}`)]),
-    note("sides", 345, 80, 410, "THE PLENUM'S SIDES", [
+    showcaseTable(RETURN_PLENUM_SHEET, "note-m309-path", 4, 45, 80, 280, `RETURN PATH OF ${study.airLoopName.replace(/^RTU_/, "")}`, ["Room | Return air goes", ...study.rooms.map((r) => `${r.label} | ${r.through === "plenum" ? "through PL-1" : r.through}`)]),
+    showcaseTable(RETURN_PLENUM_SHEET, "note-m309-sides", 4, 345, 80, 410, "THE PLENUM'S SIDES", [
       "No. | Side | Area, ft² (m²) | Faces | Boundary | Assembly in the export",
       ...study.sides.map((s, i) => `${i + 1} | ${s.side} | ${s.areaFt2.toFixed(0)} (${convert(s.areaFt2, "ft2", "m2").toFixed(1)}) | ${s.faces} | ${s.boundary} | ${s.assembly}`),
       "The floor is each room's own ceiling and the top is each upper room's own floor, so heat crosses to the right room. An outside wall takes the assembly of the solid room wall it continues. Over a partition no heat is taken to cross.",

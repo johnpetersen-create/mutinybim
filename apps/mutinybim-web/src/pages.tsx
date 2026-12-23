@@ -26,7 +26,7 @@ import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, t
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
-import { formatWhen, page, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
+import { formatWhen, page, REVIEW_PAGE_WORDS, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
 
 function frameUser(user: UserRow): FrameUser {
   return { displayName: user.display_name, email: user.email, scheme: user.color_scheme, waitingApprovals: waitingApprovalsOf(user.id) };
@@ -1764,7 +1764,8 @@ const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state, returned = false }: { state: PendingApproval["state"]; returned?: boolean }) {
+function ApprovalBadge({ state, returned = false, outdated = false }: { state: PendingApproval["state"]; returned?: boolean; outdated?: boolean }) {
+  if (outdated && state === "waiting") return <Badge variant="secondary">Out of date</Badge>;
   return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
 
@@ -1776,13 +1777,31 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
         Approve
       </Button>
       <Button type="submit" name="decision" value="decline" variant="outline">
-        Decline
+        {stale ? "Dismiss" : "Decline"}
       </Button>
     </form>
   );
 }
 
+/** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
+function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
+  if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
+  const review = <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>{outdated ? "See what changed" : "Review before and after"}</a></Button>;
+  return (
+    <>
+      <CardDescription>{outdated ?? REVIEW_PAGE_WORDS}</CardDescription>
+      {outdated ? (
+        <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
+          <Button type="submit" name="decision" value="decline" size="sm" variant="outline">Dismiss</Button>
+          {review}
+        </form>
+      ) : review}
+    </>
+  );
+}
+
 export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [], unavailable = false): string {
+  const outdated = new Map(waitingApprovalsOf(user.id).map((w) => [w.id, w.outdated]));
   return page(
     <>
       <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
@@ -1806,14 +1825,14 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
                   </CardDescription>
                 </CardHeader>
                 {item.outcome ? <CardDescription>{item.outcome}</CardDescription> : null}
-                {item.kind === "retry" && approvalPlanEvidence(item.landing) ? <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review before and after</a></Button> : <ApprovalButtons item={item} />}
+                <ApprovalListActions item={item} outdated={outdated.get(item.id)} />
               </Card>
             </li>
           ))}
@@ -1888,7 +1907,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={stale} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.

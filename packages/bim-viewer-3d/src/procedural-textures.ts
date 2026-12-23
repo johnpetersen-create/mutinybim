@@ -6,8 +6,10 @@ import { getDeviceBudgets } from "./device-profile";
 /**
  * Deterministic, zero-asset procedural PBR texture maps (`map` + `bumpMap`)
  * for architectural and building materials. Generated once per (pattern, color)
- * on an offscreen HTMLCanvasElement and LRU-bounded so long multi-model
- * sessions never accumulate GPU/canvas backing stores indefinitely.
+ * on an offscreen HTMLCanvasElement. A pattern lasts as long as a material
+ * draws with it. Unused ones are kept for reuse up to a limit, oldest out
+ * first, so long multi-model sessions never accumulate GPU/canvas backing
+ * stores indefinitely.
  * Safe in headless/Node environments (returns null when `document` is absent).
  */
 
@@ -18,6 +20,8 @@ export interface ProceduralMaps {
 }
 
 const CACHE = new Map<string, ProceduralMaps | null>();
+/** How many materials, not yet disposed, draw with each pattern. */
+const USES = new WeakMap<ProceduralMaps, number>();
 
 /** A tile material laid as half-round roof courses (barrel, mission or Spanish tile), not a flat grid. */
 export const BARREL_TILE_ID = /(barrel|mission|spanish)[_ -]?(roof[_ -]?)?tile|clay[_ -]barrel/i;
@@ -35,9 +39,43 @@ function disposeProceduralMaps(maps: ProceduralMaps | null): void {
   }
 }
 
+/** Patterns kept before unused ones are released. Those in use are never released, even past it. */
+function patternLimit(): number {
+  return getDeviceBudgets().tier === "constrained" ? 32 : 64;
+}
+
+/** Release unused patterns, oldest first, until at most `limit` are left or the rest are in use. */
+function releaseUnusedPatterns(limit: number, keep?: ProceduralMaps): void {
+  if (CACHE.size <= limit) return;
+  for (const [key, maps] of CACHE) {
+    if (maps && (maps === keep || USES.has(maps))) continue;
+    CACHE.delete(key);
+    disposeProceduralMaps(maps);
+    if (CACHE.size <= limit) return;
+  }
+}
+
+/** Keep a pattern's images until `material`, which draws with them, is disposed. */
+export function holdProceduralMaps(maps: ProceduralMaps, material: THREE.Material): void {
+  USES.set(maps, (USES.get(maps) ?? 0) + 1);
+  const release = () => {
+    material.removeEventListener("dispose", release);
+    const left = (USES.get(maps) ?? 1) - 1;
+    if (left > 0) USES.set(maps, left);
+    else USES.delete(maps);
+    releaseUnusedPatterns(patternLimit());
+  };
+  material.addEventListener("dispose", release);
+}
+
+/** More patterns are kept than the limit allows, so materials that are no longer drawn should be disposed. */
+export function proceduralPatternsOverLimit(): boolean {
+  return CACHE.size > patternLimit();
+}
+
+/** Release every pattern that no material draws with. */
 export function clearProceduralTextureCache(): void {
-  for (const maps of CACHE.values()) disposeProceduralMaps(maps);
-  CACHE.clear();
+  releaseUnusedPatterns(0);
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -396,14 +434,7 @@ export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, col
     bumpScale,
   };
   CACHE.set(key, maps);
-  const maxEntries = constrained ? 32 : 64;
-  while (CACHE.size > maxEntries) {
-    const oldest = CACHE.keys().next();
-    if (oldest.done) break;
-    const evicted = CACHE.get(oldest.value) ?? null;
-    CACHE.delete(oldest.value);
-    disposeProceduralMaps(evicted);
-  }
+  releaseUnusedPatterns(patternLimit(), maps);
   return maps;
 }
 

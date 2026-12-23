@@ -17,6 +17,9 @@ export default defineScript({
       routes.branch(ctx, { ...run, id, trunk: main.segment(1), size: routes.round(inch(6)),
         fittings: { branch_round: { family } }, points: [at(x, 0), at(x, 6)] });
     }
+    // Offset the branch at the conical tap. The first elbow must clear the collar.
+    ctx.edit({ type: "drag_run", elementId: "saddle-flare-s1", reroute: true, delta: { x: 0, y: 0, z: -609.6 } });
+    ctx.report("Branch after the drop", ctx.model.get("saddle-flare-s1"));
     ctx.report("Hosted taps", routes.hostedOn(ctx, main.segment(1)));
     ctx.label("Compare round takeoff seats on a 12 in main");
   },

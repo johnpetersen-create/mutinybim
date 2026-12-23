@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
+import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -29,6 +29,7 @@ export function readMaterialLayerSet(raw: unknown): MaterialLayerSetRead {
     if (!isRecord(l) || typeof l.materialId !== "string" || l.materialId.length === 0) return { ok: false, reason: `layer ${i + 1} of ${raw.id} names no material` };
     if (typeof l.thicknessMm !== "number" || !Number.isFinite(l.thicknessMm) || l.thicknessMm < 0) return { ok: false, reason: `layer ${i + 1} of ${raw.id} needs a thickness of 0 mm or more` };
     if (l.function !== undefined && typeof l.function !== "string") return { ok: false, reason: `layer ${i + 1} of ${raw.id} has a function that isn't text` };
+    if (l.studSpace !== undefined && typeof l.studSpace !== "boolean") return { ok: false, reason: `layer ${i + 1} of ${raw.id} has a studSpace that isn't true or false` };
     if (typeof l.function === "string" && !(KNOWN_MATERIAL_LAYER_FUNCTIONS as readonly string[]).includes(l.function)) unknownFunctions.push(l.function);
     layers.push({ ...l, materialId: l.materialId, thicknessMm: l.thicknessMm, ...(typeof l.function === "string" ? { function: l.function } : {}) });
   }
@@ -62,6 +63,78 @@ export function layerSetOf(
     }
   }
   return layerSetIn(elements, ref, undefined, catalogue);
+}
+
+/** The material category that says a layer is framing members with space between them. */
+export const FRAMING_MATERIAL_CATEGORY = "framing";
+/** A layer read as stud space by its material alone is at least this deep, 1 1/2 in.: the least a stud is. A sheet called framing isn't hollow. */
+const LEAST_STUD_MM = 38;
+
+/**
+ * Whether a layer is stud space: framing members with open or insulated space between them, where a post, a pipe or
+ * a box can stand. The layer's own `studSpace` decides. Without it, a layer at least 1 1/2 in. deep whose material's
+ * category is `framing` is. A layer's function says nothing of it: masonry, concrete and sheathing are `structure` too.
+ */
+export function isStudSpaceLayer(elements: Readonly<Record<string, BimElement>>, layer: MaterialLayer): boolean {
+  return layer.studSpace ?? (layer.thicknessMm >= LEAST_STUD_MM && materialIn(elements, layer.materialId)?.category?.trim().toLowerCase() === FRAMING_MATERIAL_CATEGORY);
+}
+
+/** Layers fit an element when they and it differ by at most this, mm… */
+export const LAYER_TOLERANCE_MM = 10;
+/** …or this share of its thickness, whichever is more. */
+export const LAYER_TOLERANCE_SHARE = 0.02;
+
+/** How far an element's layers may be from its body: 10 mm, or 2 % of its thickness when that is more. */
+export function layerToleranceMm(thicknessMm: number): number {
+  return Math.max(LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE * Math.abs(thicknessMm));
+}
+
+/** Two layer thicknesses this close (mm) are the same. */
+const SAME_THICKNESS_MM = 0.01;
+
+/** One material layer's place across a wall: `outerMm` is its exterior edge, `innerMm` its interior one, from the centre line, positive to the left of start → end. */
+export interface LayerBand {
+  readonly layer: MaterialLayer;
+  readonly outerMm: number;
+  readonly innerMm: number;
+}
+
+/**
+ * Where a wall's material layers lie across it, exterior (first) layer first, layers of 0 mm left out. The one place
+ * that says which way a wall's layers run: plans, sections and the clash checks all read it.
+ *
+ * Null when it can't be said without guessing: the wall names no layer set, the layers don't add up to `widthMm`
+ * (within `layerToleranceMm`, the check IFC import and export make), or neither the wall nor its type says which
+ * face the first layer is on (`material.exterior_side`). Layers as thick in the same order from both faces need no
+ * side: `sided` is then false, and a layer may be the one at its mirrored place.
+ */
+export function layerBandsMm(elements: Readonly<Record<string, BimElement>>, el: BimElement, widthMm: number): { readonly bands: readonly LayerBand[]; readonly sided: boolean } | null {
+  const layers = layerSetOf(elements, el)?.layers.filter((l) => l.thicknessMm > 0) ?? [];
+  if (layers.length === 0) return null;
+  const total = layers.reduce((sum, l) => sum + l.thicknessMm, 0);
+  if (Math.abs(total - widthMm) > layerToleranceMm(widthMm)) return null;
+  const side = elementTypeValue(elements, el, MATERIAL_EXTERIOR_SIDE_KEY);
+  const sided = side === "left" || side === "right";
+  const inwards = [...layers].reverse();
+  if (!sided && layers.some((l, i) => Math.abs(l.thicknessMm - (inwards[i]?.thicknessMm ?? 0)) > SAME_THICKNESS_MM)) return null;
+  const towards = side === "right" ? -1 : 1;
+  // From the stated face inward; with no side, the layers sit centred, so they read the same either way round.
+  let from = sided ? widthMm / 2 : total / 2;
+  const bands = layers.map((layer) => {
+    const outerMm = towards * from;
+    from -= layer.thicknessMm;
+    return { layer, outerMm, innerMm: towards * from };
+  });
+  return { bands, sided };
+}
+
+/**
+ * Where a wall's material layers meet, as distances from its centre line, positive to the left of start → end, the
+ * exterior (first) layer's joint first: the inner edges of `layerBandsMm`. Empty when that is null.
+ */
+export function layerJointOffsetsMm(elements: Readonly<Record<string, BimElement>>, el: BimElement, widthMm: number): readonly number[] {
+  const bands = layerBandsMm(elements, el, widthMm)?.bands ?? [];
+  return bands.slice(0, -1).map((b) => b.innerMm).filter((offset) => Math.abs(offset) < widthMm / 2);
 }
 
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */

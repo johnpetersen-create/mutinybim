@@ -69,10 +69,10 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
 
     // Realistic commercial cooling load intensities (10..60 Btu/h·ft²), but for one full conference room.
     // 201 Conference by hand, 5.486 m × 6.401 m = 35.1 m² (378 ft²), 18.9 people at the use's 50 per 1,000 ft²:
-    //   people 18.9 × (73 + 59) W = 2,495; sun 1,250; lights and plug 15.1 W/m² = 530; envelope and glass 466;
-    //   infiltration 381: 5,122 W in the room, 46.2 Btu/h·ft².
+    //   people 18.9 × 108 W (seated and quiet) = 2,041; sun 1,250; lights and plug 15.1 W/m² = 530; envelope and glass 466;
+    //   infiltration 381: 4,668 W in the room, 42.1 Btu/h·ft².
     //   Ventilation rounds up to 19 people. Outdoor air 19 × 5 + 378 × 0.06 = 117.68 cfm (118 displayed):
-    //   499 W sensible + 1,449 W latent adds 17.6 Btu/h·ft² for 63.8 combined. Equipment is unspecified.
+    //   499 W sensible + 1,449 W latent adds 17.6 Btu/h·ft² for 59.7 combined. Equipment is unspecified.
     const rooms = showcaseCooling(showcase)
     const sum = rooms.reduce((total, room) => total + room.btuh, 0)
     const values = rooms.map(({ density }) => Math.round(density * 100) / 100)
@@ -83,7 +83,7 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
       if (room.id !== 'sp-201') expect(room.density).toBeLessThanOrEqual(60)
     }
     expect(all.stats.peakSpace).toBe('201 CONFERENCE')
-    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(63.8, 1)
+    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(59.7, 1)
     expect(all.stats.totalBtuh).toBe(Math.round(sum))
     expect(Number(all.stats.totalTons)).toBeCloseTo(sum / 12_000, 2)
     // The density counts the outdoor air, so the key and the summary say so.
@@ -92,8 +92,9 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    // The seven rooms' own peaks: 810.34 + 2,665.97 + 6,421.87 + 590.15 + 7,069.33 + 623.69 + 3,430.86 = 21,612.21 W.
-    expect(Number(all.stats.totalTons)).toBeCloseTo(6.15, 2)
+    // The seven rooms' own peaks: 802.78 + 2,639.09 + 6,277.87 + 586.11 + 6,615.76 + 616.13 + 3,403.98 = 20,941.72 W.
+    // Each is 12 W a person lower than with the earlier 132 W a person, and 24 W a person lower in 201.
+    expect(Number(all.stats.totalTons)).toBeCloseTo(5.95, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
     expect(all.stats.peakBtuhPerFt2).toBe(Math.max(...values))

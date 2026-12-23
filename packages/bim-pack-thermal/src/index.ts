@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export * from "./internal-loads";
+export * from "./gain-inputs";
 export * from "./gain-schedules";
 export * from "./epjson/compiler";
 export * from "./epjson/curves-and-schedules";
+export * from "./epjson/ventilation-export";
 export * from "./epjson/hvac-topology";
 export * from "./epjson/hvac-product-data";
 export * from "./epjson/cooling-capacity-table";
@@ -25,17 +27,21 @@ export * from "./epjson/hvac-report";
 export * from "./solver/eso-series";
 export * from "./solver/hvac-readback";
 export * from "./solver/unit-air-states";
+export * from "./solver/ventilation-readback";
 export * from "./solver/http-worker";
 export * from "./solver/native-design-day";
 export * from "./solver/analytical-design-day";
 export * from "./solver/room-airflow";
 export * from "./solver/unit-peak";
 export * from "./load-record";
+export * from "./saved-loads";
 export * from "./writeback";
 export * from "./unit-air-record";
 export * from "./pack";
 export * from "./climate";
 export * from "./code-limits";
 export * from "./energy-code-data";
+export * from "./ventilation-control";
+export * from "./ventilation-record";
 export * from "./epjson/glazed-wall";
 export * from "./design-air";

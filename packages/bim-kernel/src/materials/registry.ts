@@ -1,7 +1,8 @@
 import { parseHexColor } from "./luminance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, MaterialLayerSet, ModelState } from "../types";
+import type { RunFitting } from "../routing/types";
+import type { BimElement, ElementId, MaterialLayerSet, ModelState } from "../types";
 import { isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
@@ -176,19 +177,81 @@ export function assignedMaterialId(elements: Elements, el: BimElement): string |
   return typeof id === "string" ? id : null;
 }
 
-/** An explicit material on this instance overrides its part's individual finishes. */
+/** More fittings than this joined one straight to the next, with no run between them, is not a real joint: they keep their own look. */
+const MAX_JOINED_FITTINGS = 32;
+
+/**
+ * The material the runs around a fitting share: the straight it sits on (a tap, tee or valve) and the piece at each
+ * opening. A fitting joined straight to this one is read through to its own runs, unless it has a finish of its own.
+ * Null when two differ, when one has none, or when it joins no run. Parts it meets don't count.
+ */
+function joinedRunMaterial(elements: Elements, fitting: RunFitting, packSet: PackSet): MaterialDef | null {
+  const seen = new Set<string>([fitting.id]);
+  const open = [fitting];
+  let shared: MaterialDef | null = null;
+  for (let f = open.pop(); f !== undefined; f = open.pop()) {
+    for (let i = f.host ? -1 : 0; i < f.ports.length; i++) {
+      const id = i < 0 ? f.host?.segmentId : f.ports[i]?.link?.elementId;
+      const el = id === undefined || seen.has(id) ? undefined : elements[id];
+      if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") continue;
+      seen.add(el.id);
+      const ref = instanceMaterialId(el);
+      if (ref === null) {
+        if (el.kind === "run_segment" || seen.size > MAX_JOINED_FITTINGS) return null;
+        open.push(el);
+        continue;
+      }
+      const mat = materialIn(elements, ref, packSet);
+      if (!mat || (shared && shared.id !== mat.id)) return null;
+      shared = mat;
+    }
+  }
+  return shared;
+}
+
+/**
+ * The fittings whose look can change when this run piece's finish does (`joinedRunMaterial`, read the other way): the
+ * ones it joins, and on through fittings with no finish of their own. For a display that redraws only what changed.
+ */
+export function fittingsShowingFinishOf(elements: Elements, id: ElementId): ElementId[] {
+  const seen = new Set<string>([id]);
+  const out: ElementId[] = [];
+  const open = [id];
+  for (let at = open.pop(); at !== undefined; at = open.pop()) {
+    const el = elements[at];
+    const joined = el?.kind === "run_segment"
+      ? [el.links.start?.elementId, el.links.end?.elementId, ...el.branches]
+      : el?.kind === "run_fitting" ? el.ports.map((p) => p.link?.elementId) : [];
+    for (const next of joined) {
+      if (next === undefined || seen.has(next)) continue;
+      seen.add(next);
+      const fitting = elements[next];
+      if (fitting?.kind !== "run_fitting" || instanceMaterialId(fitting) !== null) continue;
+      out.push(next);
+      open.push(next);
+    }
+  }
+  return out;
+}
+
+/**
+ * The material that covers this whole instance and overrides its part's individual finishes: the one set on it, else,
+ * for a run fitting, the one the runs it joins share (`joinedRunMaterial`). Every renderer and exporter reads it here,
+ * so an elbow looks the same on screen, in a still and in an export.
+ */
 export function instanceMaterial(
   model: Pick<ModelState, "elements">,
   el: BimElement,
   packSet: PackSet = activePackSet(),
 ): MaterialDef | null {
   const id = instanceMaterialId(el);
-  return id === null ? null : materialIn(model.elements, id, packSet);
+  if (id !== null) return materialIn(model.elements, id, packSet);
+  return el.kind === "run_fitting" ? joinedRunMaterial(model.elements, el, packSet) : null;
 }
 
 /**
  * Resolve the active MaterialDef for an element:
- * 1. `el.values["material.id"]` or its element type's `values["material.id"]`
+ * 1. `el.values["material.id"]`, else a run fitting's shared run finish, else its element type's `values["material.id"]`
  * 2. `column.material` (e.g. "concrete", "steel")
  * 3. null when unassigned
  */

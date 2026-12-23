@@ -114,6 +114,26 @@ describe("CAD drafting scripting API", () => {
     expect(kitExample("mechanical-details")?.source).toContain("drafting.calloutStack");
   });
 
+  it("passes drafting line tone through the script and kernel while keeping region fill separate", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        const view = drafting.view(ctx, { name: "Background linework" });
+        const from = { x: units.in(0), y: units.in(0) };
+        drafting.line(ctx, { view, id: "guide", from, to: { x: units.in(12), y: units.in(0) }, lineStyle: "thin", tone: "screened" });
+        drafting.region(ctx, { view, id: "infill", rect: { at: from, width: units.in(8), height: units.in(4) }, tone: "halftone" });
+      },
+    });
+    const slice = sliceModel(emptyModel(), script.manifest.reads, [], FEATURES);
+    const output = await runScript(script, { slice, values: {}, scriptHash: "line-tone" });
+    const model = applyOutput(emptyModel(), output);
+    expect(model.elements.guide).toMatchObject({ lineStyle: { weight: "thin", tone: "screened" } });
+    expect(model.elements.infill).toMatchObject({ fill: { tone: "halftone" } });
+    expect(model.elements.infill).not.toHaveProperty("lineStyle.tone");
+  });
+
   it("supports every geometry, annotation, modify, breakLine, catalog, and QA helper in one script", async () => {
     const script = defineScript({
       kind: "layout",

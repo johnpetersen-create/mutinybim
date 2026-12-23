@@ -33,6 +33,8 @@ export interface ImportExtrusion {
   readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
+  /** Both boundaries of this swept section were read without approximating any curves. */
+  readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
   readonly holes?: readonly (readonly ImportPoint[])[];
   /**
@@ -486,6 +488,11 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /**
+   * The height the file states for the floor (`Elevation`), mm, and how far above it (below: negative) the file's own
+   * placement puts the floor, before the linked model is moved. Absent: the file states none that can be read.
+   */
+  readonly stated?: { readonly elevationMm: number; readonly offsetMm: number };
 }
 
 /**

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTable } from "./showcase-table";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { builtinPartType, resolveConnectors, type Command, type ElementId, type ModelState, type PartTypeDefinition, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
@@ -127,7 +128,7 @@ export function showcasePlenumRooftopSheet(model: ModelState, run: SeedRunner): 
       `As placed, no coil load: ${before.reason ?? "none"}`,
       "The open return assumes room conditions. This study assumes zero relief at the unit. For units with relief, subtract that airflow from the return before mixing.",
     ]),
-    note("load", 140, "COIL LOAD AT THE UNIT'S PEAK HOUR", [
+    showcaseTable(sheetId, "note-m311-load", 3.2, 45, 140, 680, "COIL LOAD AT THE UNIT'S PEAK HOUR", [
       `Item | Load`,
       `Room, sensible | ${heat(peak.roomSensibleW)}`,
       `Room, latent | ${heat(peak.roomLatentW)}`,

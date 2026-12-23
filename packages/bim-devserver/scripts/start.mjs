@@ -45,10 +45,13 @@ async function start() {
         setup(builder) {
           // Keep source-relative paths for sheet fonts, the editor build,
           // bundled assets, the server's own project root and the scripts
-          // linked models run in their own processes (convert, read).
-          builder.onLoad({ filter: /(?:^|[\\/])(server|build|pdf|render-images|part-preview|linked-models|local-proposals)\.ts$/ }, async ({ path: file }) => ({
+          // linked models run in their own processes (convert, read, and the
+          // shared linked IFC reader's Fragments worker in bim-mcp).
+          // A quoted "import.meta.url" is a name, such as the script
+          // runner's own bundler setting, and stays as it is.
+          builder.onLoad({ filter: /(?:^|[\\/])(server|build|pdf|render-images|part-preview|linked-models|local-proposals)\.ts$|[\\/]linked-ifc[\\/]surfaces\.ts$/ }, async ({ path: file }) => ({
             loader: "ts",
-            contents: (await readFile(file, "utf8")).replaceAll("import.meta.url", JSON.stringify(pathToFileURL(file).href)),
+            contents: (await readFile(file, "utf8")).replaceAll(/(?<!["'`])\bimport\.meta\.url\b/g, JSON.stringify(pathToFileURL(file).href)),
           }));
         },
       }],

@@ -1,5 +1,7 @@
 'use client'
 
+import { hostLineOf } from '@permitzip/bim-kernel'
+import { doorLeafSweeps, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { ProjectBar, ToolDock, ToolTray } from './ribbon/Studio'
 import { WorkspaceBand, WorkspaceProvider } from './layout/Workspace'
 import { confirmedExportSource } from './export-3d/saved-export-source'
@@ -18,7 +20,7 @@ import TableProperties from 'lucide-react/icons/table-properties'
 import Wind from 'lucide-react/icons/wind'
 import X from 'lucide-react/icons/x'
 import ArrowLeft from 'lucide-react/icons/arrow-left'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, planReferenceViews, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
 import { siteContextImportCommand } from './lighting/site-context-import-command'
 import type { AtmosphereControlsValue } from './lighting/AtmosphereControlsPopover'
 import { atmosphereControlsFromView, viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
@@ -273,7 +275,7 @@ import type { ProvenanceBlockedEdit } from './checklist/ProvenanceOverrideDialog
 import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
-import { ZoomThroughNotice } from './ZoomThroughNotice'
+import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
 import { toolBlocker } from './tool-readiness'
 import { escapeLeavesField, leftFieldHint } from './escape-step'
 import { drawingToolStopsModelTool, stoppedByModelTool } from './tool-switch'
@@ -643,6 +645,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const openQuestion = useCallback((questionId: ElementId) => {
     setQuestionFocus({ questionId })
     setCoordinationOpen(true)
+  }, [])
+  const closeCoordination = useCallback(() => {
+    setCoordinationOpen(false)
+    setQuestionFocus(null)
   }, [])
   /** One loads engine per open model, advanced from each edit (k2-loads). */
   const [loadsLayer] = useState(() => new LoadsLayer())
@@ -1128,7 +1134,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [pendingMergeApprovals.count])
   const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
-  const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
+  const [gameWalking, setGameWalking] = useState(false)
+  const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
   const viewItemKey = open.kind === 'model' || open.kind === 'hub' ? null : `${open.kind}:${open.id}`
@@ -1353,7 +1360,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [viewer, liveStyle])
 
   const [walkDropMode, setWalkDropMode] = useState(false)
-  const [gameWalking, setGameWalking] = useState(false)
+  const [flying, setFlying] = useState(false)
+  useEffect(() => {
+    setFlying(false)
+    return viewer?.onGameFlightChange?.(setFlying)
+  }, [viewer])
 
   useEffect(() => {
     if (!viewer) {
@@ -1370,6 +1381,31 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     })
     return () => { unsub?.() }
   }, [viewer])
+
+  const [walkHint, setWalkHint] = useState('')
+  useEffect(() => {
+    if (!gameWalking || !viewer) return
+    return viewer.startWalkUse((door, elements) => {
+      if (door.kind !== 'opening') return null
+      const host = elements[door.hostId]
+      const wall = host && hostLineOf(host, elements)
+      if (!wall) return null
+      const dx = wall.end.x - wall.start.x
+      const dy = wall.end.y - wall.start.y
+      const length = Math.hypot(dx, dy)
+      const operation = resolveDoorOperation(door, elements)
+      const sweeps = doorLeafSweeps(door, elements) ?? []
+      if (!length || operation.startsWith('SWING_FIXED') || (!sweeps.length && operation !== 'ROLLINGUP')) return null
+      return { operation, sweeps, sectional: door.classId === 'arch.sectional_door', along: { x: dx / length, y: dy / length } }
+    }, setWalkHint)
+  }, [viewer, gameWalking])
+
+  const course = live3dOpen && openView?.viewType === 'three_d' ? openView.props?.walkCourse : undefined
+  const [reached, setReached] = useState(0)
+  useEffect(() => {
+    if (!gameWalking || !course || !viewer) return
+    return viewer.startWalkCourse(course, setReached)
+  }, [viewer, gameWalking, course, openView?.id])
 
   useEffect(() => {
     if (!walkDropMode) {
@@ -3398,17 +3434,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setMovingOrigin(true)
   }
   const saveLabel: SaveLabel = save.retrying > 0 || save.message ? 'not_saved' : save.pending > 0 ? 'saving' : 'saved'
-  const sectionsOnPlan = useMemo(
-    () =>
-      planOpen && openView
-        ? (index?.views ?? []).filter(
-            (v) =>
-              (v.viewType === 'section' || v.viewType === 'elevation') &&
-              (!v.props?.level || !openView.props?.level || v.props.level === openView.props.level),
-          )
-        : [],
-    [planOpen, openView, index],
-  )
+  /** The section and elevation marks the live plan shows: the ones the printed plan does. */
+  const sectionsOnPlan = useMemo(() => (planOpen && openView && documentsModel ? planReferenceViews(documentsModel, openView) : []), [planOpen, openView, documentsModel])
   const backSheet = returnSheet && open.kind === 'view' ? (index?.sheets.find((s) => s.id === returnSheet) ?? null) : null
   const openTitle =
     open.kind === 'model'
@@ -4237,6 +4264,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       toast.error(`Couldn't select ${label}. It may have nothing drawn yet; find it in the Loads list.`)
     })
   }
+  /** Asked when the person presses Reload on the new version notice: the newest state, not the last render's. */
+  const reloadWait = () => reloadWaitReason({
+    status,
+    save: sessionRef.current?.syncChannel()?.saveState() ?? save,
+    midTool: tool !== 'select' || drawingTool !== 'select' || inPlacePick || clickClaimerRef.current !== null,
+  })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
       {others.length > 0 && (
@@ -4622,6 +4655,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       </WorkspaceBand>
 
       <Workspace className="relative flex min-h-0 flex-1">
+        <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
         {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
@@ -5051,6 +5085,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onOpen3dView={(id) => openItem({ kind: 'view', id })}
               walkDropActive={walkDropMode}
               onWalkToggle={handleWalkToggle}
+              walkSession={socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem ? live : null}
             />
           )}
           {walkDropMode && viewer && live3dOpen && (
@@ -5082,7 +5117,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     size="sm"
                     variant="default"
                     className="h-6 px-2.5 text-xs"
-                    onClick={dropAtGroundFloor}
+                    onClick={(e) => {
+                      if (e.detail > 0) e.currentTarget.blur()
+                      dropAtGroundFloor()
+                    }}
                     data-testid="walk-drop-ground-floor"
                   >
                     Drop at Ground Floor
@@ -5603,22 +5641,49 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {gameWalking && !showDrawing && !planOpen && (
+            <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+              <div className="relative">
+                <div className="size-1.5 rounded-full border border-black/70 bg-white shadow" />
+                {walkHint && (
+                  <div role="status" data-testid="walk-use-hint" className="absolute left-1/2 top-20 flex w-max -translate-x-1/2 items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-medium text-white shadow">
+                    <kbd className="rounded bg-white px-1.5 font-bold text-black">E</kbd><span>{walkHint}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {gameWalking && course && (
             <div
-              className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
-              data-testid="walk-controls-hud"
-              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2) } : undefined}
+              className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[60%] items-center gap-2 rounded-lg border bg-background/95 px-3 py-2 text-sm text-foreground shadow-md"
+              role="status"
+              data-testid="walk-course-progress"
             >
-              <span className="font-semibold">WASD / Arrows</span> Move
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Click or Drag</span> Look
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Shift</span> Sprint
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">C</span> Crouch
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Scroll</span> Speed
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Esc</span> Exit
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{reached} / {course.checkpoints.length}</span>
+              <strong className="truncate">{course.checkpoints[reached]?.label ?? 'Course complete'}</strong>
+            </div>
+          )}
+          {gameWalking && !showDrawing && !planOpen && (
+            <div
+              className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[62%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 text-center rounded-xl border border-white/20 bg-black/70 px-3.5 py-1.5 text-xs text-white shadow-md backdrop-blur-sm"
+              data-testid="walk-controls-hud"
+              style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2), maxWidth: `calc(100% - ${propertiesWidth + 24}px)` } : undefined}
+            >
+              <span><strong>WASD / Arrows</strong> Move</span>
+              <span><strong>Move pointer or swipe</strong> Look</span>
+              <span><strong>Click</strong> Lock cursor</span>
+              <span><strong>Pinch</strong> Zoom</span>
+              <span><strong>Wheel</strong> Speed</span>
+              {flying ? (
+                <span role="status"><strong>Flying</strong> · Look up or down as you move forward · Space rise · Shift descend · Double-tap Space to land</span>
+              ) : (
+                <>
+                  <span><strong>Space</strong> Jump · Double-tap to fly</span>
+                  <span><strong>Shift</strong> Sprint</span>
+                </>
+              )}
+              <span><strong>E</strong> Use</span>
+              <span><strong>C</strong> Crouch</span>
+              <span><strong>Esc</strong> Exit</span>
             </div>
           )}
           {!gameWalking && toolHint && !dragHint && !blocker && (
@@ -5626,7 +5691,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {showDrawing && <TrackpadHint />}
           {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen && !gameWalking} />}
-          {viewer && !showDrawing && !scheduleGridOpen && !gameWalking && <ZoomThroughNotice viewer={viewer} />}
           {backSheet && !showDrawing && !drawingSection && !scheduleGridOpen && (
             <Button size="sm" variant="secondary" className="absolute left-3 top-3 shadow-sm" onClick={() => openItem({ kind: 'sheet', id: backSheet.id })} data-testid="back-to-sheet">
               <ArrowLeft data-icon="inline-start" />
@@ -5976,9 +6040,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       }
                     }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
-                    onClose={() => setCoordinationOpen(false)}
+                    onClose={closeCoordination}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
-                      setCoordinationOpen(false)
+                      closeCoordination()
                       openMergeReview()
                     } : undefined}
                     questions={{

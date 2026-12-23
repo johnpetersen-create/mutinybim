@@ -269,7 +269,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(resolveBlockTableScheduleView(model, "ventilation")?.viewId).toBe("view-sched-space-thermal");
   });
 
-  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one heat-balance engine", async () => {
+  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one quick estimate", async () => {
     const solver = new AnalyticalDesignDaySolver();
     const solved = await solver.solve({ model });
     expect(solved.status).toBe("succeeded");
@@ -355,7 +355,21 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(envBlock.text).toContain("REVIEW");
     expect(asmBlock.text).toContain("HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
     expect(asmBlock.text).toContain("DESIGN STUDIO");
+    expect(asmBlock.text).toMatch(/^104 .*\| 06:00–21:00 \(20–100%\) \[Unit\] \|/m);
+    expect(asmBlock.text).toMatch(/^218 .*\| All day \[Room\] \|/m);
+    expect(asmBlock.text).toMatch(/^101 .*\| All day \[None\] \|/m);
     expect(asmBlock.text).toContain(report.simulationBasis.epJsonShortDigest);
+
+    // Every Showcase use is a built-in one, so there is nothing to say about matching.
+    expect(asmBlock.text).not.toMatch(/another library|not recognized/);
+    const withUse = (id: string, name: string) => {
+      const space = model.elements[id];
+      if (space?.kind !== "space") throw new Error(`no space ${id}`);
+      return { [id]: { ...space, use: { libraryId: "example-code-table", useId: "example.use", name } } };
+    };
+    const own = renderLoadAssumptionsTable({ ...model, elements: { ...model.elements, ...withUse("sp-103", "Office spaces"), ...withUse("sp-104", "Maker space"), ...withUse("sp-105", "Maker space") } }, { kind: "model" }).text;
+    expect(own).toContain('Uses from another library take the defaults of a built-in use: "Office spaces" as "Office space" (103).');
+    expect(own).toContain(`Use not recognized: The use "Maker space" doesn't match a built-in use. (104, 105) General defaults stand in`);
 
     const calcRes = builtinCalcRegistry().run({ calc: "mech.building_envelope_summary", inputs: {}, model });
     expect(calcRes.ok).toBe(true);

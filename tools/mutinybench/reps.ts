@@ -106,6 +106,11 @@ export interface PassK {
   readonly requests: readonly RequestReps[];
   readonly families: readonly FamilyReps[];
   readonly totals: { readonly requests: number; readonly runs: number; readonly passes: number; readonly pass_k: number };
+  /** What the score was checked against (the bank's and any overlay's `<alg>:<hex>` digest), written by `check`. */
+  readonly sources?: {
+    readonly bank: { readonly name: string; readonly digest: string | null; readonly count: number | null };
+    readonly overlay: { readonly name: string; readonly digest: string | null; readonly count: number | null; readonly replaced: number } | null;
+  };
 }
 
 const counted = (attribution: string) => attribution === "agent" || attribution === "timeout";

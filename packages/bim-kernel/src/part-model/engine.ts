@@ -374,7 +374,8 @@ export function partThroughRings(pieces: readonly HollowPrism[]): readonly Hollo
   return throughRings.get(pieces) ?? [];
 }
 
-const clashPieces = new Map<string, readonly HollowPrism[] | null>();
+type ClashGeometry = { kind: "prisms" | "loft envelopes"; pieces: readonly HollowPrism[] };
+const clashPieces = new Map<string, ClashGeometry | null>();
 
 /**
  * Exact material of a hollow extrusion, independent of the mesh provider's
@@ -402,19 +403,81 @@ export function partClashPrisms(
   values: Readonly<Record<string, ParamValue>> = {},
   detail: DetailLevel = "fine",
 ): readonly HollowPrism[] | null {
+  const geometry = partClashGeometry(def, values, detail);
+  return geometry?.kind === "prisms" ? geometry.pieces : null;
+}
+
+/** Cache the exact result or, only without a solid engine, a conservative enclosure. */
+export function partClashGeometry(
+  def: PartTypeDefinition,
+  values: Readonly<Record<string, ParamValue>> = {},
+  detail: DetailLevel = "fine",
+): ClashGeometry | null {
   const model = def.model;
   if (!model) return null;
   const key = partMeshKey(def, values, detail);
   const hit = recent(clashPieces, key);
   if (hit !== undefined) return hit;
-  let result: readonly HollowPrism[] | null = null;
+  let result: ClashGeometry | null = null;
   if (model.features.every((f) => f.kind === "extrude" || f.kind === "loft" || f.kind === "mirror" || f.kind === "pattern")) {
     const bodies = isPartModel3(model)
       ? posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0)
       : [{ program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
-    result = assemblyPrisms(bodies);
+    const exact = assemblyPrisms(bodies);
+    if (exact) result = { kind: "prisms", pieces: exact };
+    else if (!provider && "schema" in model && model.schema === 2 && bodies[0] &&
+      model.features.every(f => f.kind === "loft" && !f.visibility) &&
+      model.sketches.every(s => s.entities.every(e => e.kind === "line"))) {
+      const pieces = loftEnvelopes(bodies[0].program.steps);
+      if (pieces) result = { kind: "loft envelopes", pieces };
+    }
   }
   return remember(clashPieces, key, result);
+}
+
+/**
+ * Each end rectangle contains the entire polygon, including samples taken
+ * along its edges. Every triangle joining the ends therefore lies inside
+ * their convex hull, regardless of corner pairing. Never expose these
+ * envelopes as exact material, a tunnel or pre-mesh drawing geometry.
+ */
+function loftEnvelopes(steps: readonly SolidStep[]): HollowPrism[] | null {
+  const pieces: HollowPrism[] = [];
+  for (const step of steps) {
+    if (step.operation !== "join" || step.transform || step.op.kind !== "loft" || step.op.sections.length !== 2) return null;
+    const [a, b] = step.op.sections;
+    if (!a || !b || a.frame.normal.some((v, i) => v !== b.frame.normal[i])) return null;
+    // Sketch frames share fixed UV axes. Enclose both the design coordinates
+    // and the Float32 stations used by the mesher. Moving an end out by d
+    // can shift a sloped face by at most d times the largest side slope.
+    const axis = ([0, 1, 2] as const).find(i => a.frame.normal[i] !== 0);
+    if (axis === undefined) return null;
+    const first = a.frame.origin[axis], last = b.frame.origin[axis];
+    const span = Math.abs(last - first);
+    if (!(span > 0)) return null;
+    const drift = Math.max(Math.abs(Math.fround(first) - first), Math.abs(Math.fround(last) - last));
+    const bounds = (section: typeof a) => {
+      let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+      for (const [u, v] of section.loop) {
+        left = Math.min(left, u, Math.fround(u));
+        right = Math.max(right, u, Math.fround(u));
+        bottom = Math.min(bottom, v, Math.fround(v));
+        top = Math.max(top, v, Math.fround(v));
+      }
+      return [left, right, bottom, top] as const;
+    };
+    const start = bounds(a), end = bounds(b);
+    if ([start, end].some(([l, r, lo, hi]) => !(l < r && lo < hi))) return null;
+    const slopes = ([0, 1, 2, 3] as const).map(i => Math.abs(start[i] - end[i]) / span);
+    const pad = 2 * drift * Math.max(...slopes);
+    const cap = (section: typeof a, [l, r, lo, hi]: typeof start, offset: number) => [
+      inFrame(section.frame, l - pad, lo - pad, offset), inFrame(section.frame, r + pad, lo - pad, offset),
+      inFrame(section.frame, r + pad, hi + pad, offset), inFrame(section.frame, l - pad, hi + pad, offset),
+    ];
+    const move = drift * Math.sign(last - first) * a.frame.normal[axis];
+    pieces.push([cap(a, start, -move), cap(b, end, move)]);
+  }
+  return pieces.length ? pieces : null;
 }
 
 /**

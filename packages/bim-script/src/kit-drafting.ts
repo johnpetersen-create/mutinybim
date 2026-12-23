@@ -93,6 +93,8 @@ export interface DraftStyleSpec {
   readonly lineStyle?: DetailLineStyleId;
   readonly weight?: LineWeight2D;
   readonly pattern?: LinePattern;
+  /** Line ink for background and foreground details. For regions this controls the fill only. */
+  readonly tone?: RegionTone;
   readonly category?: DraftingCategory;
   readonly group?: string;
 }
@@ -597,6 +599,7 @@ function styleProps(spec: DraftStyleSpec): {
     ...named,
     ...(spec.weight ? { weight: spec.weight } : {}),
     ...(spec.pattern ? { pattern: spec.pattern } : {}),
+    ...(spec.tone !== undefined ? { tone: spec.tone } : {}),
   };
   return {
     ...(Object.keys(lineStyle).length > 0 ? { lineStyle } : {}),
@@ -953,7 +956,7 @@ export const drafting = {
         ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
         ...(spacingMm !== undefined ? { spacingMm } : {}),
       },
-      ...styleProps(spec),
+      ...styleProps({ ...spec, tone: undefined }),
     });
     return itemId;
   },

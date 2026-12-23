@@ -15,6 +15,8 @@ import { leaderPrimitives, leaderPrims } from "./annotations";
  */
 export interface TextBlock {
   readonly itemId: string;
+  /** Distinguish authored notes from field tables. Older scenes omit this marker. */
+  readonly sourceShape?: "text" | "field_block";
   /** Box top-left, paper mm. */
   readonly origin: Vec2;
   /** Degrees, clockwise on paper, about `origin`. */
@@ -71,6 +73,7 @@ export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, unit
   if (!resolved) return null;
   return {
     itemId: item.id,
+    sourceShape: "text",
     origin: noteOrigin(resolved, toPaper),
     rotation: resolved.note.box.rotation,
     layout: layoutResolved(resolved),

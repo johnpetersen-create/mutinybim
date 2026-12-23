@@ -578,7 +578,7 @@ export class InMemoryBranchHost {
         if (revision - last < every) return;
         last = revision;
         // Off the commit path: the commit is already durable; a failed checkpoint is logged and retried at the next interval.
-        this.checkpoint(modelId).catch((err) => console.error("[bim-sync] copy checkpoint failed; will try again at the next interval", { modelId, revision, err }));
+        this.checkpoint(modelId).catch((err: unknown) => console.error("[bim-sync] copy checkpoint failed; will try again at the next interval", { modelId, revision, err }));
       });
     }
     // Only a successfully opened copy should retain a registry listener.

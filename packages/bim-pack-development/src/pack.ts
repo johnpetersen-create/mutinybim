@@ -18,6 +18,8 @@ const proFormaInput = z
     costSourceId: z.string().trim().min(1).max(200).optional(),
     /** The company reading (the host fills it from the session). */
     reader: z.string().trim().min(1).max(200).optional(),
+    /** Which hard cost to use when there are two. Absent: the cost per area. */
+    hardCostFrom: z.enum(["cost_per_area", "priced_quantities"]).optional(),
   })
   .strict();
 
@@ -25,10 +27,10 @@ const moneyValue = (key: string, label: string, m: MoneyAmount | null): CalcValu
 
 export const PRO_FORMA_CALC = defineCalc({
   id: "development.pro_forma",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "development",
   title: "Development pro forma",
-  summary: "Net operating income, value at the recorded cap rate, hard and total cost, margin and yield on cost, from the model's program areas and deal assumptions, priced with your own price list (the model's quantities when it prices them, else cost per m²).",
+  summary: "Net operating income, value at the recorded cap rate, hard and total cost, margin and yield on cost, from the model's program areas and deal assumptions, priced with your own price list. Hard cost is the cost per m²; ask for priced_quantities to use the quantities drawn so far instead. An input nobody recorded is named, never read as zero without a word.",
   codeFamily: null,
   needsModel: true,
   input: proFormaInput,
@@ -37,7 +39,7 @@ export const PRO_FORMA_CALC = defineCalc({
     if (!ctx.model) {
       return { values: [], steps: [], issues: [{ severity: "error", message: "The pro forma reads the model's program areas and assumptions; open a model first.", cite: [] }], detail: null };
     }
-    const r: ProFormaResult = proForma(ctx.model, { ...(input.costSourceId ? { costSourceId: input.costSourceId } : {}), ...(input.reader ? { reader: input.reader } : {}) });
+    const r: ProFormaResult = proForma(ctx.model, { ...(input.costSourceId ? { costSourceId: input.costSourceId } : {}), ...(input.reader ? { reader: input.reader } : {}), ...(input.hardCostFrom ? { hardCostFrom: input.hardCostFrom } : {}) });
     const values: CalcValue[] = [
       { key: "gross_area", label: "Gross area", value: r.grossArea, unit: "m2", cite: [] },
       { key: "rentable_area", label: "Rentable area", value: r.rentableArea, unit: "m2", cite: [] },
@@ -49,7 +51,7 @@ export const PRO_FORMA_CALC = defineCalc({
       { key: "yield_on_cost", label: "Yield on cost", value: r.yieldOnCost, unit: "1", cite: [] },
     ];
     const steps = [{ label: "Hard cost", detail: r.hardCostFrom === "priced_quantities" ? "The model's quantities priced with your price list" : r.hardCostFrom === "cost_per_area" ? "Cost per m² × gross area" : "Not worked out", cite: [] }];
-    return { values, steps, issues: r.missing.map((message) => ({ severity: "warning" as const, message, cite: [] })), detail: r };
+    return { values, steps, issues: [...r.missing.map((message) => ({ severity: "warning" as const, message, cite: [] })), ...r.notes.map((message) => ({ severity: "info" as const, message, cite: [] }))], detail: r };
   },
 });
 

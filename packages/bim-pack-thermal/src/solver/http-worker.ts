@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ElementId } from "@permitzip/bim-kernel";
-import { compileModelToEpJson } from "../epjson/compiler";
+import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  refusedVentilationRun,
   solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
@@ -68,7 +69,18 @@ export class HttpThermalSolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
+    const options = solveCompileOptions(request);
+    const epw = options.annual?.weather?.epwText ?? options.annual?.epwText ?? request.epwText;
+    const weatherFileRun = options.annual !== undefined || (options.runWeatherFilePeriod ?? (epw !== undefined));
+    // A weather file alone does not put a RunPeriod in the EnergyPlus document.
+    let compiled: EpJsonCompileResult;
+    try {
+      compiled = compileModelToEpJson(request.model, weatherFileRun
+        ? { ...options, annual: { ...options.annual, epwText: epw } }
+        : options);
+    } catch (error) {
+      return refusedVentilationRun(error, { engine: this.engine, engineVersion: this.engineVersion, model: request.model, startMs });
+    }
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
@@ -97,7 +109,7 @@ export class HttpThermalSolver implements ThermalSolver {
       };
     }
 
-    const receiptBasis = request.epwText === undefined ? thermalDesignDayBasis(request.model, compiled) : undefined;
+    const receiptBasis = !weatherFileRun && epw === undefined ? thermalDesignDayBasis(request.model, compiled) : undefined;
 
     const controller = new AbortController();
     const onExternalAbort = (): void => controller.abort();
@@ -131,8 +143,9 @@ export class HttpThermalSolver implements ThermalSolver {
 
       const body = JSON.stringify({
         epJson: compiled.epJson,
-        ...(request.epwText !== undefined ? { epw: request.epwText } : {}),
+        ...(epw !== undefined ? { epw } : {}),
         options: {
+          designDayOnly: !weatherFileRun,
           inputFingerprint,
           indoorCoolingTempC: request.indoorCoolingTempC,
           indoorHeatingTempC: request.indoorHeatingTempC,
@@ -173,15 +186,16 @@ export class HttpThermalSolver implements ThermalSolver {
         };
       }
 
-      const payload: unknown = await response.json();
+      const raw: unknown = await response.json();
+      const payload = isPlainRecord(raw) ? raw : undefined;
       const diagnostics: ThermalAnalysisDiagnostic[] = [];
-      let summarySource: unknown = payload;
+      let summarySource: unknown = raw;
       let tabularCsv: string | undefined;
       let variablesEso: string | undefined;
       let remoteVersion = this.engineVersion;
       const remoteWarnings: string[] = [];
 
-      if (isPlainRecord(payload)) {
+      if (payload) {
         if (typeof payload.engineVersion === "string") remoteVersion = payload.engineVersion;
         if (Array.isArray(payload.warnings)) {
           for (const w of payload.warnings) if (typeof w === "string") remoteWarnings.push(w);
@@ -189,25 +203,35 @@ export class HttpThermalSolver implements ThermalSolver {
         if (typeof payload.tabularCsv === "string") tabularCsv = payload.tabularCsv;
         if (typeof payload.variablesEso === "string") variablesEso = payload.variablesEso;
         if (payload.summaryJson !== undefined) summarySource = payload.summaryJson;
-        if (payload.status === "failed" || typeof payload.error === "string") {
-          const msg = typeof payload.error === "string" ? payload.error : "Thermal worker reported failure.";
-          return {
-            engine: this.engine,
-            engineVersion: remoteVersion,
-            status: "failed",
-            inputFingerprint,
-            watchedElementIds: compiled.watchedElementIds,
-            spaces: [],
-            totals: sumThermalSpaceLoads([], floorAreaBySpace),
-            warnings: [...compiled.warnings, ...remoteWarnings],
-            diagnostics: [{ code: "worker_failed", severity: "error", message: msg }],
-            durationMs: Math.max(0, Date.now() - startMs),
-            error: msg,
-          };
-        }
       }
 
-      const nativeReceipt = receiptBasis && isPlainRecord(payload) && payload.engine === "energyplus_native" && payload.status === "succeeded"
+      const expected = weatherFileRun ? "weather_file" : "design_day";
+      // Older sizing workers can omit runMode. With weather involved we need confirmation.
+      const requireMode = weatherFileRun || epw !== undefined || payload?.runMode !== undefined;
+      let failure: string | undefined;
+      if (typeof payload?.error === "string") failure = payload.error;
+      else if (payload?.status === "failed" || payload?.ok === false) failure = "Thermal worker reported failure.";
+      else if (requireMode && payload?.runMode !== expected) {
+        const actual = payload?.runMode === "design_day" ? "design-day sizing" : payload?.runMode === "weather_file" ? "a weather-file run" : "no run mode";
+        failure = `Requested ${weatherFileRun ? "a weather-file run" : "design-day sizing"} but the worker reported ${actual}. Check the worker and weather data before retrying.`;
+      }
+      if (failure !== undefined) {
+        return {
+          engine: this.engine,
+          engineVersion: remoteVersion,
+          status: "failed",
+          inputFingerprint,
+          watchedElementIds: compiled.watchedElementIds,
+          spaces: [],
+          totals: sumThermalSpaceLoads([], floorAreaBySpace),
+          warnings: [...compiled.warnings, ...remoteWarnings],
+          diagnostics: [{ code: "worker_failed", severity: "error", message: failure }],
+          durationMs: Math.max(0, Date.now() - startMs),
+          error: failure,
+        };
+      }
+
+      const nativeReceipt = receiptBasis && payload?.engine === "energyplus_native" && payload.status === "succeeded"
         ? nativeDesignDayReceipt(receiptBasis, {
           ...(typeof payload.inputDigest === "string" ? { inputDigest: payload.inputDigest } : {}),
           ...(payload.runMode === "design_day" || payload.runMode === "weather_file" ? { runMode: payload.runMode } : {}),
@@ -228,6 +252,7 @@ export class HttpThermalSolver implements ThermalSolver {
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
+        ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
         // What the loads cover comes first: hosts show only the first warnings of a long list.
         warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,

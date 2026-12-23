@@ -10,7 +10,12 @@ import type { Command } from "@permitzip/bim-kernel";
  * The sheet prints the pavilion from the south-west and Level 2 cut 4 ft
  * above its floor, from above: the floor's edges and its stair hole print,
  * the partition under the floor is hidden and the one under the hole shows
- * through it. Synthetic, far outside the campus.
+ * through it. Level 2 has a vaulted ceiling, two sloped halves that follow the
+ * roof 6 in below it, and a third view cuts across the ridge to show them.
+ * The Level 2 walls run up to the roof, so the gable ends are cut in two at
+ * the ridge, and the south wall is cut round an entry and a window opening:
+ * each face still prints as one, with no line where its blocks meet.
+ * Synthetic, far outside the campus.
  */
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -37,20 +42,33 @@ export const PRINTED_3D_FLOORS_SHEET = "sheet-a1097-printed-3d-floors";
 export const PRINTED_3D_FLOORS_VIEWS = {
   whole: "view-a1097-pavilion-sw",
   cut: "view-a1097-level-2-cut",
+  vault: "view-a1097-vault",
 } as const;
 export const PRINTED_3D_FLOORS_IDS = {
   floor: "a1097-floor-l2",
   roof: "a1097-roof",
   ceiling: "a1097-ceiling-l1",
+  vaultSouth: "a1097-vault-south",
+  vaultNorth: "a1097-vault-north",
   ramp: "a1097-ramp",
   underFloor: "a1097-partition-under-floor",
   underHole: "a1097-partition-under-hole",
+  entry: "a1097-entry-opening",
+  window: "a1097-window-opening",
 } as const;
 const GROUP = "group-a1097-printed-3d-floors";
 const W = 32;
 const D = 24;
+/** From a wall's line to its inside face, ft (the walls are 8 in thick). */
+const IN_WALL = 4 / 12;
 /** The stair hole in the Level 2 floor, in ft from the pavilion's south-west corner. */
 export const PRINTED_3D_FLOORS_STAIR_HOLE = { x0: 21, y0: 13, x1: 29, y1: 21 } as const;
+
+/** The openings in the Level 1 south wall, in ft: along it from its west end to the middle, then width, height and sill. The ramp's top meets the wall 1 ft up, at the entry's sill. */
+export const PRINTED_3D_FLOORS_OPENINGS = {
+  entry: { at: 13, width: 3, height: 7, sill: 1 },
+  window: { at: 25, width: 4, height: 4, sill: 3 },
+} as const;
 
 const wallIds = (level: string) => [0, 1, 2, 3].map((i) => `a1097-wall-${level.toLowerCase()}-${i}`);
 
@@ -59,15 +77,26 @@ export function printed3dFloorsElementIds(): string[] {
   return [...wallIds("L1"), ...wallIds("L2"), ...Object.values(PRINTED_3D_FLOORS_IDS)];
 }
 
-/** The pavilion: walls, the Level 2 floor with its stair hole, the Level 1 ceiling, the gable roof, the ramp and two partitions. */
+/** The Level 2 vault: its height above Level 2 at the ridge, in ft, and its rise per run (the gable roof's own). */
+export const PRINTED_3D_FLOORS_VAULT = { ridgeFt: 13, pitch: 0.25 } as const;
+
+/** The pavilion: walls and their openings, the Level 2 floor with its stair hole, the Level 1 ceiling, the Level 2 vault, the gable roof, the ramp and two partitions. */
 export function showcasePrinted3dFloors(): readonly Command[] {
   const corners = rect(0, 0, W, D);
-  // Each storey's walls run up to the next level: the gable ends stay open under the roof.
-  const walls = (level: "L1" | "L2", heightFt: number): Command[] => wallIds(level).map((elementId, i) => ({
+  // Level 1's walls run up to Level 2; Level 2's follow the underside of the roof, so its end walls are gables.
+  const walls = (level: "L1" | "L2", top: { readonly heightFt: number } | { readonly topSurface: { readonly to: "roof"; readonly elementId: string } }): Command[] => wallIds(level).map((elementId, i) => ({
     type: "create_element", elementId, kind: "wall", levelId: level,
     placement: { kind: "line", start: corners[i]!, end: corners[(i + 1) % 4]! },
-    size: { heightMm: mm(heightFt), thicknessMm: Math.round(8 * IN) }, values: { "architecture.is_external": true },
+    size: { ...("heightFt" in top ? { heightMm: mm(top.heightFt) } : {}), thicknessMm: Math.round(8 * IN) }, values: { "architecture.is_external": true },
+    ...("topSurface" in top ? top : {}),
   }));
+  const openings = (["entry", "window"] as const).map((name): Command => {
+    const o = PRINTED_3D_FLOORS_OPENINGS[name];
+    return {
+      type: "create_hosted", elementId: PRINTED_3D_FLOORS_IDS[name], kind: "opening", openingType: "opening", hostId: "a1097-wall-l1-0", s: mm(o.at), side: 1,
+      size: { widthMm: mm(o.width), heightMm: mm(o.height) }, values: { "opening.sill_mm": mm(o.sill) },
+    };
+  });
   const hole = PRINTED_3D_FLOORS_STAIR_HOLE;
   return [
     { type: "create_group", groupId: GROUP, name: "A-1097 Printed 3D Floors", description: "A pavilion whose floors, roof and ceiling print in 3D; shown only on A-1097.", defaultVisibility: "hide" },
@@ -76,16 +105,26 @@ export function showcasePrinted3dFloors(): readonly Command[] {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.roof, kind: "architecture.roof", levelId: "ROOF",
       placement: { kind: "area", outline: rect(-2, -2, W + 2, D + 2) },
       size: { thicknessMm: Math.round(10 * IN) },
-      values: { "architecture.assembly_name": "A-1097 pavilion roof (gable)", "architecture.roof_form": "gable", "architecture.slope_direction_deg": 90, "architecture.slope_rise": 0.25 },
+      values: { "architecture.assembly_name": "A-1097 pavilion roof (gable)", "architecture.roof_form": "gable", "architecture.slope_direction_deg": 90, "architecture.slope_rise": PRINTED_3D_FLOORS_VAULT.pitch },
     },
-    ...walls("L1", 12),
-    ...walls("L2", 10),
+    ...walls("L1", { heightFt: 12 }),
+    ...walls("L2", { topSurface: { to: "roof", elementId: PRINTED_3D_FLOORS_IDS.roof } }),
+    ...openings,
     {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.floor, kind: "slab", levelId: "L2", typeId: "type-slab-concrete",
       placement: { kind: "area", outline: rect(-1, -1, W + 1, D + 1), holes: [rect(hole.x0, hole.y0, hole.x1, hole.y1)] },
       size: { thicknessMm: Math.round(8 * IN) },
     },
     { type: "create_ceiling", ceilings: [{ ceilingId: PRINTED_3D_FLOORS_IDS.ceiling, levelId: "L1", heightMm: mm(9), form: "flat", outline: rect(1, 1, 15, D - 1) }] },
+    // The Level 2 vault: each half's height is stated at the ridge and falls to its wall at the roof's own 3 in 12.
+    // The roof's underside is 13 ft 6 in above Level 2 at the ridge, so the vault runs 6 in below it all the way.
+    {
+      type: "create_ceiling",
+      ceilings: ([[PRINTED_3D_FLOORS_IDS.vaultSouth, 90, rect(IN_WALL, IN_WALL, W - IN_WALL, D / 2)], [PRINTED_3D_FLOORS_IDS.vaultNorth, 270, rect(IN_WALL, D / 2, W - IN_WALL, D - IN_WALL)]] as const).map(([ceilingId, directionDeg, outline]) => ({
+        ceilingId, levelId: "L2", form: "sloped", heightMm: mm(PRINTED_3D_FLOORS_VAULT.ridgeFt), outline,
+        reference: at(W / 2, D / 2), slope: { directionDeg, pitch: PRINTED_3D_FLOORS_VAULT.pitch },
+      })),
+    },
     // An entry ramp against the south wall, rising 1 in 12 to the north, 12 ft long.
     {
       type: "create_element", elementId: PRINTED_3D_FLOORS_IDS.ramp, kind: "slab", levelId: "L1",
@@ -114,9 +153,13 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
       lookFrom: "top", projection: "orthographic", showCropBox: false,
     },
     { type: "set_view_properties", viewId: PRINTED_3D_FLOORS_VIEWS.cut, props: show },
+    // The west half cut away at x = 16 ft, looking east along the ridge.
+    { type: "create_3d_view", viewId: PRINTED_3D_FLOORS_VIEWS.vault, name: "Level 2 vault, cut across the ridge", cropBox: box(W / 2, -3, 11, W + 3, D + 3, 27), lookFrom: "west", projection: "orthographic", showCropBox: false },
+    { type: "set_view_properties", viewId: PRINTED_3D_FLOORS_VIEWS.vault, props: show },
     { type: "create_sheet", sheetId: PRINTED_3D_FLOORS_SHEET, number: "A-1097", name: "3D FLOORS, ROOFS, CEILINGS", discipline: "architecture", group: "Architectural", sortOrder: 1097, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-a1097-pavilion-sw", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.whole, center: { x: 262, y: 92 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1097-level-2-cut", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.cut, center: { x: 262, y: 212 }, scale: 128 },
+    { type: "place_viewport", viewportId: "vp-a1097-vault", sheetId: PRINTED_3D_FLOORS_SHEET, viewId: PRINTED_3D_FLOORS_VIEWS.vault, center: { x: 98, y: 212 }, scale: 96 },
     {
       type: "create_text_note",
       itemId: "note-a1097-printed-3d-floors",
@@ -128,8 +171,9 @@ export function showcasePrinted3dFloorsSheet(): readonly Command[] {
         { runs: [{ text: "SHOWCASE: PRINTED 3D VIEWS DRAW FLOORS, ROOFS AND CEILINGS", bold: true }] },
         { runs: [{ text: "A printed (hidden-line) 3D view draws floor slabs, roofs and ceilings as solids, as the live 3D view does. Their edges print, and they hide what is behind them. A floor with a hole or an L-shaped outline prints as one body, and a ramp prints along its slope." }] },
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
-        { runs: [{ text: "1. From the south-west: the Level 2 floor's edge runs 1 ft outside the walls, the gable roof overhangs 2 ft, and the entry ramp rises 1 in 12 to the south wall." }] },
+        { runs: [{ text: "1. From the south-west: the Level 2 floor's edge runs 1 ft outside the walls, the gable roof overhangs 2 ft, and the entry ramp rises 1 in 12 to the south wall. Each wall face prints as one: only the outline of an opening shows, and no line runs up from it or down from the gable's ridge." }] },
         { runs: [{ text: "2. Level 2 cut 4 ft above its floor, from above: the floor and its 8 x 8 ft stair hole print. The Level 1 partition under the hole shows through it; the partition under the floor and the Level 1 ceiling are hidden." }] },
+        { runs: [{ text: "3. Level 2 cut across the ridge: the vaulted ceiling is two sloped halves, 13 ft high at the ridge and falling 3 in 12 to each wall, 6 in below the roof all the way. The live 3D view draws the same slope." }] },
         { runs: [{ text: "Run it: documents.renderView(ctx, \"view-a1097-level-2-cut\") prints the cut view; documents.view3d makes a 3D view of your own that prints the same way." }] },
       ],
     },

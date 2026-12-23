@@ -22,7 +22,7 @@ const refuse = (refused: string): PackRefusal => ({ refused });
 export const STRUCTURAL_READS: readonly PackReadDef[] = [
   {
     id: LOAD_PATH_READ_ID,
-    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column.",
+    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results.",
     run(model, input, scope?: PackReadScope) {
       const p = LOAD_PATH_INPUT.safeParse(input ?? {});
       if (!p.success) return refuse(`${LOAD_PATH_READ_ID} takes no input; pass {} or nothing.`);

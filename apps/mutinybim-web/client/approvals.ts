@@ -4,6 +4,7 @@
  * back. The editor page shows it above the model, so nobody has to go and
  * look on the Approvals page.
  */
+import { z } from "zod";
 
 export interface WaitingApproval {
   readonly id: string;
@@ -13,8 +14,18 @@ export interface WaitingApproval {
   readonly modelName: string;
   readonly title: string;
   readonly href: string;
-  readonly hasPlan?: true;
+  /** Approved only on its review page, after seeing the before and after. */
+  readonly hasPlan?: boolean | undefined;
+  /** Why it can't be approved any more, in the app's words. */
+  readonly outdated?: string | undefined;
 }
+
+const waitingAnswer: z.ZodType<{ readonly waiting: readonly WaitingApproval[] }> = z.looseObject({
+  waiting: z.array(z.looseObject({
+    id: z.string(), assistant: z.string(), modelId: z.string(), modelName: z.string(), title: z.string(), href: z.string(),
+    hasPlan: z.boolean().optional(), outdated: z.string().optional(),
+  })),
+});
 
 export type ApprovalAnswer = "approve" | "decline";
 
@@ -32,23 +43,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function toWaiting(value: unknown): WaitingApproval | null {
-  if (!isRecord(value)) return null;
-  const { id, assistant, modelId, modelName, title, href } = value;
-  if (typeof id !== "string" || typeof assistant !== "string" || typeof modelId !== "string" || typeof modelName !== "string" || typeof title !== "string" || typeof href !== "string") return null;
-  return { id, assistant, modelId, modelName, title, href, ...(value.hasPlan === true ? { hasPlan: true } : {}) };
-}
-
 const SIGNED_OUT = "You are signed out, so approval requests can't be shown. Log in again.";
 
 export async function fetchWaitingApprovals(signal?: AbortSignal): Promise<readonly WaitingApproval[]> {
   const response = await fetch("/api/hosted/approvals/waiting", { credentials: "same-origin", headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (response.status === 401) throw new ApprovalsError(SIGNED_OUT, true);
   if (!response.ok) throw new ApprovalsError(`Checking for approval requests failed (the server answered ${response.status}). Open Approvals to see what is waiting.`);
-  const body: unknown = await response.json();
-  if (!isRecord(body) || !Array.isArray(body.waiting)) throw new ApprovalsError("Checking for approval requests failed (the server's answer wasn't a list). Open Approvals to see what is waiting.");
-  const list: readonly unknown[] = body.waiting;
-  return list.flatMap((w) => toWaiting(w) ?? []);
+  const read = waitingAnswer.safeParse(await response.json());
+  if (!read.success) {
+    console.error("[mutinybim-web] the list of approval requests couldn't be read", read.error.issues.slice(0, 3));
+    throw new ApprovalsError("Checking for approval requests failed (this page can't read the server's answer). Open Approvals to see what is waiting.");
+  }
+  return read.data.waiting;
 }
 
 /** Sends the person's answer; the words say what happened (applied, declined, or why not). */

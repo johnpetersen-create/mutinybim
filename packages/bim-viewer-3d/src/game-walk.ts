@@ -1,6 +1,8 @@
 import * as THREE from "three";
-import { isInstancedMesh, isMesh } from "./scene-objects";
+import { ColliderSpatialIndex, interactionHit } from "./collider-index";
+import { isInstancedMesh } from "./scene-objects";
 import { walkKeyOf, type WalkKey } from "./walk-keys";
+import { wheelMagnification, WheelSourceTracker, WHEEL_STREAM_GAP_MS } from "./wheel-zoom";
 import type { CameraModeClaim } from "./viewer";
 
 /**
@@ -57,160 +59,25 @@ export const DEFAULT_GAME_WALK_CONFIG: GameWalkConfig = {
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
 const MAX_STEP_DELTA_SEC = 0.1;
 const MAX_SUPPORT_STEPS = 8;
+const TREAD_SAMPLE_M = 0.2;
+const SOLE_RADIUS_M = 0.12;
 const MAX_GROUND_DROP_M = 24;
 const RAY_EPS = 1e-3;
 const GROUND_SMOOTH_RATE = 18;
 const EYE_SMOOTH_RATE = 14;
 const MOVE_SMOOTH_RATE = 18;
 
+const DOUBLE_TAP_MS = 300;
+const GRAVITY_MPS2 = 9.81;
+const JUMP_SPEED_MPS = 3.6;
+const HEAD_CLEARANCE_M = 0.12;
 const DOWN_DIR = new THREE.Vector3(0, -1, 0);
-const SPATIAL_CELL_M = 4.0;
 
-interface IndexedCollider {
-  readonly mesh: THREE.Object3D;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minZ: number;
-  readonly maxZ: number;
-  stamp: number;
-}
-
-/**
- * 2D XZ uniform spatial hash for static architectural colliders (walls, slabs,
- * stairs, site). Built once when entering walk mode or when model geometry
- * rebuilds so 60fps ground & horizontal slide queries inspect only local meshes
- * in O(1) time regardless of total building size.
- */
-export class ColliderSpatialIndex {
-  private readonly cells = new Map<string, IndexedCollider[]>();
-  private readonly scratchBox = new THREE.Box3();
-  private readonly scratchInstMatrix = new THREE.Matrix4();
-  private stamp = 0;
-  private meshCount = 0;
-
-  clear(): void {
-    this.cells.clear();
-    this.meshCount = 0;
-  }
-
-  size(): number {
-    return this.meshCount;
-  }
-
-  private insertBox(mesh: THREE.Object3D, box: THREE.Box3): void {
-    if (
-      !Number.isFinite(box.min.x) ||
-      !Number.isFinite(box.max.x) ||
-      !Number.isFinite(box.min.z) ||
-      !Number.isFinite(box.max.z)
-    ) {
-      return;
-    }
-    if (box.max.x - box.min.x < 1e-4 && box.max.z - box.min.z < 1e-4) return;
-    const entry: IndexedCollider = {
-      mesh,
-      minX: box.min.x,
-      maxX: box.max.x,
-      minZ: box.min.z,
-      maxZ: box.max.z,
-      stamp: 0,
-    };
-    const cx0 = Math.floor(entry.minX / SPATIAL_CELL_M);
-    const cx1 = Math.floor(entry.maxX / SPATIAL_CELL_M);
-    const cz0 = Math.floor(entry.minZ / SPATIAL_CELL_M);
-    const cz1 = Math.floor(entry.maxZ / SPATIAL_CELL_M);
-    // Cap giant sky/terrain meshes from exploding the map if degenerate
-    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > 4096) return;
-    for (let cx = cx0; cx <= cx1; cx++) {
-      for (let cz = cz0; cz <= cz1; cz++) {
-        const key = `${cx},${cz}`;
-        let bucket = this.cells.get(key);
-        if (!bucket) {
-          bucket = [];
-          this.cells.set(key, bucket);
-        }
-        bucket.push(entry);
-      }
-    }
-    this.meshCount++;
-  }
-
-  rebuild(roots: readonly THREE.Object3D[]): void {
-    this.cells.clear();
-    this.meshCount = 0;
-    const visit = (obj: THREE.Object3D) => {
-      if (!obj.visible) return;
-      if (obj.userData && obj.userData.nonPickable === true) return;
-      if (isInstancedMesh(obj)) {
-        const geom = obj.geometry;
-        if (geom && obj.count > 0) {
-          if (!geom.boundingBox) geom.computeBoundingBox();
-          if (geom.boundingBox) {
-            // Ensure Three.js's own InstancedMesh.raycast tests against up-to-date bounds
-            obj.computeBoundingBox();
-            obj.computeBoundingSphere();
-            for (let idx = 0; idx < obj.count; idx++) {
-              obj.getMatrixAt(idx, this.scratchInstMatrix);
-              this.scratchInstMatrix.premultiply(obj.matrixWorld);
-              this.scratchBox.copy(geom.boundingBox).applyMatrix4(this.scratchInstMatrix);
-              this.insertBox(obj, this.scratchBox);
-            }
-          }
-        }
-      } else if (isMesh(obj)) {
-        const geom = obj.geometry;
-        if (geom) {
-          if (!geom.boundingBox) geom.computeBoundingBox();
-          if (geom.boundingBox) {
-            this.scratchBox.copy(geom.boundingBox).applyMatrix4(obj.matrixWorld);
-            this.insertBox(obj, this.scratchBox);
-          }
-        }
-      }
-      for (let i = 0; i < obj.children.length; i++) {
-        visit(obj.children[i]!);
-      }
-    };
-    for (let i = 0; i < roots.length; i++) {
-      const r = roots[i];
-      if (r) {
-        r.updateMatrixWorld(true);
-        visit(r);
-      }
-    }
-  }
-
-  query(x: number, z: number, radius: number, out: THREE.Object3D[] = []): THREE.Object3D[] {
-    out.length = 0;
-    if (this.meshCount === 0) return out;
-    const minX = x - radius;
-    const maxX = x + radius;
-    const minZ = z - radius;
-    const maxZ = z + radius;
-    const cx0 = Math.floor(minX / SPATIAL_CELL_M);
-    const cx1 = Math.floor(maxX / SPATIAL_CELL_M);
-    const cz0 = Math.floor(minZ / SPATIAL_CELL_M);
-    const cz1 = Math.floor(maxZ / SPATIAL_CELL_M);
-    const mark = ++this.stamp;
-    for (let cx = cx0; cx <= cx1; cx++) {
-      for (let cz = cz0; cz <= cz1; cz++) {
-        const bucket = this.cells.get(`${cx},${cz}`);
-        if (!bucket) continue;
-        for (let i = 0; i < bucket.length; i++) {
-          const item = bucket[i]!;
-          if (item.stamp === mark) continue;
-          item.stamp = mark;
-          if (item.maxX < minX || item.minX > maxX || item.maxZ < minZ || item.minZ > maxZ) continue;
-          out.push(item.mesh);
-        }
-      }
-    }
-    return out;
-  }
-}
+export { ColliderSpatialIndex };
 
 const SHARED_GROUND_RAYCASTER = new THREE.Raycaster();
 const SHARED_GROUND_ORIGIN = new THREE.Vector3();
+const SWEEP_DIRECTION = new THREE.Vector3();
 const SHARED_HORIZ_RAYCASTER = new THREE.Raycaster();
 const SHARED_HORIZ_ORIGIN = new THREE.Vector3();
 const SHARED_NORMAL_MATRIX = new THREE.Matrix3();
@@ -519,6 +386,13 @@ export class GameWalkController {
   private pointerLocked = false;
   private crouched = false;
   private sprinting = false;
+  private flying = false;
+  private airborne = false;
+  private verticalSpeed = 0;
+  private spaceHeld = false;
+  private lastSpaceAt = -Infinity;
+  private readonly takeoff = new THREE.Vector3();
+  private onFlight: ((active: boolean) => void) | null = null;
   private draggingLook = false;
   private lastDragX = 0;
   private lastDragY = 0;
@@ -535,6 +409,8 @@ export class GameWalkController {
   private lookDirty = false;
   private footY = 0;
   private supportY = 0;
+  private hasSupport = false;
+  private readonly supportProbe = new THREE.Vector3();
   private currentEyeHeight: number;
   private readonly velocity = new THREE.Vector3();
   private readonly heldKeys = new Set<WalkKey>();
@@ -556,6 +432,28 @@ export class GameWalkController {
       ...config,
     };
     this.currentEyeHeight = this.config.eyeHeightM;
+  }
+
+  /** Same floor and smoothed eye height as the local view, including crouches and stairs. */
+  pose() {
+    if (!this.active || !this.camera) return null;
+    const { x, z } = this.camera.position;
+    return { x, y: this.footY, z, yaw: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), pitch: this.pitch, eyeHeight: this.currentEyeHeight };
+  }
+
+  /** Test a nearby handle or control against the same visible geometry as movement. */
+  reachHit(target: THREE.Vector3): THREE.Intersection | undefined {
+    if (!this.camera || !this.getColliders) return;
+    if (this.collidersDirty) {
+      this.spatialIndex.rebuild(this.getColliders());
+      this.collidersDirty = false;
+    }
+    const origin = this.camera.position;
+    const direction = target.clone().sub(origin);
+    const distance = direction.length();
+    if (!distance || distance > 3) return;
+    const ray = new THREE.Raycaster(origin, direction.normalize(), 0, distance);
+    return interactionHit(ray.intersectObjects(this.spatialIndex.query(origin.x, origin.z, distance), false)[0]);
   }
 
   /** Mark static collider geometry stale so the 2D spatial hash rebuilds lazily on the next step. */
@@ -593,6 +491,8 @@ export class GameWalkController {
     getColliders: () => readonly THREE.Object3D[],
     onExit?: () => void,
     onSpeedStep?: (direction: 1 | -1) => void,
+    onLens?: (fovDeg: number, settle: boolean) => void,
+    onFlight?: (active: boolean) => void,
   ): void {
     if (this.active) {
       this.stop();
@@ -602,19 +502,21 @@ export class GameWalkController {
     this.domElement = domElement;
     this.getColliders = getColliders;
     this.onExit = onExit ?? null;
+    this.onFlight = onFlight ?? null;
     this.onSpeedStep = onSpeedStep ?? null;
     this.active = true;
     this.resetFromCamera();
     this.pointerLocked =
       typeof document !== "undefined" && domElement !== null && document.pointerLockElement === domElement;
 
-    this.bindEvents();
+    this.bindEvents(onLens);
   }
 
   /** Adopt a new pose without releasing pointer lock or restarting the walk session. */
   resetFromCamera(): void {
     const { camera, getColliders } = this;
     if (!this.active || !camera || !getColliders) return;
+    this.resetAir();
     this.crouched = false;
     this.sprinting = false;
     this.draggingLook = false;
@@ -650,13 +552,113 @@ export class GameWalkController {
       camera.position.y = this.footY + this.currentEyeHeight;
     }
     this.supportY = this.footY;
+    this.hasSupport = snappedGround !== null;
     this.groundSettled = true;
+  }
+
+  /** Only probe the footprint when the centre sees a void or a distant floor.
+   * A narrow seam can have a tread on one side and a landing on the other.
+   * Require both sides so one lip alone cannot carry us out over a shaft. */
+  private spansSeam(at: THREE.Vector3, colliders: readonly THREE.Object3D[]): boolean {
+    const radius = Math.min(SOLE_RADIUS_M, this.config.collisionRadiusM);
+    const minY = this.supportY - this.config.maxStepUpM - RAY_EPS;
+    for (const axis of ["x", "z"] as const) {
+      this.supportProbe.copy(at);
+      this.supportProbe[axis] -= radius;
+      const left = resolveGroundHeight(this.supportProbe, this.supportY, colliders, this.config.maxStepUpM, this.spatialIndex);
+      if (left === null || left < minY) continue;
+      this.supportProbe[axis] += 2 * radius;
+      const right = resolveGroundHeight(this.supportProbe, this.supportY, colliders, this.config.maxStepUpM, this.spatialIndex);
+      if (right !== null && right >= minY && Math.abs(left - right) <= this.config.maxStepUpM + RAY_EPS) return true;
+    }
+    return false;
+  }
+
+  private resetAir(): void {
+    this.verticalSpeed = 0;
+    this.spaceHeld = false;
+    this.lastSpaceAt = -Infinity;
+    this.airborne = false;
+    if (this.flying) {
+      this.flying = false;
+      this.onFlight?.(false);
+    }
+  }
+
+  private pressSpace(at: number): void {
+    const camera = this.camera;
+    if (!camera || this.spaceHeld) return;
+    this.spaceHeld = true;
+    const toggle = at - this.lastSpaceAt <= DOUBLE_TAP_MS;
+    this.lastSpaceAt = toggle ? -Infinity : at;
+    if (!this.airborne) {
+      if (!toggle && !this.hasSupport) return;
+      this.footY = this.supportY;
+      this.takeoff.set(camera.position.x, this.footY, camera.position.z);
+      this.airborne = true;
+    } else if (!toggle) return;
+    if (toggle) {
+      this.flying = !this.flying;
+      this.onFlight?.(this.flying);
+    }
+    this.verticalSpeed = toggle ? 0 : JUMP_SPEED_MPS;
+  }
+
+  /** Cast from the previous position to the new head or foot, including any slide in plan. */
+  private verticalHit(position: THREE.Vector3, origin: number, dy: number, slide?: THREE.Vector3) {
+    const dx = slide?.x ?? 0, dz = slide?.z ?? 0;
+    const active = this.spatialIndex.query(position.x - dx / 2, position.z - dz / 2, SOLE_RADIUS_M + Math.max(Math.abs(dx), Math.abs(dz)) / 2);
+    const length = SWEEP_DIRECTION.set(dx, dy, dz).length();
+    SWEEP_DIRECTION.normalize();
+    SHARED_GROUND_ORIGIN.set(position.x - dx, origin, position.z - dz).addScaledVector(SWEEP_DIRECTION, -RAY_EPS);
+    SHARED_GROUND_RAYCASTER.set(SHARED_GROUND_ORIGIN, SWEEP_DIRECTION);
+    SHARED_GROUND_RAYCASTER.near = 0;
+    SHARED_GROUND_RAYCASTER.far = length + 2 * RAY_EPS;
+    return SHARED_GROUND_RAYCASTER.intersectObjects(active, false)[0];
+  }
+
+  /** Sweep the entire vertical step before moving, even at maximum pace or a low frame rate. */
+  private stepAir(position: THREE.Vector3, dt: number, slide?: THREE.Vector3): void {
+    const dy = this.flying
+      ? this.velocity.y * dt
+      : (this.verticalSpeed - GRAVITY_MPS2 * dt / 2) * dt;
+    if (!this.flying) this.verticalSpeed -= GRAVITY_MPS2 * dt;
+    if (dy === 0) return;
+    const rising = dy > 0;
+    const offset = rising ? this.currentEyeHeight + HEAD_CLEARANCE_M : 0;
+    const origin = this.footY + offset;
+    const hit = this.verticalHit(position, origin, dy, slide);
+    if (hit) {
+      this.footY = hit.point.y - offset;
+      // Finish this frame level after contact. Input is sampled again on the next frame.
+      if (this.flying) this.velocity.y = 0;
+      this.verticalSpeed = 0;
+      if (!rising && !this.flying) {
+        this.airborne = false;
+        this.hasSupport = true;
+        this.groundSettled = true;
+      }
+    } else {
+      this.footY += dy;
+      // A jump beyond the edge of a model must not leave the walker falling forever.
+      if (!this.flying && this.footY < this.takeoff.y - MAX_GROUND_DROP_M) {
+        position.copy(this.takeoff);
+        this.footY = this.takeoff.y;
+        this.verticalSpeed = 0;
+        this.airborne = false;
+        this.groundSettled = false;
+        this.velocity.set(0, 0, 0);
+      }
+    }
+    this.supportY = this.footY;
   }
 
   /** Exit walkthrough mode, release pointer lock, and unbind all listeners. */
   stop(): void {
     if (!this.active) return;
     this.active = false;
+    this.resetAir();
+    this.onFlight = null;
     this.heldKeys.clear();
     this.sprinting = false;
     this.draggingLook = false;
@@ -733,17 +735,20 @@ export class GameWalkController {
       moved = true;
     }
 
-    // Horizontal camera basis derived from yaw
-    this.scratchForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    // In flight, forward follows the camera. Strafing stays level, and the
+    // vertical keys can override pitch for precise adjustments beside equipment.
+    const lift = this.flying ? Number(this.spaceHeld) - Number(this.sprinting) : 0;
+    if (this.flying && !lift) this.scratchForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    else this.scratchForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.scratchRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
-    this.scratchDesiredVel.set(0, 0, 0);
+    this.scratchDesiredVel.set(0, lift, 0);
     if (this.heldKeys.has("forward")) this.scratchDesiredVel.add(this.scratchForward);
     if (this.heldKeys.has("back")) this.scratchDesiredVel.sub(this.scratchForward);
     if (this.heldKeys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
     if (this.heldKeys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
 
-    const baseSpeed = this.sprinting && !this.crouched ? this.config.sprintSpeedMps : this.config.walkSpeedMps;
+    const baseSpeed = !this.flying && this.sprinting && !this.crouched ? this.config.sprintSpeedMps : this.config.walkSpeedMps;
     const speed = baseSpeed * this.speedScale;
     if (this.scratchDesiredVel.lengthSq() > 0) {
       this.scratchDesiredVel.normalize().multiplyScalar(speed);
@@ -751,6 +756,8 @@ export class GameWalkController {
 
     const moveAlpha = 1 - Math.exp(-dt * MOVE_SMOOTH_RATE);
     this.velocity.lerp(this.scratchDesiredVel, moveAlpha);
+    // Hover immediately on release, including blur and the transition back to walking.
+    if (lift || !this.scratchDesiredVel.y) this.velocity.y = this.scratchDesiredVel.y;
     if (this.heldKeys.size === 0 && this.velocity.lengthSq() < 1e-5) {
       this.velocity.set(0, 0, 0);
     }
@@ -761,52 +768,75 @@ export class GameWalkController {
       this.collidersDirty = false;
     }
 
-    // Foot-relative probes need the actual surface. Camera smoothing can lag
-    // farther behind a rising ramp than the entire step allowance.
-    let probeFootY = this.config.resolveHorizontal ? this.supportY : this.footY;
+    // Measure each step from the actual support. The smoothed eye can lag
+    // several risers behind while sprinting or on a slow frame.
+    let groundY: number | null = null;
     let movedHoriz = false;
-    if (this.velocity.lengthSq() > 0) {
+    const horizontal = this.velocity.x !== 0 || this.velocity.z !== 0;
+    if (horizontal) {
       this.scratchStepDelta.copy(this.velocity).multiplyScalar(dt);
       const resolveHorizontal = this.config.resolveHorizontal ?? resolveHorizontalSlide;
-      const interval = this.config.resolveHorizontal?.supportIntervalM;
-      const steps = interval !== undefined && interval > 0
+      const interval = this.flying ? TREAD_SAMPLE_M : this.config.resolveHorizontal?.supportIntervalM ?? TREAD_SAMPLE_M;
+      const steps = interval > 0
         ? Math.min(MAX_SUPPORT_STEPS, Math.max(1, Math.ceil(this.scratchStepDelta.length() / interval)))
         : 1;
       if (steps > 1) this.scratchStepDelta.divideScalar(steps);
       for (let i = 0; i < steps; i++) {
-        const safeDelta = resolveHorizontal(
+        const safeDelta = this.airborne ? slideAtHeights(
+          camera.position, this.scratchStepDelta, colliders, this.config.collisionRadiusM, this.spatialIndex,
+          [this.footY + RAY_EPS, this.footY + this.currentEyeHeight / 2, this.footY + this.currentEyeHeight],
+        ) : resolveHorizontal(
           camera.position,
           this.scratchStepDelta,
           colliders,
           this.config.collisionRadiusM,
           this.spatialIndex,
-          probeFootY,
+          this.supportY,
         );
+        if (this.flying) {
+          // Trace the diagonal in bounded steps so a fast climb cannot skip
+          // the underside of an obstruction between the start and end points.
+          camera.position.x += safeDelta.x;
+          camera.position.z += safeDelta.z;
+          this.stepAir(camera.position, dt / steps, safeDelta);
+          continue;
+        }
         if (Math.abs(safeDelta.x) <= 1e-6 && Math.abs(safeDelta.z) <= 1e-6) break;
+        const oldX = camera.position.x;
+        const oldZ = camera.position.z;
         camera.position.x += safeDelta.x;
         camera.position.z += safeDelta.z;
+        if (this.airborne) continue;
+        let support = resolveGroundHeight(camera.position, this.supportY, colliders, this.config.maxStepUpM, this.spatialIndex);
+        if (this.hasSupport && (support === null || support < this.supportY - this.config.maxStepUpM - RAY_EPS)) {
+          if (!this.spansSeam(camera.position, colliders)) {
+            camera.position.x = oldX;
+            camera.position.z = oldZ;
+            break;
+          }
+          support = this.supportY;
+        }
+        if (support !== null) {
+          this.hasSupport = true;
+          this.supportY = support;
+        }
+        groundY = support;
         movedHoriz = true;
         this.groundSettled = false;
-        // Only the probes follow intermediate support. Ease the camera once per frame below.
-        if (i + 1 < steps) {
-          const support = resolveGroundHeight(camera.position, probeFootY, colliders, this.config.maxStepUpM, this.spatialIndex);
-          if (support !== null) {
-            probeFootY = support;
-            this.supportY = support;
-          }
-        }
       }
     }
 
-    // Snap foot elevation to floors, slabs, and stairs only when moving or still settling onto a step
-    if (movedHoriz || !this.groundSettled) {
-      const groundY = resolveGroundHeight(
-        camera.position,
-        probeFootY,
-        colliders,
-        this.config.maxStepUpM,
-        this.spatialIndex,
-      );
+    // Ease the camera once per frame. A pause over a seam must keep the
+    // accepted support rather than reselect the lower floor through it.
+    if (this.airborne) {
+      if (!this.flying || !horizontal) this.stepAir(camera.position, dt);
+    } else if (movedHoriz || !this.groundSettled) {
+      if (!movedHoriz) {
+        groundY = resolveGroundHeight(camera.position, this.supportY, colliders, this.config.maxStepUpM, this.spatialIndex);
+        if (this.hasSupport && (groundY === null || groundY < this.supportY - this.config.maxStepUpM - RAY_EPS)
+          && this.spansSeam(camera.position, colliders)) groundY = this.supportY;
+        this.hasSupport = groundY !== null;
+      }
       if (groundY !== null) {
         this.supportY = groundY;
         const groundAlpha = 1 - Math.exp(-dt * GROUND_SMOOTH_RATE);
@@ -823,13 +853,12 @@ export class GameWalkController {
 
     // Smooth standing <-> crouched eye height transition
     const targetEyeHeight = this.crouched ? Math.min(this.config.crouchEyeHeightM, this.config.eyeHeightM) : this.config.eyeHeightM;
-    if (Math.abs(targetEyeHeight - this.currentEyeHeight) < 1e-3) {
-      this.currentEyeHeight = targetEyeHeight;
-    } else {
-      const eyeAlpha = 1 - Math.exp(-dt * EYE_SMOOTH_RATE);
-      this.currentEyeHeight += (targetEyeHeight - this.currentEyeHeight) * eyeAlpha;
-    }
-
+    const change = targetEyeHeight - this.currentEyeHeight;
+    const rise = Math.abs(change) < 1e-3 ? change : change * (1 - Math.exp(-dt * EYE_SMOOTH_RATE));
+    // Standing up moves the head even with stationary feet, including while hovering.
+    const head = this.footY + this.currentEyeHeight + HEAD_CLEARANCE_M;
+    const ceiling = rise > 0 ? this.verticalHit(camera.position, head, rise) : undefined;
+    this.currentEyeHeight += ceiling ? THREE.MathUtils.clamp(ceiling.point.y - head, 0, rise) : rise;
     camera.position.y = this.footY + this.currentEyeHeight;
 
     if (
@@ -863,8 +892,11 @@ export class GameWalkController {
     this.lookDirty = true;
   }
 
-  private bindEvents(): void {
+  private bindEvents(onLens?: (fovDeg: number, settle: boolean) => void): void {
     const dom = this.domElement;
+    let dragged = false;
+    let hoverReady = true;
+    const pauseHover = () => { hoverReady = false; };
 
     if (typeof window !== "undefined") {
       const onKeyDown = (e: KeyboardEvent) => {
@@ -875,6 +907,14 @@ export class GameWalkController {
           if (e.defaultPrevented) return;
           e.preventDefault();
           this.stop();
+          return;
+        }
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        if (e.target instanceof Element && e.target.closest('[role="slider"], [role="textbox"], [contenteditable="true"]')) return;
+        if (e.code === "Space") {
+          if (e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"]')) return;
+          e.preventDefault();
+          if (!e.repeat) this.pressSpace(e.timeStamp);
           return;
         }
         if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
@@ -895,6 +935,7 @@ export class GameWalkController {
 
       const onKeyUp = (e: KeyboardEvent) => {
         if (!this.active) return;
+        if (e.code === "Space") this.spaceHeld = false;
         if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
           this.sprinting = false;
           return;
@@ -906,6 +947,9 @@ export class GameWalkController {
       };
 
       const onBlur = () => {
+        pauseHover();
+        this.spaceHeld = false;
+        this.lastSpaceAt = -Infinity;
         this.heldKeys.clear();
         this.sprinting = false;
         this.draggingLook = false;
@@ -923,6 +967,7 @@ export class GameWalkController {
 
     if (typeof document !== "undefined") {
       const onPointerLockChange = () => {
+        pauseHover();
         this.pointerLocked = this.domElement !== null && document.pointerLockElement === this.domElement;
         if (this.pointerLocked) {
           this.draggingLook = false;
@@ -938,7 +983,12 @@ export class GameWalkController {
           const dy = e.clientY - this.lastDragY;
           this.lastDragX = e.clientX;
           this.lastDragY = e.clientY;
+          if (dx !== 0 || dy !== 0) dragged = true;
           this.applyLookDelta(dx, dy);
+        } else if (dom && e.target === dom && e.buttons === 0) {
+          // Free look over the model only. Ignore the jump from a menu, another tab or lock release.
+          if (hoverReady) this.applyLookDelta(e.movementX, e.movementY);
+          hoverReady = true;
         }
       };
 
@@ -958,7 +1008,7 @@ export class GameWalkController {
 
     if (dom) {
       const onClick = () => {
-        if (!this.active || this.pointerLocked) return;
+        if (!this.active || this.pointerLocked || dragged) return;
         const lockFn = (dom as HTMLElement & { requestPointerLock?: () => Promise<void> | void }).requestPointerLock;
         if (typeof lockFn === "function") {
           try {
@@ -977,21 +1027,62 @@ export class GameWalkController {
       const onMouseDown = (e: MouseEvent) => {
         if (!this.active || this.pointerLocked) return;
         if (e.button !== 0) return;
+        dragged = false;
         this.draggingLook = true;
         this.lastDragX = e.clientX;
         this.lastDragY = e.clientY;
       };
 
-      const onWheel = (e: WheelEvent) => {
-        if (!this.active || !this.onSpeedStep || e.deltaY === 0) return;
-        e.preventDefault();
-        this.onSpeedStep(e.deltaY < 0 ? 1 : -1);
+      const sources = new WheelSourceTracker();
+      let lensTimer: ReturnType<typeof setTimeout> | undefined;
+      const settleLens = () => {
+        if (lensTimer === undefined) return;
+        clearTimeout(lensTimer);
+        lensTimer = undefined;
+        if (this.camera) onLens?.(this.camera.fov, true);
       };
+      // A pinch changes focal length, leaving the eye, direction and pace alone.
+      const magnify = (factor: number) => {
+        if (!this.camera || !onLens || !Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+        const halfAngle = THREE.MathUtils.degToRad(this.camera.fov) / 2;
+        onLens(2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(halfAngle) / factor)), false);
+        clearTimeout(lensTimer);
+        lensTimer = setTimeout(settleLens, WHEEL_STREAM_GAP_MS);
+      };
+      const onWheel = (e: WheelEvent) => {
+        if (!this.active) return;
+        e.preventDefault();
+        if (e.ctrlKey) {
+          magnify(wheelMagnification(e));
+        } else if (sources.classify(e, e.timeStamp) === "trackpad") {
+          this.applyLookDelta(-e.deltaX, -e.deltaY);
+        } else if (e.deltaY !== 0) {
+          this.onSpeedStep?.(e.deltaY < 0 ? 1 : -1);
+        }
+      };
+      // Safari reports cumulative pinch scale rather than Ctrl-wheel deltas.
+      let gestureScale = 1;
+      const onGesture = (e: Event) => {
+        e.preventDefault();
+        if (e.type === "gesturestart") gestureScale = 1;
+        if (e.type === "gestureend") return settleLens();
+        if (e.type !== "gesturechange" || !("scale" in e)) return;
+        const scale = e.scale;
+        if (typeof scale !== "number" || !Number.isFinite(scale) || scale <= 0) return;
+        magnify(scale / gestureScale);
+        gestureScale = scale;
+      };
+      const gestures = ["gesturestart", "gesturechange", "gestureend"];
+      for (const type of gestures) dom.addEventListener(type, onGesture, { passive: false });
 
+      dom.addEventListener("mouseleave", pauseHover);
       dom.addEventListener("click", onClick);
       dom.addEventListener("mousedown", onMouseDown);
       dom.addEventListener("wheel", onWheel, { passive: false });
       this.cleanupListeners.push(() => {
+        settleLens();
+        for (const type of gestures) dom.removeEventListener(type, onGesture);
+        dom.removeEventListener("mouseleave", pauseHover);
         dom.removeEventListener("click", onClick);
         dom.removeEventListener("mousedown", onMouseDown);
         dom.removeEventListener("wheel", onWheel);

@@ -2,7 +2,7 @@ import { formatParam, paramsOfDims, resolveConnectors, type ParamDef, type PartT
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { measuredRunPiece } from "../routing/fittings/geometry";
-import { segmentLength3 } from "../routing/geometry";
+import { segmentAxisLengthMm } from "../routing/geometry";
 import { AIR_RUN_DOMAIN, type MepSystem } from "../routing/types";
 import { runAirway, runOuterSize, insulationLabel, linerSurface, thicknessLabel } from "../routing/run-insulation";
 import { pipeDims, specOfSize } from "../routing/pipe/specs";
@@ -241,7 +241,8 @@ function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Rec
   const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const design = system?.kind === "mep_system" ? system.design : undefined;
-  const lengthMm = segmentLength3(measuredRunPiece(model.elements, el));
+  // Straight material after a measured tap's depth (a flex run is left whole), along its stored curve when flex.
+  const lengthMm = segmentAxisLengthMm({ ...el, ...measuredRunPiece(model.elements, el) });
   const perf = el.flow > 0 ? runPerformance(model, el, design) : null;
   const r = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
   const values: Record<string, string> = {

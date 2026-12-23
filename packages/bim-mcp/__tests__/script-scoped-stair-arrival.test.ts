@@ -147,7 +147,7 @@ it.each(["gap", "raise", "remove"] as const)("rechecks the off-area stair on an 
   try {
     const scoped = await env.call("Level 2");
     expect(scoped).toMatchObject({ status: "previewed", clashes: issue, report: [{ label: "Junctions", value: issue }] });
-    expect((await env.call()).clashes).toEqual(scoped.clashes);
+    expect((await env.call()).clashes).toEqual({ ...(scoped.clashes as object), filtered_by: ["types"] });
     if (edit === "remove") expect(scoped.clashes).toMatchObject({ findings: [{ subject: "missing" }] });
     if (edit === "raise") expect(scoped.clashes).toMatchObject({ findings: [{ at: { z_ft: expect.closeTo(3200 / 304.8, 4) } }] });
     if (edit === "gap") {
@@ -194,7 +194,7 @@ it("rechecks a stair with an implicit top after building.level inserts a new sto
       status: "previewed", clashes: issue, report: [{ label: "Junctions", value: issue }],
     });
     expect(scoped.clashes).toMatchObject({ findings: [{ message: expect.stringContaining("500 mm above") }] });
-    expect((await env.call()).clashes).toEqual(scoped.clashes);
+    expect((await env.call()).clashes).toEqual({ ...(scoped.clashes as object), filtered_by: ["types"] });
   } finally { await env.close(); }
 });
 
@@ -266,6 +266,6 @@ it("loads another junction rule's off-area input even when the stair names no ar
   expect(whole.clashes).toMatchObject({ total: 1, findings: [{ rule: id, elementIds: ["floor", "stair"] }] });
   const scoped = await previewUnboundStair("Level 1", packs);
   expect(whole.clashes).not.toHaveProperty("warning");
-  expect(scoped.clashes).toEqual({ ...whole.clashes, warning: expect.stringContaining("level or zone") });
+  expect(scoped.clashes).toEqual({ ...whole.clashes, filtered_by: ["types", "level"], warning: expect.stringContaining("level or zone") });
   expect(scoped.levels).toStrictEqual(["Level 1", undefined]);
 });

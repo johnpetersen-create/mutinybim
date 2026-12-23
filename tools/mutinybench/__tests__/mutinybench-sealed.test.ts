@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gateControls } from "../gate";
 import { parseRunArgs, type RunOptions } from "../plan";
 import { DEFAULT_OUT, REPO_ROOT, checkoutRoots, runCommand } from "../runner";
 import { DEFAULT_EXTERNAL_LABEL, isInside, physicalPath, requestSetRecord, sealedRunProblem } from "../sealed";
@@ -92,4 +93,25 @@ describe("a request set kept outside the repository", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("run and gate both stop before creating output if any bank rule is unreadable", async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), "mutiny-change-check-"));
+  try {
+    const file = path.join(temp, "requests.v3.jsonl");
+    const out = path.join(temp, "results");
+    const row = { task: "edit", model: "empty", request: "private prompt" };
+    writeFileSync(file, JSON.stringify({ ...row, id: "A" }) + "\n\n" +
+      JSON.stringify({ ...row, id: "B", nothing_else_changed: { may_change: "private unreadable rule" } }));
+    const args = ["--requests", file, "--only", "A", "--out", out];
+    const logs: string[] = [];
+    const log = (line: string) => logs.push(line);
+    expect(await runCommand(parseRunArgs(["--agent", "noop", ...args]) as RunOptions, log)).toBe(2);
+    expect(await gateControls(args, log)).toBe(2);
+    expect(logs.filter((l) => l.includes("Line 3 (B)"))).toHaveLength(2);
+    expect(logs.join(" ")).not.toContain("private");
+    expect(existsSync(out)).toBe(false);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

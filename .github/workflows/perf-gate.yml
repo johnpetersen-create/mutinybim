@@ -2,7 +2,7 @@ name: Perf gate
 
 # The standing performance gate: the 250k synthetic building and the part,
 # calc, electrical, plumbing, sheets, lint, schedule and grid suites
-# (npm run perf:bim:ci), then the perf suites that build a full-size model
+# (npm run perf:bim:ci), and the perf suites that build a full-size model
 # (npm run perf:suites). Budgets: docs/perf/mutinybim-budgets.json. They are
 # measured and only ever tightened; never raise one to get green.
 #
@@ -53,16 +53,24 @@ env:
   INSTALL: "if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi"
 
 jobs:
-  perf-gate:
-    name: Perf gate
+  measure:
+    name: Performance (${{ matrix.part }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # Without PERF_RUNNER, pull requests and merge groups use ARM: its four CPUs are four full cores (two on x64), so
-    # two suites at once slow each other less. Pushes to main stay on x64.
+    # Only relative PR and merge queue runs split. Keep both commands in order
+    # on the calibrated runner, and for pushes to main and manual runs.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON((github.event_name == 'merge_group' ||
+              (github.event_name == 'pull_request' &&
+               (github.event.pull_request.head.repo.full_name != github.repository || !vars.PERF_RUNNER)))
+              && '["bim","suites"]' || '["full"]') }}
     runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
-      CI_JOB_KEY: perf-gate
-      CI_JOB_NAME: Perf gate
+      CI_JOB_KEY: perf-gate-${{ matrix.part }}
+      CI_JOB_NAME: Performance (${{ matrix.part }})
       MUTINYBIM_PERF_BUDGETS: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PERF_RUNNER && 'absolute' || 'relative' }}
     steps:
       - uses: actions/checkout@v7
@@ -119,25 +127,36 @@ jobs:
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
 
       - name: Perf gate (250k synthetic and the suites it runs)
-        if: steps.scope.outputs.run == 'true'
-        # The full run takes each suite three times, in fresh processes, to steady its timings. With relative
-        # budgets no timing in this step blocks, so a pull request or merge group takes the quick run: each suite
-        # once, two at a time. The suites that measure sizes still run three times, because sizes block and vary
-        # a little. Pushes to main and absolute budgets take the full run, and run.ts refuses the quick one with
-        # absolute budgets. The next step compares timings, so it never shares the machine.
+        id: bim
+        if: steps.scope.outputs.run == 'true' && matrix.part != 'suites'
+        # Only the quick run overlaps measurements. All size rounds still block.
         env:
           QUICK: ${{ env.MUTINYBIM_PERF_BUDGETS == 'relative' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--quick' || '' }}
         run: $REPORT --kind lines --name "Perf gate" -- npm run perf:bim:ci -- $QUICK --out=.perf-results/mutinybim/ci
 
       - name: Perf suites (full-size models, one per process)
-        if: steps.scope.outputs.run == 'true'
+        id: suites
+        if: steps.scope.outputs.run == 'true' && matrix.part != 'bim'
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifacts"
           $REPORT --kind jest --name "Perf suites" --json "$RUNNER_TEMP/ci-artifacts/perf-suites.json" -- \
             npm run perf:suites -- --json="$RUNNER_TEMP/ci-artifacts/perf-suites.json"
 
+      - name: Check that every scheduled command ran
+        env:
+          SCOPE: ${{ steps.scope.outputs.run }}
+          PART: ${{ matrix.part }}
+          BIM: ${{ steps.bim.outcome }}
+          SUITES: ${{ steps.suites.outcome }}
+        run: |
+          if [[ "$SCOPE" == false ]]; then exit 0; fi
+          case "$SCOPE/$PART/$BIM/$SUITES" in
+            true/bim/success/skipped|true/suites/skipped/success|true/full/success/success) ;;
+            *) echo "::error::Unexpected performance results $SCOPE/$PART/$BIM/$SUITES"; exit 1 ;;
+          esac
+
       - name: Add the gate's report to the run summary
-        if: always() && steps.scope.outputs.run == 'true'
+        if: always() && steps.scope.outputs.run == 'true' && matrix.part != 'suites'
         run: |
           if [ -f .perf-results/mutinybim/ci/report.md ]; then
             cat .perf-results/mutinybim/ci/report.md >> "$GITHUB_STEP_SUMMARY"
@@ -146,7 +165,7 @@ jobs:
           fi
 
       - name: Upload the perf results
-        if: always() && steps.scope.outputs.run == 'true'
+        if: always() && steps.scope.outputs.run == 'true' && matrix.part != 'suites'
         uses: actions/upload-artifact@v7
         with:
           name: perf-gate-results
@@ -162,3 +181,19 @@ jobs:
           path: ${{ runner.temp }}/ci-artifacts
           retention-days: 14
           if-no-files-found: ignore
+
+  perf-gate:
+    name: Perf gate
+    needs: [measure]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every performance job passed
+        env:
+          RESULT: ${{ needs.measure.result }}
+        run: |
+          if [[ "$RESULT" != success ]]; then
+            echo "::error::Performance jobs did not all pass ($RESULT)."
+            exit 1
+          fi

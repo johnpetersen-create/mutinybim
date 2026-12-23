@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { assessAudienceIssue, canonicalBytes, payloadDigest,
-  type AudienceEvidence, type AudienceRule, type IssueAudience } from "@permitzip/bim-kernel";
-import { inspectAudiencePdfSurfaces } from "@permitzip/bim-sheets";
+  type AudienceEvidence, type AudienceRule, type IssueAudience } from "@permitzip/bim-kernel/audience";
+import { inspectAudiencePdfSurfaces } from "@permitzip/bim-sheets/audience-pdf-surfaces";
 import { MAX_CUT_SHEET_PAGES, pdfLines } from "../support/cut-sheet/pdf-lines";
 import { inspectAudienceWorkbook } from "./audience-workbook";
 

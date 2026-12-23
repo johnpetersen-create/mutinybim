@@ -1,8 +1,9 @@
-import { elementsOfKind, hostState, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isOpenToStructure, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
 import { bearsOnWall, containmentByWalls, outsideFootprint, standsOn, surfacesInBand } from "./footprint";
+import { slabOpeningRules } from "./slab-openings";
 import { hostFinding } from "./spatial";
 
 export { isSiteSlabName } from "./footprint";
@@ -297,29 +298,42 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "no-host",
-    version: 1,
+    version: 2,
     pack: "placement",
     severity: "warning",
     title: "A ceiling air terminal with no ceiling at its height",
     scope: "element",
     kinds: ["part"],
+    reads: ["ceiling"],
     available: (ctx) => (ctx.hasNativeCeilings || ctx.linked.some((m) => m.elements.some((e) => e.kind === "covering")) ? null : "No ceilings in this model or its linked models to host terminals"),
     run: (ctx, el) => {
       const p = placed(ctx, el);
       if (!p || p.type.definition.category !== "air_terminal") return;
+      const { hosting } = p.type.definition;
+      const host = p.part.host?.kind;
+      if (hosting === "wall_face" || hosting === "floor" || host === "wall_face" || host === "linked_wall_face") return;
       const body = ctx.body(el.id);
       if (!body) return;
       const reach = 150;
-      const linkedCeiling = ctx.bodiesNear(growAabb(body.box, reach)).some((b) => b.linkedKind === "covering");
+      const linkedCeiling = ctx.linked.length > 0 && ctx.bodiesNear(growAabb(body.box, reach)).some((b) => b.linkedKind === "covering");
+      if (linkedCeiling) return;
+      const elements = ctx.model.elements;
+      const story = elements[p.part.levelId];
+      if (story?.kind === "level" && ceilingsAt(elements, story.id, { x: p.cx, y: p.cy }).some(hit => {
+        const panel = asCeiling(elements[hit.ceilingId]);
+        if (!panel || isOpenToStructure(panel) || !ctx.coexists(p.part.id, panel.id)) return false;
+        const underside = story.elevationMm + hit.heightMm;
+        return underside <= body.box.max.z + reach && underside + ceilingThicknessMm(panel) >= body.box.min.z - reach;
+      })) return;
       const level = p.part.partition?.level;
-      const nativeCeiling = ctx.nativeCeilings().some((id) => {
+      const legacyCeiling = ctx.nativeCeilings().some((id) => {
         const e = ctx.model.elements[id];
         return e?.kind === "component" && (!level || e.partition?.level === level) && Math.abs(p.cx - e.position.x) <= e.size.x / 2 && Math.abs(p.cy - e.position.y) <= e.size.y / 2;
       });
-      const hosted = linkedCeiling || nativeCeiling;
-      if (hosted) return;
+      if (legacyCeiling) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p), message: clip(`${name} has no ceiling within ${lengthText(reach, unitSystemOf(ctx.model))} of it`), fix: { tool: "bim_set_parameters", hint: `set ${name}'s height to the ceiling's` } });
+      ctx.emit({ rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p), message: clip(`${name} has no ceiling within ${lengthText(reach, unitSystemOf(ctx.model))} of it`), fix: { tool: "bim_set_parameters", hint: `check the ceiling outline and openings, then align ${name} with the ceiling height` } });
     },
   },
+  ...slabOpeningRules,
 ];

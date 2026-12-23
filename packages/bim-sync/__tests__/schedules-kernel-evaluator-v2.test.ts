@@ -6,13 +6,13 @@
  * only `props.schedule`, so a builder-saved schedule reopened as "This view
  * has no schedule yet".
  */
-import { builtinRegistryBuilder, commandSchema, executeCommand, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { builtinRegistryBuilder, commandSchema, executeCommand, planCommit, withUpgradePolicy, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { kernelScheduleEvaluator } from "../src/schedules/kernel-evaluator";
 
 function run(model: ModelState, command: unknown): ModelState {
-  const r = executeCommand(model, commandSchema.parse(command));
+  const r = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse(command)));
   if (!r.ok) throw new Error(r.error.message);
   return r.model;
 }
@@ -52,6 +52,38 @@ describe("kernelScheduleEvaluator on a v2 schedule view", () => {
       expect(instance.apply(metric, [])).toEqual({ kind: "unchanged" });
       expect(instance.apply(m, [])).toEqual({ kind: "reset" });
       expect(cells()).toEqual(["Rise 1'-0\""]);
+    }
+  });
+
+  it("opens a table again when a stored value changes what kind of column it is, and closes it in words when a formula can't follow", () => {
+    const beams: ScheduleDefinitionV2 = {
+      ...scheduleV1ToV2(TERMINALS), name: "Beams", source: { kind: "classes", classes: ["struct.beam"], includeSubclasses: true },
+      filters: [], sort: [], groups: [], itemize: true, display: { textSizeMm: 2.5, emptyText: "NONE" },
+      columns: [{ id: "crew", kind: "field", path: "demo.crew" }],
+    };
+    const doubled: ScheduleDefinitionV2 = { ...beams, columns: [{ id: "crew", kind: "formula", expression: "{demo.crew} * 2" }] };
+    let m = run(createDemoModel(), { type: "create_level", levelId: "stored-level", name: "Stored values", elevationMm: 90_000 });
+    m = run(m, { type: "create_element", elementId: "stored-beam", kind: "beam", levelId: "stored-level", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 } }, values: { "demo.crew": 4 } });
+    m = run(m, { type: "create_view", viewId: "crew", name: "Crew", viewType: "schedule", props: { scheduleV2: beams } });
+    m = run(m, { type: "create_view", viewId: "crew-2", name: "Crew twice", viewType: "schedule", props: { scheduleV2: doubled } });
+    const next = (from: ModelState, value: number | string) => {
+      const planned = withUpgradePolicy(() => true, () => planCommit(from, [], { idempotencyKey: `crew-${value}-stored`, baseRevision: from.revision, actor: { id: "a", name: "A", kind: "agent" }, command: commandSchema.parse({ type: "set_element_values", elementIds: ["stored-beam"], values: { "demo.crew": value } }) }, () => "2026-12-09T00:00:00.000Z"));
+      if (!planned.ok) throw new Error(planned.error.message);
+      return planned;
+    };
+    const five = next(m, 5);
+    const text = next(five.model, "night shift");
+    for (const [target, formula] of [[{ viewId: "crew" }, false], [{ definition: { ...beams } }, false], [{ viewId: "crew-2" }, true], [{ definition: { ...doubled } }, true]] as const) {
+      const opened = kernelScheduleEvaluator().open(m, target);
+      if (!opened.ok) throw new Error(opened.message);
+      const { instance } = opened;
+      expect(instance.apply(five.model, [five.changeset])).toMatchObject({ kind: "patch" });
+      const after = instance.apply(text.model, [text.changeset]);
+      if (formula) expect(after).toMatchObject({ kind: "closed", message: expect.stringContaining("This schedule can't be shown") });
+      else {
+        expect(after).toEqual({ kind: "reset" });
+        expect(instance.rows().values.get("crew")?.values).toEqual(["night shift"]);
+      }
     }
   });
 

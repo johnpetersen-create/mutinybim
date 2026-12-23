@@ -8,9 +8,9 @@
  * a link reads as its trade, a sheet as the discipline its number names.
  * Stored partitions are unchanged, so existing models need no migration.
  */
-import { freezeElements, partitionKey, partitionOf, type BimElement } from "@permitzip/bim-kernel";
-import { elementDiscipline, queryElements, sheetNumberDiscipline, summarizeModel } from "../src";
-import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { coveringResponsibilities, freezeElements, GLOBAL_PARTITION, modelCoverageContext, partitionKey, partitionOf, type BimElement, type Responsibility } from "@permitzip/bim-kernel";
+import { elementDiscipline, inspectNetwork, queryElements, sheetNumberDiscipline, summarizeModel } from "../src";
+import { Building, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function model() {
   const b = referenceDistribution();
@@ -73,5 +73,46 @@ describe("discipline computed on read", () => {
     const b = referenceDistribution();
     b.ok({ type: "create_sheet", sheetId: "s-g", number: "E-900", name: "Coordination", discipline: "general" });
     expect(elementDiscipline(b.head.elements["s-g"] as BimElement)).toBe("general");
+  });
+});
+
+describe("routed system discipline", () => {
+  const building = new Building();
+  for (const [id, kind, y] of [["loop", "domestic_hot_water_return", 0], ["cool", "hydronic_return", 500]] as const) {
+    building.ok({ type: "route_run", idPrefix: id, levelId: "lvl-1", domain: "pipe", system: { id, kind, name: "Return" },
+      size: { shape: "pipe", nominalMm: 25.4, material: "copper" }, elevationMm: 2400, points: [{ x: 0, y }, { x: 5000, y }] });
+  }
+  const head = building.head;
+  const loop = head.elements.loop;
+  if (loop?.kind !== "mep_system") throw new Error("Missing routed system");
+
+  it("queries, network inspection and summary use the service, keeping the stored global dependency", () => {
+    expect(partitionOf(loop)).toEqual(GLOBAL_PARTITION);
+    expect(queryElements(head, { kinds: ["mep_system"], discipline: "plumbing" }).rows).toMatchObject([{ id: "loop", area: "*|*|plumbing" }]);
+    expect(queryElements(head, { kinds: ["mep_system"], discipline: "mechanical" }).rows).toMatchObject([{ id: "cool" }]);
+    expect(queryElements(head, { kinds: ["mep_system"], discipline: "architecture" }).total).toBe(0);
+    expect(inspectNetwork(head, "loop")?.element.area).toBe("*|*|plumbing");
+    expect(summarizeModel(head).areas).toContainEqual({ ...GLOBAL_PARTITION, discipline: "plumbing", elements: 1 });
+  });
+
+  it("the accepted system reviewer covers both records, while unrelated and unaccepted rows do not", () => {
+    const run = head.elements["loop-s1"];
+    if (!run) throw new Error("Missing run");
+    const row: Responsibility = { id: "review", party: { kind: "person", ref: "designer", label: "Designer" },
+      discipline: "plumbing", acceptedAt: "2026-10-20T00:00:00Z" };
+    const ctx = modelCoverageContext(head);
+    const other = [{ ...row, discipline: "architecture" }, { ...row, id: "other", scope: { systems: ["cool"] } },
+      { ...row, id: "unchecked", acceptedAt: undefined }];
+    expect(coveringResponsibilities([loop], other, ctx)[0]?.fallback).toBe("project_lead");
+    for (const key of [loop.id, loop.systemKind]) {
+      const mine = { ...row, scope: { systems: [key] } };
+      expect(coveringResponsibilities([loop, run], [...other, mine], ctx).map(c => c.covering)).toEqual([[mine], [mine]]);
+    }
+  });
+
+  it("preserves explicit assignments, unknown kinds and inconsistent domains", () => {
+    expect(elementDiscipline({ ...loop, partition: { ...GLOBAL_PARTITION, discipline: "civil" } })).toBe("civil");
+    expect(elementDiscipline({ ...loop, systemKind: "future.loop" })).toBe(GLOBAL_PARTITION.discipline);
+    expect(elementDiscipline({ ...loop, domain: "duct" })).toBe(GLOBAL_PARTITION.discipline);
   });
 });

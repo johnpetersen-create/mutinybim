@@ -12,19 +12,19 @@ export { RUNNER_TEMP_PREFIX, STALE_RUNNER_DIR_MS, runnerTempDirPrefix, sweepStal
  * The script runner on this computer, for one person running their own
  * scripts (a laptop, a local MutinyBIM tool server). Each run is a fresh Node
  * process started by the supervisor with Node's permission model (it reads
- * only its own bundle; no file writes, child processes, worker threads,
+ * only its loader, bundle and code cache; no file writes, child processes, worker threads,
  * addons or WASI), an empty environment and the kit's caps (1 GB, 30 s,
  * 2 MB). The script is evaluated in a context that holds only the kit.
  *
  * LOCAL ONLY. Node's permission model does not cover sockets, so a hostile
  * script that escapes its context could reach the network. Never host other
- * people's scripts with this runner: run the same two files on a sealed
+ * people's scripts with this runner: run the same files on a sealed
  * machine with a deny-all network instead.
  */
 export interface LocalScriptRunnerOptions {
   /** Source checkout or installed package root from which the runner's sources resolve. */
   readonly repoRoot: string;
-  /** Where the two bundled files go; default a fresh temporary directory, removed when the runner is disposed or this process ends, however it ends (`temp-dir.ts`). */
+  /** Where the bundled files go; default a fresh temporary directory, removed when the runner is disposed or this process ends, however it ends (`temp-dir.ts`). */
   readonly outDir?: string;
   readonly tsconfig?: string | null;
   /** The opt-in add-ons the child carries (`buildScriptRunner`); default: `MUTINYBIM_OPT_IN_ADDONS`. */

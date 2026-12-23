@@ -8,8 +8,7 @@ import {
   type BattSpec,
   type ComponentPlacement,
   type DraftingCategory,
-  type LinePattern,
-  type LineWeight2D,
+  type LineStyle,
   type RegionFill,
 } from "./detailing";
 import {
@@ -40,10 +39,7 @@ import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
  * prints, edits, and undoes like hand-drafted detail work.
  */
 
-export interface DetailAssemblyLineStyle {
-  readonly weight?: LineWeight2D;
-  readonly pattern?: LinePattern;
-}
+export type DetailAssemblyLineStyle = Pick<LineStyle, "weight" | "pattern" | "tone">;
 
 interface DetailAssemblyItemBase {
   /** Optional deterministic suffix appended to `idPrefix`; absent uses 1-based padded index. */
@@ -223,12 +219,13 @@ function normAngleDeg(deg: number): number {
   return r === -180 ? 180 : r;
 }
 
-function cleanLineStyle(style: DetailAssemblyLineStyle | undefined): DetailAssemblyLineStyle | undefined {
+export function detailAssemblyLineStyle(style: DetailAssemblyLineStyle | undefined): DetailAssemblyLineStyle | undefined {
   if (!style) return undefined;
-  if (style.weight === undefined && style.pattern === undefined) return undefined;
+  if (style.weight === undefined && style.pattern === undefined && style.tone === undefined) return undefined;
   return {
     ...(style.weight !== undefined ? { weight: style.weight } : {}),
     ...(style.pattern !== undefined ? { pattern: style.pattern } : {}),
+    ...(style.tone !== undefined ? { tone: style.tone } : {}),
   };
 }
 
@@ -341,7 +338,7 @@ export function detailAssemblyCommands(assembly: DetailAssemblyDef, opts: Detail
       return;
     }
 
-    const lineStyle = cleanLineStyle(spec.lineStyle);
+    const lineStyle = detailAssemblyLineStyle(spec.lineStyle);
     const common = {
       type: "add_drawing_item" as const,
       itemId,

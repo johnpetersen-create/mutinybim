@@ -1,7 +1,8 @@
 import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
 import { documentIndex, type ViewCommand } from "../commands/views";
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type ViewportTitle } from "../documents";
+import { disciplineListCovers } from "../disciplines/registry";
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, resolveViewElement, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type ViewportTitle } from "../documents";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { NORTH_ARROW_RADIUS_MM } from "../drawing/north";
 import type { Primitive } from "../drawing/sheet";
@@ -607,9 +608,11 @@ function sameViewFloor(model: Pick<ModelState, "elements">, planView: ViewElemen
 /**
  * Sections and elevations whose reference marks show on a plan view: live
  * vertical views matching the plan's level (or without a level filter) whose
- * cut/view plane overlaps the plan's crop region.
+ * cut/view plane overlaps the plan's crop region, and whose disciplines the
+ * two views' lists take in. Printing, picking and the live plan all ask here.
  */
-export function planReferenceViews(model: Pick<ModelState, "elements" | "connections">, planView: ViewElement): ViewElement[] {
+export function planReferenceViews(model: Pick<ModelState, "elements" | "connections">, rawPlanView: ViewElement): ViewElement[] {
+  const planView = resolveViewElement(model.elements, rawPlanView);
   if (planView.viewType !== "floor_plan" && planView.viewType !== "ceiling_plan") return [];
   const cropOn = planView.props?.cropView !== false;
   const bounds: ModelClipBounds = { min: planView.cropMin, max: planView.cropMax };
@@ -624,9 +627,11 @@ export function planReferenceViews(model: Pick<ModelState, "elements" | "connect
     if (!sameViewFloor(model, planView, v)) continue;
     // Discipline reference filtering: a vertical view can scope which plan disciplines show its callout,
     // and a plan can scope which vertical view disciplines it displays.
-    if (cut.showInDisciplines && cut.showInDisciplines.length > 0 && !cut.showInDisciplines.includes(planDisc)) continue;
-    const viewDisc = v.props?.discipline ?? defaultDisc;
-    if (allowedByPlan && !allowedByPlan.includes(viewDisc)) continue;
+    if (cut.showInDisciplines && cut.showInDisciplines.length > 0 && !disciplineListCovers(cut.showInDisciplines, planDisc)) continue;
+    if (allowedByPlan) {
+      const viewDisc = resolveViewElement(model.elements, v).props?.discipline ?? defaultDisc;
+      if (!disciplineListCovers(allowedByPlan, viewDisc)) continue;
+    }
     if (cropOn) {
       if (v.viewType === "elevation") {
         const mid = { x: (cut.start.x + cut.end.x) / 2, y: (cut.start.y + cut.end.y) / 2 };

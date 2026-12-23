@@ -1,5 +1,5 @@
 import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_CLASSES, disciplineLabel, elementsOfKind, fieldProviderRegistry, scheduleFields, type ModelState, type Registry, type ScheduleCategory } from '@permitzip/bim-kernel'
-import { ScheduleDefinitionError, buildRowSet, scheduleV1ToV2 } from '@permitzip/bim-kernel/schedules'
+import { ScheduleDefinitionError, buildRowSet, scheduleV1ToV2, storedScheduleFields } from '@permitzip/bim-kernel/schedules'
 import type { CatalogClass, CatalogField, CatalogRelationship, ScheduleCatalog } from '@permitzip/bim-schedules-ui'
 
 /**
@@ -75,6 +75,8 @@ export function registryCatalog(registry: Registry = fieldProviderRegistry(), mo
           })
         }
       }
+      // Then what these elements store that no field declares: values a script added.
+      if (model) for (const f of storedScheduleFields(model, registry)(classIds)) if (!seen.has(f.path)) seen.set(f.path, { ...f, aggregation: 'none' })
       return [...seen.values()]
     },
     relationshipsFor: (classIds): readonly CatalogRelationship[] => {

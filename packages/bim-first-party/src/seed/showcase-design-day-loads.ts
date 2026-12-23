@@ -48,10 +48,11 @@ export function showcaseDesignDayLoads(model: ModelState): readonly Command[] {
       at: { x: 45, y: 38 },
       width: 720,
       paragraphs: [
-        { runs: [{ text: "HVAC LOAD CALCULATION & VENTILATION DESIGN BASIS  |  DESIGN-DAY REFERENCE CALCULATION AT MODEL CREATION", bold: true }] },
+        { runs: [{ text: "HVAC LOAD CALCULATION & VENTILATION DESIGN BASIS  |  QUICK ESTIMATE AT MODEL CREATION, NOT ENERGYPLUS", bold: true }] },
         { runs: [{ text: `1. SITE: ELEVATION ${Math.round((site.location?.elevationMm ?? 0) / 1000)} m, ${(barometricPa / 1000).toFixed(2)} kPa. DESIGN DAYS: ${days}.` }] },
         { runs: [{ text: `2. LOADS: ROOM PEAKS ADD TO ${btuh(cooling)} BTU/H COOLING (${(convert(cooling, "W", "Btu/h") / 12000).toFixed(2)} TONS) AND ${btuh(totals.heatingTotalW)} BTU/H HEATING, OUTDOOR AIR INCLUDED. RTU-1 IS A 6-TON, 2,000 CFM CANDIDATE. VERIFY THE OUTDOOR AIR PATH AND COIL PERFORMANCE BEFORE SIZING. ${workedAirflow(room, `${roomElement.number} ${roomElement.name}`)}` }] },
         { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR THE ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
+        { runs: [{ text: "4. SAVED LOADS: SAVING THIS ESTIMATE AGAIN UPDATES THE ROOMS IT SAVED BEFORE. A ROOM WITH AN ENERGYPLUS OR TYPED LOAD KEEPS IT UNLESS THE PERSON SAVING CHOOSES TO REPLACE IT." }] },
       ],
     },
   ];

@@ -13,7 +13,9 @@
  * part type). One answer, used everywhere: they draw under Structure, list
  * under that class, and the clash check reads them as an obstacle, as it
  * reads a column or beam. A frame piece in a wall or against another frame
- * piece is then no clash, and a duct through a brace rod still is.
+ * piece is then no clash, and a duct through a brace rod still is. A piece
+ * that runs out through a roof or an exterior wall is one too
+ * (`shell-crossings`).
  *
  * One 20 x 16 ft bay: four frame columns standing in two side walls, a base
  * plate under each, and two roof-plane brace rods crossing between the column

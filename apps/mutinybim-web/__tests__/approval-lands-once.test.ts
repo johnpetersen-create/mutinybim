@@ -5,6 +5,7 @@
  * across a network, so the assistant's wait can end, the person can press again and the app can stop while one of
  * its answers is on the way. These tests hold that answer back.
  */
+import type { ApprovalStanding } from "../src/approval-plan";
 import { ApprovalBook, type PendingApproval } from "../src/assistant-approvals";
 import { openDb, type Db } from "../src/db";
 
@@ -293,4 +294,27 @@ test("an unconfirmed change cannot reuse its approval after a restart", async ()
   expect(await book.takeApprovedRetry(person, script.key, true)).toMatchObject({ id: item.id });
   await book.settle(person, item.id, false, "Check whether the host saved it.", true);
   expect(await open().takeApprovedRetry(person, script.key, true)).toBeNull();
+});
+
+test("a waiting call stops when its request can never be approved again, and not on one unproven look", async () => {
+  const later = { state: "rebased", onto: 3, later: 1 } as const;
+  const looks: (ApprovalStanding | Error)[] = [{ state: "current" }, { state: "stale" }, new Error("The model couldn't be read."), later, { state: "stale" }, later];
+  let last: ApprovalStanding = { state: "current" };
+  const book = new ApprovalBook(db, async () => true, async () => {
+    const next = looks.shift() ?? last;
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const panel = { level: "Level 1", before: "", after: "M1.00 1.00L2.00 2.00", unchanged: "" };
+  const item = await book.create({ ...script, landing: { format: "script-plan/v1", baseRevision: 1, plan: { omitted: 0, panels: [panel] }, touchedIds: ["finish"] } });
+  let answer: string | undefined;
+  void book.wait(item, 30 * 60_000, () => {}).then((said) => { answer = said; });
+  while (looks.length > 0) await jest.advanceTimersByTimeAsync(10_000);
+  expect(answer).toBeUndefined();
+  last = { state: "conflict", onto: 4, ids: ["finish"] };
+  await jest.advanceTimersByTimeAsync(10_000);
+  expect(answer).toBe("outdated");
+  // The person still sees it, with the reason, until they dismiss it.
+  expect(await book.waiting(person)).toMatchObject([{ id: item.id, hasPlan: true, outdated: expect.stringContaining("Nothing was saved") }]);
+  expect(await book.answer(person, item.id, false)).toMatchObject({ state: "declined" });
 });

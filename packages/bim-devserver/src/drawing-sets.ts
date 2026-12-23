@@ -1,3 +1,4 @@
+import { requestJson } from "./request-body";
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ModelState } from '@permitzip/bim-kernel';
@@ -27,21 +28,6 @@ const request = z.discriminatedUnion('action', [
 function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
   return true;
-}
-
-async function requestJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > 64 * 1024) {
-      req.resume();
-      return null;
-    }
-    chunks.push(chunk);
-  }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { return null; }
 }
 
 /** Expose the stored PDFs and issue manifests, never snapshots or other local files. */

@@ -162,6 +162,24 @@ it.each(["SINGLE_SWING_RIGHT", "   "])("exports inherited glazing with operation
   }
 });
 
+it("exports a storefront's double door as two framed panes, and a solid pair as one box", () => {
+  const m = twoLevels("storefront-pair");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 127, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    values: { "architecture.wall_function": "CURTAIN", "material.id": "architecture.curtain_wall_glass" } });
+  const door = (values: Record<string, unknown>) => {
+    m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", s: 3000, side: 1,
+      size: { widthMm: 1800, heightMm: 2100 }, values: { "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING", ...values } });
+    return exported(m.head).file;
+  };
+  const before = m.head;
+  const transparencies = doorBody(door({}), "DOUBLE_DOOR_SINGLE_SWING").map(([, , , t]) => t);
+  expect(transparencies.filter((t) => t === 0.72)).toHaveLength(2);
+  expect(transparencies.filter((t) => t === 0)).toHaveLength(3 + 2 * 4);
+  m.head = before;
+  expect(ofType(door({ [KEY]: false }), "IFCSTYLEDITEM")).toHaveLength(0);
+});
+
 it("leaves other operations to their own geometry", () => {
   const input = source(0.72).replace(".SINGLE_SWING_LEFT.", ".DOUBLE_DOOR_SINGLE_SWING.");
   expect(convert(input).door.values?.[KEY]).toBeUndefined();

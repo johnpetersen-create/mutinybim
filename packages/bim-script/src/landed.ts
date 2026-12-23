@@ -1,4 +1,4 @@
-import { canonicalJson, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, isLiveElement, readAuthorRef, validateModel, withTypeInstances, writeAuthorRef, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Finding, Severity } from "@permitzip/bim-lint";
 import { clashChecksRead, evaluateClashes, type RawClashReportOptions } from "./kit-checks";
@@ -48,11 +48,13 @@ export interface LandedCounts {
   readonly deleted: number;
 }
 
-/** Records two models differ by. A record counts as changed when anything in it differs, its version included: a save writes the version of every record it writes. */
+/** Records two models differ by. A record counts as changed when anything in it differs, its version included: a save writes the version of every record it writes. Views, sheets and drawing items stay in the model marked deleted: marking one is a deletion, and putting it back creates it again. */
 export interface LandedDiff {
   readonly created: readonly string[];
   readonly changed: readonly string[];
   readonly deleted: readonly string[];
+  /** Records that differ and are deleted on both sides, such as an item made and deleted in one edit. Not in the counts, but still checked against the preview. */
+  readonly stillDeleted: readonly string[];
 }
 
 export interface LandedIdList {
@@ -139,32 +141,33 @@ const DEFAULT_CLASHES: RawClashReportOptions = {
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
 
+/** How a record that differs between two models reads, by the same rule as the preview's own counts. */
+function changeOf(was: BimElement | undefined, now: BimElement | undefined): keyof LandedDiff {
+  if (isLiveElement(now)) return isLiveElement(was) ? "changed" : "created";
+  return isLiveElement(was) ? "deleted" : "stillDeleted";
+}
+
 /** The records `after` creates, changes and deletes against `before`, each list sorted. */
 export function landedDiff(before: ModelState, after: ModelState): LandedDiff {
-  const created: string[] = [];
-  const changed: string[] = [];
-  const deleted: string[] = [];
+  const diff: Record<keyof LandedDiff, string[]> = { created: [], changed: [], deleted: [], stillDeleted: [] };
   for (const [id, now] of Object.entries(after.elements)) {
     const was = before.elements[id];
-    if (!was) created.push(id);
-    else if (was !== now && canonicalJson(was) !== canonicalJson(now)) changed.push(id);
+    if (!was || (was !== now && canonicalJson(was) !== canonicalJson(now))) diff[changeOf(was, now)].push(id);
   }
-  for (const id of Object.keys(before.elements)) if (!(id in after.elements)) deleted.push(id);
-  return { created: created.sort(), changed: changed.sort(), deleted: deleted.sort() };
+  for (const id of Object.keys(before.elements)) if (!(id in after.elements)) diff[changeOf(before.elements[id], undefined)].push(id);
+  for (const ids of Object.values(diff)) ids.sort();
+  return diff;
+}
+
+/** Every record that differs, the ones deleted on both sides included. */
+function differingIds(diff: LandedDiff): string[] {
+  return [...diff.created, ...diff.changed, ...diff.deleted, ...diff.stillDeleted];
 }
 
 function previewCounts(base: ModelState, after: ModelState, ids: readonly string[]): LandedCounts {
-  let created = 0;
-  let changed = 0;
-  let deleted = 0;
-  for (const id of ids) {
-    const was = base.elements[id];
-    const now = after.elements[id];
-    if (!was && now) created++;
-    else if (was && !now) deleted++;
-    else if (was && now) changed++;
-  }
-  return { created, changed, deleted };
+  const counts = { created: 0, changed: 0, deleted: 0, stillDeleted: 0 };
+  for (const id of ids) counts[changeOf(base.elements[id], after.elements[id])]++;
+  return { created: counts.created, changed: counts.changed, deleted: counts.deleted };
 }
 
 function idList(ids: readonly string[]): LandedIdList {
@@ -212,7 +215,7 @@ function clashFindingsOn(model: ModelState, ids: readonly string[], clashes: Raw
 /** Whether the clash check could answer differently after this save. When not, a host need not read the linked models. */
 export function landedNeedsClashCheck(before: ModelState, after: ModelState, diff: LandedDiff = landedDiff(before, after), clashes: RawClashReportOptions = DEFAULT_CLASHES): boolean {
   const kinds = new Set<string>();
-  for (const id of [...diff.created, ...diff.changed, ...diff.deleted]) {
+  for (const id of differingIds(diff)) {
     for (const model of [before, after]) {
       const kind = model.elements[id]?.kind;
       if (kind !== undefined) kinds.add(kind);
@@ -299,7 +302,7 @@ export async function verifyLandedInTurns(input: VerifyLandedInput, options: Lan
 function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Generator<void, LandedVerification> {
   const diff = input.diff ?? landedDiff(input.before, input.after);
   yield;
-  const landedIds = [...diff.created, ...diff.changed, ...diff.deleted];
+  const landedIds = differingIds(diff);
   const landedSet = new Set(landedIds);
   const previewSet = new Set(input.preview.changedIds);
   const landed: LandedCounts = { created: diff.created.length, changed: diff.changed.length, deleted: diff.deleted.length };

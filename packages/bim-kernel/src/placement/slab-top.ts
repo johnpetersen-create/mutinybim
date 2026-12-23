@@ -1,6 +1,7 @@
 import { clipPolygonToConvex } from "../drawing/polygon-clip";
 import { distanceToOutline, tiltedZ, type Tilt } from "../geometry";
 import { pointInOutline } from "../propose/perimeter";
+import { inspectPlanRings } from "./plan-rings";
 import { signedPolygonArea } from "./area-pieces";
 import type { Slab, Vec2 } from "../types";
 
@@ -66,7 +67,7 @@ export function slabTop(slab: Slab): SlabTop {
 /** Material queries exclude openings. Named constraints can still follow the plane across them. */
 export function inSlabOpening(slab: Slab, point: Vec2): boolean {
   const p = slab.placement;
-  return p?.kind === "area" && !!p.holes?.some((hole) => pointInOutline(point, hole));
+  return p?.kind === "area" && !!p.holes?.length && !!inspectPlanRings(slab)?.holes.some((hole) => pointInOutline(point, hole));
 }
 
 /**
@@ -89,7 +90,7 @@ export function footprintOverOpening(slab: Slab, point: Vec2, footprint: readonl
   const epsilon = Math.max(1e-6, area * 1e-9);
   let voidArea = 0;
   let partial = false;
-  for (const hole of p.holes) {
+  for (const hole of inspectPlanRings(slab)?.holes ?? []) {
     const cut = overlap(hole);
     if (cut <= epsilon) continue;
     voidArea += cut;

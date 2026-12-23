@@ -12,11 +12,15 @@
  *   v = 0.28706 × 297.05 × (1 + 1.6078 × 0.00924) / 101.325 = 0.8541 m³ per kg of dry air: 1.171 kg/m³.
  *   Cooling divisor = 1.171 × 1006 × 11.1 = 13,076 W per m³/s.
  *
- *   Room A  10 people × 73 W + 1,000 W lights + 1,000 W equipment = 2,730 W → 0.2088 m³/s (442 cfm)
+ *   One person gives off 120 W, the default of a room with no use. EnergyPlus 26.1 Engineering Reference
+ *   eq. 17.5 at M = 120 W and T = 23.9 °C: 6.4619 + 113.6270 + 0.3683 + 170.6298 − 180.0843 + 20.2769 − 113.4137
+ *   + 64.4337 − 12.2996 = 70.0 W sensible, so 50.0 W latent.
+ *
+ *   Room A  10 people × 70 W + 1,000 W lights + 1,000 W equipment = 2,700 W → 0.2065 m³/s (438 cfm)
  *   Room B  600 W equipment                                       =   600 W → 0.0459 m³/s ( 97 cfm)
  *
- *   Outdoor air 0.100 and 0.040 m³/s. Vou = 0.140, Vps = 0.2547, Xs = 0.550,
- *   Zpz(B) = 0.040 / 0.0459 = 0.872, Ev = 1 + 0.550 − 0.872 = 0.678, Vot = 0.140 / 0.678 = 0.2065 m³/s (438 cfm).
+ *   Outdoor air 0.100 and 0.040 m³/s. Vou = 0.140, Vps = 0.2524, Xs = 0.555,
+ *   Zpz(B) = 0.040 / 0.0459 = 0.872, Ev = 1 + 0.555 − 0.872 = 0.683, Vot = 0.140 / 0.683 = 0.2050 m³/s (434 cfm).
  *
  * With the outdoor air's load left in, the rooms read 0.304 and 0.084 m³/s (645 and 178 cfm), Ev reads
  * 0.885 and Vot 0.158 m³/s (335 cfm): 23 % less outdoor air than the system needs.
@@ -89,16 +93,16 @@ function solve(options: { readonly outdoorAir?: boolean; readonly supplyAirDelta
 describe("room supply airflow", () => {
   it("is the room's own load over the supply air difference, with the outdoor air's load left on the coil", () => {
     const { a, b } = solve();
-    expect(a.supplyAirflowM3PerS).toBeCloseTo(0.2088, 3);
+    expect(a.supplyAirflowM3PerS).toBeCloseTo(0.2065, 3);
     expect(b.supplyAirflowM3PerS).toBeCloseTo(0.0459, 3);
-    // The coil still carries the outdoor air: 2,730 W in the room plus about 1,250 W of outdoor air.
+    // The coil still carries the outdoor air: 2,700 W in the room plus about 1,250 W of outdoor air.
     expect(a.components.ventilationSensibleW).toBeGreaterThan(1200);
-    expect(a.coolingSensibleW).toBeCloseTo(2730 + a.components.ventilationSensibleW, 0);
+    expect(a.coolingSensibleW).toBeCloseTo(2700 + a.components.ventilationSensibleW, 0);
   });
 
   it("says what set it and the supply air it assumes, and follows a warmer supply", () => {
     const { a } = solve();
-    expect(a.airflowBasis).toMatchObject({ governedBy: "cooling", roomCoolingSensibleW: 2730, roomHeatingW: 0, coolingSupplyDeltaTC: 11.1 });
+    expect(a.airflowBasis).toMatchObject({ governedBy: "cooling", roomCoolingSensibleW: 2700, roomHeatingW: 0, coolingSupplyDeltaTC: 11.1 });
     expect(a.airflowBasis.coolingSupplyTempC).toBeCloseTo(12.8, 6);
     // 60 °F supply air into a 75 °F room is 15 °F, not 20 °F: a third more air for the same room load.
     const warm = solve({ supplyAirDeltaTC: (15 * 5) / 9 }).a;
@@ -129,7 +133,7 @@ describe("room supply airflow", () => {
         primaryAirflowVpzCfm: convert(s.supplyAirflowM3PerS, "m3/s", "cfm"),
       })),
     });
-    expect(system.ev).toBeCloseTo(0.678, 2);
-    expect(convert(system.votCfm ?? 0, "cfm", "m3/s")).toBeCloseTo(0.2065, 3);
+    expect(system.ev).toBeCloseTo(0.683, 2);
+    expect(convert(system.votCfm ?? 0, "cfm", "m3/s")).toBeCloseTo(0.205, 3);
   });
 });

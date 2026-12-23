@@ -49,6 +49,29 @@ const item = (m: ModelState, id: string): DrawingItem => {
 };
 
 describe("detailing shapes", () => {
+  it("preserves supported drawing tones from command to scene and refuses unknown tones", () => {
+    const line = { type: "add_drawing_item", ownerId: "det", shape: "line", itemId: "background", points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] };
+    for (const tone of ["ink", "halftone", "screened"]) {
+      const model = run(detail(), { ...line, lineStyle: { tone, weight: "thin" } });
+      expect(item(model, line.itemId).lineStyle).toEqual({ tone, weight: "thin" });
+      if (tone !== "ink") expect(prims(model)).toContainEqual(expect.objectContaining({ kind: "line", tone }));
+    }
+    expect(commandSchema.safeParse({ ...line, lineStyle: { tone: "silver" } }).success).toBe(false);
+    expect(commandSchema.safeParse({ ...line, lineStyle: { color: "grey" } }).success).toBe(false);
+  });
+
+  it.each(["repeat", "batt"] as const)("prints every %s stroke in the requested tone", shape => {
+    const before = detail();
+    const m = run(before, {
+      type: "add_drawing_item", itemId: "backdrop", ownerId: "det", shape,
+      points: [{ x: 0, y: 0 }, { x: 914.4, y: 0 }], lineStyle: { tone: "screened" },
+      ...(shape === "repeat" ? { component: { symbolId: "gate_valve", spacingMm: 152.4 } } : { batt: { thicknessMm: 76.2 } }),
+    });
+    const lines = prims(m).filter(p => p.kind === "line");
+    expect(lines.length).toBeGreaterThan(5);
+    expect(lines.every(p => p.tone === "screened")).toBe(true);
+  });
+
   it("draw as vector linework, styled", () => {
     let m = detail();
     const before = prims(m).length;

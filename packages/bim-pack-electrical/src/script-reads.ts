@@ -18,7 +18,8 @@ import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connection
 import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
 import { standbyReport, standbySources } from "./connections/standby";
-import { distributionOf } from "./connections/systems";
+import { disconnectPlanInput, planDisconnect } from "./connections/disconnect";
+import { disconnectStarter, distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
 import { exportRadianceScene } from "./photometrics/radiance-export";
@@ -616,7 +617,28 @@ function luminaireSourceRead(model: ModelState, input: unknown) {
   return reviewSelectedLuminaireSources(model, fixtureIds);
 }
 
+function disconnectRead(model: ModelState, input: unknown) {
+  const parsed = disconnectPlanInput.safeParse(input);
+  return parsed.success ? planDisconnect(model, parsed.data) : issuesIn(parsed.error);
+}
+
+const DISCONNECT_STARTER_INPUT = z.object({
+  equipmentId: z.string().min(1).optional(),
+  sourceId: z.string().min(1).nullable(),
+  ratingA: z.number().finite().positive(),
+  fused: z.boolean(),
+}).strict();
+
+function disconnectStarterRead(model: ModelState, input: unknown) {
+  const parsed = DISCONNECT_STARTER_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { sourceId, ratingA, fused } = parsed.data;
+  return disconnectStarter(model.elements, sourceId, ratingA, fused, parsed.data.equipmentId);
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
+  { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
+  { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },
   { id: "electrical.load_inventory", label: "Recorded panel VA and missing circuit data, without sizing", run: inventoryRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase", run: loadsRead },

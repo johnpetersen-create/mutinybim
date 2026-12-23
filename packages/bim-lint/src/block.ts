@@ -12,13 +12,13 @@ import type { Finding, LintConfig } from "./types";
  * returns: what the edit newly clashes with or broke, what it fixed, and
  * what is around it. Capped (8 findings, 6 nearby things, 160-character
  * messages, 2 KB serialized) so a big model's old findings never flood a
- * tool result; `bim_lint_check` is the full read.
+ * tool result. Use `checks.clashes` for the full read.
  */
 
 const MM_PER_FT = 304.8;
 export const LINT_BLOCK_MAX_BYTES = 2048;
 const MAX_NEAR = 6;
-/** Past this the block is skipped, never the save: the next call or bim_lint_check picks it up. */
+/** Past this the block is skipped, never the save: the next call or checks.clashes picks it up. */
 export const LINT_BUDGET_MS = 50;
 
 export interface LintBlockFinding {
@@ -163,13 +163,14 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
     truncated: false,
     reason,
   });
+  const overBudget = () => deferred(`Over the ${budget} ms lint budget. Run checks.clashes(ctx, { ruleset: "${config.ruleset}" }) with reads: { all: true }. Add ids for a local check.`);
   let beforeFindings: Finding[];
   try {
     beforeFindings = engine.run(scope, { ...options, deadline, previous: null, editedByAgent: false });
   } catch (err) {
     engine.advance(after, changedIds);
     // not skipped: the block says the check was deferred and why
-    if (err instanceof LintDeadline) return deferred(`Over the ${budget} ms lint budget; call bim_lint_check for this area`);
+    if (err instanceof LintDeadline) return overBudget();
     throw err;
   }
   engine.advance(after, changedIds);
@@ -178,7 +179,7 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
     allAfter = engine.run(scope, { ...options, includeAccepted: true, deadline, previous: before, editedByAgent: options.editedByAgent ?? true });
   } catch (err) {
     // not skipped: the block says the check was deferred and why
-    if (err instanceof LintDeadline) return deferred(`Over the ${budget} ms lint budget; call bim_lint_check for this area`);
+    if (err instanceof LintDeadline) return overBudget();
     throw err;
   }
   const afterFindings = options.includeAccepted ? allAfter : allAfter.filter((f) => !options.accepted?.has(f.id));

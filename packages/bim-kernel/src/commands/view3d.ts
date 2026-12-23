@@ -15,6 +15,7 @@ import {
   boxTurnedTo,
   camera3dSchema,
   walkProfileSchema,
+  walkCourseSchema,
   cameraLookingFrom,
   cropBox3dSchema,
   LOOK_FROM,
@@ -52,6 +53,7 @@ export const view3dCommandSchemas = [
     /** Where it looks from; absent: from `lookFrom` (else the south-west and above), at its crop box. */
     camera: camera3dSchema.optional(),
     walkProfile: walkProfileSchema.optional(),
+    walkCourse: walkCourseSchema.optional(),
     /**
      * Without `camera`: look at the view's own crop box (as fitted here) from
      * this side, so the camera frames exactly what the box keeps. A caller that
@@ -80,6 +82,8 @@ export const view3dCommandSchemas = [
     type: z.literal("set_3d_view_camera"), viewId: id, camera: camera3dSchema, projection: z.enum(VIEW_PROJECTIONS).optional(),
     /** Leave the existing walk body unchanged when re-aiming. Null restores standing. */
     walkProfile: walkProfileSchema.nullable().optional(),
+    /** Omit to keep the route when re-aiming. Null clears it. */
+    walkCourse: walkCourseSchema.nullable().optional(),
   }),
   z.object({
     type: z.literal("set_3d_crop_box"),
@@ -197,6 +201,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         detailLevel: "medium",
         cropBox3d: box,
         camera3d: command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
+        ...(command.walkCourse ? { walkCourse: command.walkCourse } : {}),
         ...(command.walkProfile ? { walkProfile: command.walkProfile } : {}),
         ...(command.projection ? { projection: command.projection } : {}),
         ...(command.cropView === false ? { cropView: false } : {}),
@@ -212,10 +217,12 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
       const view = threeD(ctx, command.viewId);
       refuseLocked(ctx, view, "camera");
       const camera = roundCamera(command.camera);
-      const { walkProfile: prior, ...rest } = view.props ?? {};
+      const { walkProfile: prior, walkCourse: priorCourse, ...rest } = view.props ?? {};
+      const walkCourse = command.walkCourse === undefined ? priorCourse : command.walkCourse;
+      if (command.walkCourse !== undefined) authored.push({ elementId: view.id, field: prop("walkCourse"), value: canonicalJson(command.walkCourse) });
       const walkProfile = command.walkProfile === undefined ? prior : command.walkProfile;
       if (command.walkProfile !== undefined) authored.push({ elementId: view.id, field: prop("walkProfile"), value: canonicalJson(command.walkProfile) });
-      const props: ViewProps = { ...rest, ...(walkProfile ? { walkProfile } : {}), camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
+      const props: ViewProps = { ...rest, ...(walkCourse ? { walkCourse } : {}), ...(walkProfile ? { walkProfile } : {}), camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
       const next: ViewElement = { ...view, props };
       write(next);
       authored.push({ elementId: view.id, field: prop("camera3d"), value: canonicalJson(camera) });

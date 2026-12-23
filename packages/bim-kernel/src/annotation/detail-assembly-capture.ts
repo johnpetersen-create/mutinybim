@@ -6,7 +6,7 @@ import type { ModelState, Vec2 } from "../types";
 import { battSpecSchema, categoryOf, componentPlacementSchema, DRAFTING_CATEGORIES, detailItemBounds, lineStyleSchema, regionFillSchema } from "./detailing";
 import { dimensionPointRange, dimensionPoints, dimSpecSchema } from "./annotations";
 import { componentReuseProblem } from "./component-forms";
-import { detailAssemblyItemId, type DetailAssemblyDef, type DetailAssemblyItemSpec } from "./detail-assemblies";
+import { detailAssemblyItemId, detailAssemblyLineStyle, type DetailAssemblyDef, type DetailAssemblyItemSpec } from "./detail-assemblies";
 import { lineSpacingSchema, noteBoxSchema, noteContentProblem, paragraphsFromPlain, noteLeaderSchema, noteParagraphsSchema, NOTE_LIMITS, type NoteLeader } from "./rich-text";
 
 /**
@@ -144,7 +144,7 @@ const SHAPE_WORDS: Readonly<Record<string, string>> = {
 };
 
 function unsupportedReason(item: DrawingItem): string | null {
-  if (item.lineStyle?.tone !== undefined || item.lineStyle?.endDot !== undefined) return "it has a line tone or end dot that a reusable detail does not store";
+  if (item.lineStyle?.endDot !== undefined) return "it has an end dot that a reusable detail does not store";
   switch (item.shape) {
     case "line": case "polyline": case "rect": case "arc": case "circle": case "spline": case "region": case "batt":
       return null;
@@ -168,9 +168,10 @@ const r2 = (n: number): number => round(n);
 /** Reads one drawing item as a definition item, translated by `-origin`. Throws on a shape `unsupportedReason` allows but is malformed. */
 function itemSpecOf(item: DrawingItem, origin: Vec2, id: string): DetailAssemblyItemSpec {
   const t = (p: Vec2): Vec2 => ({ x: r2(p.x - origin.x), y: r2(p.y - origin.y) });
+  const lineStyle = detailAssemblyLineStyle(item.lineStyle);
   const styled = {
     id,
-    ...(item.lineStyle && (item.lineStyle.weight || item.lineStyle.pattern) ? { lineStyle: { ...(item.lineStyle.weight ? { weight: item.lineStyle.weight } : {}), ...(item.lineStyle.pattern ? { pattern: item.lineStyle.pattern } : {}) } } : {}),
+    ...(lineStyle ? { lineStyle } : {}),
     ...(item.category && item.category !== categoryOf({ shape: item.shape, fill: item.fill }) ? { category: item.category } : {}),
   };
   const p = item.points;

@@ -112,8 +112,8 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
     expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.stem_wall_support", "struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.steel_connectivity", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review", "struct.footing_outline_invalid", "struct.footing_butt_inactive", "struct.beam_section_unresolved"]);
-    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.gravity_load_path", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column", "struct.pad_footing_assembly"]);
-    expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing", "struct.pad_footing_assembly"]);
+    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.gravity_load_path", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column", "struct.pad_footing_assembly", "struct.wood_beam"]);
+    expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing", "struct.pad_footing_assembly", "struct.wood_beam"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
     expect(inPack(() => activeClassRegistry().getClass("struct.beam")?.source)).toBe("provider:pack:struct");
     expect(inPack(() => adapterForService("power"))).not.toBeNull();
@@ -175,7 +175,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
     const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
     expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
-    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/" });
+    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/", "struct.wood_truss": "IfcElementAssembly/TRUSS" });
   });
 });
 

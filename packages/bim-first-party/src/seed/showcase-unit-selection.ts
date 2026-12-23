@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTable } from "./showcase-table";
 import type { Command, ParamDef, PartTypeDefinition } from "@permitzip/bim-kernel";
 import { selectUnit, type SelectionCheck, type UnitSelectionCooling, type UnitSelectionResult } from "@permitzip/bim-pack-mechanical";
 import {
@@ -179,13 +180,13 @@ export function showcaseUnitSelectionSheet(): readonly Command[] {
       `${SOURCE}. Reference only: ${btuh(rating.grossTotalBtuh)} gross at ${DX_RATING_POINT.edbF} °F db / ${DX_RATING_POINT.ewbF} °F wb entering, ${DX_RATING_POINT.odbF} °F outside and ${n0(top.airflowCfm)} cfm. The scenario uses ${UNIT_SELECTION_LOAD.fanW} W of fan heat before the coil.`,
       `Load: ${n0(UNIT_SELECTION_LOAD.roomSensibleBtuh)} Btu/h sensible and ${n0(UNIT_SELECTION_LOAD.roomLatentBtuh)} Btu/h latent in the room, ${UNIT_SELECTION_LOAD.outdoorAirCfm} cfm of outdoor air at ${OUTDOOR.dbF} °F db / ${OUTDOOR.wbF} °F wb: a humid day at part load. Room design 75 °F, 50% RH; up to 60% RH accepted. Worked by the selection function when the Showcase was built; it does not change when the model does.`,
     ]),
-    note("states", 80, "AIR STATES AT 50% ROOM RH", ["Point | Airflow | Dry bulb | Wet bulb | Humidity ratio | Relative humidity", ...shown.states.map((s) => `${s.label} | ${n0(s.airflowCfm)} cfm | ${s.dryBulbF.toFixed(1)} °F | ${s.wetBulbF.toFixed(1)} °F | ${(s.humidityRatio * 7000).toFixed(1)} gr/lb | ${s.relativeHumidityPct.toFixed(0)}%`)]),
-    note("checks", 176, `SYNTHETIC CHECK WITH REHEAT AT 55% RH: ${shown.verdict.replace("_", " ").toUpperCase()}`, ["Check | Needed | Available | Margin | Margin share | Result", ...shown.checks.map(checkLine), shown.checks.find((c) => c.id === "cooling_latent")?.note ?? shown.summary]),
-    note("reheat", 254, "SUBCOOLING AND HOT GAS REHEAT BY HUMIDITY SETPOINT", [
+    showcaseTable(UNIT_SELECTION_SHEET, "note-m308-states", 4, 45, 80, 680, "AIR STATES AT 50% ROOM RH", ["Point | Airflow | Dry bulb | Wet bulb | Humidity ratio | Relative humidity", ...shown.states.map((s) => `${s.label} | ${n0(s.airflowCfm)} cfm | ${s.dryBulbF.toFixed(1)} °F | ${s.wetBulbF.toFixed(1)} °F | ${(s.humidityRatio * 7000).toFixed(1)} gr/lb | ${s.relativeHumidityPct.toFixed(0)}%`)]),
+    showcaseTable(UNIT_SELECTION_SHEET, "note-m308-checks", 4, 45, 176, 680, `SYNTHETIC CHECK WITH REHEAT AT 55% RH: ${shown.verdict.replace("_", " ").toUpperCase()}`, ["Check | Needed | Available | Margin | Margin share | Result", ...shown.checks.map(checkLine), shown.checks.find((c) => c.id === "cooling_latent")?.note ?? shown.summary]),
+    showcaseTable(UNIT_SELECTION_SHEET, "note-m308-reheat", 4, 45, 254, 680, "SUBCOOLING AND HOT GAS REHEAT BY HUMIDITY SETPOINT", [
       "Setpoint | Normal cooling runs | Subcooling runs | Hot gas reheat runs | Room humidity | Room drift, humidity held first",
       ...results.map(setpointLine),
     ]),
-    note("modes", 312, "CAPACITY AND LEAVING AIR IN EACH MODE, ROOM AT 55% RH", ["Mode | Total | Sensible | Latent | Sensible heat ratio | Air leaving, db / wb", ...leavingLine(shown), "The setpoint is an input, on the check and on each placed unit (dehumidification_setpoint_rh_pct). None is assumed."]),
+    showcaseTable(UNIT_SELECTION_SHEET, "note-m308-modes", 4, 45, 312, 680, "CAPACITY AND LEAVING AIR IN EACH MODE, ROOM AT 55% RH", ["Mode | Total | Sensible | Latent | Sensible heat ratio | Air leaving, db / wb", ...leavingLine(shown), "The setpoint is an input, on the check and on each placed unit (dehumidification_setpoint_rh_pct). None is assumed."]),
     note("energyplus", 372, "THE SAME TABLES IN ENERGYPLUS", [
       `thermal.compileEpJson runs the unit's coil from these tables (Coil:Cooling:DX, one speed per stage). Largest difference from the published total: ${worst("totalMaxPct")}% over ${count((f) => f.residual.points)} points; from the published sensible in normal cooling: ${worst("sensibleMaxPct", "cooling")}%.`,
       `The reheat coil in EnergyPlus 26.1 runs at the top stage only and needs a cooling call. It never heats the air: ${count((f) => f.pointsBelowZeroSensible)} published points with sensible below zero are held at zero. Each export lists what its simulation leaves out.`,

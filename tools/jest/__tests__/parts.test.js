@@ -37,9 +37,9 @@ it.each([
 
 it("runs examples-run.test.ts in parts, and whole when it's asked for by name", () => {
   const ofExamples = (files) => files.filter((file) => wholeOf(file) === examples);
-  const four = parts(examples, 4);
-  expect(ofExamples(listed())).toEqual(four);
-  expect(ofExamples(listed("--findRelatedTests", "packages/bim-script/src/examples.generated.ts"))).toEqual(four);
+  const eight = parts(examples, 8);
+  expect(ofExamples(listed())).toEqual(eight);
+  expect(ofExamples(listed("--findRelatedTests", "packages/bim-script/src/examples.generated.ts"))).toEqual(eight);
   expect(listed(examples)).toEqual([examples]);
   expect(listed("--runTestsByPath", examples)).toEqual([examples]);
 }, 120_000);
@@ -47,7 +47,11 @@ it("runs examples-run.test.ts in parts, and whole when it's asked for by name", 
 it("gives every test of a split file to exactly one part", () => {
   const all = jest("--listTests", "--skipFilter").filter(partOf);
   const wholes = [...new Set(all.map(wholeOf))];
-  expect(wholes).toContain(path.join(rootDir, examples));
+  expect(wholes).toEqual(expect.arrayContaining([
+    path.join(rootDir, examples),
+    path.join(rootDir, "apps/mutinybim-web/__tests__/assistant-scripts.test.ts"),
+    path.join(rootDir, "packages/bim-kernel/__tests__/scale-equivalence.test.ts"),
+  ]));
   for (const whole of wholes) {
     const source = fs.readFileSync(whole, "utf8");
     // The parts' own environment is a Node one.

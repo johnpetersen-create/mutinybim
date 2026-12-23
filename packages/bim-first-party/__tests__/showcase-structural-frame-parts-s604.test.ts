@@ -12,6 +12,7 @@
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { asRevision, buildSheetSceneFor, elementClass, elementViewCategory, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { evaluateClashReport } from "@permitzip/bim-script";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { STRUCTURAL_FRAME_PARTS_CLASHES, STRUCTURAL_FRAME_PARTS_CLASS, STRUCTURAL_FRAME_PARTS_IDS, STRUCTURAL_FRAME_PARTS_SHEET } from "../src/seed/showcase-structural-frame-parts";
 
@@ -73,6 +74,13 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     expect(found).toContainEqual(["clash-hard", "BP-1", "FC-1"]);
     expect(found).toContainEqual(["clash-hard", "BR-1", "BR-2"]);
     expect(found).toContainEqual(["clash-hard", "BR-1", "SA-HIGH"]);
+  });
+
+  it("lists only this bay's clashes by id prefix, as S-604 says", () => {
+    const report = withModelStatePacks(model, () => evaluateClashReport(model, { types: ["hard"], scope: "all", idPrefix: "s604-" }));
+    expect(report.findings?.map((f) => [...f.elementIds.map((id) => mark.get(id))].sort())).toEqual(expect.arrayContaining(STRUCTURAL_FRAME_PARTS_CLASHES.map((pair) => [...pair])));
+    expect(report).toMatchObject({ total: STRUCTURAL_FRAME_PARTS_CLASHES.length, by_rule: { "clash-hard": STRUCTURAL_FRAME_PARTS_CLASHES.length } });
+    expect(svg.replaceAll("&quot;", '"')).toContain('idPrefix: "s604-"');
   });
 
   it("prints the section, the plan and the result on S-604", () => {

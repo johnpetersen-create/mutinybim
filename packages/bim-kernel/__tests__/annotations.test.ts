@@ -14,6 +14,7 @@ import {
   documentIndex,
   executeCommand,
   formatLength,
+  modelToPaper,
   planAutoTags,
   tagHeadBox,
   tagLines,
@@ -94,6 +95,41 @@ describe("associative dimensions", () => {
     if (view?.kind !== "view" || item?.kind !== "drawing_item") throw new Error("missing");
     expect(dimensionLabels(m, view, item)).toEqual([`4'-0"`]);
     expect(texts(m, "det")).toContain(`4'-0"`);
+  });
+
+  it.each(["continuous", "baseline"] as const)("puts each vertical %s label on the interval it measures in plan", (chain) => {
+    // Pick the witnesses out of order. Increasing model Y runs up the page.
+    const points = [3600, 0, 1200].map((y) => ({ x: 1200, y }));
+    const metric = run(planModel(), { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    const m = run(metric, {
+      type: "add_drawing_item", ownerId: "plan", itemId: "chain", shape: "dimension", points,
+      dim: { kind: "linear", direction: "vertical", chain, offsetMm: 6, prefix: "V " },
+    });
+    const { scene, frame } = buildViewScene(m, "plan");
+    const labels = scene.primitives.flatMap((p) => p.kind === "text" && p.text.startsWith("V ") ? [p] : []);
+    expect(labels).toHaveLength(2);
+    const midpoint = (label: string) => {
+      const text = labels.find((p) => p.text === label);
+      if (!text) throw new Error(label);
+      return text.at.y - text.size / 2;
+    };
+    expect(midpoint("V 1200")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 600 }).y);
+    if (chain === "continuous") expect(midpoint("V 2400")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 2400 }).y);
+    else expect(midpoint("V 3600")).toBeCloseTo(modelToPaper(frame, { x: 1200, y: 1800 }).y);
+  });
+
+  it.each(["linear", "aligned"] as const)("keeps the selected direction of a horizontal %s chain", (kind) => {
+    const points = [3600, 0, 1200].map((x) => ({ x, y: 1200 }));
+    const metric = run(planModel(), { type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    const m = run(metric, {
+      type: "add_drawing_item", ownerId: "plan", itemId: "chain", shape: "dimension", points,
+      dim: { kind, chain: "continuous", offsetMm: 6, prefix: "H " },
+    });
+    const { scene, frame } = buildViewScene(m, "plan");
+    const labels = scene.primitives.flatMap((p) => p.kind === "text" && p.text.startsWith("H ") ? [p] : []);
+    expect(labels.map((p) => p.text)).toEqual(kind === "aligned" ? ["H 2400", "H 1200"] : ["H 1200", "H 2400"]);
+    expect(labels.find((p) => p.text === "H 1200")?.at.x).toBeCloseTo(modelToPaper(frame, { x: 600, y: 1200 }).x);
+    expect(labels.find((p) => p.text === "H 2400")?.at.x).toBeCloseTo(modelToPaper(frame, { x: 2400, y: 1200 }).x);
   });
 
   it("chains: continuous measures each gap, baseline each from the first; angular and radial", () => {

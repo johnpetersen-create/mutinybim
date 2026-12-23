@@ -25,6 +25,8 @@ import { clearanceZoneIssues, clearanceZonesSchema, partPositionIssues, partPosi
 import { INTAKE_KINDS, type IntakeKind } from "./part-model/intake-hood";
 import { mountedGeometry } from "./part-mount";
 import { lyingCorners } from "./part-lying";
+import { signedPolygonArea } from "./placement/area-pieces";
+import { MIN_AREA_MM2, outlineProblem, unionRegion } from "./placement/outline-union";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SYSTEM_KIND_IDS } from "./services/builtin";
 import { isRegistryIdShape, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "./ids";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelSchemaVersion } from "./part-model/schema-3";
@@ -546,6 +548,11 @@ export const PART_CONNECTOR_LIMIT = 96;
 export const LEGACY_PART_CONNECTOR_LIMIT = 24;
 export const PARTS_EXTENDED_CONNECTORS_FEATURE = "parts:extended_connectors";
 
+/** Maximum number of simple solids in a part type: a part assembled from many pieces keeps each piece's own shape. */
+export const PART_GEOMETRY_LIMIT = 256;
+export const LEGACY_PART_GEOMETRY_LIMIT = 64;
+export const PARTS_EXTENDED_GEOMETRY_FEATURE = "parts:extended_geometry";
+
 export const partTypeDefinitionSchema = z.object({
   familyName: z.string().min(1).max(200),
   typeName: z.string().min(1).max(200),
@@ -560,7 +567,7 @@ export const partTypeDefinitionSchema = z.object({
   instanceParams: z.array(paramDefSchema).max(80),
   connectors: z.array(connectorSchema).max(PART_CONNECTOR_LIMIT),
   /** Simple primitives. May be empty when `model` draws the part. */
-  geometry: z.array(primitiveSchema).max(64),
+  geometry: z.array(primitiveSchema).max(PART_GEOMETRY_LIMIT),
   /** Plan symbol lines. May be empty when `model` draws the part in plans. */
   symbol: z.array(symbolSchema).max(64),
   /** What a tag on this part shows, in order: parameter names, or "mark" / "type_name". */
@@ -1012,6 +1019,7 @@ const SWEEPS_KEPT_PER_TYPE = 256;
 
 const modelParamNames = new WeakMap<PartTypeDefinition, readonly string[]>();
 const shapeParamNames = new WeakMap<PartTypeDefinition, ReadonlySet<string>>();
+const drawnParamNames = new WeakMap<PartTypeDefinition, readonly string[]>();
 
 /** Every parameter `dims` read, directly or transitively through parameter formulas. */
 export function paramsOfDims(def: PartTypeDefinition, dims: readonly Dim[]): ReadonlySet<string> {
@@ -1059,6 +1067,17 @@ export function modelShapeParams(def: PartTypeDefinition): ReadonlySet<string> {
   const names = def.model && isPartModel3(def.model) ? paramsOfDims(def, modelDims2(def.model)) : new Set<string>();
   shapeParamNames.set(def, names);
   return names;
+}
+
+/** The parameters a type's drawn shape and plan symbol read, in a fixed order: two parts of the type that agree on these are the same size. */
+export function drawnShapeParams(def: PartTypeDefinition): readonly string[] {
+  const hit = drawnParamNames.get(def);
+  if (hit) return hit;
+  const names = new Set(paramsOfDims(def, [...(def.model ? modelDims(def.model) : []), ...drawingDimensions(def)]));
+  for (const s of def.symbol) if (s.when) names.add(s.when.param);
+  const out = [...names].sort();
+  drawnParamNames.set(def, out);
+  return out;
 }
 
 /** Check that written values can make every travel, including closure feasibility. */
@@ -1644,13 +1663,66 @@ export function primitivePlanSymbol(solid: PartPrimitive): SymbolPrimitive {
   if (solid.kind === "oriented_extrusion") {
     const f = orientedExtrusionFrame(solid.axis);
     const [z0, h] = [n(solid.z), n(solid.height)];
-    const plan = [z0, z0 + h].flatMap((t) => solid.profile.map(([a, b]): Vec2 => {
+    const [start, end] = [z0, z0 + h].map((t) => solid.profile.map(([a, b]): Vec2 => {
       const [u, v] = [n(a), n(b)];
       return f ? { x: t * f.x[0] + u * f.y[0] + v * f.z[0], y: t * f.x[1] + u * f.y[1] + v * f.z[1] } : { x: u, y: v };
-    }));
-    return { kind: "polyline", points: atMost(planHull(plan), SYMBOL_POLYLINE_MAX), closed: true };
+    })) as [Vec2[], Vec2[]];
+    // A convex profile covers its hull; one with an inside corner covers less, which the hull would fill in.
+    const convex = isConvex(solid.profile.map(([a, b]) => ({ x: n(a), y: n(b) })));
+    const outline = convex ? null : pushedOutline(start, end);
+    return { kind: "polyline", points: outline ?? atMost(planHull([...start, ...end]), SYMBOL_POLYLINE_MAX), closed: true };
   }
   return { kind: "rect", center: [solid.center[0], solid.center[1]], size: [solid.size[0], solid.size[1]] };
+}
+
+/** Whether a closed outline turns one way only at every corner (corners in line with their neighbours aside). */
+function isConvex(ring: readonly Vec2[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [a, b, c] = [ring[i], ring[(i + 1) % ring.length], ring[(i + 2) % ring.length]] as [Vec2, Vec2, Vec2];
+    const turn = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(turn) <= 1e-9 * (Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y))) continue;
+    if (sign === 0) sign = Math.sign(turn);
+    else if (Math.sign(turn) !== sign) return false;
+  }
+  return true;
+}
+
+/** Ends of a push closer than this in plan draw as one end: within a millimetre that is the shadow, and joining ends that close isn't reliable. */
+const PUSH_ONE_END_MM = 1;
+
+/**
+ * The plan outline of a profile pushed from `start` to `end` (the same profile at its two ends, in plan): both ends
+ * and the band each edge sweeps, joined. Never less than the shape: null, so the caller draws the hull, when either end
+ * can't be drawn (seen edge-on, or crossing itself), when the joined outline isn't one simple piece (a hole, pieces
+ * apart) or covers less than an end does, or when thinning it to `SYMBOL_POLYLINE_MAX` corners would make it cross itself.
+ */
+function pushedOutline(start: readonly Vec2[], end: readonly Vec2[]): [number, number][] | null {
+  const area = (ring: readonly Vec2[]) => Math.abs(signedPolygonArea(ring));
+  const drawable = (ring: readonly Vec2[]) => area(ring) >= MIN_AREA_MM2 && outlineProblem(ring) === null;
+  if (!drawable(start) || !drawable(end)) return null;
+  if (start.every((a, i) => { const b = end[i]; return b !== undefined && Math.hypot(a.x - b.x, a.y - b.y) < PUSH_ONE_END_MM; })) return symbolRing(start);
+  const bands = start.map((a, i) => {
+    const j = (i + 1) % start.length;
+    return [a, start[j], end[j], end[i]] as Vec2[];
+  });
+  const joined = unionRegion([start, end, ...bands.filter(drawable)]);
+  if (!joined.ok || joined.pieces.length !== 1) return null;
+  const piece = joined.pieces[0] ?? [];
+  // A join that went wrong (ends a hair apart, a doubled corner) can come out smaller than the shape: never draw that.
+  const largest = Math.max(area(start), area(end));
+  if (area(piece) < largest * (1 - 1e-6) - MIN_AREA_MM2) return null;
+  return symbolRing(piece);
+}
+
+/** An outline rounded to a millionth of a mm and thinned to what a symbol holds; null when thinning makes it cross itself. */
+function symbolRing(outline: readonly Vec2[]): [number, number][] | null {
+  const ring = outline.map((p): [number, number] => [Math.round(p.x * 1e6) / 1e6 + 0, Math.round(p.y * 1e6) / 1e6 + 0]);
+  if (ring.length < 3) return null;
+  const thinned = atMost(ring, SYMBOL_POLYLINE_MAX);
+  // Thinning was made for convex outlines: one that now crosses itself or cuts a corner off isn't drawn.
+  if (thinned.length !== ring.length && outlineProblem(thinned.map(([x, y]) => ({ x, y }))) !== null) return null;
+  return thinned;
 }
 
 /** The most points a symbol polyline holds (`symbolSchema`). */
@@ -1864,6 +1936,7 @@ export function storedFormulas(def: PartTypeDefinition): string[] {
 export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   const out: string[] = [];
   if (def.connectors.length > LEGACY_PART_CONNECTOR_LIMIT) out.push(PARTS_EXTENDED_CONNECTORS_FEATURE);
+  if (def.geometry.length > LEGACY_PART_GEOMETRY_LIMIT) out.push(PARTS_EXTENDED_GEOMETRY_FEATURE);
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);

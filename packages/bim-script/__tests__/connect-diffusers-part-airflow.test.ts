@@ -9,13 +9,17 @@
  * part's connector with no declared flow carries it up the duct run.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { AIR_DEVICE_SCHEDULE } from "@permitzip/bim-pack-mechanical";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
+  asElementId,
   builtinPartType,
   DEFAULT_SETTINGS,
   executeCommand,
   GLOBAL_PARTITION,
+  loadPointId,
+  type Command,
   scheduleV2Paper,
   withUpgradePolicy,
   type BimElement,
@@ -24,7 +28,7 @@ import {
   type Revision,
   type RunSegment,
 } from "@permitzip/bim-kernel";
-import { defineScript, equipment, mechanical, routes, runScript, sliceModel, units, type ScriptOutput } from "../src";
+import { defineScript, equipment, mechanical, parts, routes, runScript, sliceModel, units, type ScriptOutput } from "../src";
 
 installFirstPartyAddOns();
 
@@ -230,5 +234,288 @@ describe("connectDiffusers cfm on part air terminals without an airflow paramete
   it("control: grilles with no design airflow add nothing to the run", async () => {
     const { model: m } = await run(undefined);
     expect(Math.max(0, ...ductFlows(m))).toBe(0);
+  });
+});
+
+function edit(m: ModelState, cmd: Command): ModelState {
+  const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+  if (!r.ok) throw new Error(r.error.message);
+  return r.model;
+}
+
+async function revise(m: ModelState, terminals: { id: string; cfm: number; port?: string }[], reads: Parameters<typeof sliceModel>[1] = { all: true }, uncertified = false) {
+  const s = defineScript({
+    kind: "layout",
+    reads,
+    parameters: {},
+    run(ctx) {
+      ctx.report("revised", mechanical.setTerminalAirflow(ctx, { terminals }).terminals);
+    },
+  });
+  const slice = sliceModel(m, s.manifest.reads, [], SERVER_FEATURES);
+  const output = await runScript(s, { slice: uncertified ? { ...slice, complete: undefined } : slice, values: {}, scriptHash: `sha256:${"6".repeat(64)}` });
+  if (output.kind !== "edits") throw new Error("Expected airflow edits");
+  return { commands: output.batches.flatMap((b) => b.commands), rows: output.report?.[0]?.value, after: apply(m, output) };
+}
+
+describe("setTerminalAirflow on already routed terminals (#1340)", () => {
+  it.each([[GRILLE, "set_element_values"], [BOUND, "set_parameters"], [METRIC, "set_parameters"]])("updates %s without reconnecting", async (type, command) => {
+    const { output, model: before } = await run(50, type);
+    const [id] = grilleIds(output);
+    const { commands, rows, after } = await revise(before, [{ id: id!, cfm: 80 }]);
+    expect(commands.map((c) => c.type)).toEqual([command]);
+    expect(rows).toEqual([{ id, cfm: 80, upstream: { segmentId: expect.any(String), cfm: 130 } }]);
+    const trunk = Object.values(after.elements).find((e) => e.kind === "run_segment" && e.flow === 130);
+    expect(rows).toMatchObject([{ upstream: { segmentId: trunk?.id } }]);
+    expect(Object.keys(after.elements).sort()).toEqual(Object.keys(before.elements).sort());
+    expect(after.connections).toEqual(before.connections);
+    for (const el of Object.values(before.elements)) {
+      if (el.kind === "part" || el.kind === "run_segment") expect(after.elements[el.id]).toMatchObject({ links: el.links });
+    }
+  });
+
+  it("reads the Mechanical add-on's terminal tree", async () => {
+    const { rows } = await revise(createDemoModel("issue-1340"), [{ id: "sd-1", cfm: 410 }]);
+    expect(rows).toEqual([{ id: "sd-1", cfm: 410, upstream: { segmentId: "seg-trunk", cfm: 710 } }]);
+  });
+
+  it("requires the catalog to include another grille's demand and refuses a shadowed edit", async () => {
+    const { output, model: m } = await run(50);
+    const [first, second] = grilleIds(output);
+    const catalog = edit(m, { type: "save_connection_type", entry: { designator: "EG-70", trade: "mechanical", quantities: { cfm: 70 } } });
+    const linked = edit(catalog, { type: "set_parameters", id: second!, scope: "instance", values: { connection_type: "EG-70" } });
+    const kinds = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point"];
+    const changes = [{ id: first!, cfm: 80 }];
+    await expect(revise(linked, changes, { kinds })).rejects.toThrow(/service_catalog/);
+    const { rows, after } = await revise(linked, changes, { kinds: [...kinds, "service_catalog"] });
+    expect(rows).toMatchObject([{ upstream: { cfm: 150 } }]);
+    expect(ductFlows(after)[0]).toBe(150);
+    await expect(revise(linked, [{ id: second!, cfm: 120 }])).rejects.toThrow(/connection type EG-70/i);
+  });
+
+  it("refuses an attached load point that replaces a grille's flow, but lets a sibling change", async () => {
+    const { output, model: m } = await run(50);
+    const [first, second] = grilleIds(output);
+    const trunk = Object.values(m.elements).find((e) => e.kind === "run_segment" && e.flow === 100)!;
+    const point = edit(m, { type: "create_load_point", points: [{ hostId: trunk.id, port: "end", values: { cfm: 30 } }] });
+    const attached = edit(point, { type: "attach_part_to_load_point", loadPointId: loadPointId(trunk.id, "end"), partId: first! });
+    await expect(revise(attached, [{ id: first!, cfm: 90 }])).rejects.toThrow(/load point.*lp:/i);
+    const reads = { ids: [second!], levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"] };
+    const { rows } = await revise(attached, [{ id: second!, cfm: 90 }], reads, true);
+    expect(rows).toMatchObject([{ upstream: { cfm: 120 } }]);
+  });
+
+  it("requires a certified native tree and explains its registered CFM limit", async () => {
+    const m = createDemoModel("native");
+    await expect(revise(m, [{ id: "sd-1", cfm: 410 }], { all: true }, true)).rejects.toThrow(/complete duct tree/);
+    await expect(revise(m, [{ id: "sd-1", cfm: 25000 }])).rejects.toThrow(/sd-1.*20000 CFM/);
+  });
+
+  it("refuses a cycle before editing a native terminal", async () => {
+    const m = createDemoModel("cycle");
+    const tap = m.elements["tap-1"];
+    const run = m.elements["seg-run-1"];
+    if (tap?.kind !== "tap" || !run) throw new Error("Missing branch");
+    const elements = { ...m.elements, [tap.id]: { ...tap, hostId: run.id } };
+    await expect(revise({ ...m, elements }, [{ id: "sd-1", cfm: 60 }])).rejects.toThrow(/contains a cycle/);
+  });
+
+  it("refuses a dangling host before editing a native terminal", async () => {
+    const m = createDemoModel("dangling-host");
+    const tap = m.elements["tap-1"];
+    if (tap?.kind !== "tap") throw new Error("Missing branch");
+    const elements = { ...m.elements, [tap.id]: { ...tap, hostId: asElementId("missing-trunk") } };
+    await expect(revise({ ...m, elements }, [{ id: "sd-1", cfm: 60 }])).rejects.toThrow(/incomplete duct tree.*missing-trunk/i);
+  });
+
+  it("never reports a branch as the trunk when the host segment is missing, and stages no edits if caught", async () => {
+    const { output, model: m } = await run(50);
+    const [first, second] = grilleIds(output);
+    const elements = { ...m.elements };
+    for (const e of Object.values(elements)) if (e.kind === "run_segment" && e.flow === 100) delete elements[e.id];
+    const broken = { ...m, elements };
+    await expect(revise(broken, [{ id: first!, cfm: 80 }])).rejects.toThrow(/incomplete.*run/i);
+    const caught = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        let message = "";
+        try {
+          mechanical.setTerminalAirflow(ctx, { terminals: [{ id: second!, cfm: 90 }, { id: first!, cfm: 80 }] });
+        } catch (err) {
+          message = err instanceof Error ? err.message : String(err);
+        }
+        ctx.report("caught", message);
+      },
+    });
+    const res = await runScript(caught, { slice: sliceModel(broken, { all: true }, [], SERVER_FEATURES), values: {}, scriptHash: `sha256:${"7".repeat(64)}` });
+    expect(res.kind).toBe("edits");
+    if (res.kind !== "edits") throw new Error("Expected caught incomplete run to return an empty edit output");
+    expect(res.batches).toEqual([]);
+    expect(String(res.report?.[0]?.value)).toMatch(/incomplete.*run/i);
+  });
+
+  it("refuses a source air terminal connector while letting the delivery connector change", async () => {
+    const ft = units.ft;
+    const inch = units.in;
+    const setup = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+      parameters: {},
+      run(ctx) {
+        const grilles = (["out", "in"] as const).map((flowDirection, i) => {
+          const type = `demo.transfer-${flowDirection}`;
+          const g = parts.part("Transfer grille", { type, category: "air_terminal" });
+          g.box({ length: inch(10), width: inch(10), height: inch(2) });
+          g.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "mechanical.transfer_air", shape: "round", diameter: inch(6), flowDirection });
+          g.terminalParams();
+          ctx.edit({ type: "save_part_types", types: [{ typeId: type, definition: g.build() }] });
+          return equipment.place(ctx, { type, level: "L1", mark: `TG-${i}`, at: { x: ft(2 + 6 * i), y: ft(4) }, height: ft(8), values: { airflow: 75 } });
+        });
+        routes.along(ctx, {
+          level: "L1",
+          domain: "duct",
+          size: routes.round(inch(6)),
+          system: { id: "jumper", kind: "mechanical.transfer_air" },
+          from: grilles[0]!.connector("neck"),
+          to: grilles[1]!.connector("neck"),
+          height: ft(10),
+          points: [{ x: ft(2), y: ft(4) }, { x: ft(8), y: ft(4) }],
+        });
+      },
+    });
+    const base = model();
+    const out = await runScript(setup, { slice: sliceModel(base, setup.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: `sha256:${"8".repeat(64)}` });
+    if (out.kind !== "edits") throw new Error("Expected transfer-air setup edits");
+    const m = apply(base, out);
+    const byMark = (mark: string) => Object.values(m.elements).find((e) => e.kind === "part" && e.mark === mark)!;
+    await expect(revise(m, [{ id: byMark("TG-0").id, cfm: 90 }])).rejects.toThrow(/acts as a source/i);
+    const { rows, after } = await revise(m, [{ id: byMark("TG-1").id, cfm: 90 }]);
+    expect(rows).toMatchObject([{ id: byMark("TG-1").id, cfm: 90, upstream: { cfm: 90 } }]);
+    expect(ductFlows(after)).toEqual([90, 90, 90]);
+  });
+
+  it("refuses native Mechanical terminals in connectDiffusers before staging CFM edits", async () => {
+    const m = edit(createDemoModel("mixed-connect"), { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    const placed = edit(m, { type: "place_part", partId: "lib-1", typeId: GRILLE, partType: bareGrille(), levelId: "L1", position: { x: 0, y: 0 }, mark: "E9" });
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        let message = "";
+        try {
+          mechanical.connectDiffusers(ctx, {
+            from: [{ elementId: "lib-1", cfm: 60 }, { elementId: "sd-1", cfm: 410 }],
+            into: "seg-trunk",
+          });
+        } catch (err) {
+          message = err instanceof Error ? err.message : String(err);
+        }
+        ctx.report("caught", message);
+      },
+    });
+    const res = await runScript(script, { slice: sliceModel(placed, { all: true }, [], SERVER_FEATURES), values: {}, scriptHash: `sha256:${"9".repeat(64)}` });
+    expect(res.kind).toBe("edits");
+    if (res.kind !== "edits") throw new Error("Expected mixed connectDiffusers refusal to return an empty edit output");
+    expect(res.batches).toEqual([]);
+    expect(String(res.report?.[0]?.value)).toMatch(/Mechanical terminal.*setTerminalAirflow/);
+  });
+
+  it("counts and retunes only new connections when a source was already connected", async () => {
+    const { output, model: m } = await run(50);
+    const first = grilleIds(output)[0]!;
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const third = equipment.place(ctx, { level: "L1", type: GRILLE, at: { x: units.ft(4), y: units.ft(4) }, height: units.ft(9), mark: "E3" });
+        const result = mechanical.connectDiffusers(ctx, { from: [{ elementId: first, cfm: 88 }, { part: third, cfm: 60 }], into: "nearest", id: "extra" });
+        ctx.report("new", result.connectedCount);
+      },
+    });
+    const res = await runScript(script, { slice: sliceModel(m, { all: true }, [], SERVER_FEATURES), values: {}, scriptHash: `sha256:${"4".repeat(64)}` });
+    expect(res.report?.find(r => r.label === "new")?.value).toBe(1);
+    expect(res.report?.find(r => /not all connected/.test(r.label))?.value).toMatch(/already connected/);
+    expect(Math.max(...ductFlows(apply(m, res)))).toBe(160);
+  });
+
+  it.each(["connect", "retune"])("rolls back a caught %s refusal without consuming the caller's trial", async (operation) => {
+    const { output, model: before } = await run(50, BOUND);
+    const [first, second] = grilleIds(output);
+    const type = before.elements[BOUND];
+    if (type?.kind !== "part_type") throw new Error("Missing type");
+    const instanceParams = type.definition.instanceParams.map((p) => p.name === "airflow" ? { ...p, max: 100 } : p);
+    const m = { ...before, elements: { ...before.elements, [BOUND]: { ...type, definition: { ...type.definition, instanceParams } } } };
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        ctx.history.begin();
+        try {
+          if (operation === "connect") {
+            mechanical.connectDiffusers(ctx, { from: [{ elementId: first!, cfm: 88 }], into: "missing-branch" });
+          } else {
+            mechanical.setTerminalAirflow(ctx, { terminals: [{ id: first!, cfm: 88 }, { id: second!, cfm: 101 }] });
+          }
+        } catch (err) {
+          ctx.report("caught", err instanceof Error ? err.message : String(err));
+        }
+        ctx.report("retry", mechanical.setTerminalAirflow(ctx, { terminals: [{ id: second!, cfm: 60 }] }).terminals);
+        ctx.history.commit();
+      },
+    });
+    const res = await runScript(script, { slice: sliceModel(m, { all: true }, [], SERVER_FEATURES), values: {}, scriptHash: `sha256:${"7".repeat(64)}` });
+    if (res.kind !== "edits") throw new Error("Expected retry");
+    expect(String(res.report?.[0]?.value)).toMatch(operation === "connect" ? /missing-branch|connect_into/ : /100|set_parameters/);
+    expect(res.report?.[1]?.value).toMatchObject([{ upstream: { cfm: 110 } }]);
+    expect(res.batches.flatMap((b) => b.commands)).toHaveLength(1);
+    expect(Math.max(...ductFlows(apply(m, res)))).toBe(110);
+  });
+
+  it("identifies an unresolved formula and rejects a scaled neck even at zero", async () => {
+    const { model: m, output } = await run(undefined, SCALED);
+    const id = grilleIds(output)[0]!;
+    await expect(revise(m, [{ id, cfm: 0 }])).rejects.toThrow(/neck.*formula/i);
+    const type = m.elements[SCALED];
+    if (type?.kind !== "part_type") throw new Error("Missing type");
+    const def = type.definition;
+    const instanceParams = def.instanceParams.map((p) => p.name === "neck_load" ? { ...p, formula: "airflow + extra" } : p);
+    const broken = { ...m, elements: { ...m.elements, [SCALED]: { ...type, definition: { ...def, instanceParams } } } };
+    await expect(revise(broken, [{ id, cfm: 60 }])).rejects.toThrow(/E1.*neck.*extra/);
+  });
+
+  it("reports the final shared trunk for every row, including zero CFM", async () => {
+    const { output, model: m } = await run(50);
+    const terminals = grilleIds(output).map((id, i) => ({ id, cfm: i * 72.5 }));
+    const { rows, after } = await revise(m, terminals);
+    expect(rows).toMatchObject(terminals.map((t) => ({ ...t, upstream: { cfm: 72.5 } })));
+    expect(Math.max(...ductFlows(after))).toBe(72.5);
+  });
+
+  it("does not report a partial run or silently accept conflicting edits", async () => {
+    const { output, model: m } = await run(50);
+    const id = grilleIds(output)[0]!;
+    const entry = { id, cfm: 80 };
+    await expect(revise(m, [entry], { kinds: ["part"] })).rejects.toThrow(/reads.kinds/);
+    await expect(revise(m, [entry, { id, cfm: 90 }])).rejects.toThrow(/only one design airflow/);
+    await expect(revise(m, [{ id, cfm: -1 }])).rejects.toThrow(/0 CFM or more/);
+    await expect(revise(m, [])).rejects.toThrow(/at least one terminal/);
+  });
+
+  it("sets an unrouted grille without creating a branch or inventing a run flow", async () => {
+    const r = withUpgradePolicy(() => true, () => executeCommand(model(), {
+      type: "place_part", partId: "loose", typeId: GRILLE, levelId: "L1", position: { x: 0, y: 3000 }, mark: "E3",
+    }));
+    if (!r.ok) throw new Error(r.error.message);
+    const { rows, after } = await revise(r.model, [{ id: "loose", cfm: 60 }]);
+    expect(rows).toEqual([{ id: "loose", cfm: 60, upstream: null }]);
+    expect(ductFlows(after)).toEqual([]);
+  });
+
+  it("refuses fixed necks even when the family exposes an airflow field", async () => {
+    const { output, model: m } = await run(undefined, FIXED_WITH_PARAM);
+    const id = grilleIds(output)[0]!;
+    await expect(revise(m, [{ id, cfm: 80 }])).rejects.toThrow(/airflow fixed by its type.*instance parameter\.$/);
+    await expect(revise(m, [{ id, port: "wrong", cfm: 80 }])).rejects.toThrow(/duct connector/);
   });
 });

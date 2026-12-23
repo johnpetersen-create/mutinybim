@@ -45,7 +45,8 @@ describe("sh15-live-plan-view-range", () => {
     const open = planWith({});
     const view = open.elements["v1"];
     if (view?.kind !== "view") throw new Error("no view");
-    expect(liveViewRangeExcludes(open, view, true)).toBeNull();
+    const live = liveViewRangeExcludes(open, view, true);
+    expect(Object.values(open.elements).filter((el) => live?.(el))).toEqual([]);
     const low = planWith({ cutHeightMm: 100, viewBottomMm: 0, viewTopMm: 150 });
     const lowView = low.elements["v1"];
     expect(lowView?.kind === "view" ? liveViewRangeExcludes(low, lowView, false) : "no view").toBeNull();

@@ -69,6 +69,7 @@ import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { elementCoreWritable, peerReads } from "./elements/feature";
+import { sheetsWithoutViews } from "./commands/sheet-placements";
 import { documentIndex, documentRestoreRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
@@ -1051,16 +1052,22 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   }
   const working = draftElements(model.elements);
   for (const id of plan.removed) delete working[id];
-  // A sheet that stays no longer lists a deleted view.
-  const sheetsTouched: ElementId[] = [];
+  // A deleted viewport unplaces its view. A deleted view can still appear on a
+  // sheet even if its viewport was removed in an earlier revision.
+  const unplaced = new Set<ElementId>();
   for (const id of plan.removed) {
-    if (model.elements[id]?.kind !== "view") continue;
-    const vp = documentIndex(model).viewportByView.get(id);
-    const sheet = vp ? working[vp.sheetId] : undefined;
-    if (sheet?.kind !== "sheet" || !sheet.viewIds.includes(id)) continue;
-    reader.get(sheet.id);
-    working[sheet.id] = { ...sheet, viewIds: sheet.viewIds.filter((v) => !plan.removed.has(v as ElementId)) };
-    sheetsTouched.push(sheet.id);
+    const el = model.elements[id];
+    if (el?.kind === "view") unplaced.add(id);
+    if (el?.kind === "viewport" && !el.deleted) unplaced.add(el.viewId);
+  }
+  const sheetsTouched: ElementId[] = [];
+  if (unplaced.size > 0) {
+    for (const sheet of sheetsWithoutViews(documentIndex(model).sheets, unplaced)) {
+      if (plan.removed.has(sheet.id)) continue;
+      reader.get(sheet.id);
+      working[sheet.id] = sheet;
+      sheetsTouched.push(sheet.id);
+    }
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
   const runs = applyRunDelete(working, runPlan, command.policy === "cascade");

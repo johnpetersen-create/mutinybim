@@ -104,3 +104,25 @@ it("blocks exact located disallowed and unresolved evidence and stages only a re
   expect(new Uint8Array(await readFile(join(out, "clean.xlsx")))).toEqual(input.clean);
   expect(new Uint8Array(await readFile(join(out, "cleanPlan.pdf")))).toEqual(input.cleanPlan);
 }, 90_000);
+
+it("reviews original files even when the model add-ons are unavailable", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mutiny-preflight-files-"));
+  const request = join(folder, "request.json");
+  const bytes = strToU8("Approved scope");
+  await writeFile(join(folder, "scope.txt"), bytes);
+  await writeFile(request, JSON.stringify({ audience: "submission", rules: [],
+    files: [{ id: "scope", file: "scope.txt", kind: "txt", sha256: payloadDigest(bytes) }] }));
+  const moduleUrl = (source: string) => "data:text/javascript," + encodeURIComponent(source);
+  const loader = moduleUrl(`
+    export function load(name, context, next) {
+      if (name.includes("/bim-first-party/src/")) throw new Error("Model add-ons unavailable");
+      return next(name, context);
+    }
+  `);
+  const preload = moduleUrl(`import { register } from "node:module"; register(${JSON.stringify(loader)});`);
+  const answer = spawnSync(process.execPath, ["--import", preload, resolve("packages/bim-cli/bin/mutiny.mjs"),
+    "audience-preflight", request, "--json"], { encoding: "utf8", timeout: 20_000 });
+  expect(answer.error).toBeUndefined();
+  expect(answer.status).toBe(0);
+  expect(JSON.parse(answer.stdout)).toMatchObject({ status: "reviewable", findings: [] });
+});

@@ -159,7 +159,10 @@ export function defaultLocksForView(view: ViewElement, resolvedProps: ViewProps)
   if (isPlan) {
     out.push('view_range', 'annotations')
   }
-  if (viewHasGroupSettings(resolvedProps, 'pack_props')) {
+  // A new building plan starts with both footprints on. Nobody chose that, so it alone doesn't lock every add-on setting.
+  const { componentFootprints, ...asked } = resolvedProps
+  const untouched = componentFootprints?.furniture === true && componentFootprints.casework === true
+  if (viewHasGroupSettings(untouched ? asked : resolvedProps, 'pack_props')) {
     out.push('pack_props')
   }
   return out

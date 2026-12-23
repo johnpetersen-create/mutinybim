@@ -1,6 +1,6 @@
 /**
  * The add-ons the sealed script child carries (bundled into
- * `script-child.cjs`) and how it installs the ones a run names. The child
+ * `script-child.cjs.bundle`) and how it installs the ones a run names. The child
  * starts with a bare kernel: no trade knows duct, pipe or wire until its
  * add-on is installed, so a run installs exactly the add-ons its slice names
  * (`ModelSlice.addOns`, the model's set as the host resolved it) and the

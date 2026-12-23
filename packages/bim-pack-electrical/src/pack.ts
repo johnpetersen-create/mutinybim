@@ -319,7 +319,12 @@ const SOURCE_SUPPLY: SourceSupplyRow = {
 
 /** The starter part types (switches, 277/480 V distribution, a transformer, a 480 V makeup air unit); earlier versions stay readable. */
 const electricalStarters = electricalStarterTypes(BUILTIN_LIBRARY_VERSION);
+const earlierStarters = supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION);
 const productBases = [...BUILTIN_PART_TYPES, ...electricalStarters];
+// Manufacturer options reference a specific starter revision. Keep the
+// original pair readable when both the mounting and reference id change.
+const priorMounts = earlierStarters.filter(entry => /^builtin:(equipment-connection-|meter-stack-)/.test(entry.id));
+const priorProducts = [...deviceProducts(priorMounts), ...gearProducts(priorMounts)];
 const fireAlarmStarters = fireAlarmStarterTypes(BUILTIN_LIBRARY_VERSION);
 const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...electricalStarters.map((entry) => ({ entry })),
@@ -327,7 +332,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...gearProducts(productBases).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
-  ...supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry, superseded: true })),
+  ...[...earlierStarters, ...priorProducts].map((entry) => ({ entry, superseded: true })),
 ];
 
 /** This pack's contributions: the wave-1 kernel rows in their order, then the demand rule sets, calcs, part types, lint rules and agent tools. */

@@ -185,7 +185,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
     // as precast beams, since the importer reads the catalogue section they name.
-    const { steelCount, moved, stretched, connectivity, bay, timber, statedBay } = showcaseBeamInventory(originals);
+    const { steelCount, moved, stretched, connectivity, shell, bay, timber, statedBay } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
     expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
@@ -217,6 +217,10 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
       }
       if (connectivity.includes(before)) {
         expect([got.widthMm, got.depthMm]).toEqual([152, 406]);
+        expect(line3d(after, got)).toEqual(line3d(showcase, before));
+      }
+      if (shell.includes(before)) {
+        expect([got.widthMm, got.depthMm]).toEqual([before.widthMm, before.depthMm]);
         expect(line3d(after, got)).toEqual(line3d(showcase, before));
       }
       if (statedBay.includes(before)) {

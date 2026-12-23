@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { runInNewContext } from "node:vm";
 import { canonicalJson, type OperatingSchedule, type PartTypeDefinition, type PerformanceCurve } from "@permitzip/bim-kernel";
 import {
   compileOperatingScheduleToEpJson,
@@ -366,6 +367,10 @@ describe("@permitzip/bim-pack-thermal epJSON curve, schedule & part-section comp
 
     expect(compiled.warnings).toEqual([]);
     expect(compiled.compiledScheduleName).toBe("AHU_Avail");
+    expect(compilePartSectionsToEpJson("RTU-1", partType, {
+      curveLibrary: runInNewContext('new Map([["firm:dx_cap_ft", curve]])', { curve: libraryCurve }),
+      scheduleLibrary: runInNewContext('new Map([["firm:ahu_avail", schedule]])', { schedule: librarySchedule }),
+    })).toEqual(compiled);
     expect(compiled.topLevelCurves["design_esp"]?.objectType).toBe("Table:Lookup");
     expect(compiled.sections.map((s) => s.sectionId)).toEqual(["coil", "fan"]);
     expect(compiled.sections[0]?.curves["cap_f_t"]).toEqual({

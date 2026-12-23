@@ -68,6 +68,11 @@ export interface BeamLoadResult {
   readonly span: Quantity<"length">;
   readonly uniformDead: Quantity<"line_load">;
   readonly uniformLive: Quantity<"line_load">;
+  /**
+   * Whether the path counted any load on this beam: its section's weight, a deck's live load, equipment, or a beam
+   * framing into it that was counted. False: its zero moment, shear and reactions were never calculated.
+   */
+  readonly loadCounted: boolean;
   /** Applied point actions, including the end, case and station of incoming beam reactions. */
   readonly pointLoads: readonly {
     readonly from: string;
@@ -104,6 +109,8 @@ export interface ColumnLoadResult {
   readonly bearsOn: Bearing;
   /** Everything it carries down, its own weight included. */
   readonly load: CaseLoads;
+  /** False when nothing it carries was counted (no section weight, no counted beam or column above): its zeros were never calculated. */
+  readonly loadCounted: boolean;
 }
 
 export interface FootingLoadResult {
@@ -111,12 +118,14 @@ export interface FootingLoadResult {
   readonly label: string;
   readonly columnIds: readonly string[];
   readonly load: CaseLoads;
+  /** False when no column on it carries a counted load. */
+  readonly loadCounted: boolean;
 }
 
-/** An empty network sum gives zero even when no bearing was established.
+/** An empty network sum gives zero even when no bearing was established or nothing on it was counted.
  * Keep zero components of an actual reaction and withhold a missing reaction. */
 export function hasFootingReaction(footing: FootingLoadResult): boolean {
-  return footing.columnIds.length > 0;
+  return footing.columnIds.length > 0 && footing.loadCounted;
 }
 
 export interface LoadPathResult {
@@ -408,6 +417,8 @@ interface BeamWork {
   readonly deadNPerM: number;
   liveNPerM: number;
   liveIncomplete: boolean;
+  /** Set by the first load counted, even one that comes to zero. */
+  loadCounted: boolean;
   readonly points: BeamPoint[];
 }
 
@@ -429,7 +440,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       continue;
     }
     if (!beam.section) problems.push(`${beam.label}'s section "${beam.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
-    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, liveIncomplete: false, points: [] });
+    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
   }
 
   const tributaryOn = derivedZoneRule(TRIBUTARY_RULE_ID) !== null;
@@ -456,6 +467,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
         const widthM = dist(o0, o1) / 1000;
         const coveredM = dist(o1, o2) / 1000;
         w.liveNPerM += (rate.value * widthM * coveredM) / w.lengthM;
+        w.loadCounted = true;
       }
     }
   } else if (frame.decks.length > 0) {
@@ -477,6 +489,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       const lengthMm = w.lengthM * 1000;
       if (host.stationMm > lengthMm + 1) problems.push(`${eq.label} stands ${lengthText(host.stationMm, units)} along ${w.beam.label}, past its end; it is taken at the end`);
       w.points.push({ from: eq.label, newtons: eq.weight, atM: Math.min(host.stationMm, lengthMm) / 1000, loadCase: "equipment" });
+      w.loadCounted = true;
       continue;
     }
     const deck = host?.kind === "slab" ? decksById.get(host.elementId) : undefined;
@@ -492,6 +505,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       if (!w) continue;
       const o = onBeam(w.beam, eq.position);
       w.points.push({ from: eq.label, newtons: eq.weight * sh.fraction, atM: Math.min(Math.max(o.station, 0), o.length) / 1000, loadCase: "equipment" });
+      w.loadCounted = true;
     }
   }
   return work;
@@ -652,6 +666,8 @@ interface Built {
   readonly beams: readonly BeamLoadResult[];
   readonly network: NetworkAdapter<string, NetworkQuantities>;
   readonly bearsOn: ReadonlyMap<string, Bearing>;
+  /** Columns, pedestals and footings that a counted load reaches. */
+  readonly counted: ReadonlySet<string>;
   readonly unsupportedEnds: readonly { readonly beamId: string; readonly end: "start" | "end"; readonly load: Vector }[];
   readonly problems: readonly string[];
   /** The units the problems print lengths in. */
@@ -748,6 +764,13 @@ function build(model: ModelState): Built {
   };
   const roots: string[] = [];
   const beams: BeamLoadResult[] = [];
+  const bearsOn = columnBearings(frame);
+  const pedestalOn = pedestalFootings(frame.footings);
+  const counted = new Set<string>();
+  // Follow each support down once: a column, what it bears on, and the footing under a pedestal.
+  const countFrom = (id: string) => {
+    for (let at: string | undefined = id; at !== undefined && !counted.has(at); at = bearsOn.get(at)?.id ?? pedestalOn.get(at)) counted.add(at);
+  };
   const unsupportedEnds: { beamId: string; end: "start" | "end"; load: Vector }[] = [];
 
   for (const beam of dependencies.order) {
@@ -782,6 +805,11 @@ function build(model: ModelState): Built {
         } else {
           stiffness = { elasticModulus: E, momentOfInertia: I };
         }
+      } else if (w.beam.deflectionRequested && w.beam.elasticModulus === null && !w.beam.invalidElasticModulus) {
+        // The beam states a deflection limit, so omitting its deflection is a loss, not a choice. E is never defaulted: 29,000 ksi
+        // for A992 is the engineer's choice, not a catalogue fact. A bad E is reported above; a missing section or Ix, where that
+        // is read. A beam that states no limit and no E stays quiet: deflection is opt-in.
+        problems.push(`${w.beam.label}: deflection omitted: no modulus of elasticity (E) is set, and the beam states a deflection limit. Give the beam or its type struct.elastic_modulus (ksi); none is assumed`);
       }
       for (const c of LOAD_CASES) {
         let r: ReturnType<typeof simpleBeam>;
@@ -848,6 +876,7 @@ function build(model: ModelState): Built {
       span,
       uniformDead: fromCanonical("line_load", w.deadNPerM),
       uniformLive: fromCanonical("line_load", w.liveNPerM),
+      loadCounted: w.loadCounted,
       pointLoads: w.points.map((p) => ({ from: p.from, load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), loadCase: p.loadCase, ...(p.sourceMemberId ? { sourceMemberId: p.sourceMemberId } : {}), ...(p.sourceEnd ? { sourceEnd: p.sourceEnd } : {}) })),
       startSupport,
       endSupport,
@@ -868,9 +897,11 @@ function build(model: ModelState): Built {
     // A receiving girder is processed after its supported beams. Keep every end
     // reaction as a separate point action with its case and source provenance.
     for (const [endName, support, reaction] of [["start", startSupport, start], ["end", endSupport, end]] as const) {
+      if (support?.kind === "column" && w.loadCounted) countFrom(support.id);
       if (support?.kind !== "girder") continue;
       const target = work.get(support.id);
       if (!target) continue;
+      if (w.loadCounted) target.loadCounted = true;
       for (const loadCase of LOAD_CASES) {
         const newtons = reaction[loadCase];
         if (newtons === 0) continue;
@@ -886,17 +917,16 @@ function build(model: ModelState): Built {
     }
   }
 
-  const bearsOn = columnBearings(frame);
   for (const c of frame.columns) {
     const heightM = Math.max(0, c.topZMm - c.baseZMm) / 1000;
     if (!c.section) problems.push(`${c.label}'s section "${c.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
+    else countFrom(c.id);
     own.set(c.id, toQuantities({ ...ZERO, dead: (c.section?.weight ?? 0) * heightM }));
     const on = bearsOn.get(c.id) ?? null;
     if (on) addChild(on.id, c.id);
     else roots.push(c.id);
   }
   // Each loaded pedestal passes its column reactions to its own foundation.
-  const pedestalOn = pedestalFootings(frame.footings);
   for (const [pedestalId, footingId] of pedestalOn) if (children.has(pedestalId)) addChild(footingId, pedestalId);
   roots.unshift(...frame.footings.filter((f) => children.has(f.id) && !pedestalOn.has(f.id)).map((f) => f.id));
 
@@ -918,7 +948,7 @@ function build(model: ModelState): Built {
       return out;
     },
   };
-  const built: Built = { beams, network, bearsOn, unsupportedEnds, problems, units, connectorToleranceMm };
+  const built: Built = { beams, network, bearsOn, counted, unsupportedEnds, problems, units, connectorToleranceMm };
   perSet.set(set, built);
   return built;
 }
@@ -950,6 +980,8 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
   const walked = serviceNetworkTotals(model, GRAVITY_LOAD_SERVICE_ID);
   if (!walked.ok) problems.push(`The gravity load path wasn't totalled: ${walked.reason}`);
   const total = (n: string) => loads(fromQuantities(walked.ok ? walked.totals.get(n) : undefined));
+  // Without the walk there are no totals to report, only its zeros.
+  const loadCounted = (n: string) => walked.ok && built.counted.has(n);
   const frame = frameOf(model);
   const onFooting = new Map<string, string[]>();
   const pedestalOn = pedestalFootings(frame.footings);
@@ -961,10 +993,10 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
     const under = pedestalOn.get(on.id);
     if (under) onFooting.set(under, [...(onFooting.get(under) ?? []), c.id]);
   }
-  const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id) });
+  const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id), loadCounted: loadCounted(f.id) });
   return {
     beams: built.beams,
-    columns: frame.columns.map((c) => ({ id: c.id, label: c.label, bearsOn: built.bearsOn.get(c.id) ?? null, load: total(c.id) })),
+    columns: frame.columns.map((c) => ({ id: c.id, label: c.label, bearsOn: built.bearsOn.get(c.id) ?? null, load: total(c.id), loadCounted: loadCounted(c.id) })),
     footings: frame.footings.filter(f => !f.pedestal).map(reaction),
     pedestals: frame.footings.filter(f => f.pedestal).map(reaction),
     unsupportedBeamEnds: built.unsupportedEnds.map((u) => ({ beamId: u.beamId, end: u.end, load: loads(walked.ok ? u.load : ZERO) })),

@@ -1,6 +1,7 @@
 import type { LibraryRow, ScheduleColumnDef, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { slabQuantitySchedule } from "./slab-types";
 import { CONCRETE_QUANTITY_SUMMARY, CONTINUOUS_FOOTING_SCHEDULE, FOUNDATION_PEDESTAL_TYPE_SCHEDULE, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE } from "./foundation-types";
+import { WOOD_TRUSS_CLASS } from "./wood-truss";
 
 /**
  * Structural schedule templates (`kernel.library_rows`), contributed by the
@@ -114,6 +115,33 @@ export const PEDESTAL_SCHEDULE = list(
   "mark",
 );
 
+/** Prefabricated wood trusses, one row per mark. Reactions, uplift and loads are the supplier's; blank means none was given.
+ * No column fixes a unit: a schedule refuses one on a value no truss here has. */
+export const WOOD_TRUSS_SCHEDULE: ScheduleDefinitionV2 = {
+  ...list(
+    "WOOD TRUSS SCHEDULE",
+    [WOOD_TRUSS_CLASS],
+    [
+      field("type_mark", "MARK"),
+      field("count", "QTY"),
+      field("param.truss_configuration", "TYPE"),
+      field("param.truss_span", "SPAN"),
+      field("param.truss_pitch", "PITCH"),
+      field("param.truss_heel", "HEEL"),
+      field("param.truss_height", "HEIGHT"),
+      { ...field("param.truss_plies", "PLIES"), precision: { kind: "decimals", digits: 0 } },
+      field("param.truss_spacing", "SPACING"),
+      field("param.truss_reaction_1", "REACTION 1"),
+      field("param.truss_uplift_1", "UPLIFT 1"),
+      field("param.truss_reaction_2", "REACTION 2"),
+      field("param.truss_uplift_2", "UPLIFT 2"),
+      field("param.truss_job", "JOB NO."),
+    ],
+    "type_mark",
+  ),
+  itemize: false,
+};
+
 const template = (key: string, definition: ScheduleDefinitionV2, description: string, revision = 1, deprecated = false): LibraryRow => ({
   section: "scheduleTemplates",
   item: {
@@ -139,5 +167,6 @@ export const STRUCTURAL_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("foundation_pedestal_schedule", FOUNDATION_PEDESTAL_TYPE_SCHEDULE, "One row per pedestal type: mark, L × B, height, vertical reinforcement, ties and notes."),
   template("pier_schedule", PIER_SCHEDULE, "One row per pier type: mark, diameter, penetration, vertical reinforcement and hoop ties. Numbered notes go below the table."),
   template("slab_quantity_schedule", slabQuantitySchedule(), "Solid concrete slabs by type mark, including a NO TYPE row for unmarked slabs. Total volume includes the edge concrete shown separately."),
+  template("wood_truss_schedule", WOOD_TRUSS_SCHEDULE, "One row per prefabricated wood truss mark: how many are placed, configuration, span, pitch, heel, height, plies and spacing, and the first two bearings' reactions and uplift as the truss supplier states them."),
   template("concrete_quantity_summary", CONCRETE_QUANTITY_SUMMARY, "Concrete by type: footprint area and gross volume summed over every placed pad footing, continuous footing, pedestal, pier and flagged slab on grade. No deductions."),
 ];

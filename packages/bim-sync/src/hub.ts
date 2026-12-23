@@ -193,6 +193,7 @@ export const STORAGE_UNAVAILABLE = "The server can't reach the database right no
 export class SyncHub {
   private readonly connections = new Map<string, HubConnection>();
   private readonly principals = new Map<string, ConnectionPrincipal>();
+  private readonly walkers = new Set<string>();
   private readonly presence = new Map<string, Presence>();
   /** Loaded areas per connection; absent means the whole model. */
   private readonly interests = new Map<string, Interest>();
@@ -378,6 +379,7 @@ export class SyncHub {
   leave(conn: HubConnection): void {
     this.connections.delete(conn.id);
     this.principals.delete(conn.id);
+    this.walkers.delete(conn.id);
     this.presence.delete(conn.id);
     this.interests.delete(conn.id);
     this.peers.delete(conn.id);
@@ -684,6 +686,20 @@ export class SyncHub {
             return;
           }
         }
+        if (presence.activity.kind === "idle" && presence.activity.walk) {
+          if (presence.actor.kind !== "human") return;
+          // A hub serves one model copy. Never replay a stale location in the
+          // welcome roster or send positions to ordinary editors and scripts.
+          if (!this.walkers.has(conn.id)) {
+            const idle: Presence = { actor: presence.actor, activity: { kind: "idle" } };
+            this.presence.set(conn.id, idle);
+            this.broadcast({ type: "presence", presence: idle, connectionId: conn.id }, conn.id);
+            this.walkers.add(conn.id);
+          }
+          this.broadcast({ type: "presence", presence, connectionId: conn.id }, conn.id, this.walkers);
+          return;
+        }
+        this.walkers.delete(conn.id);
         this.presence.set(conn.id, presence);
         this.broadcast({ type: "presence", presence, connectionId: conn.id }, conn.id);
         return;
@@ -1174,10 +1190,10 @@ export class SyncHub {
     });
   }
 
-  private broadcast(msg: ServerMessage, exceptId?: string): void {
+  private broadcast(msg: ServerMessage, exceptId?: string, recipients?: ReadonlySet<string>): void {
     const data = JSON.stringify(msg);
     for (const conn of this.connections.values()) {
-      if (conn.id === exceptId || !this.principals.has(conn.id)) continue;
+      if (conn.id === exceptId || !this.principals.has(conn.id) || (recipients && !recipients.has(conn.id))) continue;
       this.metrics.bytesOut += data.length;
       conn.send(data);
     }

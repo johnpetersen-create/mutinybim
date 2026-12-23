@@ -57,7 +57,11 @@ describe("Showcase mechanical schedules fit on the printed sheets", () => {
       const assumptions = scene.itemBounds?.["blk-m303-assumptions"];
       if (!envelope || !assumptions) throw new Error("Missing M-303 schedule bounds");
       expect(envelope.y + envelope.h).toBeLessThan(assumptions.y);
-      expect(assumptions.y + assumptions.h).toBeLessThan(scene.paper.y);
+      // Inside the sheet border, 12.7 mm from the paper's edge.
+      expect(assumptions.y + assumptions.h).toBeLessThan(scene.paper.y - 12.7);
+      const text = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ");
+      expect(text).toContain("PEOPLE, LIGHTS & EQUIPMENT HEAT");
+      expect(text).toContain("Seated, quiet");
     });
   }
 });

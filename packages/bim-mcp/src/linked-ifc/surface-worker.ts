@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Host-only worker. Process the same immutable fragments as the viewer. No STEP,
 // source paths, user-supplied URLs or credentials cross into MCP, and no property
-// set as a set: only the short list of stated facts in ifc-stated.ts.
+// set as a set: only the short list of stated facts in stated.ts.
 import { readFile } from "node:fs/promises";
 import { SingleThreadedFragmentsModel } from "@thatopen/fragments";
 import { Box3, Vector3 } from "three";
 import type { LinkedSurfaceElement } from "@permitzip/bim-kernel";
 import { MESH_OUTLINE_MAX_TRIANGLES, meshPlanOutline } from "@permitzip/bim-kernel/mesh-outline";
-import { OccurrenceFaces } from "./ifc-faces";
-import { Elevations, type Probe } from "./ifc-elevations";
-import { readStated, type StatedFacts } from "./ifc-stated";
+import { OccurrenceFaces } from "./faces";
+import { Elevations, type Probe } from "./elevations";
+import { readStated, type StatedFacts } from "./stated";
 
 type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts;
 

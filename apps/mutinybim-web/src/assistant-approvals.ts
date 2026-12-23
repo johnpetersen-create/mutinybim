@@ -21,13 +21,15 @@
 import { randomUUID } from "node:crypto";
 import type { ScriptReviewFeedback } from "@permitzip/bim-mcp";
 import { requestedPlanReview, returnedPlanReview, type ReturnedPlanReview } from "./approval-feedback";
-import { approvalPlanEvidence } from "./approval-plan";
+import { approvalPlanEvidence, outdatedWords, standingAllowsApproval, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { AssistantApprovalRow, AssistantApprovalState, Db } from "./db";
 import { keyedQueue } from "./keyed-queue";
 
 export const APPROVAL_WAIT_MS = 50_000;
 export const APPROVAL_KEEP_MS = 30 * 60_000;
 const PROGRESS_EVERY_MS = 10_000;
+/** Every page asks what is waiting every few seconds: compare a request with its model at most this often. */
+const STANDING_KEEP_MS = 2_000;
 /** The account database didn't answer: try again after this long. */
 const TRY_AGAIN_MS = 5_000;
 const TRIES = 12;
@@ -69,7 +71,10 @@ export interface WaitingApproval {
   readonly title: string;
   readonly askedAt: number;
   readonly href: string;
+  /** Approved only on its own page, after seeing the before and after. */
   readonly hasPlan?: true;
+  /** Why it can't be approved any more, in words the person reads. Only a new preview can replace it. */
+  readonly outdated?: string;
 }
 
 /** The request as one line a person reads: what changes and in which model by name, never a model id. */
@@ -83,8 +88,8 @@ export function approvalTitle(item: Pick<PendingApproval, "summary" | "modelId" 
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
-export function toWaiting(item: PendingApproval): WaitingApproval {
-  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}) };
+export function toWaiting(item: PendingApproval, outdated?: string): WaitingApproval {
+  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}), ...(outdated ? { outdated } : {}) };
 }
 
 /** How an approved change ended: whether it is in the model now, and the words the person reads. */
@@ -138,6 +143,8 @@ export class ApprovalBook {
   private readonly listeners = new Set<(userId: string) => void>();
   /** Tool calls still waiting for an answer (in this process only). */
   private readonly waiters = new Map<string, (answer: "approved" | "declined") => void>();
+  /** How waiting plans last compared with their model, and when. */
+  private readonly standings = new Map<string, { readonly at: number; readonly standing: Promise<ApprovalStanding | undefined> }>();
   /** Requests being approved, or approved and being applied, by this app now: no retry may take one, or it lands twice. */
   private readonly applying = new Set<string>();
   /** Those whose end the database never took. They stay in `applying`, so nothing uses the approval again. */
@@ -148,7 +155,28 @@ export class ApprovalBook {
   private readonly waitingCache = new Map<string, readonly WaitingApproval[]>();
   private lander: Lander | null = null;
 
-  constructor(private readonly db: Db, private readonly canReviewPlan?: (userId: string, modelId: string) => Promise<boolean>) {}
+  constructor(
+    private readonly db: Db,
+    private readonly canReviewPlan?: (userId: string, modelId: string) => Promise<boolean>,
+    /** Where a waiting plan stands against the model it would change now. The page checks again when the person answers. */
+    private readonly planStanding?: (review: ApprovalPlanEvidence, modelId: string) => Promise<ApprovalStanding>,
+  ) {}
+
+  /** Undefined when there is no plan to compare, or the model couldn't be read: that must not hide the request. */
+  private standingOf(item: PendingApproval): Promise<ApprovalStanding | undefined> {
+    const review = item.kind === "retry" && item.state === "waiting" && this.planStanding ? approvalPlanEvidence(item.landing) : undefined;
+    if (!review || !this.planStanding) return Promise.resolve(undefined);
+    const now = Date.now();
+    for (const [id, kept] of this.standings) if (now - kept.at >= STANDING_KEEP_MS) this.standings.delete(id);
+    const kept = this.standings.get(item.id);
+    if (kept) return kept.standing;
+    const standing = this.planStanding(review, item.modelId).catch((err: unknown) => {
+      console.error("[mutinybim-web] comparing a waiting request with its model failed", { id: item.id, err });
+      return undefined;
+    });
+    this.standings.set(item.id, { at: now, standing });
+    return standing;
+  }
 
   /** Told when someone's list changes (a live page refreshes). */
   onChange(listener: (userId: string) => void): () => void {
@@ -196,17 +224,16 @@ export class ApprovalBook {
     const all = (await this.db.assistantApprovalsOf(userId)).map((row) => this.read(row));
     const canReview = this.canReviewPlan;
     const allowed = await Promise.all(all.map((item) => item.kind !== "retry" || (!approvalPlanEvidence(item.landing) && !returnedPlanReview(item.landing)) || (canReview ? canReview(userId, item.modelId) : false)));
-    const items = all.filter((_, i) => allowed[i]);
-    this.waitingCache.set(userId, items.filter((i) => i.state === "waiting").map(toWaiting).reverse());
-    return items;
+    return all.filter((_, i) => allowed[i]);
   }
 
   /** What is waiting for this person's answer, oldest first. */
   async waiting(userId: string): Promise<readonly WaitingApproval[]> {
-    const items = (await this.of(userId))
-      .filter((i) => i.state === "waiting")
-      .map(toWaiting)
-      .reverse();
+    const open = (await this.of(userId)).filter((i) => i.state === "waiting").reverse();
+    const items = await Promise.all(open.map(async (item) => {
+      const standing = await this.standingOf(item);
+      return toWaiting(item, standing && outdatedWords(standing));
+    }));
     this.waitingCache.set(userId, items);
     return items;
   }
@@ -222,13 +249,27 @@ export class ApprovalBook {
     return row && row.user_id === userId ? this.read(row) : null;
   }
 
-  /** Waits for the person's answer; "timeout" leaves the request on the page. */
-  wait(item: PendingApproval, ms: number, tick: (waitedMs: number) => void): Promise<"approved" | "declined" | "timeout"> {
+  /**
+   * Waits for the person's answer. "timeout" leaves the request on the page,
+   * and so does "outdated": the model changed so the request can't be
+   * approved any more, and only a new preview can move it on.
+   */
+  wait(item: PendingApproval, ms: number, tick: (waitedMs: number) => void): Promise<"approved" | "declined" | "timeout" | "outdated"> {
     return new Promise((resolve) => {
       const started = Date.now();
-      const ticker = setInterval(() => tick(Date.now() - started), PROGRESS_EVERY_MS);
+      let staleLooks = 0;
+      const look = async () => {
+        const standing = await this.standingOf(item);
+        if (!standing || standingAllowsApproval(standing)) staleLooks = 0;
+        // A conflict is final. "stale" can also be a history read while another change was landing: look twice.
+        else if (standing.state === "conflict" || ++staleLooks > 1) finish("outdated");
+      };
+      const ticker = setInterval(() => {
+        tick(Date.now() - started);
+        void look();
+      }, PROGRESS_EVERY_MS);
       const timer = setTimeout(() => finish("timeout"), ms);
-      const finish = (answer: "approved" | "declined" | "timeout") => {
+      const finish = (answer: "approved" | "declined" | "timeout" | "outdated") => {
         clearInterval(ticker);
         clearTimeout(timer);
         // A later call may be the one waiting now.

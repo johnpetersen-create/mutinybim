@@ -387,9 +387,9 @@ export const thermalDesignDayLoadsCalc = defineCalc({
   id: "mech.thermal_design_day_loads",
   version: "1.3.0",
   domain: "mechanical",
-  title: "Design-day HVAC heating & cooling loads (ASHRAE heat-balance reference)",
+  title: "Design-day HVAC heating & cooling loads (quick estimate)",
   summary:
-    "Computes room design-day heating and cooling peaks, their sums and supply airflow at a specified room-to-supply temperature difference. Reports a preliminary coincident coil load only with a verified outdoor air path, airflow and design states. Otherwise reports what is missing and the simultaneous room load when available. Nameplate ratings do not establish capacity at design conditions.",
+    "Quick estimate, not a heat balance: gains count in the hour they occur. EnergyPlus is the heat balance load calculation. Computes room design-day heating and cooling peaks, their sums and supply airflow at a specified room-to-supply temperature difference. Reports a preliminary coincident coil load only with a verified outdoor air path, airflow and design states. Otherwise reports what is missing and the simultaneous room load when available. Nameplate ratings do not establish capacity at design conditions.",
   codeFamily: null,
   needsModel: true,
   input,

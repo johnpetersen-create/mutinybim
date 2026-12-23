@@ -74,6 +74,7 @@ import {
   rawRegistryWords,
   resolveConnectors,
   resolveGeometry,
+  type ResolvedPrimitive,
   riserWidthAxis,
   segmentLength3,
   segmentWidthAxis,
@@ -81,6 +82,9 @@ import {
   siteMapConversion,
   siteOf,
   roomsOfSpace,
+  occupancyApprovalLabel,
+  occupancyOf,
+  OCCUPANTS_BASIS_SOURCE_LABELS,
   spaceAreaM2,
   spaceOutlines,
   specOfSize,
@@ -1170,6 +1174,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (area !== null) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "NetFloorArea", value: area, unit: "m2" });
     if (height) bag.quantity("Qto_SpaceBaseQuantities", { kind: "number", name: "Height", value: height, unit: "mm" });
     if (sp.occupants !== undefined) bag.set("Pset_SpaceOccupancyRequirements", { kind: "number", name: "OccupancyNumber", value: sp.occupants, unit: "ea" });
+    // A justified count carries its reason, the table's count and the approval beside it.
+    const occupancy = sp.occupantsBasis ? occupancyOf(els, sp.id) : null;
+    if (occupancy?.basis) {
+      const { basis, tablePeople } = occupancy;
+      if (tablePeople !== null) bag.set("MutinyBIM_Space", { kind: "number", name: "TableOccupancyNumber", value: tablePeople, unit: "ea" });
+      const words = { OccupancyBasis: OCCUPANTS_BASIS_SOURCE_LABELS[basis.source], OccupancyJustification: basis.justification, OccupancyReference: basis.reference, OccupancyApproval: occupancyApprovalLabel(occupancy) };
+      for (const [name, value] of Object.entries(words)) if (value) bag.set("MutinyBIM_Space", { kind: "text", name, value });
+    }
     if (sp.use?.name) bag.set("Pset_SpaceOccupancyRequirements", { kind: "text", name: "OccupancyType", value: sp.use.name });
     if (sp.use) bag.set("MutinyBIM_Space", { kind: "text", name: "Use", value: `${sp.use.libraryId}/${sp.use.useId}` });
     bag.set("MutinyBIM_Space", { kind: "text", name: "Origin", value: sp.origin.kind });
@@ -1328,6 +1340,19 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
   };
 
+  /** The solids of each part whose pieces are written as objects of their own (`IfcSyntheticObject.ownerSolids`), by the part's id. */
+  const sharedSolids = new Map<string, readonly ResolvedPrimitive[]>();
+  /** Whether a relation row shares a part's solids out among pieces, each solid once. */
+  const sharesOut = (el: BimElement, count: number): boolean => ifcRelationRowsFor(el.kind).some((row) => {
+    try {
+      const taken = row.relations(el, els).objects.flatMap((o) => o.ownerSolids ?? []);
+      return taken.length === count && new Set(taken).size === count && taken.every((i) => Number.isInteger(i) && i >= 0 && i < count);
+    } catch {
+      // The relationship pass asks the row again, and reports it.
+      return false;
+    }
+  });
+
   const partTypeOf = (part: PartInstance): PartTypeElement | null => {
     const t = els[part.typeId];
     return t?.kind === "part_type" ? t : null;
@@ -1484,11 +1509,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               else if (!type.definition.model) {
                 // Straight up, parts.pieceAlong returns an ordinary extrusion. A set of posts still has gaps.
                 const source = type.definition.source.kind;
+                if (solids.length > 1 && sharesOut(el, solids.length)) sharedSolids.set(el.id, mountedGeometry(solids, el.mount));
                 const separate = solids.length > 1 && (source === "ifc" || (source === "script" && solids.every((s) => s.kind === "extrusion")));
-                if (separate || type.definition.geometry.some((g) => g.kind === "oriented_extrusion"))
+                if (!sharedSolids.has(el.id) && (separate || type.definition.geometry.some((g) => g.kind === "oriented_extrusion")))
                   body = geo.solids(mountedGeometry(solids, el.mount));
               }
-              if (!body) {
+              if (!body && !sharedSolids.has(el.id)) {
                 // Its box as it stands: on its side or turned over, not as drawn.
                 const box = localBounds(mountedGeometry(solids, el.mount));
                 body = geo.box({ x: box.min[0], y: box.min[1], z: box.min[2] }, { x: box.max[0], y: box.max[1], z: box.max[2] });
@@ -1581,10 +1607,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (el.openingType === "door" && activePocket(el)) {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
           if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
-        } else if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+        } else if (el.openingType === "door") {
           const operation = elementTypeValue(els, el, "architecture.door_operation");
-          // Blank operations fall back to the handing or default swing in Architecture.
-          if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
+          // Blank operations fall back to the handing or default swing in Architecture. A swinging leaf with glass goes out as drawn.
+          if (typeof operation !== "string" || !operation.trim() || /^(SINGLE_SWING_|DOUBLE_SWING_|DOUBLE_DOOR_(SINGLE|DOUBLE)_SWING$)/i.test(operation.trim())) {
             const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
             if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
@@ -2113,7 +2139,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         // An opening element is the hole itself: without a body a viewer leaves its host uncut.
         const isVoid = o.entity === "IfcOpeningElement";
         const voidBox = isVoid && placement ? voidBoxes.get(el.id) : undefined;
-        const body = voidBox ? geo.box(voidBox.min, voidBox.max) : null;
+        const solids = sharedSolids.get(el.id);
+        const body = voidBox ? geo.box(voidBox.min, voidBox.max)
+          : solids && o.ownerSolids && placement ? geo.solids(o.ownerSolids.flatMap((i) => solids[i] ?? [])) : null;
         if (isVoid && !body) warn(`${el.id}: the model has no size for the hole it cuts, so its host is not cut there in the file. Check its width, its height and the thickness of what it is in, then export again`);
         const ref = g.add(o.entity.toUpperCase(), [str(guid), $, opt(o.name), $, $, placement ?? $, body ?? $, $, ...tail]);
         if (o.useOwnerBody && owner?.body) {

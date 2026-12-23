@@ -4,7 +4,7 @@ import { localShortcut, pickerOwnsKey } from '../escape-step'
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { ArrowUpFromLine, Check, Link2, PenLine, Redo2, RotateCw, Undo2 } from 'lucide-react'
 import {
-  boxOf, localBounds, parseLengthText, resolveConnectors, resolveDim, resolveGeometry,
+  PART_GEOMETRY_LIMIT, boxOf, localBounds, parseLengthText, resolveConnectors, resolveDim, resolveGeometry,
   type PartPrimitive, type PartTypeDefinition as Definition, type Vec2,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
@@ -249,7 +249,7 @@ export function ProfileTool({ index, def, snapMm, onAdd, onClose }: Props) {
     geometry[index ?? geometry.length] = solid
     return {...def,geometry}
   }, [solid,def,index])
-  const ready = !!solid && !message && (index != null || def.geometry.length < 64)
+  const ready = !!solid && !message && (index != null || def.geometry.length < PART_GEOMETRY_LIMIT)
   const add = () => { if (ready && solid) onAdd(solid) }
   useEffect(() => {
     // The parent pauses part-level undo while the profile is being drawn.

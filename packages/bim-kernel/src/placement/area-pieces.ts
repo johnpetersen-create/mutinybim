@@ -32,11 +32,37 @@ export function signedPolygonArea(points: readonly PlanPoint[]): number {
   if (!origin) return 0;
   let twice = 0;
   for (let i = 2; i < points.length; i++) {
-    const a = points[i - 1]!;
-    const b = points[i]!;
+    const a = points[i - 1];
+    const b = points[i];
+    if (!a || !b) throw new RangeError("Missing vertex in polygon.");
     twice += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
   }
   return twice / 2;
+}
+
+/** Keep the nonnegative side of a line in a convex ring. A vertex on the
+ * line is emitted once. Callers choose the plane and their own cleanup tolerance. */
+export function clipConvexHalfPlane(ring: readonly PlanPoint[], side: (p: PlanPoint) => number): PlanPoint[] {
+  if (ring.length < 3) return [];
+  const out: PlanPoint[] = [];
+  const first = ring[0];
+  if (!first) throw new RangeError("Missing vertex in subject polygon.");
+  const start = side(first);
+  let p = first;
+  let sp = start;
+  for (let i = 1; i <= ring.length; i++) {
+    const q = i === ring.length ? first : ring[i];
+    if (!q) throw new RangeError("Missing vertex in subject polygon.");
+    const sq = i === ring.length ? start : side(q);
+    if (sp >= 0) out.push(p);
+    if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
+      const t = sp / (sp - sq);
+      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+    p = q;
+    sp = sq;
+  }
+  return out;
 }
 
 /** Area shared by two convex polygons (Sutherland-Hodgman clip of one by the other). */
@@ -44,26 +70,13 @@ export function convexIntersectionArea(subject: readonly PlanPoint[], clip: read
   if (subject.length < 3 || clip.length < 3) return 0;
   const sign = Math.sign(signedPolygonArea(clip));
   if (!sign) return 0;
-  let out: PlanPoint[] = [...subject];
+  let out: readonly PlanPoint[] = subject;
   for (let i = 0; i < clip.length && out.length > 0; i++) {
     const a = clip[i];
     const b = clip[(i + 1) % clip.length];
     if (!a || !b) throw new RangeError("Missing vertex in clipping polygon.");
     const side = (p: PlanPoint) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
-    const input = out;
-    out = [];
-    for (let j = 0; j < input.length; j++) {
-      const p = input[j];
-      const q = input[(j + 1) % input.length];
-      if (!p || !q) throw new RangeError("Missing vertex in subject polygon.");
-      const sp = side(p);
-      const sq = side(q);
-      if (sp >= 0) out.push(p);
-      if ((sp >= 0) !== (sq >= 0)) {
-        const t = sp / (sp - sq);
-        out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
-      }
-    }
+    out = clipConvexHalfPlane(out, side);
   }
   return Math.abs(signedPolygonArea(out));
 }
@@ -177,8 +190,9 @@ export function areaConvexPieces(outline: readonly PlanPoint[], holes: ReadonlyA
       });
       let end = top;
       for (let i = 1; i < active.length; i++) {
-        const a = active[i - 1]!;
-        const b = active[i]!;
+        const a = active[i - 1];
+        const b = active[i];
+        if (!a || !b) throw new RangeError("Missing boundary of an area piece.");
         if (a.ring === b.ring) continue;
         const gap = xAt(b, y) - xAt(a, y);
         const over = xAt(a, top) - xAt(b, top);

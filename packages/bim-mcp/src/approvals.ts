@@ -141,6 +141,8 @@ export type ApprovalDecision = { readonly approved: true; readonly by: string } 
   readonly message: string;
   /** Only an explicit no from the reviewer. An expired grant, a pending request or an unavailable client is not a decline. */
   readonly declined?: true;
+  /** Nobody answered, and nobody can any more: the model changed what this preview touches while it waited. */
+  readonly outdated?: true;
   readonly reviewFeedback?: ScriptReviewFeedback;
 };
 

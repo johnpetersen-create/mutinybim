@@ -230,6 +230,18 @@ it("lists every default it used, and drops the line once the model gives the val
   for (const item of r.toConfirm) expect(sheet).toContain(item.message);
 });
 
+it("names a use no built-in use matches, and drops the line once it is linked", () => {
+  const withUse = (builtinUseId?: string): ModelState => {
+    const model = building();
+    const [room] = Object.values(model.elements).filter((el) => el.kind === "space");
+    if (room?.kind !== "space") throw new Error("no room");
+    return { ...model, elements: { ...model.elements, [room.id]: { ...room, use: { libraryId: "example-code-table", useId: "example.maker", name: "Maker space", ...(builtinUseId ? { builtinUseId } : {}) } } } };
+  };
+  const problem = (model: ModelState) => topics(report(model), "rooms").filter((i) => i.message.includes("Maker space"));
+  expect(problem(withUse())).toEqual([expect.objectContaining({ where: ["101 Room 1"], message: expect.stringContaining(`The use "Maker space" doesn't match a built-in use.`) })]);
+  expect(problem(withUse("art_classroom"))).toEqual([]);
+});
+
 it("compares the saved loads with this calculation", () => {
   const model = building();
   const [a, b] = report(model).rooms;
