@@ -330,6 +330,8 @@ export interface ImportProduct {
   readonly groupIds: readonly string[];
   /** Conflicting system properties cannot be resolved from neighboring products. */
   readonly conflictingSystemLabels?: boolean;
+  /** The system its properties name when it is in no system group and the file doesn't say that system's kind. Not a product in no system. */
+  readonly unresolvedSystemName?: string;
   readonly geometry: ImportGeometry;
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
