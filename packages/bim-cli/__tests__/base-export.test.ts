@@ -5,7 +5,7 @@
  * export itself does is tested in `packages/bim-ifc/__tests__/base-export.test.ts`.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -126,6 +126,15 @@ it("never writes over the original or the model, by any name", async () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain("would replace");
     expect(bytes(target)).toEqual(before);
+  }
+});
+
+it("a folder as the output or the original: says so", async () => {
+  mkdirSync(at("folder"));
+  for (const [base, target] of [["original.ifc", "folder"], ["folder", "new.ifc"]] as const) {
+    const r = await mutiny("export", "ifc", at("same.model.json"), "--base", at(base), "--out", at(target));
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`${at("folder")} is a folder. Give the name of an IFC file.`);
   }
 });
 

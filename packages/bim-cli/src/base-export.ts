@@ -21,6 +21,16 @@ function placementOf(text: string | undefined): BasePlacement | undefined {
   return { dx: x * 1000, dy: y * 1000, dz: z * 1000, rotationDeg };
 }
 
+/** Read or write `path`, saying it plainly when it is a folder. */
+async function onFile<T>(path: string, act: () => Promise<T>): Promise<T> {
+  try {
+    return await act();
+  } catch (error) {
+    if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "EISDIR") throw new BaseExportRefusal(`${path} is a folder. Give the name of an IFC file.`);
+    throw error;
+  }
+}
+
 export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readModel: () => ModelState | Promise<ModelState>): Promise<number> {
   const [, file] = p.positional;
   const basePath = p.named.get("base");
@@ -32,7 +42,7 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
   for (const source of [basePath, ...(file ? [file] : [])]) {
     if (resolve(source) === resolve(target) || (await io.sameFile?.(source, target))) throw new BaseExportRefusal(`The IFC output would replace ${source === basePath ? "the original IFC file" : "the input model"}. Choose another filename.`);
   }
-  const base = await io.readFileIfExists(basePath);
+  const base = await onFile(basePath, () => io.readFileIfExists(basePath));
   if (!base) throw new BaseExportRefusal(`There is no file at ${basePath}.`);
   const model = await readModel();
   let result: ReturnType<typeof exportIfcOntoBase>;
@@ -46,7 +56,7 @@ export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readMode
     throw new BaseExportRefusal([error.message, ...named, ...(more > 0 ? [`  and ${more} more`] : [])].join("\n"));
   }
   const { bytes, report } = result;
-  await io.writeFile(target, bytes);
+  await onFile(target, () => io.writeFile(target, bytes));
   const sha384 = `sha384:${createHash("sha384").update(base).digest("hex")}`;
   out(
     { status: "written", file: target, bytes: bytes.length, base: { file: basePath, digest: sha384 }, report },
