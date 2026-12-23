@@ -277,6 +277,8 @@ describe("wave7 routing-zone policy rules (#1061)", () => {
         { ...north, start: { x: 4000, y: 3000 }, end: { x: 1000, y: 3000 } },
         { ...north, start: { x: 4000, y: 125 }, end: { x: 1000, y: 125 } },
         { ...north, bodyProfile: [{ atMm: 0, baseMm: 0, topMm: 2400 }, { atMm: 3000, baseMm: 0, topMm: 100 }] },
+        // A recess leaves the gap unclosed.
+        { ...north, cuts: [{ id: "r", kind: "recess", face: "left", fromMm: 0, toMm: 500, bottomMm: 0, topMm: 500, depthMm: 20 }] } as const,
       ]) {
         expect(evaluateRoutingZones(makeModel("invalid", [...base, other, run]), { rules: [rule] }).violations).toHaveLength(1);
       }

@@ -2768,9 +2768,10 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
       for (const poly of x.cuts) {
         const ring = hull2(poly.map((q) => ({ x: q.u, y: q.v })));
         if (ring.length < 3) continue;
-        polygonIn(p, ring, cutPen, tone);
+        if (!x.cutEdges) polygonIn(p, ring, cutPen, tone);
         archCutFills.push({ poly: ring, tone });
       }
+      for (const { a, b } of x.cutEdges ?? []) lineIn(p, { x: a.u, y: a.v }, { x: b.u, y: b.v }, cutPen, tone);
       for (const poly of x.cutFills) {
         const ring = hull2(poly.map((q) => ({ x: q.u, y: q.v })));
         if (ring.length >= 3) archCutFills.push({ poly: ring, tone });

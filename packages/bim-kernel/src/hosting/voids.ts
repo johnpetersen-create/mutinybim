@@ -9,6 +9,7 @@ import type { Tilt } from "../geometry";
 import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";
 import { openingSillMm } from "./rows";
 import { hostVoidRow, type HostVoid } from "./contract";
+import { recessProfile, wallDepthLayers, type DepthLayer } from "./wall-cuts";
 
 /**
  * Host voids read from the hosted index (`qto/hosted.ts`, carried per
@@ -53,7 +54,7 @@ export function hostVoidsOf(elements: Elements, hostId: string, standing: PhaseS
 }
 
 /** A void's area in its host's face, m². */
-export function voidAreaM2(v: HostVoid): number {
+export function voidAreaM2(v: Hole): number {
   let s = 0;
   for (let i = 0; i < v.profile.length; i++) {
     const a = v.profile[i] as Vec2;
@@ -127,7 +128,10 @@ function mergedHeights(ranges: ReadonlyArray<readonly [number, number]>): Array<
   return out;
 }
 
-function spanOf(v: HostVoid): Span {
+/** The face a void or a recess takes out. */
+type Hole = Pick<HostVoid, "profile">;
+
+function spanOf(v: Hole): Span {
   let a = Infinity;
   let b = -Infinity;
   let lo = Infinity;
@@ -152,6 +156,24 @@ function outlineBetween(j: LineJoins, s0: number, s1: number): Vec2[] | null {
   return [at(l0, 1), at(l1, 1), at(r1, -1), at(r0, -1)];
 }
 
+/** `outlineBetween`, also right where `s0` or `s1` falls within a mitred corner: the whole outline, clipped at both. */
+function clippedOutline(j: LineJoins, s0: number, s1: number): Vec2[] | null {
+  const half = j.widthMm / 2;
+  // x along the line, y to its left.
+  let ring: Vec2[] = [{ x: j.faces.startLeft, y: half }, { x: j.faces.endLeft, y: half }, { x: j.faces.endRight, y: -half }, { x: j.faces.startRight, y: -half }];
+  for (const [at, keep] of [[s0, 1], [s1, -1]] as const) {
+    if (!Number.isFinite(at)) continue;
+    ring = ring.flatMap((p, i) => {
+      const q = ring[(i + 1) % ring.length] as Vec2;
+      const [a, b] = [(p.x - at) * keep, (q.x - at) * keep];
+      return [...(a >= 0 ? [p] : []), ...(a * b < 0 ? [{ x: at, y: p.y + ((q.y - p.y) * a) / (a - b) }] : [])];
+    });
+  }
+  ring = ring.filter((p, i) => { const q = ring[(i + 1) % ring.length] as Vec2; return Math.hypot(p.x - q.x, p.y - q.y) > 1e-6; });
+  if (ring.length < 3) return null;
+  return ring.map((p) => ({ x: j.start.x + j.u.x * p.x + j.n.x * p.y, y: j.start.y + j.u.y * p.x + j.n.y * p.y }));
+}
+
 /**
  * One upright block of a host's body: a plan outline from `z0` to `z1` above
  * its base (above its level, when built from a body profile). A tilted end is
@@ -168,7 +190,7 @@ export interface HostBlock {
 /** Decompose the elevation along station, keeping both edges of every chord.
  * The section coordinates here are (height, station), so each convex piece
  * is a pair of vertical ends joined by two planes along the host axis. */
-function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): Vec2[][] {
+function elevationPieces(host: BimElement, voids: readonly Hole[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): Vec2[][] {
   const holes = voids.map((v) => {
     const span = spanOf(v);
     const base = profile ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0;
@@ -190,7 +212,7 @@ function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: n
 
 /** Net centreline face, without the solid's extensions into joined corners.
  * Only material inside the wall is removed, and overlapping cuts count once. */
-export function netWallFaceM2(wall: Wall, voids: readonly HostVoid[], grossM2: number): number {
+export function netWallFaceM2(wall: Wall, voids: readonly Hole[], grossM2: number): number {
   if (!voids.length) return grossM2;
   const profile = wallBodyProfile(wall);
   const length = profile && wall.bodyProfile === profile ? profile[profile.length - 1]!.atMm : Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
@@ -203,13 +225,21 @@ export function netWallFaceM2(wall: Wall, voids: readonly HostVoid[], grossM2: n
   return pieces.reduce((area, piece) => area + Math.abs(signedPolygonArea(piece)), 0) / 1e6;
 }
 
-function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height: number, profile?: readonly WallBodyPoint[] | null): HostBlock[] {
+/** The wall's own volume, m³: its net face through its thickness, less what its recesses take. Null without a thickness. */
+export function wallVolumeM3(elements: Elements, wall: Wall, voids: readonly HostVoid[], grossM2: number): number | null {
+  if (!(Number.isFinite(wall.thickness) && wall.thickness > 0)) return null;
+  const layers = wallDepthLayers(elements, wall);
+  if (!layers) return (netWallFaceM2(wall, voids, grossM2) * wall.thickness) / 1000;
+  return layers.reduce((sum, { from, to, recesses }) => sum + (netWallFaceM2(wall, [...voids, ...recesses.map((r) => ({ profile: recessProfile(r) }))], grossM2) * (to - from)) / 1000, 0);
+}
+
+function polygonBlocks(j: LineJoins, host: BimElement, voids: readonly Hole[], height: number, profile: readonly WallBodyPoint[] | null | undefined, between: typeof outlineBetween): HostBlock[] {
   const min = Math.min(j.faces.startLeft, j.faces.startRight);
   const max = Math.max(j.faces.endLeft, j.faces.endRight);
   const blocks: HostBlock[] = [];
   for (const piece of elevationPieces(host, voids, height, min, max, profile)) {
     const a = Math.min(...piece.map(p => p.y)), b = Math.max(...piece.map(p => p.y));
-    const outline = outlineBetween(j, a, b);
+    const outline = between(j, a, b);
     if (!outline) continue;
     const end = (s: number) => piece.filter(p => p.y === s).map(p => p.x);
     const left = end(a), right = end(b);
@@ -225,6 +255,22 @@ function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height
   return blocks;
 }
 
+/** The part of a joined line between two offsets from its centre line, its ends still running along the same join. */
+function depthSlice(j: LineJoins, layer: DepthLayer): LineJoins {
+  const end = (left: number, right: number, offset: number): number => right + (left - right) * (offset / j.widthMm + 0.5);
+  const { startLeft, startRight, endLeft, endRight } = j.faces;
+  const mid = (layer.from + layer.to) / 2;
+  return {
+    ...j,
+    start: { x: j.start.x + j.n.x * mid, y: j.start.y + j.n.y * mid },
+    widthMm: layer.to - layer.from,
+    faces: {
+      startLeft: end(startLeft, startRight, layer.to), startRight: end(startLeft, startRight, layer.from),
+      endLeft: end(endLeft, endRight, layer.to), endRight: end(endLeft, endRight, layer.from),
+    },
+  };
+}
+
 /**
  * A line-placed host's body with its ends joined and its voids cut out, as
  * blocks: full height between voids, under each sill and over each head.
@@ -237,21 +283,30 @@ function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height
  * stay measured from the base where the void is.
  *
  * With `standing`, joined and cut only by what stands in that view's phase.
+ *
+ * A wall with recesses is split into layers by depth, each cut by its openings and the recesses that reach it. So the
+ * wall behind a recess stays one piece, and no joint of the front shows on the plain face.
  */
 export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null): HostBlock[] | null {
   const j = lineJoinsOf(elements, host.id, undefined, standing);
   if (!j) return null;
   const voids = hostVoidsOf(elements, host.id, standing);
+  const layers = host.kind === "wall" ? wallDepthLayers(elements, host) : null;
+  if (layers) return layers.flatMap((layer) => blocksOf(depthSlice(j, layer), host, [...voids, ...layer.recesses.map((r) => ({ profile: recessProfile(r) }))], heightMm, profile, clippedOutline));
+  if (!(profile && profile.length >= 2) && voids.length === 0 && joinsChangeNothing(j)) return null;
+  return blocksOf(j, host, voids, heightMm, profile, outlineBetween);
+}
+
+function blocksOf(j: LineJoins, host: BimElement, voids: readonly Hole[], heightMm: number, profile: readonly WallBodyPoint[] | null | undefined, between: typeof outlineBetween): HostBlock[] {
   if ((profile && profile.length >= 2) || voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
     const q = v.profile[(i+1) % v.profile.length]!;
     return p.x !== q.x && p.y !== q.y;
-  }))) return polygonBlocks(j, host, voids, heightMm, profile);
-  if (voids.length === 0 && joinsChangeNothing(j)) return null;
+  }))) return polygonBlocks(j, host, voids, heightMm, profile, between);
   const spans = voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
   const out: HostBlock[] = [];
   const block = (s0: number, s1: number, z0: number, z1: number): void => {
     if (z1 - z0 < 1e-6) return;
-    const outline = outlineBetween(j, s0, s1);
+    const outline = between(j, s0, s1);
     if (outline) out.push({ outline, z0, z1 });
   };
   let from = -Infinity;

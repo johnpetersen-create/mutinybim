@@ -65,10 +65,10 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
     levelNames.set(level.name, levelNames.has(level.name) ? null : level.elevationMm);
   }
   const puncturedWalls = new Set(elementsOfKind(model.elements, "opening").map((el) => el.hostId));
-  // Use only known native clash solids. A wall with holes, round run, or a
+  // Use only known native clash solids. A wall with holes or recesses, round run, or a
   // body whose height was guessed from a missing level must stay approximate.
   const exact = (el: BimElement) => el.kind === "wall"
-    ? !el.bodyProfile && el.height > 0 && !puncturedWalls.has(el.id)
+    ? !el.bodyProfile && !el.cuts?.length && el.height > 0 && !puncturedWalls.has(el.id)
     : el.kind === "run_segment" && el.domain === "duct" && el.size.shape === "rect" && !el.flex
       && Math.abs(el.start.z - el.end.z) < 1e-6 && model.elements[el.levelId]?.kind === "level";
 

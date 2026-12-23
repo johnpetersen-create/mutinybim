@@ -203,7 +203,7 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     const profiled=wallBodyProfile(e) || e.endAttachments;
     const curtain=elementTypeValue(els,e,"architecture.wall_function")==="CURTAIN";
     const hosted=hostedIds(els, e.id).length > 0;
-    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || joins && !joinsChangeNothing(joins))
+    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || e.cuts?.length || joins && !joinsChangeNothing(joins))
       return outerBox(moveWallEnvelope(m,e),binding==="resolved"?"verified-bound-wall-envelope":"joined-or-profiled-wall-envelope","wall-body-not-bounded");
     if(e.placement && (e.placement.kind!=="line" || e.placement.lateral!=="center") ||
       !(e.height>0 && e.thickness>0)) return unknown("unsupported-wall-placement");

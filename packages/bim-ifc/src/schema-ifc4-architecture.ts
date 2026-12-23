@@ -1,4 +1,4 @@
-import { distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { cutWallReason, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
 import type { StepGraph, StepHeader, StepValue } from "./step";
 
 export const IFC4_ARCHITECTURE_SCHEMA = "IFC4" as const;
@@ -6,13 +6,13 @@ export const IFC4_ARCHITECTURE_SCHEMA = "IFC4" as const;
 export const IFC_LABEL_MAX = 255;
 
 export class Ifc4ArchitectureRefusal extends Error {
-  constructor(reason: string) {
-    super(`IFC4 architecture export stopped: ${reason} No IFC4 file was written. Use IFC4X3_ADD2 for a full model.`);
+  constructor(reason: string, readonly next = "Use IFC4X3_ADD2 for a full model.") {
+    super(`IFC4 architecture export stopped: ${reason} No IFC4 file was written. ${next}`);
     this.name = "Ifc4ArchitectureRefusal";
   }
 }
 
-const reject = (reason: string): never => { throw new Ifc4ArchitectureRefusal(reason); };
+const reject = (reason: string, next?: string): never => { throw new Ifc4ArchitectureRefusal(reason, next); };
 
 // The bounded product graph supported by this target. Counts are the entity
 // slots, including inherited attributes, as checked on the IFC4 target schema.
@@ -85,6 +85,10 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       if (el.bodyProfile?.length || (p && (p.kind !== "line" || p.startOffsetMm !== 0 || p.endOffsetMm !== 0 || p.lateral !== "center" || p.vertical !== "bottom"))) {
         reject(`${el.id} is not a straight, constant-height wall based at its storey.`);
       }
+      const cut = cutWallReason(model.elements, el);
+      // No IFC version holds a recess yet, so another one would write the wall whole without saying so.
+      if (cut === "recess") reject(`${el.id} has a recess, and an IFC file would show the wall without it.`, "Remove the recess first, then export again.");
+      if (cut === "unread") reject(`${el.id} has a cut that can't be read, so the shape of the wall isn't known.`, "Remove that cut first, then export again.");
       if (p?.kind === "line" && p.levelId !== levelId) reject(`${el.id} names different placement and containment storeys.`);
       // The STEP writer uses the wall endpoints. A conflicting saved placement would silently disappear.
       if (p?.kind === "line" && (!p.start || !p.end || !(distance(p.start, el.start) <= 0.1 && distance(p.end, el.end) <= 0.1))) {

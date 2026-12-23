@@ -108,6 +108,8 @@ export interface ProjectedSolid {
   readonly edges: ProjEdge[];
   /** Where the solid crosses the near plane (the section cut), one convex polygon per cut piece. */
   readonly cuts: ProjPoint[][];
+  /** The outline of `cuts` without the joints between them, for a body that draws its own lines (`ElementSolid.outline`). */
+  readonly cutEdges?: readonly ProjEdge[];
   /** A mesh's cut: convex strips to fill and occlude (no outline of their own)… */
   readonly cutFills: ProjPoint[][];
   /** …and the closed outlines around them, drawn with the cut pen. */
@@ -439,6 +441,13 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
   }
 }
 
+/** The piece index of a body's own lines (`ElementSolid.outline`): no piece's face is spared from hiding them. */
+export const OUTLINE_PIECE = -3;
+
+/** Whether a line shows on the near side of its body: one of the faces beside it looks at the viewer. */
+export const outlineFacing = (normals: readonly RunPoint[], proj: Projector): "front" | "back" =>
+  normals.some((n) => dot(n, proj.toViewer) > 1e-6) ? "front" : "back";
+
 export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSolid {
   const faces: Face[] = [];
   const edges: ProjEdge[] = [];
@@ -447,9 +456,19 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
   let farthest = Infinity;
   const lo = proj.nearMin;
   const hi = proj.nearMax;
+  const keepEdge = (a: ProjPoint, b: ProjPoint, piece: number, facing?: "front" | "back") => {
+    const c = clipEdge(a, b, lo, hi);
+    // A lengthwise edge seen end-on projects to a point: nothing to draw.
+    if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < MIN_EDGE_MM) return;
+    edges.push({ a: c[0], b: c[1], owner: solid.owner, piece, ...(facing ? { facing } : {}) });
+    nearest = Math.max(nearest, c[0].near, c[1].near);
+    farthest = Math.min(farthest, c[0].near, c[1].near);
+  };
+  for (const e of solid.outline ?? []) keepEdge(proj.project(e.a), proj.project(e.b), OUTLINE_PIECE, outlineFacing(e.normals, proj));
   solid.pieces.forEach((piece, pi) => {
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) return;
+    const keep = (a: ProjPoint, b: ProjPoint) => keepEdge(a, b, pi);
     const center = centroid([...piece.r0, ...piece.r1]);
     const p0 = piece.r0.map((q) => proj.project(q));
     const p1 = piece.r1.map((q) => proj.project(q));
@@ -482,15 +501,7 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
       }
       faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
     });
-    const keep = (a: ProjPoint, b: ProjPoint) => {
-      const c = clipEdge(a, b, lo, hi);
-      // A lengthwise edge seen end-on projects to a point: nothing to draw.
-      if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < MIN_EDGE_MM) return;
-      edges.push({ a: c[0], b: c[1], owner: solid.owner, piece: pi });
-      nearest = Math.max(nearest, c[0].near, c[1].near);
-      farthest = Math.min(farthest, c[0].near, c[1].near);
-    };
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n && !solid.outline; i++) {
       const j = (i + 1) % n;
       if (piece.edge0) keep(p0[i] as ProjPoint, p0[j] as ProjPoint);
       if (piece.edge1) keep(p1[i] as ProjPoint, p1[j] as ProjPoint);
@@ -511,7 +522,8 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
         meet(p0[i] as ProjPoint, p1[i] as ProjPoint);
       }
       const poly = hullProj(crossings);
-      if (poly.length >= 3 && Math.abs(signedArea(poly)) > 1) cuts.push(poly);
+      // A body that draws its own lines needs its slivers too, or the joints beside them would stay.
+      if (poly.length >= 3 && Math.abs(signedArea(poly)) > (solid.outline ? 1e-6 : 1)) cuts.push(poly);
     }
   });
   const cutFills: ProjPoint[][] = [];
@@ -530,8 +542,40 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
     if (c) centerline.push({ a: c[0], b: c[1], owner: solid.owner, piece: -1 });
     if (Number.isFinite(hi) && (pa.near - hi) * (pb.near - hi) <= 0 && pa.near !== pb.near) centerCuts.push(lerp(pa, pb, (hi - pa.near) / (pb.near - pa.near)));
   }
-  const cleanedEdges = solid.role !== "mep" && !solid.joints && solid.pieces.length > 1 ? removeCoplanarPieceSeams(edges) : edges;
-  return { solid, faces, edges: cleanedEdges, cuts, cutFills, cutOutlines, centerline, centerCuts, nearest, farthest };
+  const cleanedEdges = solid.role !== "mep" && !solid.joints && !solid.outline && solid.pieces.length > 1 ? removeCoplanarPieceSeams(edges) : edges;
+  return { solid, faces, edges: cleanedEdges, cuts, ...cutEdgesOf(solid, cuts), cutFills, cutOutlines, centerline, centerCuts, nearest, farthest };
+}
+
+/** Two edges of cut pieces this close are one joint, mm. */
+const CUT_JOINT_MM = 0.05;
+
+/**
+ * Where the pieces of one body are cut, only the lines round them all: each edge, less the stretches where another
+ * piece stands against it from the other side.
+ */
+function cutEdgesOf(solid: ElementSolid, cuts: readonly (readonly ProjPoint[])[]): Pick<ProjectedSolid, "cutEdges"> {
+  if (!solid.outline || cuts.length === 0) return {};
+  const edges = cuts.flatMap((poly, piece) => {
+    const ring = signedArea(poly) < 0 ? [...poly].reverse() : poly;
+    return ring.flatMap((a, i) => {
+      const b = ring[(i + 1) % ring.length] as ProjPoint;
+      const size = Math.hypot(b.u - a.u, b.v - a.v);
+      return size > 1e-9 ? [{ a, b, piece, size, u: (b.u - a.u) / size, v: (b.v - a.v) / size }] : [];
+    });
+  });
+  const cutEdges = edges.flatMap((e): ProjEdge[] => {
+    const along = (p: ProjPoint): number => (p.u - e.a.u) * e.u + (p.v - e.a.v) * e.v;
+    const on = (p: ProjPoint): boolean => Math.abs((p.v - e.a.v) * e.u - (p.u - e.a.u) * e.v) < CUT_JOINT_MM;
+    let left: readonly (readonly [number, number])[] = [[0, e.size]];
+    for (const o of edges) {
+      // Rings run the same way round, so a piece on the other side has its edge running back.
+      if (o.piece === e.piece || o.u * e.u + o.v * e.v >= 0 || !on(o.a) || !on(o.b)) continue;
+      const [from, to] = [along(o.b), along(o.a)];
+      left = left.flatMap(([s, t]) => [[s, Math.min(t, from)] as const, [Math.max(s, to), t] as const].filter(([p, q]) => q - p > CUT_JOINT_MM));
+    }
+    return left.map(([s, t]) => ({ a: lerp(e.a, e.b, s / e.size), b: lerp(e.a, e.b, t / e.size), owner: solid.owner, piece: e.piece }));
+  });
+  return { cutEdges };
 }
 
 /**

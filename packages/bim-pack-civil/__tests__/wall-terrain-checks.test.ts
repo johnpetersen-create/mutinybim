@@ -7,7 +7,7 @@ import { CREATE_FEATURE_LINE } from "../src/feature-lines";
 import { gradingSurfaceRecord, type TinFace, type TinVertex } from "../src/surfaces";
 import { CREATE_TERRAIN_WALL_CONTACT, type TerrainWallContact } from "../src/terrain-wall-intent";
 import {
-  evaluateTerrainWallContact, TERRAIN_WALL_CONTACT_RULE, TERRAIN_WALL_GRADE_RULE, terrainWallFindings,
+  evaluateTerrainWallContact, TERRAIN_WALL_CONTACT_RULE, TERRAIN_WALL_GRADE_RULE, terrainWallFindings, terrainWallReadIssue, WALL_TERRAIN_RULES,
 } from "../src/wall-terrain-checks";
 import { CIVIL_SET, commit } from "./fixtures/synthetic-site";
 
@@ -225,4 +225,42 @@ test("a full-length oblique contact checks the fraction beyond the rounded end o
   expect(result[0]?.span).toMatchObject({ kind: "below-wall", distanceMm: 100 });
   expect(result[0]?.span?.fromMm).toBeCloseTo(last, 5);
   expect(result[0]?.span?.toMm).toBeCloseTo(length, 5);
+});
+
+test("a recess at the terrain edge's elevation is named and left out: terrain is only measured to the face", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])), { to: at(3000) });
+  const cut = (face: "left" | "right", fromMm: number, bottomMm = 0): ModelState => {
+    const wall = saved.elements.wall;
+    if (wall?.kind !== "wall") throw new Error("no wall");
+    const cuts = [{ id: "r", kind: "recess", face, fromMm, toMm: fromMm + 1000, bottomMm, topMm: bottomMm + 1000, depthMm: 50 }] as const;
+    return { ...saved, elements: { ...saved.elements, wall: { ...wall, cuts } } };
+  };
+  const named = findings(cut("left", 2500));
+  expect(named).toHaveLength(1);
+  expect(named[0]!.message).toContain("meets a recess in the wall face");
+  expect(named[0]!.message).toMatch(/2.500 mm–3.000 mm/);
+  expect(findings(cut("right", 2500))).toEqual([]);
+  expect(findings(cut("left", 3500))).toEqual([]);
+  // The wall stands at 1000 and the terrain at 1100, so a recess from 500 up is clear of it.
+  expect(findings(cut("left", 2500, 500))).toEqual([]);
+
+  // Two can share an id, and both are named.
+  const both = cut("left", 500);
+  const wall = both.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const twin = { ...wall, cuts: [...wall.cuts!, { ...wall.cuts![0]!, fromMm: 2000, toMm: 2500 }] };
+  expect(findings({ ...both, elements: { ...both.elements, wall: twin } })).toHaveLength(2);
+});
+
+test("a recessed wall is read again when its type becomes a curtain wall", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])));
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const type = (value: string) => ({ id: "t", version: 1, authoredRev: {}, kind: "element_type", name: "T", forKinds: ["wall"], values: { "architecture.wall_function": value } }) as unknown as BimElement;
+  const solid: ModelState = { ...saved, elements: { ...saved.elements, wall: { ...wall, cuts, typeId: asElementId("t") }, t: type("EXTERIOR") } };
+  expect(findings(solid)).toHaveLength(1);
+  expect(WALL_TERRAIN_RULES[0]!.dependencyIds!(solid, solid.elements.c!)).toContain("t");
+  expect(terrainWallReadIssue({ ...solid, elements: { ...solid.elements, t: undefined } } as unknown as ModelState, contact, { holdsAll: (kind) => kind !== "element_type" })).toContain('wall type "t"');
+  expect(findings({ ...solid, elements: { ...solid.elements, t: type("CURTAIN") } })).toEqual([]);
 });

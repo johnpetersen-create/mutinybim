@@ -247,7 +247,7 @@ const BOOKKEEPING: ReadonlySet<string> = new Set(["version", "authoredRev", "sch
 const GEOMETRY_FIELDS: ReadonlySet<string> = new Set([
   "start", "end", "position", "origin", "location", "at", "points", "path", "polygon", "boundary", "outline", "vertices",
   "rotation", "rotationDeg", "angleDeg", "angle", "levelId", "level", "storeyId", "placement", "geometry", "transform",
-  "bodyProfile", "endAttachments", "profile", "slope", "size", "width", "height", "depth", "length", "thickness", "diameter",
+  "bodyProfile", "endAttachments", "cuts", "profile", "slope", "size", "width", "height", "depth", "length", "thickness", "diameter",
   "baseSurface", "topSurface", "hostId", "anchor", "crop", "cropBox", "camera",
 ]);
 

@@ -72,6 +72,7 @@ import {
   hostSolidBlocks,
   lineJoinsOf,
   wallBodyProfile,
+  wallCutsOf,
   hostVoidsOf,
   kindRowOf,
   activeClassRegistry,
@@ -722,7 +723,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (blocks) {
         // A constant-depth elevation can be meshed in one pass. This keeps
         // hidden station faces from bleeding through around small bores.
-        if (model && !profile?.length && blocks.some((b) => b.tilt0 || b.tilt1)) {
+        if (model && !profile?.length && wallCutsOf(model.elements, el).recesses.length === 0 && blocks.some((b) => b.tilt0 || b.tilt1)) {
           const joins = lineJoinsOf(model.elements, el.id, undefined, standing)?.faces;
           if (joins && joins.startLeft === joins.startRight && joins.endLeft === joins.endRight) {
             const holes = hostVoidsOf(model.elements, el.id, standing).map((v) => v.profile);

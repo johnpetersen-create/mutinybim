@@ -1,7 +1,7 @@
 import { clipPolygon3, mix, planeCrossing, side } from "../polygon-clip3";
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
-import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
+import { centroid, hullProj, OUTLINE_PIECE, outlineFacing, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
 import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import type { ElementSolid } from "./solids";
 
@@ -190,6 +190,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     nearest = Math.max(nearest, pa.near, pb.near);
     farthest = Math.min(farthest, pa.near, pb.near);
   };
+  for (const e of solid.outline ?? []) keep(e.a, e.b, OUTLINE_PIECE, outlineFacing(e.normals, proj));
   solid.pieces.forEach((piece, pi) => {
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) return;
@@ -211,7 +212,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     });
     // Each edge's two faces: lateral face i with end cap n (ring 0) or n + 1 (ring 1); lengthwise edge i between laterals i - 1 and i.
     const side2 = (f: number, g: number): "front" | "back" => (facing[f] || facing[g] ? "front" : "back");
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n && !solid.outline; i++) {
       const j = (i + 1) % n;
       if (piece.edge0) keep(piece.r0[i] as RunPoint, piece.r0[j] as RunPoint, pi, side2(i, n));
       if (piece.edge1) keep(piece.r1[i] as RunPoint, piece.r1[j] as RunPoint, pi, side2(i, n + 1));

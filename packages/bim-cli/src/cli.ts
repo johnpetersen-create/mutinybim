@@ -662,7 +662,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         // Never print raw network or validation errors. They may include credentials.
         const { name, code } = (error ?? {}) as NodeJS.ErrnoException;
         if (name === "TimeoutError") io.stderr("The server request timed out. Check the connection and try again.");
-        else if (error instanceof Ifc4ArchitectureRefusal) io.stderr("The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model.");
+        else if (error instanceof Ifc4ArchitectureRefusal) io.stderr(`The snapshot does not fit the bounded IFC4 profile. No file was written. ${error.next}`);
         else if (error instanceof z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
         else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
         else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);

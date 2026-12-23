@@ -6,11 +6,13 @@ import { layerSetOf } from "../elements/material-layers";
 import { elementTypeOf } from "../elements/types";
 import { findingRefId, findingSubjects, findingWords, localFindingId, type FindingRef, type FindingSeverity } from "../findings/ref";
 import type { FindingChange, FindingChangeContext, FindingReadContext, FindingSourceRow } from "../findings/sources/point";
+import { wallCutsOf } from "../hosting/wall-cuts";
 import { materialIn } from "../materials";
 import { organizationOf, phaseCoversOverlap, phasesCoexist, type Organization } from "../organization/model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { RATING_KIND_POINT } from "../registry/rating-kind-point";
+import { sampleWallProfileMm, wallBodyProfile } from "../placement/wall-span";
 import { pipeDims } from "../routing/pipe/specs";
 import { runOuterSize } from "../routing/run-insulation";
 import { RUN_DOMAINS, type MepSystem, type RunDomain, type RunSegment } from "../routing/types";
@@ -941,10 +943,10 @@ function runFaceInsetMm(seg: RunSegment): number {
   return runSizePlanWidthMm(outside) / 2;
 }
 
-/** Only flat, level-resolved walls define a rectangular chase. Never use
+/** Only flat, level-resolved walls with plain faces define a rectangular chase. Never use
  * an imported profile's maximum height or an unresolved level's fallback. */
-function chaseLevel(wall: Wall, levels: LevelLookup): Level | undefined {
-  if (wall.bodyProfile?.length || !(wall.thickness > 0)) return undefined;
+function chaseLevel(elements: ModelState["elements"], wall: Wall, levels: LevelLookup): Level | undefined {
+  if (wall.bodyProfile?.length || wallCutsOf(elements, wall).recesses.length > 0 || !(wall.thickness > 0)) return undefined;
   const line = wall.placement;
   if (line?.kind === "line") {
     const level = levels.byId.get(line.levelId);
@@ -974,12 +976,12 @@ interface PreparedChase {
   readonly clearanceMm: number;
 }
 
-function prepareChase(pair: ServiceChase, walls: ReadonlyMap<string, PreparedWall>, levels: LevelLookup): PreparedChase | null {
+function prepareChase(elements: ModelState["elements"], pair: ServiceChase, walls: ReadonlyMap<string, PreparedWall>, levels: LevelLookup): PreparedChase | null {
   const a = walls.get(pair.wallIds[0]);
   const b = walls.get(pair.wallIds[1]);
   if (!a || !b || a === b) return null;
-  const level = chaseLevel(a.wall, levels);
-  if (!level || level !== chaseLevel(b.wall, levels)) return null;
+  const level = chaseLevel(elements, a.wall, levels);
+  if (!level || level !== chaseLevel(elements, b.wall, levels)) return null;
   const dx = b.x0 - a.x0;
   const dy = b.y0 - a.y0;
   const offset = dx * a.nx + dy * a.ny;
@@ -1079,6 +1081,33 @@ function testSegmentInWall(
   if (faceInsetMm === undefined && coveredLenMm + EPS < minEmbedLen) return null;
 
   return { wall: pw, tLo, tHi };
+}
+
+/** The parts of a run in a wall that the wall really covers: a run lying in an open recess is in the room, not in the wall. Where a recess reaches an edge of the wall, nothing stands past it either, so the tolerance there is open too. */
+function outsideRecesses(elements: ModelState["elements"], hit: WallContainmentHit | null, seg: RunSegment, z0: number, z1: number, insetMm = 0): readonly WallContainmentHit[] {
+  if (!hit) return [];
+  const { wall: pw } = hit;
+  const { recesses } = wallCutsOf(elements, pw.wall);
+  if (recesses.length === 0) return [hit];
+  const on = (p: Vec2, x: number, y: number): number => (p.x - pw.x0) * x + (p.y - pw.y0) * y;
+  const profile = wallBodyProfile(pw.wall);
+  const levelZ = pw.baseZMm - Math.min(...(profile?.map((p) => p.baseMm) ?? [0]));
+  const EDGE_MM = 0.05;
+  let covered: readonly (readonly [number, number])[] = [[hit.tLo, hit.tHi]];
+  for (const r of recesses) {
+    const foot = levelZ + r.footMm;
+    // The wall's base and top all along the recess: under a slope it reaches them only where it passes every one.
+    const ends = [...[r.a, r.b].map((s) => sampleWallProfileMm(pw.wall, s, pw.wall.height)), ...(profile ?? []).filter((p) => p.atMm >= r.a && p.atMm <= r.b)];
+    const [low, high] = [r.footMm + r.lo, r.footMm + r.hi];
+    const lo = ends.every((p) => low <= p.baseMm + EDGE_MM) ? -Infinity : foot + r.lo - insetMm;
+    const hi = ends.every((p) => high >= p.topMm - EDGE_MM) ? Infinity : foot + r.hi + insetMm;
+    const inZ = clipLinearInterval(z0, z1, lo, hi, hit.tLo, hit.tHi);
+    const inS = inZ && clipLinearInterval(on(seg.start, pw.ux, pw.uy), on(seg.end, pw.ux, pw.uy), r.a <= 0 ? -Infinity : r.a - insetMm, r.b >= pw.lengthMm - EDGE_MM ? Infinity : r.b + insetMm, inZ[0], inZ[1]);
+    const open = inS && clipLinearInterval(r.side * on(seg.start, pw.nx, pw.ny), r.side * on(seg.end, pw.nx, pw.ny), pw.halfThickMm - r.depthMm - insetMm, Infinity, inS[0], inS[1]);
+    if (!open || !(open[1] > open[0])) continue;
+    covered = covered.flatMap(([a, b]) => [[a, Math.min(b, open[0])] as const, [Math.max(a, open[1]), b] as const].filter(([lo, hi]) => hi > lo));
+  }
+  return covered.map(([tLo, tHi]) => ({ wall: pw, tLo, tHi }));
 }
 
 function zoneWords(zone: DetectedRoutingZone): string {
@@ -1200,7 +1229,7 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
     const org = organizationOf(model);
     const chasesByRule = new Map<string, PreparedChase[]>();
     for (const [id, specs] of pairs) {
-      const chases = specs.map(pair => prepareChase(pair, chaseWalls, levels)).filter(c => c !== null);
+      const chases = specs.map(pair => prepareChase(model.elements, pair, chaseWalls, levels)).filter(c => c !== null);
       if (chases.length) chasesByRule.set(id, chases);
     }
 
@@ -1368,17 +1397,19 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
           const hit = exactEmbed
             ? testSegmentInWall(seg, sLen, z0, z1, pw, 0, 0)
             : testSegmentInWall(seg, sLen, z0, z1, pw, wallTol);
-          if (hit) wallHits.push(hit);
+          wallHits.push(...outsideRecesses(model.elements, hit, seg, z0, z1));
           if (chaseHits) {
             const embed = hit ?? (exactEmbed ? null : testSegmentInWall(seg, sLen, z0, z1, pw, 0, 0));
-            if (embed && embed.tHi > embed.tLo) chaseHits.push(embed);
+            if (embed && embed.tHi > embed.tLo) chaseHits.push(...outsideRecesses(model.elements, embed, seg, z0, z1));
           }
           if (faceSpans && rule.wallFaceClearanceMm !== undefined) {
             faceInset ??= runFaceInsetMm(seg);
             const fit = testSegmentInWall(seg, sLen, z0, z1, pw, 0, faceInset + rule.wallFaceClearanceMm);
             if (!fit || fit.tHi <= fit.tLo) continue; // A single point grants no coverage.
-            faceSpans.push([fit.tLo, fit.tHi]);
-            if (!hit) wallHits.push(fit);
+            for (const part of outsideRecesses(model.elements, fit, seg, z0, z1, faceInset + rule.wallFaceClearanceMm)) {
+              faceSpans.push([part.tLo, part.tHi]);
+              if (!hit) wallHits.push(part);
+            }
           }
         }
 
@@ -1386,7 +1417,9 @@ export function evaluateRoutingZones(model: ModelState, options: EvaluateRouting
         let disallowedViolationEmitted = false;
         const embeds = chaseHits ?? wallHits;
         if (embeds.length > 0 && rule.disallowedWallTags && rule.disallowedWallTags.length > 0) {
-          for (const hit of embeds) {
+          for (const [i, hit] of embeds.entries()) {
+            // Recesses can part a run in one wall. It is still one finding.
+            if (embeds.findIndex((h) => h.wall === hit.wall) < i) continue;
             const matchedTag = matchDisallowedWallTag(hit.wall, seg, rule.disallowedWallTags, model.elements);
             if (!matchedTag) continue;
             disallowedViolationEmitted = true;

@@ -63,6 +63,22 @@ describe("fb1104: the 3D model draws what Architecture makes", () => {
     }
   });
 
+  it("leaves the wall standing behind a recess, beside a round opening too", () => {
+    const m = twoLevels("recess");
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+    m.ok({ type: "create_hosted", elementId: "bore", kind: "opening", openingType: "opening", hostId: "w", s: 3000, side: 1,
+      size: { widthMm: 200, heightMm: 200 }, values: { "opening.shape": "round", "opening.sill_mm": 900 } });
+    const w = m.head.elements.w;
+    if (w?.kind !== "wall") throw new Error("no wall");
+    m.head = { ...m.head, elements: { ...m.head.elements, w: { ...w, cuts: [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 500, topMm: 1500, depthMm: 80 }] } } };
+    const points = solidsOf(m, "w").flatMap(corners);
+    // The back of the recess, 80 in from the left face at y = 100. The right face has no corner there.
+    for (const [x, z] of [[1000, 500], [2000, 500], [1000, 1500], [2000, 1500]]) {
+      expect(points.some((p) => p.x === x && p.z === z && p.y === 20)).toBe(true);
+      expect(points.some((p) => p.x === x && p.z === z && p.y === -100)).toBe(false);
+    }
+  });
+
   it("keeps a sleeve bore polygon instead of cutting its bounding rectangle", () => {
     const m = twoLevels("bore");
     const hole = Array.from({ length: 64 }, (_, i) => ({

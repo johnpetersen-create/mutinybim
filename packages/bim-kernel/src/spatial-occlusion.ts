@@ -443,7 +443,8 @@ function resolveElementBaseZ(
   return 0;
 }
 
-function readSuffixedValue(
+/** A value under a key, or under any add-on's key ending in it. */
+export function readSuffixedValue(
   values: Readonly<Record<string, unknown>> | undefined,
   suffix: string,
 ): unknown {

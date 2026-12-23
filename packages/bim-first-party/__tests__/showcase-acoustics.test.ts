@@ -518,3 +518,20 @@ it("rejects a box edited independently of its declared backing gap, even on a no
   expect(stock(changed).rows[1]?.bands).toBeNull();
   expect(roomResponse(changed, study).status).toBe("Not proven");
 });
+
+it("doesn't take a wall with a recess behind the panel as its backing", () => {
+  const panel = model.elements[first];
+  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face") throw new Error(first);
+  const { elementId, stationMm, side } = panel.host;
+  const wall = model.elements[elementId];
+  if (wall?.kind !== "wall") throw new Error(elementId);
+  const at = (face: "left" | "right", up: readonly [number, number]): ModelState => {
+    const cuts = [{ id: "r", kind: "recess", face, fromMm: stationMm - 50, toMm: stationMm + 50, bottomMm: up[0], topMm: up[1], depthMm: 20 }] as const;
+    return { ...model, elements: { ...model.elements, [elementId]: { ...wall, cuts } } };
+  };
+  const [front, behind] = side === 1 ? (["left", "right"] as const) : (["right", "left"] as const);
+  const plain = stock(model);
+  expect(stock(at(front, [panel.offsetMm + 100, panel.offsetMm + 300]))).not.toEqual(plain);
+  expect(stock(at(behind, [panel.offsetMm + 100, panel.offsetMm + 300]))).toEqual(plain);
+  expect(stock(at(front, [0, panel.offsetMm - 50]))).toEqual(plain);
+});

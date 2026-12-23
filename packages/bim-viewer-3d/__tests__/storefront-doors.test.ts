@@ -6,9 +6,10 @@
  * its own, and every storefront had the same mullions.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { activeClassRegistry, classSolidsOf, framedLayoutOf, type ClassSolidPart, type PlanGraphic } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, framedLayoutOf, wallCutsOf, type BimElement, type ClassSolidPart, type PlanGraphic } from "@permitzip/bim-kernel";
 import { mullionFraming } from "../../bim-pack-architecture/src/mullions";
 import { DOOR_PLAN_GRAPHICS } from "../../bim-pack-architecture/src/graphics";
+import { elementSolid } from "../../bim-kernel/src/drawing/solids";
 import { lineJoinPlanGraphics } from "../../bim-kernel/src/joins/plan";
 import { element, twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 
@@ -129,5 +130,27 @@ describe("a storefront's mullion settings", () => {
     const type = { ...CURTAIN, "architecture.mullion_positions": "2000, 5000" };
     expect(centres(model({}, null, type))).toEqual([14, 2000, 5000, 7186]);
     expect(centres(model({ "architecture.mullion_spacing": 3600 }, null, type))).toEqual([14, 3600, 7186]);
+  });
+});
+
+describe("a recess stored on a storefront", () => {
+  const settings = { "architecture.mullion_positions": "1000, 5700", "architecture.mullion_width": 50, "architecture.transom_heights": "1000" };
+  it.each<[string, Values, Values | undefined]>([
+    ["with the usual frame", CURTAIN, undefined],
+    ["with its own mullions and transoms", { ...CURTAIN, ...settings }, undefined],
+    ["framed by its type", {}, { ...CURTAIN, ...settings }],
+    ["by its function alone", { "architecture.wall_function": "CURTAIN" }, undefined],
+    ["by its glass alone", { "material.id": "architecture.curtain_wall_glass" }, undefined],
+  ])("changes neither its plan nor its body, %s", (_, values, type) => {
+    const whole = model(values, op("DOUBLE_DOOR_SINGLE_SWING"), type);
+    const cut = model(values, op("DOUBLE_DOOR_SINGLE_SWING"), type);
+    const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 500, toMm: 2000, bottomMm: 0, topMm: 3000, depthMm: 60 }];
+    cut.head = { ...cut.head, elements: { ...cut.head.elements, w: { ...element(cut.head, "w"), cuts } as BimElement } };
+    const wall = element(cut.head, "w");
+    if (wall.kind !== "wall") throw new Error("no wall");
+    expect(wallCutsOf(cut.head.elements, wall)).toEqual({ recesses: [], unfit: [{ id: "r", reason: "framed" }] });
+    expect(plan(cut, "w")).toEqual(plan(whole, "w"));
+    expect(parts(cut, "w")).toEqual(parts(whole, "w"));
+    expect(elementSolid(cut.head, wall, 0)).toEqual(elementSolid(whole.head, element(whole.head, "w"), 0));
   });
 });

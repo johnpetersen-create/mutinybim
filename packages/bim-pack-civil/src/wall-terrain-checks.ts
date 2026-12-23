@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   elementLevel, fineLengthText, hostedIds, hostVoidsOf, lengthText, unitSystemOf, wallBaseAtMm, wallBodyProfile,
-  wallFaceFrame, type BimElement, type ModelState, type UnitSystem, type Wall,
+  wallCutsOf, wallFaceFrame, type BimElement, type ModelState, type UnitSystem, type Wall,
 } from "@permitzip/bim-kernel";
 import { activePackSet, HOST_VOID_POINT, type PackReadScope, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
@@ -141,12 +141,26 @@ export function evaluateTerrainWallContact(
   // Marker positions round to 0.001 mm. Keep the exact translated axis for face/triangle intersections.
   const { normal } = wallFaceFrame(wall, 0, side);
   const x = normal.x * wall.thickness / 2, y = normal.y * wall.thickness / 2;
+  // The measure takes the face as flat, so a recess in it is left out like an opening.
+  const recesses = new Map<string, WallTerrainOpening & { readonly id: string }>(wallCutsOf(model.elements, wall).recesses.filter((r) => r.side === side).map((r, i) => {
+    const foot = level.elevationMm + r.footMm;
+    // By its place in the list: two stored recesses can share an id.
+    return [`recess/${i}`, { id: r.id, elementId: `recess/${i}`, fromMm: Math.max(r.a, stretch.fromMm), toMm: Math.min(r.b, stretch.toMm), sillMm: foot + r.lo, headMm: foot + r.hi }] as const;
+  }).filter(([, r]) => r.toMm > r.fromMm));
   const face: WallTerrainFace = {
     start: { x: wall.start.x + x, y: wall.start.y + y }, end: { x: wall.end.x + x, y: wall.end.y + y },
-    side: stretch.side, fromMm: stretch.fromMm, toMm: stretch.toMm, profile, openings: wallOpenings(model, wall, level.elevationMm, stretch), ...(grade ? { grade } : {}),
+    side: stretch.side, fromMm: stretch.fromMm, toMm: stretch.toMm, profile, openings: [...wallOpenings(model, wall, level.elevationMm, stretch), ...recesses.values()], ...(grade ? { grade } : {}),
   };
   const units = unitSystemOf(model);
   for (const span of measureWallTerrain(terrain.surface, face, toleranceMm)) {
+    const recess = span.kind === "opening" ? recesses.get(span.elementId) : undefined;
+    if (recess) {
+      findings.push({
+        ...problem(`recess/${recess.id}/${span.fromMm}`, `The terrain edge meets a recess in the wall face at ${stationsText(span, units)}. Terrain is only checked against the face, so check it there yourself.`),
+        atMm: { ...wallFaceFrame(wall, span.stationMm, side).position, z: null },
+      });
+      continue;
+    }
     if (span.kind === "opening") {
       findings.push({
         rule: TERRAIN_WALL_CONTACT_RULE, severity: "warning", subject: `opening/${span.elementId}/${span.fromMm}`,
@@ -183,6 +197,8 @@ export function terrainWallFindings(
     model.elements[contact.terrainId], contact.gradeLineId ? model.elements[contact.gradeLineId] : null,
     // An opening can take its size from its type: compare the cut itself.
     wall ? JSON.stringify(hostVoidsOf(model.elements, wall.id).map(cut => [cut.elementId, cut.profile])) : "",
+    // So can a recess: a wall that turns into a curtain wall has none.
+    wall?.kind === "wall" ? JSON.stringify(wallCutsOf(model.elements, wall).recesses) : "",
   ];
   // Different installed add-ons can cut different voids in the same model.
   const cache = activePackSet().memo("civil.wallTerrain.findings", () => new WeakMap<BimElement, CachedFindings>());
@@ -215,6 +231,7 @@ export function terrainWallReadIssue(model: CheckModel, contact: TerrainWallCont
     const levelId = placement && "levelId" in placement ? placement.levelId : undefined;
     if (!levelId || model.elements[levelId]?.kind !== "level") return "Set reads.levels to include the wall's elevation.";
   }
+  if (wall?.kind === "wall" && wall.cuts && wall.typeId && outside(wall.typeId, "element_type")) return `Include wall type "${wall.typeId}" in reads.ids or add element_type to reads.kinds.`;
   const openings = registeredWallVoidKinds();
   const missingVoids = openings.filter(kind => !scope.holdsAll(kind));
   if (missingVoids.length) return `Add ${missingVoids.join(", ")} to reads.kinds to include wall openings.`;
@@ -247,6 +264,8 @@ function terrainRule(id: Rule, title: string): RuleDef {
       if (wall?.kind === "wall") {
         const levelId = wall.placement?.kind === "line" ? wall.placement.levelId : elementLevel(model.elements, wall)?.id;
         if (levelId) ids.push(levelId);
+        // Its type can make it a curtain wall, which has no recess to meet.
+        if (wall.cuts && wall.typeId) ids.push(wall.typeId);
       }
       if (id === TERRAIN_WALL_GRADE_RULE) {
         if (contact.gradeLineId) ids.push(contact.gradeLineId);

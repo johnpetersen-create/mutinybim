@@ -103,6 +103,14 @@ describe("applyConsequences", () => {
     expect(lines.join("\n")).not.toContain("{");
   });
 
+  it("reads a recess cut into a wall as a change of its shape, not of a property", async () => {
+    const before = await twoWalls();
+    const [first] = walls(before);
+    const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+    const after: ModelState = { ...before, elements: { ...before.elements, [first!.id]: { ...first!, cuts } } };
+    expect(applyConsequences({ before, after, operations: [] }).groups.map((g) => g.family)).toEqual(["geometry"]);
+  });
+
   it("counts only the net change: a delete staged on an element the run created reads as a staged delete, not a deleted element", async () => {
     const before = empty();
     const after = await twoWalls();

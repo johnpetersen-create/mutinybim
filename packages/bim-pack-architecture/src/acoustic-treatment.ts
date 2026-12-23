@@ -2,7 +2,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
 import {
   clipPolygonToConvex, hostVoidsOf, localBounds, onMountingPlane, partDefinition, partGroupName, partToWorld, placedGeometry,
-  polygonBounds, sampleWallProfileMm, signedPolygonArea, wallBodyProfile, wallFaceFrame, type BimElement, type PartInstance, type PartTypeDefinition,
+  polygonBounds, sampleWallProfileMm, signedPolygonArea, wallBodyProfile, wallCutsOf, wallFaceFrame, type BimElement, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 
 export const TREATMENT_GROUP = "Acoustic treatment";
@@ -121,6 +121,7 @@ function mountedBox(el: PartInstance, elements: Elements) {
         wallBodyProfile(wall)?.some((p) => p.atMm >= left && p.atMm <= right && !supported(p))) return null;
     // A fitted wall outline is not evidence of continuous backing if the host has a cut behind the panel.
     const bottom = el.offsetMm, top = bottom + length;
+    if (wallCutsOf(elements, wall).recesses.some((r) => r.side === face.side && r.b > left && r.a < right && r.footMm + r.hi > bottom && r.footMm + r.lo < top)) return null;
     const panelFace = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: length }, { x: 0, y: length }];
     if (hostVoidsOf(elements, wall.id).some(({ profile }) => {
       const extent = polygonBounds(profile);

@@ -188,6 +188,17 @@ it("a ceiling's stated thickness limits travel above it; an unstated one keeps t
   expect(isMoveAnswerCurrent(check(57), check(300))).toBe(false);
 });
 
+it("a wall with a recess is known only by its outside, so a slide into it isn't proven either way", async () => {
+  const m = bay(400);
+  const wall = rec("across","wall",{classId:"arch.wall",partition:{level:"floor"},start:{x:1500,y:-400},end:{x:1500,y:1000},height:2500,thickness:150,wallType:"simple"});
+  const cuts = [{id:"r",kind:"recess",face:"left",fromMm:500,toMm:900,bottomMm:0,topMm:1000,depthMm:50}];
+  const against = (across: BimElement) => run({...m,elements:{...m.elements,across}});
+  expect((await against(wall)).contacts.map(c=>c.obstacleId)).toEqual(["across"]);
+  const cut = await against({...wall,cuts} as BimElement);
+  expect(cut.state).toBe("not-proven");
+  expect(cut.unresolved).toEqual(["across"]);
+});
+
 it("prefix names earlier and later uncertainty and never marks a touching endpoint clear", () => {
   const m=bay(0);
   const bound=(id:string,x:number)=>({id,revision:"r1",bound:{min:{x,y:285,z:125},max:{x:x+20,y:315,z:175}}});

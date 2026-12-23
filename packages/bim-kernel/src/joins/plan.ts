@@ -5,7 +5,9 @@ import { resolveElementMaterial } from "../materials";
 import { activeClassRegistry } from "../registry";
 import type { KindPlanGraphicsFace, PlanGraphic } from "../registry/kind-row-faces";
 import type { Vec2 } from "../types";
+import { recessesAt } from "../hosting/wall-cuts";
 import { layerJointPoint, layerJointsOf } from "./layer-joints";
+import { cutWallPlan } from "./recess-plan";
 import { lineJoinsOf, lineMeetingsOf, type LineJoins } from "./solve";
 
 interface Span {
@@ -60,6 +62,8 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
   const gaps = planGapsOf(ctx.elements, el.id, cutMm, standing);
   const at = (d: number, side: 1 | -1): Vec2 => pointOn(j, d, side);
   const out: PlanGraphic[] = [];
+  const recesses = el.kind === "wall" ? recessesAt(ctx.elements, el, cutMm) : [];
+  const recessed = el.kind === "wall" && recesses.length > 0 ? cutWallPlan(el, j, gaps, recesses) : null;
   // Looking up, the wall over each opening's head. One that reaches the wall's top has none, so its gap stays blank.
   const overGaps = ctx.lookingUp && el.kind === "wall" ? mergeSpans(wallOverGaps(ctx.elements, el, cutMm, gaps, standing)) : [];
 
@@ -110,9 +114,10 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
           : j.widthMm >= 180
             ? "#b8b5ae"
             : "#d6d3cc";
+    for (const points of recessed?.fills ?? []) out.push({ form: "polyline", points, closed: true, pen: "none", fill: pocheFill });
     let curL = j.faces.startLeft;
     let curR = j.faces.startRight;
-    for (const g of gaps) {
+    for (const g of recessed ? [] : gaps) {
       if (g.b <= Math.min(curL, curR) || g.a >= Math.max(j.faces.endLeft, j.faces.endRight)) continue;
       const stopL = Math.min(g.a, j.faces.endLeft);
       const stopR = Math.min(g.a, j.faces.endRight);
@@ -128,7 +133,7 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
       curL = Math.max(curL, g.b);
       curR = Math.max(curR, g.b);
     }
-    if (j.faces.endLeft > curL + 0.5 || j.faces.endRight > curR + 0.5) {
+    if (!recessed && (j.faces.endLeft > curL + 0.5 || j.faces.endRight > curR + 0.5)) {
       out.push({
         form: "polyline",
         points: [at(curL, 1), at(j.faces.endLeft, 1), at(j.faces.endRight, -1), at(curR, -1)],
@@ -146,8 +151,8 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
     const oMat = resolveElementMaterial({ elements: ctx.elements }, oEl);
     return oMat?.pattern === "glass" || oMat?.category === "glazing";
   };
-  const leftBreaks: Span[] = [...gaps];
-  const rightBreaks: Span[] = [...gaps];
+  const leftBreaks: Span[] = [...gaps, ...recesses.filter((r) => r.side === 1)];
+  const rightBreaks: Span[] = [...gaps, ...recesses.filter((r) => r.side === -1)];
   const meetings = lineMeetingsOf(ctx.elements, el.id, undefined, standing);
   const addBreakFrom = (otherId: string, otherEnd: "start" | "end" | null): void => {
     if (isGlazedId(otherId)) return;
@@ -192,11 +197,16 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
   const joints = layerJointsOf(ctx.elements, el, ctx, j);
   if (joints.length > 0) {
     const breaks = mergeSpans(el.kind === "wall" ? [...gaps, ...outsideWallCut(el, cutMm)] : gaps);
-    for (const joint of joints) along((d) => layerJointPoint(j, d, joint.offsetMm), joint.from, joint.to, breaks, "thin");
+    for (const joint of joints) {
+      // A recess that reaches a joint takes it out.
+      const gone = recesses.filter((r) => r.side * joint.offsetMm > j.widthMm / 2 - r.depthMm - 0.5);
+      along((d) => layerJointPoint(j, d, joint.offsetMm), joint.from, joint.to, gone.length > 0 ? mergeSpans([...breaks, ...gone]) : breaks, "thin");
+    }
   }
 
   // 3. Opening jamb cap lines.
-  for (const g of gaps) {
+  for (const [a, b] of recessed?.lines ?? []) out.push({ form: "line", a, b, pen: "cut" });
+  for (const g of recessed ? [] : gaps) {
     out.push({ form: "line", a: at(g.a, 1), b: at(g.a, -1), pen: "cut" });
     out.push({ form: "line", a: at(g.b, 1), b: at(g.b, -1), pen: "cut" });
   }
@@ -212,14 +222,14 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
     onlyGlazedAt(start) ||
     ((start.style === "butt" || start.style === "cross") && j.faces.startLeft < -1 && j.faces.startRight < -1)
   ) {
-    out.push({ form: "line", a: at(j.faces.startLeft, 1), b: at(j.faces.startRight, -1), pen: "cut" });
+    for (const [a, b] of recessed ? recessed.startCap : [[at(j.faces.startLeft, 1), at(j.faces.startRight, -1)] as const]) out.push({ form: "line", a, b, pen: "cut" });
   }
   if (
     end.style === "free" ||
     onlyGlazedAt(end) ||
     ((end.style === "butt" || end.style === "cross") && j.faces.endLeft > j.length + 1 && j.faces.endRight > j.length + 1)
   ) {
-    out.push({ form: "line", a: at(j.faces.endLeft, 1), b: at(j.faces.endRight, -1), pen: "cut" });
+    for (const [a, b] of recessed ? recessed.endCap : [[at(j.faces.endLeft, 1), at(j.faces.endRight, -1)] as const]) out.push({ form: "line", a, b, pen: "cut" });
   }
   return out;
 };
