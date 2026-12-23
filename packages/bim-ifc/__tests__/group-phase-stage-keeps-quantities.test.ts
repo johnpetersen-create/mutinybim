@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * A group, or the phases an object is created and demolished in, say nothing of its shape: an export still writes the
+ * A group, a construction stage, or the phases an object is created and demolished in, say nothing of its shape: an export still writes the
  * file's own quantity sets and sizes for an imported object given one, by a person or by the import itself. The strict
  * check (`keptSetsCurrent`) still sees the change, and an object that was really edited stays edited. Synthetic STEP only.
  */
@@ -19,9 +19,9 @@ const run = (model: ModelState, ...commands: readonly Command[]): ModelState => 
   return done.model;
 }, model);
 
-/** A wall with a door, a floor slab and a pump, each with a quantity set, and the wall with a width in a property set, landed in a model with two groups and a later phase. */
+/** A wall with a door, a floor slab and a pump, each with a quantity set, and the wall with a width in a property set, landed in a model with two groups, a later phase and two construction stages. */
 function landed(...first: readonly Command[]): ModelState {
-  const host = run(hostModel(), { type: "create_group", groupId: "east", name: "East" }, { type: "create_group", groupId: "west", name: "West" }, { type: "create_phase", phaseId: "later", name: "Later" }, ...first);
+  const host = run(hostModel(), { type: "create_group", groupId: "east", name: "East" }, { type: "create_group", groupId: "west", name: "West" }, { type: "create_phase", phaseId: "later", name: "Later" }, { type: "add_construction_stage", stageId: "shell", name: "Shell" }, { type: "add_construction_stage", stageId: "fit-out", name: "Fit-out" }, ...first);
   const f = IfcText.start();
   f.storey("Level 1", 0);
   const relate = (entity: string, set: string, on: number, value: number) =>
@@ -62,14 +62,16 @@ const moved = (model: ModelState): Command => ({ type: "move_wall", wallId: carr
 /** The wall edited: its own quantities and width go, and nothing else's. */
 const WALL_EDITED = { sets: ["Qto_Door", "Qto_Slab", "Qto_Pump"], width: false, edited: true };
 
-/** Every command that writes an object's group or phases, each leaving it in one it didn't land in. */
+/** Every command that writes an object's group, phases or construction stage, each leaving it in one it didn't land in. */
 const CHANGES: Readonly<Record<string, (ids: readonly string[]) => Command[]>> = {
   "put in a group": (ids) => [{ type: "assign_elements_to_group", ids: [...ids], groupId: "east" }],
   "moved from group to group": (ids) => [{ type: "assign_elements_to_group", ids: [...ids], groupId: "east" }, { type: "assign_elements_to_group", ids: [...ids], groupId: "west" }],
   "moved on when their group is deleted": (ids) => [{ type: "assign_elements_to_group", ids: [...ids], groupId: "east" }, { type: "delete_group", groupId: "east", moveTo: "west" }],
   "created in a later phase": (ids) => [{ type: "set_element_phases", ids: [...ids], phaseCreated: "later" }],
   "demolished": (ids) => [{ type: "demolish_elements", ids: [...ids], phaseId: "later" }],
-  "grouped, phased and demolished": (ids) => [{ type: "assign_elements_to_group", ids: [...ids], groupId: "east" }, { type: "set_element_phases", ids: [...ids], phaseCreated: "later", phaseDemolished: "later" }],
+  "put in a construction stage": (ids) => [{ type: "set_construction_stage", elementIds: [...ids], stageId: "shell" }],
+  "moved from stage to stage": (ids) => [{ type: "set_construction_stage", elementIds: [...ids], stageId: "shell" }, { type: "set_construction_stage", elementIds: [...ids], stageId: "fit-out" }],
+  "grouped, staged, phased and demolished": (ids) => [{ type: "assign_elements_to_group", ids: [...ids], groupId: "east" }, { type: "set_construction_stage", elementIds: [...ids], stageId: "shell" }, { type: "set_element_phases", ids: [...ids], phaseCreated: "later", phaseDemolished: "later" }],
 };
 
 describe.each(Object.entries(CHANGES))("objects %s", (_name, change) => {
@@ -104,12 +106,16 @@ describe.each(Object.entries(CHANGES))("objects %s", (_name, change) => {
 it("put back where they were, the strict check finds them untouched, also over a level rename", () => {
   const model = landed();
   const ids = [...idsOf(model)];
-  const there: Command[] = [{ type: "assign_elements_to_group", ids, groupId: "east" }, { type: "demolish_elements", ids, phaseId: "later" }];
+  const there: Command[] = [{ type: "assign_elements_to_group", ids, groupId: "east" }, { type: "demolish_elements", ids, phaseId: "later" }, { type: "set_construction_stage", elementIds: ids, stageId: "shell" }];
   const back: Command[] = [{ type: "assign_elements_to_group", ids, groupId: DEFAULT_GROUP_ID }, { type: "undemolish_elements", ids }];
+  // Out of the stage by hand, or because it is deleted.
+  const unstaged: Command[] = [{ type: "set_construction_stage", elementIds: ids, stageId: null }, { type: "delete_construction_stage", stageId: "shell" }];
   for (const between of [[], [renameLevel(model, "Ground floor")]]) {
-    const returned = run(model, ...there, ...between, ...back);
-    expect(written(returned)).toEqual(ALL);
-    expect(untouched(returned)).toEqual([...SETS]);
+    for (const unstage of unstaged) {
+      const returned = run(model, ...there, ...between, ...back, unstage);
+      expect(written(returned)).toEqual(ALL);
+      expect(untouched(returned)).toEqual([...SETS]);
+    }
   }
   expect(written(run(model, ...there, moved(model), ...back))).toEqual(WALL_EDITED);
 });

@@ -16,7 +16,7 @@ export interface IfcKeptSetsRead {
   readonly ifcGlobalId: string | null;
   /**
    * True while the element is as it landed with the same openings in it, so its kept quantity sets still describe
-   * it, whatever group or phase it is in; false once it was edited or had a door or window added or taken out (an IFC export then leaves out its
+   * it, whatever group, phase or construction stage it is in; false once it was edited or had a door or window added or taken out (an IFC export then leaves out its
    * quantity sets and the lengths, areas and volumes in its property sets). Its sets stay on it either way.
    */
   readonly quantitiesCurrent: boolean;

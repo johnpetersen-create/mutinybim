@@ -36,7 +36,7 @@ it("keeps its quantities current when its level is renamed, as the table's note 
   if (!wall) throw new Error("no wall");
   expect(wall.partition?.level).toBe("Ground floor");
   expect(keptSetsCurrent(wall, renamed.model.elements)).toBe(true);
-  expect(JSON.stringify(model.elements["view-g912-kept-ifc-data"])).toContain("Renaming its level, or changing its group or phase, is no edit of it.");
+  expect(JSON.stringify(model.elements["view-g912-kept-ifc-data"])).toContain("Renaming its level, or changing its group, phase or construction stage, is no edit of it.");
 });
 
 it("keeps its quantities when it is given a phase, as the table's note says", () => {
