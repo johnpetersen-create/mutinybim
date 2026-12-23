@@ -4,7 +4,7 @@
  * Showcase G-912: a partition that came in from an IFC file, converted to a native wall, keeps every property set and
  * quantity set the file gave it, and the sheet's table is read from them.
  */
-import { keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { KEPT_IFC_DATA_SHOWCASE_SHEET, KEPT_IFC_DATA_WALL_ID } from "../src/seed/showcase-kept-ifc-data";
 
@@ -22,6 +22,21 @@ it("lands the imported partition as a native wall that keeps its file's sets, it
     ["Qto_WallBaseQuantities", "quantities", 5],
   ]);
   expect(keptSetsCurrent(wall, model.elements)).toBe(true);
+});
+
+it("keeps its quantities current when its level is renamed, as the table's note says", () => {
+  // The wall and the levels alone: other things on that level are locked, or governed by a decision.
+  const elements = Object.fromEntries(Object.entries(model.elements).filter(([id, e]) => e.kind === "level" || id === KEPT_IFC_DATA_WALL_ID));
+  const alone: ModelState = { ...model, elements, connections: [] };
+  const level = Object.values(elements).find((e) => e.kind === "level" && e.name === elements[KEPT_IFC_DATA_WALL_ID]?.partition?.level);
+  if (!level) throw new Error("the wall is on no level");
+  const renamed = executeCommand(alone, { type: "update_level", levelId: level.id, name: "Ground floor" });
+  if (!renamed.ok) throw new Error(JSON.stringify(renamed.error));
+  const wall = renamed.model.elements[KEPT_IFC_DATA_WALL_ID];
+  if (!wall) throw new Error("no wall");
+  expect(wall.partition?.level).toBe("Ground floor");
+  expect(keptSetsCurrent(wall, renamed.model.elements)).toBe(true);
+  expect(JSON.stringify(model.elements["view-g912-kept-ifc-data"])).toContain("Renaming its level is no edit of it.");
 });
 
 it("puts G-912 in the sheet list with the table of the wall's kept data on it", () => {
