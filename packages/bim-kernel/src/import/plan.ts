@@ -19,6 +19,7 @@ import { samePoint } from "../routing/geometry";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
 import { meetAtFittings, stageFitting } from "./fitting-meets";
+import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { closeLinks } from "./links";
@@ -174,7 +175,8 @@ export function planIfcImport(source: ImportSource, opts: PlanImportOptions): If
   return withModelStatePacks(opts.model, () => planInScope(source, opts));
 }
 
-function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
+function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPlan {
+  const source = settleBoxRuns(given);
   const registry = opts.registry ?? activeClassRegistry();
   const rules = opts.rules ?? activePackSet().items(IFC_IMPORT_RULE_POINT);
   const map = reverseClassMap(registry, rules);

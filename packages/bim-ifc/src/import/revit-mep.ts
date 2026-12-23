@@ -32,8 +32,11 @@ function systemWord(properties: readonly Property[], key: string): string | null
   return found;
 }
 
-/** Read a product's system before its type's. A contradiction is distinct from an absent system. */
-export function revitSystemOf(own: readonly Property[], inherited: readonly Property[]): { readonly name: string; readonly classification: string } | "conflict" | null {
+/**
+ * Read a product's system before its type's. A contradiction is distinct from an absent system, and so is a system
+ * named without its kind: `classification` is then null, and nothing here says what to make of it.
+ */
+export function revitSystemOf(own: readonly Property[], inherited: readonly Property[]): { readonly name: string; readonly classification: string } | { readonly name: string; readonly classification: null } | "conflict" | null {
   const read = (key: string) => {
     const value = systemWord(own, key);
     return value === undefined ? systemWord(inherited, key) : value;
@@ -45,9 +48,9 @@ export function revitSystemOf(own: readonly Property[], inherited: readonly Prop
   // Revit also lists multiple systems in one property. Even a list with no classification is
   // positive evidence against assigning a single neighbour's system or a catch-all.
   if (named === null || classification === null || named?.includes(",") || classification?.includes(",")) return "conflict";
-  if (classification === undefined || NO_SYSTEM.test(classification)) return null;
-  const name = named && !NO_SYSTEM.test(named) ? named : classification;
-  return { name, classification };
+  const name = named && !NO_SYSTEM.test(named) ? named : null;
+  if (classification === undefined || NO_SYSTEM.test(classification)) return name === null ? null : { name, classification: null };
+  return { name: name ?? classification, classification };
 }
 
 /** The made-up group's id: not an IFC GlobalId (a space can't be in one), so it never stands for one on export. */
