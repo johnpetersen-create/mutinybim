@@ -1583,10 +1583,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (el.openingType === "door" && activePocket(el)) {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
           if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
-        } else if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+        } else if (el.openingType === "door") {
           const operation = elementTypeValue(els, el, "architecture.door_operation");
-          // Blank operations fall back to the handing or default swing in Architecture.
-          if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
+          // Blank operations fall back to the handing or default swing in Architecture. A swinging leaf with glass goes out as drawn.
+          if (typeof operation !== "string" || !operation.trim() || /^(SINGLE_SWING_|DOUBLE_SWING_|DOUBLE_DOOR_(SINGLE|DOUBLE)_SWING$)/i.test(operation.trim())) {
             const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
             if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }

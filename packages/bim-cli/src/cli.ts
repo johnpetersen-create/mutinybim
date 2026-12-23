@@ -6,7 +6,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, compareSheetNumbers, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
-import { extractErrorLineNumber, renderScriptRequests } from "@permitzip/bim-mcp";
+import { extractErrorLineNumber, loadSolidEngine, renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
@@ -410,6 +410,10 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   if (!(RULESETS as readonly string[]).includes(ruleset)) throw new UsageError(`--ruleset is ${RULESETS.join(", ")}; not ${ruleset}.`);
   const max = positiveInt(p.named.get("max"), "max", 50);
   const strict = p.on.has("strict");
+  // The checks read modeled parts from the solid engine, as the script tools do; without it the findings on them say they are approximate.
+  await loadSolidEngine().catch((err: unknown) => {
+    io.stderr(`The part geometry engine didn't load (${err instanceof Error ? err.message : String(err)}), so findings on modeled parts are approximate.`);
+  });
   const model_checks = validationIssues(model, max);
   const coordination = evaluateClashReport(model, { ruleset, detail: "compact", maxFindings: Math.min(100, max) });
   const failing = model_checks.total + coordination.by_severity.error + (strict ? coordination.by_severity.warning : 0);

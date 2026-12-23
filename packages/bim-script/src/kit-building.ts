@@ -68,6 +68,7 @@ import {
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
   loadValueOf,
+  isStudSpaceLayer,
   layerSetIn,
   layerSetOf,
   layerToleranceMm,
@@ -143,13 +144,14 @@ import {
   type SurfacesAtResult,
   type SyncStorey,
   type VerticalVoidLink,
+  type UnitSystem,
   type Wall,
   type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import {
   DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, newCasedOpeningValues, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
-  encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
+  encodeGlazingDividers, isCurtainWall, mullionValues, readGlazingDividers, resolveDoorOperation, type GlazingDividers, type MullionSettings,
 } from "@permitzip/bim-pack-architecture";
 import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
@@ -952,6 +954,31 @@ export interface DoorSpec extends OpeningSpec {
   readonly pocket?: boolean;
 }
 
+/** A storefront's mullions. Leave a setting out to keep it; null clears it, so the wall follows its type, then the usual frame. */
+export interface MullionSpec {
+  /** The widest a bay may be; the bays between openings are even. Not with `positions`. */
+  readonly spacing?: Measure | null;
+  /** The face width of every mullion, track and rail. */
+  readonly width?: Measure | null;
+  /** Each mullion's centre from the wall's start. The ends, and each side of a door or window, always have one. */
+  readonly positions?: readonly Measure[] | null;
+  /** Each transom bar's centre above the wall's base; `[]` for none. */
+  readonly transoms?: readonly Measure[] | null;
+}
+
+const MULLION_OPTIONS = knownOptionKeys<MullionSpec>({ spacing: true, width: true, positions: true, transoms: true });
+
+function mullionValuesOf(spec: MullionSpec, units?: UnitSystem): Record<string, string | number | null> {
+  assertKnownOptions(spec, MULLION_OPTIONS, "mullion");
+  const one = (v: Measure | null | undefined, what: string) => (v ? mm(v, what) : v);
+  const list = (v: readonly Measure[] | null | undefined, what: string) => (v ? v.map((m) => mm(m, what)) : v);
+  const settings: MullionSettings = {
+    spacingMm: one(spec.spacing, "Mullion spacing"), widthMm: one(spec.width, "Mullion width"),
+    positionsMm: list(spec.positions, "Mullion position"), transomsMm: list(spec.transoms, "Transom height"),
+  };
+  return mullionValues(settings, units);
+}
+
 /** A generic sectional overhead door type and its fixed planning clearances. */
 export interface SectionalDoorSpec extends OpeningSpec {
   /** Optional new type record id when `typeId` is not an existing sectional-door type. */
@@ -1061,8 +1088,8 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
   }
   if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
-  if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
-    throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
+  if (spec.glazedLeaf !== undefined && op && !op.includes("SWING")) {
+    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
   }
   if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
   if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
@@ -3269,8 +3296,9 @@ export const building = {
     }
   },
   /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. It frames the doors and windows hosted in it: mullions at each jamb, a bar at each head and raised sill. */
-  curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {
-    const { from, to, values, material, mullionMaterial, ...rest } = spec;
+  curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string; readonly mullions?: MullionSpec }): string {
+    const { from, to, values, material, mullionMaterial, mullions, ...rest } = spec;
+    const framing = Object.entries(mullions ? mullionValuesOf(mullions, onWorking(ctx, "building.curtainWall", unitSystemOf)) : {}).flatMap(([k, v]) => (v === null ? [] : [[k, v] as const]));
     return chain(ctx, "wall", {
       ...rest,
       points: [from, to],
@@ -3279,8 +3307,26 @@ export const building = {
         ...(values ?? {}),
         "architecture.wall_function": "CURTAIN",
         ...(mullionMaterial ? { "architecture.mullion_material": mullionMaterial } : {}),
+        ...Object.fromEntries(framing),
       },
     }).element(1);
+  },
+  /**
+   * Set how storefronts are framed: mullion spacing or exact positions, face width and transom heights. Give wall ids,
+   * wall type ids (every storefront of the type follows) or both. A wall's own setting beats its type's.
+   */
+  setMullions(ctx: ScriptContext, ids: string | readonly string[], spec: MullionSpec): void {
+    const elementIds = typeof ids === "string" ? [ids] : [...ids];
+    const values = onWorking(ctx, "building.setMullions", (model) => {
+      for (const id of elementIds) {
+        const el = model.elements[id];
+        if (!el) throw new ScriptRunError(`"${id}" isn't in the script's model. Check the id, and include "wall" or "element_type" in reads.kinds.`);
+        const takesThem = el.kind === "element_type" ? !el.forKinds || el.forKinds.includes("wall") : isCurtainWall(el, model.elements);
+        if (!takesThem) throw new ScriptRunError(`"${id}" is not a storefront or a wall type. Make the wall with building.curtainWall.`);
+      }
+      return mullionValuesOf(spec, unitSystemOf(model));
+    });
+    if (elementIds.length > 0 && Object.keys(values).length > 0) editElementValues(ctx, elementIds, values);
   },
   /** Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`. */
   moveWall(ctx: ScriptContext, wallId: string, delta: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
@@ -3591,7 +3637,7 @@ export const building = {
         name: set.name ?? null,
         layers: set.layers.map((l) => {
           const material = materialIn(model.elements, l.materialId);
-          return { materialId: l.materialId, material: material?.name ?? null, color: material?.color ?? null, opacity: material ? (material.opacity ?? 1) : null, thicknessMm: l.thicknessMm, function: l.function ?? null };
+          return { materialId: l.materialId, material: material?.name ?? null, color: material?.color ?? null, opacity: material ? (material.opacity ?? 1) : null, thicknessMm: l.thicknessMm, function: l.function ?? null, studSpace: isStudSpaceLayer(model.elements, l) };
         }),
         exteriorSide: side === "left" || side === "right" ? side : null,
         totalMm,
@@ -4594,6 +4640,8 @@ export interface ElementLayers {
     readonly opacity: number | null;
     readonly thicknessMm: number;
     readonly function: string | null;
+    /** Studs with space between them, where the clash checks let a post, pipe or box that fits stand. */
+    readonly studSpace: boolean;
   }[];
   /** Which face of a wall its first layer is on, seen from its start to its end. Null: not set (the model finds it from the rooms). */
   readonly exteriorSide: "left" | "right" | null;

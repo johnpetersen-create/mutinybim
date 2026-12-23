@@ -92,6 +92,8 @@ import { MECHANICAL_AIR_TERMINAL_PARAMETER_SET } from "./fields/air-terminal";
 import { MECHANICAL_AIR_PRESSURE_DROP_PARAMETER_SET } from "./fields/air-pressure-drop";
 import { VentilationEngine, ventilationReaderContribution } from "./calc/ventilation/engine";
 import { MULTI_ZONE_VENTILATION_CALCS } from "./calc/ventilation/multi-zone-plugin";
+import { IAQ_DESIGN_CATALOG_ROW } from "./calc/ventilation/iaq/design";
+import { INDOOR_AIR_QUALITY_CALCS } from "./calc/ventilation/iaq/plugin";
 import { VENTILATION_CALCS } from "./calc/ventilation/plugin";
 import { mechanicalAdapter } from "./connections/adapter";
 import { mechanicalConnect, mechanicalSourcesFor } from "./connect/terminals";
@@ -220,9 +222,9 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...ENERGY_CODE_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...INDOOR_AIR_QUALITY_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...ENERGY_CODE_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
   contribute(PROVISION_SET_POINT, ENERGY_CODE_SETS),
-  contribute(CATALOG_ENTRY_POINT, [ENERGY_CODE_CATALOG_ROW]),
+  contribute(CATALOG_ENTRY_POINT, [ENERGY_CODE_CATALOG_ROW, IAQ_DESIGN_CATALOG_ROW]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),

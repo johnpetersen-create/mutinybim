@@ -652,6 +652,7 @@ export interface ViewProps extends ViewGraphicsHints {
    * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
    * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   * A floor plan also shows a listed discipline's framing above its cut, which it otherwise leaves out (`planCutLeavesOut`).
    */
   readonly showReferenceDisciplines?: readonly string[];
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */

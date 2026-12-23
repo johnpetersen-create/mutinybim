@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { sampleCameraPath, STORYBOOK_CHANGE_NOTE_KEY, type Command, type SampledCameraPose } from '@permitzip/bim-kernel'
+import { lengthText, sampleCameraPath, STORYBOOK_CHANGE_NOTE_KEY, type Command, type SampledCameraPose, type UnitSystem } from '@permitzip/bim-kernel'
 import type { DecisionReview } from '@permitzip/bim-lint'
 import { toast } from 'sonner'
 import { Button, Card, Label, Slider, Textarea } from '@permitzip/bim-ui'
@@ -9,6 +9,7 @@ import { newElementId } from '../placement'
 
 interface Props {
   readonly review: DecisionReview
+  readonly units: UnitSystem
   readonly stale: boolean
   readonly onWitness?: ((id: string | null) => void) | undefined
   readonly onPreview: (pose: SampledCameraPose) => void
@@ -31,7 +32,7 @@ export function decisionNote(review: DecisionReview, element: string, text: stri
   }
 }
 
-export function InspectDecisionPanel({ review, stale, onWitness, onPreview, onBack, submit, blocked }: Props) {
+export function InspectDecisionPanel({ review, units, stale, onWitness, onPreview, onBack, submit, blocked }: Props) {
   const { decision: d, path } = review
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -80,7 +81,7 @@ export function InspectDecisionPanel({ review, stale, onWitness, onPreview, onBa
       {labels && <div className="space-y-1 text-sm [overflow-wrap:anywhere]" data-testid="decision-labels">
         <div className="text-xs font-medium text-(--mutiny-muted)">Hard clash · Rev {d.revision}</div>
         <p>{d.message}</p>
-        <div className="text-xs text-(--mutiny-muted)">Reconstructed focus · {[at.x, at.y, at.z].map(Math.round).join(', ')} mm</div>
+        <div className="text-xs text-(--mutiny-muted)">Reconstructed focus · {[at.x, at.y, at.z].map(mm => lengthText(mm, units)).join(', ')}</div>
       </div>}
       <div className="flex items-center gap-3">
         <Slider aria-label="Decision frame" min={0} max={total} step={1} value={[frame]} disabled={stale} onValueChange={v => go(v[0] ?? 0)} />

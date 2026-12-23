@@ -194,3 +194,32 @@ describe("a removal waits for what still stands on it on the receiving side", ()
     expect(order([view, placed], { v: { ...view, deleted: true } as unknown as BimElement, vp: { ...placed, deleted: true } as unknown as BimElement })).toEqual({});
   });
 });
+
+describe("a saved slider and the guide it travels on", () => {
+  const part = (id: string, extra: Record<string, unknown> = {}) => ({ id: asElementId(id), kind: "part", typeId: "block", version: 1, authoredRev: {}, ...extra }) as unknown as BimElement;
+  const slider = (partId: unknown) => ({ straightSlider: { format: "mutiny.straight-slider.v1", parent: { partId, frame: "Axis" }, childFrame: "Axis" } });
+  const guide = part("guide"), loose = part("shoe"), attached = part("shoe", slider("guide"));
+
+  test("a branch can't remove a guide the receiving side has attached a part to", () => {
+    const plan = planBranchMergeInto({ base: reader([guide, loose]), target: reader([guide, attached]), source: reader([loose]), changedOnSource: ids("guide"), changedOnTarget: ids("shoe") });
+    expect(plan.conflicts).toMatchObject([{ elementId: "guide", kind: "deleted_on_branch", dependentIds: ["shoe"] }]);
+    expect(plan.deletes).toEqual([]);
+  });
+
+  test("a branch can't bring a slider whose guide the receiving side removed", () => {
+    const merged = threeWayMerge(reader([guide, loose]), reader([loose]), reader([guide, attached]), ids("shoe"), ids("guide"));
+    expect(merged.conflicts).toMatchObject([{ elementId: "shoe", kind: "deleted_on_main", dependentIds: ["guide"] }]);
+    expect(merged.writes).toEqual([]);
+  });
+
+  test("approved separately, a new slider waits for its guide, and a guide's removal waits for the detach", () => {
+    const order = (main: readonly BimElement[], branch: readonly (readonly [string, BimElement | null])[]) =>
+      Object.fromEntries(mergeDependencies(new Map(branch.map(([id, el]) => [asElementId(id), el])), { connectionsOf: () => [], targetOf: reader(main) }));
+    expect(order([], [["shoe", attached], ["guide", guide]])).toEqual({ shoe: ["guide"] });
+    expect(order([guide, attached], [["guide", null], ["shoe", loose]])).toEqual({ guide: ["shoe"] });
+  });
+
+  test.each([[undefined], [7], [""]])("a damaged guide id (%p) names nothing", (partId) => {
+    expect(mergeReferencedIds(part("shoe", slider(partId)))).toEqual(mergeReferencedIds(loose));
+  });
+});

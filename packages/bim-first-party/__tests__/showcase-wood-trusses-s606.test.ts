@@ -6,10 +6,10 @@
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { buildSheetSceneFor, elementClass, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, elementClass, explainPlanVisibility, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { readWoodTruss } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { WOOD_TRUSS_GROUP, WOOD_TRUSS_IDS, WOOD_TRUSS_SHEET } from "../src/seed/showcase-wood-trusses";
+import { WOOD_TRUSS_GROUP, WOOD_TRUSS_IDS, WOOD_TRUSS_SHEET, WOOD_TRUSS_VIEWS } from "../src/seed/showcase-wood-trusses";
 
 const model = createShowcaseDemoModel("showcase-s606");
 
@@ -41,6 +41,13 @@ describe("Showcase S-606: prefabricated wood trusses", () => {
   it("schedules each mark once, with the supplier's figures and blanks where none was given", () => {
     for (const text of ["WOOD TRUSS SCHEDULE", "9 ea", "fink", "per drawing", "6/12", "1,240 lbf", "310 lbf", "4,850 lbf", "EX-1001"]) expect(svg).toContain(text);
     expect(svg).not.toContain("KING POST</");
+  });
+
+  it("draws the trusses on the framing plan and leaves them off the floor plan under them, which is cut at 4 ft", () => {
+    const trusses = [...WOOD_TRUSS_IDS.common, ...WOOD_TRUSS_IDS.girder];
+    const drawn = (viewId: string) => withModelStatePacks(model, () => explainPlanVisibility(model, viewId))?.elements.filter((e) => e.drawn).map((e) => e.id) ?? [];
+    expect(drawn(WOOD_TRUSS_VIEWS.plan)).toEqual(expect.arrayContaining([...trusses, ...WOOD_TRUSS_IDS.walls]));
+    expect(drawn(WOOD_TRUSS_VIEWS.floor).filter((id) => id.startsWith("s606-")).sort()).toEqual([...WOOD_TRUSS_IDS.walls]);
   });
 
   it("prints with nothing overlapping or cut off", () => {

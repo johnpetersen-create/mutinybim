@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 
@@ -173,6 +173,8 @@ export interface ScriptBranchRebaseResolution {
   readonly value?: unknown;
 }
 
+export type ScriptBranchMergeIntoResolution = ScriptBranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] };
+
 /** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
   | ScriptPullComment
@@ -194,7 +196,7 @@ export type ScriptBranchAction =
       readonly source?: string;
       readonly target: string;
       readonly summary?: string;
-      readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+      readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
       readonly closeSource?: boolean;
     };
 
@@ -381,7 +383,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       source: branchLabelText.optional(),
       target: branchLabelText.refine((v) => v.toLowerCase() !== "main", "Main only changes through branches.proposeMerge; name a branch"),
       summary: branchSummaryText,
-      resolutions: mergeResolutionsInputSchema.optional(),
+      resolutions: mergeIntoResolutionsInputSchema.optional(),
       closeSource: z.boolean().optional(),
     })
     .strict(),

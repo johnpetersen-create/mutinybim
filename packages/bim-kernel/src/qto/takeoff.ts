@@ -221,6 +221,11 @@ function indexFor(elements: Elements, system?: string): TakeoffIndex {
   return index;
 }
 
+/** What one element adds to each takeoff line, in the same grouping as `takeoffTotals`. Empty when it isn't measured. */
+export function takeoffElementLines(elements: Elements, elementId: string, options: { readonly system?: string } = {}): readonly Omit<TakeoffTotal, "elementCount">[] {
+  return contributionOf(indexFor(elements, options.system).lines, elementId)?.lines ?? [];
+}
+
 /** Look up one measured line for a named contributor without materializing
  * the reverse list for every takeoff line in the model. */
 export function takeoffContribution(elements: Elements, elementId: string, key: string, options: { readonly system?: string } = {}) {

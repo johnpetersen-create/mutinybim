@@ -1392,6 +1392,45 @@ export default defineScript({
 });
 ```
 
+## Check a pipe through a part's opening
+
+On G-909 a pipe runs through the opening cut in block HB-1 and is clear of it. A trial pipe through the block's side is a hard clash. Preview it and discard the trial pipe.
+
+Run it: `npm run example -- hollow-part-clash --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/hollow-part-clash.ts`](../../packages/bim-script/examples/hollow-part-clash.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check the pipe through the opening of block HB-1 on G-909, and a trial pipe through the block's side. */
+import { checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const block = ctx.model.find("g909-hollow");
+    if (block?.kind !== "part") {
+      ctx.report("Open Showcase", "Use block HB-1 on G-909 for this check.");
+      return;
+    }
+    const clashes = () => {
+      const report = checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: [block.id], involving: true });
+      return { count: report.total, pairs: report.findings?.map(f => f.elementIds) };
+    };
+    ctx.note({ publicNote: "Check a trial pipe through the side of block HB-1 on G-909." });
+    ctx.report("HB-1 with the pipe through its opening", clashes());
+    // The opening is 1000 mm wide in a 1400 mm block: 600 mm off its middle line is in its side.
+    routes.along(ctx, {
+      level: block.levelId, domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: units.mm(450),
+      system: { id: ctx.id("trial"), kind: "domestic_cold_water", name: "Trial pipe" },
+      points: [-500, 500].map(x => ({ x: units.mm(block.position.x + x), y: units.mm(block.position.y + 600) })),
+    });
+    ctx.report("With a trial pipe through its side", clashes());
+    ctx.label("Discard this trial pipe after checking the block");
+  },
+});
+```
+
 ## Check a sloping bar over a sleeper
 
 On G-909 a straight loft with matching offset profiles clears the sleeper inside its box. Reports hard clashes involving either part.
@@ -2300,6 +2339,9 @@ export default defineScript({
       routes.branch(ctx, { ...run, id, trunk: main.segment(1), size: routes.round(inch(6)),
         fittings: { branch_round: { family } }, points: [at(x, 0), at(x, 6)] });
     }
+    // Offset the branch at the conical tap. The first elbow must clear the collar.
+    ctx.edit({ type: "drag_run", elementId: "saddle-flare-s1", reroute: true, delta: { x: 0, y: 0, z: -609.6 } });
+    ctx.report("Branch after the drop", ctx.model.get("saddle-flare-s1"));
     ctx.report("Hosted taps", routes.hostedOn(ctx, main.segment(1)));
     ctx.label("Compare round takeoff seats on a 12 in main");
   },
@@ -4966,7 +5008,7 @@ export default defineScript({
 
 ## Why a plan draws what it draws
 
-Draws a column and two braces on Level 1 (one raised to 24 ft), a structure foundation plan with a bounded view range (cut 600 mm, bottom -1500 mm, top 1200 mm) and a tag on each brace, then reads documents.planVisibility: the raised brace and its tag are left off because they lie above the view range, and the report names the view setting that changes each result.
+Draws a column and two braces on Level 1 (one raised to 24 ft), a structure foundation plan with a bounded view range (cut 600 mm, bottom -1500 mm, top 1200 mm) and a tag on each brace, then reads documents.planVisibility: the raised brace and its tag are left off because they lie above the view range, and the report names the view setting that changes each result. A power plan of the same bay leaves the raised brace out because it is above the 4 ft cut, and the report says how to show it.
 
 Run it: `npm run example -- plan-visibility-explainer`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plan-visibility-explainer.ts`](../../packages/bim-script/examples/plan-visibility-explainer.ts).
 
@@ -4982,6 +5024,10 @@ Run it: `npm run example -- plan-visibility-explainer`, or paste it to an assist
  * "foundation" plan with a bounded view range (cut 600 mm, bottom -1500 mm,
  * top 1200 mm, structure discipline). The raised brace (PV-BR2) is above that range and
  * is left off, and its tag with it; the column, PV-BR1 and its tag stay.
+ *
+ * A power plan of the same bay is cut at 4 ft. PV-BR2 is above the cut and is
+ * another discipline's framing, so the plan leaves it out. The report names
+ * the setting that shows it: `showReferenceDisciplines`.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plan-visibility-explainer`.
@@ -5022,6 +5068,10 @@ export default defineScript({
       tags: report.tags.map((t) => ({ host: t.hostId, drawn: t.drawn })),
       findings: report.findings.map((f) => ({ code: f.code, fix: f.fix })),
     });
+
+    const power = documents.planView(ctx, { level: l1, name: "Visibility Example Power Plan", discipline: "electrical", cutHeight: ft(4) });
+    const overhead = documents.planVisibility(ctx, power).findings.find((f) => f.code === "overhead_framing_left_out");
+    ctx.report("Power plan", { message: overhead?.message, fix: overhead?.fix });
   },
 });
 ```
@@ -5900,7 +5950,8 @@ Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant conne
  * refusal says it is a last resort and why. Making one anyway is never silent:
  * the preview carries a "Warning: step N ... made a last-resort fitting"
  * report. Try `elbow: "mitred"` to read it, or `elbow: "system"` to read the
- * refusal itself.
+ * refusal itself. Try `elbow: "near"` to see a 29.975 in. leg refused even
+ * though its nearest sixteenth matches the 30 in. minimum.
  *
  * Run it: `npm run example -- short-leg-elbows`, or paste it to an assistant
  * connected to the MutinyBIM tool server. Showcase sheet M-209 draws the same
@@ -5920,10 +5971,11 @@ export default defineScript({
   reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
   parameters: {
     elbow: {
-      type: "choice", label: "Round elbow for the 24 in. leg", default: "smooth",
+      type: "choice", label: "Round elbow and leg length", default: "smooth",
       choices: [
         { value: "smooth", label: "Smooth round elbow at r/D 1 (what the refusal names)" },
         { value: "system", label: "The system's own (5-gore, r/D 1.5): refused, naming the elbow that fits" },
+        { value: "near", label: "System elbows on a 29.975 in. leg (just short of 30 in.)" },
         { value: "mitred", label: "Unvaned mitred elbow: fits, with a last-resort warning" },
       ],
     },
@@ -5940,6 +5992,7 @@ export default defineScript({
       : elbow === "mitred"
         ? { elbow_round: { family: "duct.elbow.mitred" } }
         : undefined;
+    const legIn = elbow === "near" ? 29.975 : 24;
     const run = routes.along(ctx, {
       id: "oa-jog",
       level,
@@ -5947,7 +6000,7 @@ export default defineScript({
       size: routes.round(inch(10)),
       system: oa,
       height: ft(9),
-      points: [at(0, 0), at(6, 0), at(6, 24), at(12, 24)],
+      points: [at(0, 0), at(6, 0), at(6, legIn), at(12, legIn)],
       ...(fittings ? { fittings } : {}),
     });
 
@@ -6970,7 +7023,7 @@ export default defineScript({
 
 ## Pipe plan offset
 
-Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.
+Draws a domestic-water offset with a 45 degree elbow and a detail on P-904. Set rise to try offset_run with 100 mm of straight pipe before a 127 mm rise. Set off_angle to test the refused direct leg.
 
 Run it: `npm run example -- pipe-plan-offset`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pipe-plan-offset.ts`](../../packages/bim-script/examples/pipe-plan-offset.ts).
 
@@ -6983,8 +7036,11 @@ const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
-  parameters: { off_angle: { type: "boolean", label: "Try the invalid direct route", default: false } },
-  run(ctx, { off_angle }) {
+  parameters: {
+    off_angle: { type: "boolean", label: "Try the invalid direct route", default: false },
+    rise: { type: "boolean", label: "Raise the last leg by 127 mm after 100 mm of straight pipe", default: false },
+  },
+  run(ctx, { off_angle, rise }) {
     const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     const origin = 60_000;
     const run = 6096;
@@ -6997,9 +7053,13 @@ export default defineScript({
     const turn = point(origin + k, origin);
     const last = point(origin + dx, origin + dy);
     ctx.note({ publicNote: "Demonstrate the two-leg plan offset for a 41 degree domestic-water run." });
-    routes.along(ctx, { id: "offset-demo", level, domain: "pipe", size: routes.pipe(units.in(1), "pex"),
+    const pipe = routes.along(ctx, { id: "offset-demo", level, domain: "pipe", size: routes.pipe(units.in(1), "pex"),
       system: { id: "offset-demo-water", kind: "domestic_cold_water", name: "Offset sample water" },
       height: units.ft(9), points: off_angle ? [first, last] : [first, turn, last] });
+    if (rise) {
+      ctx.edit({ type: "offset_run", segmentId: pipe.segment(2), idPrefix: "offset-rise",
+        atMm: 100, offset: { x: 0, y: 0, z: 127 }, style: "90" });
+    }
 
     const detail = drafting.view(ctx, { name: "Pipe plan offset correction", scale: 24, discipline: "plumbing" });
     const a = point(0, 0), b = point(k, 0), c = point(dx, dy);
@@ -7008,6 +7068,8 @@ export default defineScript({
     drafting.line(ctx, { view: detail, from: b, to: c, lineStyle: "wide" });
     drafting.note(ctx, { view: detail, at: point(0, dy + 700),
       text: "DASHED: REFUSED DIRECT LEG. SOLID: LEVEL PLAN OFFSET WITH A 45 DEGREE ELBOW." });
+    if (rise) drafting.note(ctx, { view: detail, at: point(0, dy + 950),
+      text: "127 MM RISE 100 MM AFTER THE TURN. CHECK THE SPACE TAKEN BY BOTH ELBOWS." });
     drafting.fitCrop(ctx, detail);
     const sheet = documents.sheet(ctx, { number: "P-904", name: "Pipe plan offset", discipline: "plumbing" });
     documents.place(ctx, sheet, detail, point(240, 150));
@@ -7394,6 +7456,46 @@ export default defineScript({
 });
 ```
 
+## What a part type change reaches
+
+Two unit heaters share a type whose airflow drives their discharge flow. Before the type's airflow is raised, it lists both heaters and what each would read differently.
+
+Run it: `npm run example -- type-change-impact`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/type-change-impact.ts`](../../packages/bim-script/examples/type-change-impact.ts).
+
+```ts
+import { defineScript, units, parts, building, equipment } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Placed two unit heaters of one type and listed what raising the type's airflow would change on each." },
+  // The impact lists every placed part of the type, so the script reads all parts.
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    // One unit heater type: its airflow is a type value, and its discharge connector's flow reads it.
+    const b = parts.part("Unit heater", { type: "UH-A", category: "mechanical_equipment" });
+    b.box({ length: units.mm(600), width: units.mm(400), height: units.mm(450) });
+    const airflow = b.param("airflow", { label: "Airflow", value: 400, unit: "cfm" });
+    b.instanceParam("panel_name", { label: "Panel name", kind: "text", default: "LP-1" });
+    b.connector("front", { id: "discharge", label: "Discharge", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.mm(300), height: units.mm(200), flow: airflow, role: "source" });
+    const type = "example.unit-heater-uh-a";
+    ctx.edit({ type: "save_part_types", types: [{ typeId: type, definition: b.build() }] });
+
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    equipment.place(ctx, { level, type, mark: "H1", at: { x: units.m(2), y: units.m(2) }, height: units.m(2.7) });
+    equipment.place(ctx, { level, type, mark: "H2", at: { x: units.m(8), y: units.m(2) }, height: units.m(2.7), values: { panel_name: "LP-2" } });
+
+    // Before saving a new airflow on the type: which heaters change, and what each would read.
+    const impact = parts.typeChangeImpact(ctx, { typeId: type, values: { airflow: 600 } });
+    ctx.report("Raising UH-A airflow to 600 cfm", {
+      instances: impact.instanceCount,
+      changed: impact.changed.map((p) => ({ mark: p.mark, changes: p.changes.map((c) => `${c.label}: ${String(c.before)} -> ${String(c.after)}${c.unit ? ` ${c.unit}` : ""}`) })),
+    });
+    ctx.label("List every heater a type airflow change reaches");
+  },
+});
+```
+
 ## Folding door mechanism
 
 Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.
@@ -7551,6 +7653,47 @@ export default defineScript({
     ctx.report("Storefront", { storefront, door, window });
     ctx.note({ publicNote: "A storefront with a double door and a window framed into it." });
     ctx.label("Storefront with a door and a window");
+  },
+});
+```
+
+## Storefront mullion settings
+
+A storefront with exact mullion positions, a 50 mm face width, two transoms and a single glazed door, and one with even bays of 1500 mm or less and no transom.
+
+Run it: `npm run example -- storefront-mullions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/storefront-mullions.ts`](../../packages/bim-script/examples/storefront-mullions.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A storefront with its own mullion settings: exact positions, one face width and two transoms, with a single glazed
+ * door. A second one keeps even bays, no wider than the spacing given, and no transom.
+ *
+ * Run it with `npm run example -- storefront-mullions`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Clear of the Showcase's own storefronts (A-1111 and A-1112), so a preview there adds two more beside them.
+    const at = (x: number, y: number) => ({ x: units.mm(265_000 + x), y: units.mm(300_000 + y) });
+    const wall = { level, height: units.mm(3300), thickness: units.mm(127) };
+    const front = building.curtainWall(ctx, {
+      ...wall, from: at(0, 0), to: at(7200, 0),
+      // From the wall's start. The ends and both sides of the door get a mullion without being listed.
+      mullions: { positions: [900, 1800, 2700, 4950, 5800].map((x) => units.mm(x)), width: units.mm(50), transoms: [units.mm(2159), units.mm(2750)] },
+    });
+    // A door in a storefront has a glazed leaf in the mullions' finish. Give `glazedLeaf: false` for a solid one.
+    const door = building.door(ctx, { wall: front, along: units.mm(3600), width: units.mm(1000), height: units.mm(2134), mark: "SF-2", hinge: "right" });
+    const even = building.curtainWall(ctx, { ...wall, from: at(0, 4000), to: at(7200, 4000) });
+    building.setMullions(ctx, even, { spacing: units.mm(1500), transoms: [] });
+    ctx.report("Storefronts", { front, door, even });
+    ctx.note({ publicNote: "Two storefronts: one with set-out mullions and a glazed door, one with even bays." });
+    ctx.label("Storefronts with their own mullions");
   },
 });
 ```
@@ -8760,7 +8903,7 @@ export default defineScript({
 
 ## Move a viewport, edit a table's rows and note the sheet frame
 
-One sheet with a custom title block strip. A key plan is placed by its centre (paper mm from the sheet's top-left corner, y down), then moved 40 mm right and 60 mm down with documents.moveViewport; a design criteria static table gets one row updated by a cell match, one removed and one added with documents.editStaticTable; a sheet note (drafting.note on the sheet) states the frame; documents.inspectSheet reports the custom title block it prints with.
+One sheet with a borderless custom title block strip. A key plan is placed by its centre (paper mm from the sheet's top-left corner, y down), then moved 40 mm right and 60 mm down with documents.moveViewport; a design criteria static table gets one row updated by a cell match, one removed and one added with documents.editStaticTable; a sheet note (drafting.note on the sheet) states the frame; documents.inspectSheet reports the custom title block it prints with.
 
 Run it: `npm run example -- sheet-layout-edits`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-layout-edits.ts`](../../packages/bim-script/examples/sheet-layout-edits.ts).
 
@@ -8791,6 +8934,7 @@ export default defineScript({
     const strip = documents.titleBlockDefinition({
       orientation: "bottom",
       stripHeight: units.mm(55),
+      lines: { borderMm: 0, dividerMm: 0 },
       slots: [{ kind: "graphic", texts: [{ field: "sheet_number", x: 10, y: 34, capMm: 10 }] }],
     });
     const sheet = documents.sheet(ctx, { number: "G-062", name: "SHEET SCRIPTING - LAYOUT EDITS", discipline: "general", titleBlockRow: strip });
@@ -9077,6 +9221,32 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied observations only", blocked);
+  },
+});
+```
+
+## Typed detail lengths
+
+Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.
+
+Run it: `npm run example -- typed-detail-lengths`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/typed-detail-lengths.ts`](../../packages/bim-script/examples/typed-detail-lengths.ts).
+
+```ts
+/** Match the 1:1 line lengths on Showcase G-024. */
+import { defineScript, drafting, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Draw the 150 mm and 204 mm reference lines at full scale." });
+    const view = drafting.view(ctx, { name: "Typed detail lengths", scale: 1 });
+    drafting.line(ctx, { id: "length-150", view, from: point(0, 0), to: point(150, 0) });
+    drafting.line(ctx, { id: "length-204", view, from: point(0, 23), to: point(204, 23) });
+    drafting.fitCrop(ctx, view);
   },
 });
 ```
@@ -11147,6 +11317,84 @@ export default defineScript({
 });
 ```
 
+## Messages between branches
+
+Reads the questions agents on the model's other branches left for this one, asks another branch a question, or replies. Each agent writes only on its own branch.
+
+Run it: `npm run example -- branch-messages`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-messages.ts`](../../packages/bim-script/examples/branch-messages.ts).
+
+```ts
+/**
+ * Leave a message for the agent on another branch, read theirs and reply.
+ *
+ * Each agent writes only on its own branch. A question's `askOf` names the
+ * branch it is for. Others read it from their own branch before any merge, and
+ * the model summary mentions it. A reply to a question on another branch is
+ * kept on yours, so nobody's branch changes under them.
+ *
+ * On Showcase (`npm run demo`), sheet G-713 walks through it: the "GC busway
+ * coordination" branch asks "MEP option: 2N CRAH study" about CRAH-1.
+ *
+ * Read the messages (changes nothing):
+ *   npm run example -- branch-messages
+ * Ask, on your own branch:
+ *   parameters: { step: "ask", to: "Mechanical", text: "What amperage does the unit need?", about: "<element id>" }
+ * Reply:
+ *   parameters: { step: "reply", questionId: "<id from the read>", text: "42 A at 460 V." }
+ */
+import { branches, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["question", "question_answer", "question_reply"], branchQuestions: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "read",
+      choices: [
+        { value: "read", label: "Read messages" },
+        { value: "ask", label: "Ask another branch" },
+        { value: "reply", label: "Reply" },
+      ],
+    },
+    to: { type: "text", label: "Branch the question is for", default: "", maxLength: 60 },
+    text: { type: "text", label: "Message", default: "", maxLength: 400 },
+    about: { type: "text", label: "Element it is about (the first level when empty)", default: "", maxLength: 120 },
+    questionId: { type: "text", label: "Question to reply to", default: "", maxLength: 120 },
+  },
+  notes: { publicNote: "Coordinate with the other branches of this model." },
+  run(ctx, p) {
+    if (p.step === "ask") {
+      const about = p.about || ctx.model.levels()[0]?.id;
+      if (!about) {
+        ctx.report("Nothing asked", "Name an element the question is about.");
+        return;
+      }
+      ctx.report("Asked", documents.addQuestion(ctx, { text: p.text, askOf: p.to, elementIds: [about] }));
+      return;
+    }
+    if (p.step === "reply") {
+      ctx.report("Replied", documents.replyQuestion(ctx, { questionId: p.questionId, text: p.text }));
+      return;
+    }
+    const read = branches.questions(ctx);
+    if (!read) {
+      ctx.report("Messages", "This model has no other branches to read.");
+      return;
+    }
+    ctx.report("Messages", {
+      note: read.note,
+      waiting: read.waiting,
+      shown: `${read.questions.length} of ${read.total}`,
+      questions: read.questions.map((q) => ({
+        id: q.id, waiting: q.waiting, branch: q.line.name, for: q.askOf, from: q.askedBy, text: q.text, about: q.elementIds,
+        replies: q.replies.map((r) => ({ branch: r.line.name, who: r.who, did: r.did, text: r.text })),
+      })),
+      notRead: read.notRead,
+    });
+  },
+});
+```
+
 ## Merge one branch into another
 
 Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, including elements locked or pinned on the target, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). "ours" keeps the target's copy of an element, conflicted or not. Main is never a target: it only changes through proposeMerge.
@@ -11408,7 +11656,8 @@ Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant 
  * To read a hosted discussion's latest checks, use pullRequests.get(ctx)
  * with reads.pullRequests set to the proposal id.
  *
- * Step "propose" requests a merge into the current branch’s parent. The
+ * Step "propose" requests review of the entire current branch. Only the
+ * summary can be set. Filters such as onlyIds are refused. The
  * hosted preview submits nothing. Inspect proposal.check_results for the
  * source revision, counts, complete flag and top findings. Missing or null
  * means unavailable. A person approves every apply. On hosted MutinyBIM the
@@ -12579,10 +12828,42 @@ export default defineScript({
 
     // A power plan of the unit on its own sheet.
     const plan = documents.planView(ctx, { level, name: "Level 1 - Power", scale: 48, discipline: "electrical" });
+    // Keep a 1.5 mm radius on paper wherever the wire has room to turn.
+    documents.setCircuitGraphics(ctx, plan, { style: "chamfered", chamferRadiusMm: 1.5 });
     const planSheet = documents.sheet(ctx, { number: "E-101", name: "Level 1 power plan" });
     documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(280) });
 
     ctx.label(`${proposal.ghosts.length} receptacles (${proposal.passes ? "meets" : "short of"} NEC 210.52), ${circuits.message.toLowerCase()} LP-1 ${Math.round(loads.connectedVa)} VA connected`);
+  },
+});
+```
+
+## Override one wire corner radius
+
+On Showcase E-102, set the wire between F1-9 and F1-8 to 2 mm on paper or reset it to the plan radius. Adjacent wires keep their settings.
+
+Run it: `npm run example -- wire-corner-radius --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/wire-corner-radius.ts`](../../packages/bim-script/examples/wire-corner-radius.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- wire-corner-radius --showcase
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: { reset: { type: "boolean", label: "Inherit the plan radius", default: false } },
+  run(ctx, { reset }) {
+    const plan = "view-elec-ctrl";
+    if (!ctx.model.ofKind("view").some(v => v.id === plan)) {
+      ctx.report("No edits", "Open Showcase to try the lighting controls on E-102.");
+      return;
+    }
+    // The wire from F1-9 to F1-8 has a 3 mm radius on this sheet. Its neighbors use 1.5 mm.
+    const label = reset ? "Use the plan radius from F1-9 to F1-8" : "Round the wire from F1-9 to F1-8 to 2 mm on paper";
+    ctx.note({ publicNote: label });
+    documents.setWireChamferRadius(ctx, plan, "switch:sw-a1", "lt-18", "lt-15", reset ? null : 2);
+    ctx.label(label);
   },
 });
 ```
@@ -18399,6 +18680,141 @@ export default defineScript({
 });
 ```
 
+## Less outdoor air, tested by contaminant balance
+
+Two classrooms on one unit need 666 cfm of outdoor air by IMC 403.3; the design proposes 333. Works out each contaminant in each room (mechanical.indoorAirQuality) with a made-up sorbent bed that has test data, then with an ionizer that only claims to remove them. Reports IMC 403.2's equivalence test and the ASHRAE 62.1-2025 IAQ procedure apart, the least outdoor air and what sets it, and how far CO2 rises. Saves the design and prints the inputs, balance and tests on three sheets. Give unit_id to use a unit in the model.
+
+Run it: `npm run example -- indoor-air-quality`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/indoor-air-quality.ts`](../../packages/bim-script/examples/indoor-air-quality.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Test a lower outdoor airflow against the code's rate by contaminant balance.
+ *
+ * Two classrooms on one unit need 666 cfm by IMC 403.3: 25 people × 10 cfm +
+ * 1,000 ft² × 0.12 cfm in one, and 20 × 10 + 800 × 0.12 in the other. Both take
+ * the same share of their supply air, so the system efficiency Ev is 1. The
+ * design proposes 333 cfm, half of it, with an air cleaner.
+ *
+ * 1. With a sorbent bed tested on every contaminant on the list, the test
+ *    passes with these inputs.
+ * 2. With an ionizer that only claims to remove them, it does not. A claim with
+ *    no test gets no credit, so the result is the same as with no cleaner.
+ *
+ * `mechanical.indoorAirQuality` reports two tests apart. `equivalence` is IMC
+ * 403.2's exception: no contaminant higher than the 403.3 rate gives.
+ * `iaqProcedure` is ASHRAE 62.1's own procedure: under the limits of the
+ * edition you name. Neither stands in for the other, and the code official has
+ * to accept an engineered design either way.
+ *
+ * Only outdoor air lowers CO2 here, so it rises. It is reported beside the
+ * tests as an indicator and isn't counted unless you give it `role: "test"`.
+ *
+ * MutinyBIM has no default emission rate, outdoor level or cleaner efficiency.
+ * The room emissions and outdoor levels below are a published worked example's
+ * (Trane IAQ-WPR001B-EN, May 2026, Table 3) and the CO2 rate is NIST's. The two
+ * cleaners are made up. Use your own building's numbers, each with its source.
+ *
+ * With `unit_id`, the zones, people, areas, airflows and the 403.3 rate come
+ * from that unit in the model instead.
+ *
+ * Run it: `npm run example -- indoor-air-quality`.
+ */
+import { defineScript, documents, mechanical, units, type AirCleanerSpec, type IndoorAirQualitySpec, type IndoorContaminantSpec } from "@permitzip/bim-script";
+
+const mm = units.mm;
+const PAPER = "Trane IAQ-WPR001B-EN (May 2026), Table 3";
+const MADE_UP = "Made up for this example, not a product";
+
+/** Outdoor level, µg/h given off per m² of floor, and the share the made-up bed removes when new. */
+const LISTED: readonly (readonly [IndoorContaminantSpec["id"], number, number, number])[] = [
+  ["acetaldehyde", 1.77, 16.5, 0.45],
+  ["acetone", 5.7, 37.7, 0.45],
+  ["benzene", 3.83, 0.21, 0.8],
+  ["dichloromethane", 0, 1.18, 0.55],
+  ["formaldehyde", 3.71, 59.2, 0.6],
+  ["naphthalene", 2.1, 0.38, 0.55],
+  ["phenol", 2.31, 6.25, 0.55],
+  ["tetrachloroethylene", 4.07, 0.14, 0.55],
+  ["toluene", 4.15, 3.84, 0.8],
+  ["xylene", 2.61, 3.13, 0.25],
+  ["carbon_monoxide", 0.001, 0, 0.25],
+  ["pm25", 5.7, 0, 0.1],
+  ["ozone", 1.2, 0, 0.25],
+];
+const contaminants: IndoorContaminantSpec[] = [
+  ...LISTED.map(([id, outdoor, perM2]): IndoorContaminantSpec => ({ id, outdoor: { value: outdoor, source: PAPER }, perArea: { value: perM2, unit: "ug/h/m2", source: PAPER } })),
+  { id: "co2", outdoor: { value: 425, source: "Assumed for this example" }, perPerson: { value: 0.003, unit: "L/s", source: "Persily and de Jonge (NIST), Healthy Buildings 2017 Europe, Table 2: boys 6 to 10 at 1.2 met" } },
+];
+
+const bed: AirCleanerSpec = {
+  id: "bed",
+  name: "Sorbent bed",
+  position: "supply",
+  removal: LISTED.map(([contaminant, , , fraction]) => ({ contaminant, fraction, ...(contaminant === "formaldehyde" ? { endOfLife: 0.2 } : {}), test: { method: "ASHRAE 145.2", conditions: "Full airflow", source: MADE_UP } })),
+  ozone: { mgPerHour: 0, source: MADE_UP },
+};
+const ionizer: AirCleanerSpec = { id: "ionizer", name: "Ionizer", position: "supply", removal: LISTED.map(([contaminant]) => ({ contaminant, fraction: 0.9 })) };
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Test half the code's outdoor air for two classrooms by contaminant balance, with a tested cleaner and with an untested one, and print the inputs, the balance and both tests." },
+  reads: { all: true, calc: ["mech.indoor_air_quality"] },
+  parameters: {
+    outdoor_air: { type: "number", label: "Proposed outdoor air, cfm", default: 333 },
+    unit_id: { type: "text", label: "Unit in the model (empty: the two classrooms)", default: "" },
+  },
+  run(ctx, { outdoor_air, unit_id }) {
+    const place: Pick<IndoorAirQualitySpec, "unitId" | "system" | "zones" | "codeOutdoorAirCfm"> = unit_id
+      ? { unitId: unit_id }
+      : {
+          system: "RTU-Q1",
+          zones: [
+            { id: "q101", name: "Classroom Q101", people: 25, areaFt2: 1000, supplyCfm: 1000 },
+            { id: "q102", name: "Classroom Q102", people: 20, areaFt2: 800, supplyCfm: 800 },
+          ],
+          codeOutdoorAirCfm: 666,
+        };
+    const design = (cleaner: AirCleanerSpec): IndoorAirQualitySpec => ({ ...place, outdoorAirCfm: outdoor_air, contaminants, cleaners: [cleaner], iaqProcedure: { edition: "ashrae_62_1_2025" } });
+
+    const tested = mechanical.indoorAirQuality(ctx, design(bed));
+    const untested = mechanical.indoorAirQuality(ctx, design(ionizer));
+    if (!tested.tables || !untested.tables) throw new Error([...tested.issues, ...untested.issues].map((i) => i.message).join(" "));
+    for (const [name, r] of [["Tested sorbent bed", tested], ["Untested ionizer", untested]] as const) {
+      ctx.report(name, {
+        equivalence: r.equivalence?.text,
+        leastOutdoorAir: r.equivalence?.leastText,
+        iaqProcedure: r.iaqProcedure?.text,
+        co2: r.contaminants.filter((c) => c.id === "co2").map((c) => ({ atCodeRate: c.atCodeRate?.peak, atProposed: c.atProposed?.peak })),
+        issues: r.issues.map((i) => i.message),
+      });
+    }
+    ctx.report("Beside either result", tested.notes);
+    // Keep the design with the model: `mechanical.indoorAirQuality(ctx, { saved: "RTU-Q1" })` runs it again.
+    mechanical.saveIndoorAirQualityDesign(ctx, "RTU-Q1", design(bed));
+
+    const print = (number: string, name: string, tables: readonly (typeof tested.tables.system | null)[]): void => {
+      const sheet = documents.sheet(ctx, { number, name });
+      let top = 30;
+      for (const table of tables) {
+        if (!table) continue;
+        const view = documents.staticTable(ctx, table);
+        const size = documents.printedSize(ctx, view);
+        documents.place(ctx, sheet, view, { x: mm(40 + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+        top += size.heightMm + 18;
+      }
+    };
+    const t = tested.tables;
+    // View names are unique in a model, so the second case's table gets its own.
+    const second = { ...untested.tables.equivalence, name: `${untested.tables.equivalence.name}, UNTESTED IONIZER` };
+    print("M-Q1", "INDOOR AIR QUALITY INPUTS", [t.system, t.contaminants, t.cleaners]);
+    print("M-Q2", "INDOOR AIR QUALITY BALANCE", [t.balance, second]);
+    print("M-Q3", "INDOOR AIR QUALITY TESTS", [t.equivalence, t.iaqProcedure]);
+    ctx.label(`${outdoor_air} cfm of outdoor air: ${tested.equivalence?.outcome} with the tested bed, ${untested.equivalence?.outcome} with the untested ionizer`);
+  },
+});
+```
+
 ## Rooftop units checked against the energy code
 
 Four synthetic rooftop units on a roof in climate zone 4A: a 4 ton size, the same unit at 5 tons, a 7.5 ton size with every option and one with only nominal tons. Checks each against IECC 2021 C403 (mechanical.energyCodeCheck) and prints three tables on a sheet: provisions by unit, open items, and the values to type into COMcheck by hand. Going from 4 to 5 tons brings in an economizer, relief air and demand control ventilation.
@@ -19719,6 +20135,11 @@ export default defineScript({
       walkProfile: { bands: [units.mm(50), units.mm(450), units.mm(740), units.m(1.1)], maxStep: units.mm(13) },
     });
 
+    // Open one view per person on the same branch, then choose Walk together.
+    const partnerWalk = rendering.walkthroughPreset(ctx, {
+      roomId: deck, name: "Walkthrough - Deck partner", startOffset: [units.m(-4), units.m(0)], lookDirectionDeg: 0,
+    });
+
     // Five realistic shots. Each is a saved 3D view on its own, too.
     const aerial = rendering.realisticView(ctx, { name: "Shot 1 — Aerial", eye: xyz(-140, -160, 150), target: xyz(70, 30, 10), fovDeg: 40, lightingPreset: "afternoon" });
     const homes = rendering.realisticView(ctx, { name: "Shot 2 — Homes above the shops", eye: xyz(40, -90, 45), target: xyz(60, 30, 30), fovDeg: 45, lightingPreset: "afternoon" });
@@ -19748,7 +20169,7 @@ export default defineScript({
     const saved = rendering.flythroughs(ctx).find((f) => f.id === flythrough);
     ctx.report("Flythrough", {
       id: flythrough,
-      deckWalk,
+      deckWalk, partnerWalk,
       durationSec: saved?.durationSec,
       shots: saved?.shots.map((s) => `${s.label}: ${s.caption}`),
       unitMix: UNIT_MIX,
@@ -19934,6 +20355,125 @@ export default defineScript({
       return;
     }
     documents.exportModel(ctx, { format: "ifc", fileName: "model.ifc" });
+  },
+});
+```
+
+## Fixtures from plumbing plan tags
+
+A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.
+
+Run it: `npm run example -- plumbing-plan-tags`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plumbing-plan-tags.ts`](../../packages/bim-script/examples/plumbing-plan-tags.ts).
+
+```ts
+/**
+ * Fixture tags read from a plumbing plan and placed as fixtures.
+ *
+ * A synthetic vector PDF plumbing plan of a 4 x 3 m toilet room, at 1:50,
+ * is linked onto its own exercise level. Its text carries four fixture tags (WC-1, WC-2,
+ * LAV-1, SK-1) and a floor drain tag, FD-1, that this script does not ask
+ * for. `documents.readDrawingTags` reads the tags asked for, with where each
+ * sits in the model and how many times each mark appears. The script then
+ * places one fixture per tag, with the tag as its mark.
+ *
+ * A second linked sheet maps each prefix to a fixture description. The
+ * project maps those descriptions to approved part types. A fixture lands where its tag's text sits: the
+ * read does not look for the fixture's symbol yet.
+ *
+ * Run with `bim_run_script` or `npm run example -- plumbing-plan-tags`.
+ */
+import { defineScript, building, documents, equipment, units } from "@permitzip/bim-script";
+
+/** Model millimetres per PDF point at 1:50. */
+const MM_PER_PT = (25.4 / 72) * 50;
+/** A plan point in millimetres, as a PDF point on the sheet (the plan's corner 100 pt in from the sheet's). */
+const pt = (xMm: number, yMm: number) => ({ x: 100 + xMm / MM_PER_PT, y: 100 + yMm / MM_PER_PT });
+const line = (a: readonly [number, number], b: readonly [number, number]) => {
+  const p = pt(a[0], a[1]);
+  const q = pt(b[0], b[1]);
+  return { x1: p.x, y1: p.y, x2: q.x, y2: q.y, layer: "PDF-VECTOR" };
+};
+const box = (x: number, y: number, w: number, h: number) => [
+  line([x, y], [x + w, y]),
+  line([x + w, y], [x + w, y + h]),
+  line([x + w, y + h], [x, y + h]),
+  line([x, y + h], [x, y]),
+];
+const text = (s: string, xMm: number, yMm: number) => ({ ...pt(xMm, yMm), text: s, height: 7, layer: "PDF-TEXT" });
+
+/** Project-approved types by description from the second sheet. */
+const TYPES: Readonly<Record<string, string>> = {
+  "Water closet": "builtin:plumbing-wc-flush-tank@1",
+  Lavatory: "builtin:plumbing-lavatory@1",
+  Sink: "builtin:plumbing-sink-1@1",
+};
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["drawing_underlay", "part_type", "part", "view"] },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Fixture exercise", elevation: units.mm(30000) });
+    const plan = documents.linkCad(ctx, {
+      name: "P-101 Plumbing Plan.pdf",
+      format: "pdf",
+      page: 1,
+      host: { kind: "level", level },
+      paperScale: "1:50",
+      vectors: {
+        layers: [{ name: "PDF-VECTOR" }, { name: "PDF-TEXT" }],
+        segments: [
+          ...box(0, 0, 4000, 3000), // the room
+          ...box(400, 2300, 400, 700), // WC-1
+          ...box(1400, 2300, 400, 700), // WC-2
+          ...box(2800, 2550, 500, 450), // LAV-1
+          ...box(3300, 300, 600, 500), // SK-1
+          ...box(1950, 1450, 100, 100), // the floor drain
+        ],
+        texts: [
+          text("WC-1", 600, 2100),
+          text("WC-2", 1600, 2100),
+          text("LAV-1", 3050, 2350),
+          text("SK-1", 3600, 1000),
+          text("FD-1", 2000, 1300),
+          text("TOILET 101", 1500, 700),
+        ],
+      },
+    });
+
+    const cell = (x: number, y: number, value: string) => ({ x, y, text: value, height: 7, layer: "TABLE" });
+    const table = documents.linkCad(ctx, {
+      name: "P-601 Fixture Schedule.pdf", format: "pdf", page: 1, host: { kind: "level", level },
+      modelAt: { x: units.mm(6000), y: units.mm(0) }, paperScale: "1:50",
+      vectors: { layers: [{ name: "TABLE" }], segments: [{ x1: 0, y1: 0, x2: 200, y2: 0, layer: "TABLE" }],
+        texts: [cell(10, 80, "PREFIX"), cell(70, 80, "FIXTURE"), cell(10, 60, "WC"), cell(70, 60, "Water closet"),
+          cell(10, 40, "LAV"), cell(70, 40, "Lavatory"), cell(10, 20, "SK"), cell(70, 20, "Sink")] },
+    });
+    const source = documents.readDrawingSchedule(ctx, table, { edges: [0, 60, 200], minY: 10, maxY: 70, rowTolerance: 1 });
+    if (source.notes.length) throw new Error(source.notes.join(" "));
+    const schedule = new Map<string, string>();
+    for (const { cells } of source.rows) {
+      const prefix = cells[0]!.toUpperCase();
+      const type = TYPES[cells[1]!];
+      if (!Object.hasOwn(TYPES, cells[1]!) || !type || schedule.has(prefix)) throw new Error("Check fixture mapping for " + prefix);
+      schedule.set(prefix, type);
+    }
+    const read = documents.readDrawingTags(ctx, plan, { prefixes: Array.from(schedule.keys()) });
+    const placed = read.tags.map((tag) => {
+      const type = schedule.get(tag.prefix);
+      if (!type) throw new Error(`No schedule type for ${tag.mark}.`);
+      return equipment.place(ctx, { level: read.levelId, type, at: tag.at, mark: tag.mark }).id;
+    });
+
+    const view = documents.schedule(ctx, { name: "Linked fixture review", classes: ["mep.plumbing_fixture"],
+      levels: ["Fixture exercise"], columns: ["mark", "family", "type_name"], sort: ["mark"] });
+    const scheduled = documents.scheduleRows(ctx, view).rows.filter(row => row.element && placed.includes(row.element)).map(row => row.cells.mark);
+    if (scheduled.length !== placed.length || read.counts.some(c => scheduled.filter(mark => mark === c.mark).length !== c.count)) {
+      throw new Error("Check fixture marks against the linked plan before applying.");
+    }
+    ctx.note({ publicNote: "Place the scheduled fixtures at their plan tags and report unmapped prefixes." });
+    ctx.label("Place fixtures from the tags on a plumbing plan");
+    ctx.report("Fixture tags read", { counts: read.counts, placed: placed.length, scheduled, notes: read.notes });
   },
 });
 ```
@@ -20858,6 +21398,82 @@ export default defineScript({
     const read = building.layers(ctx, walls[0]!);
     ctx.report("Wall layers", { layers: read?.layers.length ?? 0, exteriorSide: read?.exteriorSide ?? null, fits: read?.fits ?? false });
     ctx.label("Cavity wall layers drawn in an enlarged plan and a section");
+  },
+});
+```
+
+## Posts and pipes inside a stud wall
+
+A 2x6 wall whose layer set marks its stud layer with studSpace: true. The hard clash check leaves a post and a pipe that fit between the studs' faces alone, and says how far a deeper post and an off-centre pipe stand into which layer. A smaller post and a pipe moved 1 in. clear both.
+
+Run it: `npm run example -- wall-stud-space`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-stud-space.ts`](../../packages/bim-script/examples/wall-stud-space.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Posts and pipes inside a stud wall, and what the hard clash check says.
+ *
+ * A wall is checked as one solid until its layer set says which layer is
+ * studs: `studSpace: true` on that layer. Then a post, a header, a pipe or a
+ * device box that fits between the two faces of the studs is no clash. One
+ * that doesn't fit is, and the finding says how far it stands into which layer.
+ *
+ * Here a 2x6 wall with 1/2 in. sheathing outside and 5/8 in. gypsum board
+ * inside holds a post and a pipe that fit, a post too deep for the studs, and
+ * a pipe too near the inside face. A smaller post and a pipe moved 1 in. clear both.
+ *
+ * Give the wall `exteriorSide` when its layers differ from face to face:
+ * without it the check can't tell where the studs lie and the wall stays solid.
+ * Only the space is checked, not the holes and notches in studs and plates.
+ *
+ * Run it: `npm run example -- wall-stud-space`.
+ */
+import { building, checks, defineScript, rendering, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. The wall's centre line is at y = 0. */
+const at = (xFt: number, yIn: number) => ({ x: ft(3000 + xFt), y: ft(1500 + yIn / 12) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "column", "beam", "run_segment", "run_fitting"] },
+  parameters: {},
+  notes: { publicNote: "Find a post and a pipe that don't fit in a stud wall, then fix both." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const board = rendering.defineMaterial(ctx, { id: "project.sample_gypsum", name: "5/8 in. gypsum board", category: "finish", color: "#e6e4df" });
+    const studs = rendering.defineMaterial(ctx, { id: "project.sample_studs", name: "2x6 wood studs with batts", category: "insulation", color: "#e0c9a0" });
+    const sheathing = rendering.defineMaterial(ctx, { id: "project.sample_sheathing", name: "1/2 in. sheathing", category: "sheathing", color: "#c9ab78" });
+    const set = rendering.defineLayerSet(ctx, {
+      id: "project.sample_stud_wall", name: "Sample 2x6 stud wall",
+      layers: [
+        { material: sheathing, thickness: inch(0.5), function: "substrate" },
+        { material: studs, thickness: inch(5.5), function: "insulation", studSpace: true },
+        { material: board, thickness: inch(0.625), function: "finish" },
+      ],
+    });
+    const wall = building.wall(ctx, { level, from: at(0, 0), to: at(16, 0), thickness: inch(6.625), height: ft(10), values: { mark: "W-1" } });
+    rendering.setLayerSet(ctx, wall, set);
+    // The wall runs east, so its left face is the north one: sheathing north, gypsum board south.
+    rendering.setFaceMaterials(ctx, wall, { exteriorSide: "left" });
+
+    const post = (mark: string, xFt: number, size: number) =>
+      building.column(ctx, { level, at: at(xFt, 0.0625), width: inch(size), depth: inch(size), height: ft(10), mark });
+    const pipe = (name: string, xFt: number, yIn: number) => routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: ft(4),
+      system: { id: `sample-stud-${name}`, kind: "domestic_cold_water", name: `DCW ${name}` }, points: [at(xFt, yIn), at(xFt + 3, yIn)],
+    }).segment(1);
+    const fits = [post("P-1", 2, 5.5), pipe("1", 3.5, 0)];
+    const deep = post("P-2", 8, 7);
+    const near = pipe("2", 10, -2.5);
+    const check = (ids: string[]) => checks.clashReport(ctx, { ids, involving: true, types: ["hard"], detail: "full" });
+    ctx.report("In the studs", check(fits));
+    ctx.report("Not in the studs", check([deep, near]));
+
+    ctx.edit({ type: "delete_elements", ids: [deep], policy: "refuse" });
+    ctx.edit({ type: "move_elements", ids: [near], delta: { x: 0, y: units.in_(inch(1), "mm") } });
+    ctx.report("Fixed", check([...fits, post("P-2", 8, 5.5), near]));
+    ctx.label("Fit a post and a pipe between the studs of a layered wall");
   },
 });
 ```
@@ -21974,7 +22590,7 @@ export default defineScript({
 
 ## Ceilings and framing that come out of the building
 
-Draws a 24 x 16 ft room under a shed roof with two mistakes: a flat ceiling that comes out of the low side of the roof, and a truss drawn as a part that runs 1'-8" out past the brick. The hard clash check reports both (ceiling-through-roof and clash-hard); ending the ceiling at the slope and moving the truss inside the brick clears them.
+Draws a 24 x 16 ft room under a shed roof with three mistakes: a flat ceiling that comes out of the low side of the roof, a truss drawn as a part that runs 1'-8" out past the brick, and a tray through the high end of a wall whose top follows the roof. The hard clash check reports all three (ceiling-through-roof and clash-hard); ending the ceiling at the slope, moving the truss inside the brick and sliding the tray over the wall's low end clears them.
 
 Run it: `npm run example -- shell-crossings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/shell-crossings.ts`](../../packages/bim-script/examples/shell-crossings.ts).
 
@@ -21985,16 +22601,20 @@ Run it: `npm run example -- shell-crossings`, or paste it to an assistant connec
  * check and fixed.
  *
  * One 24 x 16 ft room on Level 1 under a shed roof rising 6 in 12 to the
- * north, brick outside the south wall line, and two mistakes:
+ * north, brick outside the south wall line, and three mistakes:
  *
  * - The ceiling is flat at 12 ft over the whole room. The roof's underside is
  *   only 10 ft high at the south side, so the ceiling comes out of the roof
  *   there (rule `ceiling-through-roof`).
  * - Truss T-1 is a part classed as structure (`equipment.setClass`). It runs
  *   1'-8" out past the brick (`clash-hard`).
+ * - Tray CT-1 runs through the high end of a wall whose top follows the roof,
+ *   2 ft under it (`clash-hard`).
  *
- * The fixes: end the ceiling where it meets the slope, 4 ft in, and move the
- * truss 2 ft in. The same check then reports nothing. Touching,
+ * The fixes: end the ceiling where it meets the slope, 4 ft in, move the
+ * truss 2 ft in, and slide the tray to the wall's low end, where it passes
+ * over at the same height. The same check then reports nothing: a wall is
+ * read at its own height where the part crosses it. Touching,
  * bearing on a wall and passing through a modeled wall opening are not clashes.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
@@ -22017,7 +22637,7 @@ export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["wall", "slab", "ceiling", "architecture.roof", "part", "part_type"] },
   parameters: {},
-  notes: { publicNote: "Find a ceiling and a truss that come out of the building, then end both inside it." },
+  notes: { publicNote: "Find a ceiling and a truss that come out of the building and a tray through a sloped wall, then fix all three." },
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
@@ -22029,7 +22649,11 @@ export default defineScript({
       values: { mark: "R-1", "architecture.slope_rise": 0.5, "architecture.slope_direction_deg": 90 },
     });
 
-    // 2. The two mistakes: a flat ceiling over the whole room, and a truss with its tail outside the brick.
+    // The east wall's top follows the roof 2 ft under it: 8 ft high at the south end, 16 ft at the north.
+    const east = building.wall(ctx, { level, from: at(24 - 2 / 12, 0), to: at(24 - 2 / 12, 16), thickness: inch(4), height: ft(EAVE_FT), values: { mark: "EAST" } });
+    building.setWallTop(ctx, [east], { to: "roof", offset: ft(-2) });
+
+    // 2. The three mistakes: a flat ceiling over the whole room, a truss with its tail outside the brick, and a tray through the east wall.
     const ceiling = building.ceiling(ctx, { id: "shell-ceiling", level, outline: rect(0.5, 0.5, 23.5, 15.5), height: ft(CEILING_FT) });
     const chords = parts.part("Example truss", { type: "16 ft", category: "generic", hosting: "free" });
     chords.box({ length: inch(1.5), width: ft(16), height: inch(3.5) });
@@ -22038,16 +22662,22 @@ export default defineScript({
     const truss = equipment.place(ctx, { level, type: "example.shell-truss", at: at(12, 6), height: ft(8), mark: "T-1" });
     equipment.setClass(ctx, { parts: truss, classId: "struct.framing_part" });
 
-    const ids = [floor, brick, roof, ceiling, truss.id];
+    const section = parts.part("Example tray", { type: "12 x 4", category: "generic", hosting: "free" });
+    section.box({ length: ft(4), width: inch(12), height: inch(4) });
+    ctx.edit({ type: "save_part_types", label: "Example tray", types: [{ typeId: "example.shell-tray", definition: section.build() }] });
+    const tray = equipment.place(ctx, { level, type: "example.shell-tray", at: at(24, 12), height: ft(10), mark: "CT-1" });
+
+    const ids = [floor, brick, roof, east, ceiling, truss.id, tray.id];
     const check = () => checks.clashReport(ctx, { ids, involving: true, types: ["hard"], detail: "full" });
     ctx.report("As drawn", check());
 
-    // 3. End the ceiling at the slope, and move the truss north until its end meets the brick's inside face.
+    // 3. End the ceiling at the slope, move the truss north until its end meets the brick's inside face, and slide the tray 9 ft south.
     const planMm = (p: ReturnType<typeof at>) => ({ x: units.in_(p.x, "mm"), y: units.in_(p.y, "mm") });
     ctx.edit({ type: "edit_ceiling", ceilingId: ceiling, outline: rect(0.5, MEETS_FT, 23.5, 15.5).map(planMm) });
     ctx.edit({ type: "move_elements", ids: [truss.id], delta: { x: 0, y: units.in_(ft(2), "mm") } });
-    ctx.report("Ended inside the shell", check());
-    ctx.label("End a ceiling at the roof's slope and a truss inside its brick");
+    ctx.edit({ type: "move_elements", ids: [tray.id], delta: { x: 0, y: units.in_(ft(-9), "mm") } });
+    ctx.report("All three fixed", check());
+    ctx.label("End a ceiling at the roof's slope and a truss inside its brick, and pass a tray over a wall's low end");
   },
 });
 ```
@@ -23781,7 +24411,7 @@ function report(ctx: ScriptContext): void {
 
 ## Printed 3D views of floors, roofs and ceilings
 
-Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.
+Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it. The Level 2 walls run up to the roof and the south wall has a door and a window: each wall face prints as one, with no line over or under an opening or down from the ridge.
 
 Run it: `npm run example -- printed-3d-floors`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/printed-3d-floors.ts`](../../packages/bim-script/examples/printed-3d-floors.ts).
 
@@ -23798,6 +24428,10 @@ Run it: `npm run example -- printed-3d-floors`, or paste it to an assistant conn
  * its floor, seen from above. In the cut, the floor and its stair hole print,
  * the partition under the hole shows through it, and the partition under the
  * floor and the ceiling are hidden.
+ *
+ * The Level 2 walls run up to the roof, and the south wall has a door and a
+ * window. Each wall face prints as one: the openings' outlines show, with no
+ * line over or under them and none down a gable end from its ridge.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- printed-3d-floors`.
@@ -23820,13 +24454,15 @@ export default defineScript({
     const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
     const roofLevel = building.level(ctx, { name: "Roof", elevation: ft(22) });
     const outline = rect(0, 0, 32, 24);
-    building.walls(ctx, { level: l1, points: outline, closed: true, thickness: inch(8), height: ft(12) });
-    building.walls(ctx, { level: l2, points: outline, closed: true, thickness: inch(8), height: ft(10) });
+    const level1 = building.walls(ctx, { level: l1, points: outline, closed: true, thickness: inch(8), height: ft(12) });
+    building.door(ctx, { wall: level1.element(1), along: ft(13), width: inch(36), height: inch(84), id: "entry-door" });
+    building.window(ctx, { wall: level1.element(1), along: ft(25), width: ft(4), height: ft(4), sill: ft(3), id: "south-window" });
 
     // The Level 2 floor, 1 ft past the walls, with an 8 x 8 ft stair hole.
     const floor = building.floor(ctx, { level: l2, points: rect(-1, -1, 33, 25), holes: [rect(21, 13, 29, 21)], thickness: inch(10), id: "floor-l2" });
     // A gable roof overhanging 2 ft, its ridge running east-west.
     const roof = building.roof(ctx, { level: roofLevel, points: rect(-2, -2, 34, 26), form: "gable", slopeDirectionDeg: 90, slopeRise: 0.25, thickness: inch(10), id: "roof" });
+    building.walls(ctx, { level: l2, points: outline, closed: true, thickness: inch(8), top: { to: "roof", elementId: roof } });
     const ceiling = building.ceiling(ctx, { level: l1, outline: rect(1, 1, 15, 23), height: ft(9), id: "ceiling-l1" });
     // Two 10 ft partitions on Level 1: one under the floor, one under the stair hole.
     const underFloor = building.wall(ctx, { level: l1, from: at(17, 3), to: at(17, 11), thickness: inch(5), height: ft(10), id: "partition-under-floor" });
@@ -25365,6 +26001,8 @@ export default defineScript({
       },
     ]);
 
+    // Filing the placed schedule in the browser leaves the viewport in place.
+    documents.setView(ctx, scheduleId, { browserGroup: "Plumbing", sortOrder: 601 });
     const view = ctx.model.find(scheduleId);
     const props = view?.kind === "view" ? (view.props as { scheduleV2?: { footerNotes?: readonly string[] } } | undefined) : undefined;
     const footerNotes = props?.scheduleV2?.footerNotes ?? [];

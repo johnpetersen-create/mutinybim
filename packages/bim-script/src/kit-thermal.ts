@@ -26,6 +26,7 @@ import {
   GAIN_SCHEDULE_PARAM,
   GAINS_ALWAYS_ON,
   RETURN_AIR_PATH_PARAM,
+  SPACE_GAIN_PARAM,
   SPACE_THERMAL_PARAM,
   UNIT_AIR_ANALYSIS,
   buildApplyScenarioCommands,
@@ -35,6 +36,7 @@ import {
   iecc2021EnvelopeLimits,
   ashrae901LimitSet,
   ashrae901LimitsForClimateZone,
+  resolveRoomGainInputs,
   resolveSiteClimate,
   synthesizeClimateZoneEpw,
   validateEpJsonDocument,
@@ -263,7 +265,7 @@ export interface ReturnPlenumSpec {
   readonly name?: string;
   /** Rooms under it that return their air in duct instead. */
   readonly ductedRooms?: readonly string[];
-  /** Share of the rooms' lighting heat the return air carries off at the lights, percent, from the light's data. Leave it out when it isn't known: all of it stays in the room. */
+  /** Percent of lighting heat carried off by return air. Omit to keep each room's setting. With its radiant and visible shares, the total must be at most 100%. */
   readonly lightingToReturnPct?: number;
 }
 
@@ -535,6 +537,16 @@ export const thermal = {
         const room = model.elements[asElementId(id)];
         if (room?.kind !== "space") throw new ScriptRunError(`${what}: "${id}" isn't a room this script read or made.`);
         if (spaceRoleOf(room) === "plenum") throw new ScriptRunError(`${what}: "${id}" is already a plenum. Name a room below it.`);
+        if (pct !== undefined) {
+          // Check the complete lighting split before changing any of the rooms or drawing the plenum.
+          const { lightingToReturnPct, lightingRadiantPct, lightingVisiblePct } = SPACE_GAIN_PARAM;
+          const [problem] = resolveRoomGainInputs({
+            [lightingToReturnPct]: pct,
+            [lightingRadiantPct]: room.values?.[lightingRadiantPct],
+            [lightingVisiblePct]: room.values?.[lightingVisiblePct],
+          }, undefined).problems;
+          if (problem) throw new ScriptRunError(`${what}: check room "${id}". Its return, radiant and visible lighting shares must each be from 0 to 100% and total at most 100%.`);
+        }
         const on = room.levelId ? model.elements[room.levelId] : undefined;
         if (on?.kind !== "level") throw new ScriptRunError(`${what}: room "${id}" is on no level.`);
         return on;

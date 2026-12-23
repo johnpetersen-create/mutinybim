@@ -181,8 +181,9 @@ describe("c6x-lint-order", () => {
     // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
     const expected = WITH_LOST_ANCHOR.map((row): Row => {
-      // A framing part through a roof or an exterior wall.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 3, row[4], row[5]];
+      // A framing part through a roof or an exterior wall, and what stands in a wall's studs.
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 5, row[4], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 4, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
       if (row[0] === "outside-building") return [row[0], row[1], row[2], 6, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 2, ["ceiling"], row[5]];

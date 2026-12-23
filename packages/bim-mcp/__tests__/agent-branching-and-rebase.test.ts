@@ -248,6 +248,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     expect(fnNames).toEqual([
       "branches.current",
       "branches.list",
+      "branches.questions",
       "branches.create",
       "branches.checkout",
       "branches.proposeMerge",

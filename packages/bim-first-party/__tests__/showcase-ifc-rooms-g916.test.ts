@@ -39,6 +39,8 @@ it("puts G-916 in the sheet list once, its table read from the rooms and its not
   const note = JSON.stringify(Object.values(model.elements).find((e) => e.id === "note-g916-ifc-rooms") ?? Object.values(model.elements).find((e) => JSON.stringify(e).includes("note-g916-ifc-rooms")));
   expect(note).toMatch(/R-IFC-2: its Qto_SpaceBaseQuantities Height is .*, but its body is .* tall; the body's height is kept/);
   expect(note).toMatch(/R-IFC-3: its outline had 2,400 corners, more than the 2,000 a room here takes; it came in with/);
+  expect(note).toMatch(/FOR A FILE THAT PLACES ITS SITE LOW: This file places its floors .* below the heights it states for them/);
+  expect(Object.values(model.elements).filter((e) => e.kind === "level" && e.name.startsWith("Low site"))).toEqual([]);
 });
 
 it("keeps clear of the rest of the Showcase", () => {

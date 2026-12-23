@@ -2,6 +2,7 @@ import { ALLOCATION_POLICY_LABELS, allocationPolicyOf } from "../../requirements
 import { groupIdOf, isOrganized, organizationOf } from "../../organization/model";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ClassId, FieldProvider, FieldReader, FieldWriter, ObjectClass, Registry, RelationshipResolver } from "../../registry/types";
+import { segmentAxisLengthMm } from "../../routing/geometry";
 import { specOfSize } from "../../routing/pipe/specs";
 import { sizeLabel } from "../../routing/rules";
 import { insulationLabel } from "../../routing/run-insulation";
@@ -417,7 +418,7 @@ const runBaseFields: ProviderField[] = [
     group: "Dimensions",
     read: (el) => {
       if (el.kind !== "run_segment") return null;
-      return Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
+      return segmentAxisLengthMm(el);
     },
   },
   {

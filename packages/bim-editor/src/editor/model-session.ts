@@ -1386,6 +1386,15 @@ export class ModelSession {
         },
         onSaveState: (state) => this.events.onSaveState(state),
         onPresence: (connectionId, presence) => {
+          // Motion goes straight to the animation loop. The hub sends a separate
+          // ordinary roster update on entry, so no React redraw per footstep.
+          if (presence?.activity.kind === 'idle' && presence.activity.walk) {
+            if (presence.actor.id !== this.actor.id && presence.actor.kind === 'human') {
+              this.viewer?.updateWalker(connectionId, { ...presence.actor, pose: presence.activity.walk })
+            }
+            return
+          }
+          this.viewer?.updateWalker(connectionId, null)
           if (presence) this.people.set(connectionId, presence)
           else this.people.delete(connectionId)
           this.events.onPresence(new Map(this.people))
@@ -2968,6 +2977,14 @@ export class ModelSession {
     const limited = limit.binding !== null
     this.client?.publishPresence({ kind: 'dragging_tap', tapId: drag.tapId, s: limit.accepted, limited, binding: limit.binding?.message ?? null })
     return { s: limit.accepted, limited, reason: limit.binding ? (limit.binding.code === 'locked' ? limit.binding.message : operatorMessage(limit.binding.code)) : null }
+  }
+
+  shareWalk(count: (n: number) => void) {
+    const client = this.client
+    if (!client) return
+    return this.viewer?.shareWalk((walk) => {
+      if (client === this.client) client.publishPresence(walk ? { kind: 'idle', walk } : { kind: 'idle' })
+    }, count)
   }
 
   /** Tell everyone what you're doing (e.g. editing a note, which others then can't open). Never a model edit. */

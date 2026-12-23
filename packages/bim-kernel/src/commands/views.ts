@@ -2204,6 +2204,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (view.viewType === "profile" && command.props.profile && command.props.scale === undefined && props.scale !== view.props?.scale) {
           authored.push({ elementId: view.id, field: F.prop("scale"), value: canonicalJson(props.scale) });
         }
+        // Browser filing never changes the drawing window. Recomputing a placed
+        // frame here would move a live table whose rows grew since placement.
+        if (!command.crop && writtenPropKeys.size > 0 && [...writtenPropKeys].every(key => key === "browserGroup" || key === "sortOrder")) break;
         // The window a live diagram fills is what it draws from the model now, not just its own drafting.
         const items = viewContentItems(model, view);
         const syncedScale =

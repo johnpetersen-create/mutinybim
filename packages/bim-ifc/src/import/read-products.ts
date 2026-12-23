@@ -452,6 +452,13 @@ function openingEnum(entity: "IfcDoor" | "IfcWindow", occurrence: ReadEntity, ty
   return stated ? { [row.attribute]: stated } : undefined;
 }
 
+/** The height a storey states for its floor (`Elevation`), mm; null when it states none, or something that isn't a number. */
+function statedElevation(storey: ReadEntity, scale: number): number | null {
+  const v = value(storey.args[9]);
+  const mm = typeof v === "number" ? v * scale : NaN;
+  return Number.isFinite(mm) ? mm : null;
+}
+
 export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource {
   const file = readStep(text);
   const boxSchema = file.schemas.length === 1 ? file.schemas[0]?.toUpperCase() : undefined;
@@ -487,7 +494,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const storeys: ImportStorey[] = all("IFCBUILDINGSTOREY").flatMap((s) => {
     const id = globalIdOf(s);
     if (!id) return [];
-    return [{ sourceId: id, name: str(s.args[2]) ?? str(s.args[7]) ?? "Storey", elevationMm: apply(world(s.args[5]), { x: 0, y: 0, z: 0 }).z }];
+    // A storey the file doesn't place, or places in a way that can't be read, has no placed height to compare.
+    const stated = geo.placementUnread(s.args[5]) === null ? statedElevation(s, scale) : null;
+    const offsetMm = stated === null ? NaN : geo.placement(s.args[5]).o.z - stated;
+    return [{
+      sourceId: id, name: str(s.args[2]) ?? str(s.args[7]) ?? "Storey", elevationMm: apply(world(s.args[5]), { x: 0, y: 0, z: 0 }).z,
+      ...(stated !== null && Number.isFinite(offsetMm) ? { stated: { elevationMm: stated, offsetMm } } : {}),
+    }];
   });
   const storeyIds = new Set(all("IFCBUILDINGSTOREY").map((s) => s.id));
   const parent = new Map<number, number>();

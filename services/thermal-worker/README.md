@@ -35,6 +35,8 @@ Accepts the JSON payload produced by `HttpThermalSolver` (up to 10 MB):
 }
 ```
 
+Set `options.designDayOnly` to `true` for sizing, even when supplying an EPW file. Set it to `false` for a weather-file run and supply both a nonempty `epw` and an epJSON run period. Omitting the flag retains the default behavior of sizing without an EPW and running with weather when one is supplied. The response reports the selected mode in `runMode` (`design_day` or `weather_file`). The HTTP solver requires the worker to confirm that mode whenever weather is involved.
+
 Returns JSON directly consumable by `HttpThermalSolver` and `parseEnergyPlusSummaryOutput`:
 
 ```json
@@ -60,7 +62,7 @@ The file is left out, with a warning, when it is larger than `THERMAL_WORKER_MAX
 | Status | Meaning |
 | --- | --- |
 | `200` | Simulation completed and produced `eplustbl.json` and/or `eplustbl.csv`. |
-| `400` | Invalid JSON body or missing `epJson` object. |
+| `400` | Invalid JSON body, missing `epJson` object or weather-file run without EPW data. |
 | `401` | Missing or invalid Bearer token (when `THERMAL_WORKER_API_KEY` or `THERMAL_WORKER_REQUIRE_AUTH=true` is configured). |
 | `413` | Request body exceeded the 10 MB limit. |
 | `500` | Simulation exited non-zero, timed out, or failed to emit tabular output. |

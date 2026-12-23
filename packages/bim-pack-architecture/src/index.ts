@@ -29,11 +29,13 @@ export {
   type LinkedDoorSymbolKind,
 } from "./linked-plan-display";
 export { ARCHITECTURE_CLASSES } from "./classes";
+export { isCurtainWall } from "./curtain-wall";
+export { mullionValues, type MullionSettings } from "./mullions";
 export { encodeGlazingDividers, readGlazingDividers, type GlazingDividers } from "./glazing-dividers";
 export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_POCKET_KEY, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
 export { sectionalDoorCommands } from "./sectional-placement";
 export { newCasedOpeningValues } from "./opening-dimensions";
-export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, hasGlazedLeaf, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
 export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { RAILING_KIND, RAILING_KIND_ROW, RAILING_STYLE_KEY, RAILING_HEIGHT_KEY, RAILING_POST_SPACING_KEY, RAILING_BALUSTER_SPACING_KEY, RAILING_HANDRAIL_KEY, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, IBC_COMMERCIAL_GUARD_MM, IBC_RESIDENTIAL_GUARD_MM, IBC_MAX_OPENING_MM, DEFAULT_POST_SPACING_MM, DEFAULT_BALUSTER_SPACING_MM, asRailing, encodeRailingPath, parseRailingPath, railingPath, railingPathClosed, railingPathForDrawing, railingPlacementEnd, railingSpec, railingCompliance, railingClassParts, type RailingRecord, type RailingStyle, type RailingSpec, type RailingCompliance } from "./railing";

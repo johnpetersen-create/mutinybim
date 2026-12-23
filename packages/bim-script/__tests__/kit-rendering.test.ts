@@ -585,6 +585,14 @@ describe("bim-script rendering kit", () => {
             lightingPreset: "morning",
           });
 
+          r.walkthroughPreset({
+            id: "v-walk-partner", name: "Walk together", roomName: "Lobby",
+            startOffset: [units.m(3), units.m(-1)], lookDirectionDeg: 180,
+          });
+          expect(() => r.walkthroughPreset({
+            roomName: "Lobby", startOffset: [units.m(6), units.m(0)],
+          })).toThrow(/outside the room/);
+
           const studioWalkId = r.walkthroughPreset({
             id: "v-walk-studio",
             roomId: spaceId,
@@ -629,6 +637,9 @@ describe("bim-script rendering kit", () => {
       expect(lobbyWalk.props?.camera3d?.target.y).toBeCloseTo(3000, 3);
       expect(lobbyWalk.props?.camera3d?.target.z).toBe(1680);
 
+      const partner = model.elements["v-walk-partner"] as ViewElement;
+      expect(partner.props?.camera3d?.eye).toEqual({ x: 8000, y: 2000, z: 1680 });
+      expect(partner.props?.camera3d?.target.x).toBeLessThan(8000);
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
       expect(lobbyWalk.props?.walkProfile).toBeUndefined();
       expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });
@@ -839,7 +850,7 @@ describe("bim-script rendering kit", () => {
             rendering.defineLayerSet(ctx, {
               id: `project.copy_${i}`,
               name: `Copy of ${set.name}`,
-              layers: set.layers.map((l) => ({ material: l.materialId, thickness: units.mm(l.thicknessMm), ...(l.function !== undefined ? { function: l.function } : {}) })),
+              layers: set.layers.map((l) => ({ material: l.materialId, thickness: units.mm(l.thicknessMm), ...(l.function !== undefined ? { function: l.function } : {}), ...(l.studSpace !== undefined ? { studSpace: l.studSpace } : {}) })),
             });
           }
           ctx.report("copied", sets.map((s) => s.id));
@@ -853,6 +864,8 @@ describe("bim-script rendering kit", () => {
       const model = applyOutput(base, out);
       const stucco = copied.indexOf("architecture.ext_wall_stucco_r20");
       expect(layerSetIn(model.elements, `project.copy_${stucco}`)?.layers.map((l) => l.function)).toEqual(["finish", "insulation", "structure", "finish"]);
+      const partition = copied.indexOf("architecture.int_partition_gypsum");
+      expect(layerSetIn(model.elements, `project.copy_${partition}`)?.layers.map((l) => l.studSpace)).toEqual([undefined, true, undefined]);
     });
 
     it("refuses a layer function outside the vocabulary, for a project set and an add-on row alike", async () => {

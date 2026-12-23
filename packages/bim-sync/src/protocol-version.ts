@@ -25,7 +25,7 @@ import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_MEASUREMENTS_FEATURE, UNDERLAYS_CAD_3D_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
-import { PLACEMENT_ANCHORS_FEATURE } from "@permitzip/bim-kernel";
+import { PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
  * Wire protocol version and features (MIGRATION-PLAN §3, "Protocol").
@@ -286,6 +286,7 @@ export const PROTOCOL_FEATURES = {
   annotationTextStyles: ANNOTATION_TEXT_STYLES_FEATURE,
   /** Multi-vertex spline waypoints, arc flip, per-span hash-mark placement, and movable terminal arrow hints on plan views. */
   viewLinkRouting: VIEW_LINK_ROUTING_FEATURE,
+  viewLinkCornerRadius: VIEW_LINK_CORNER_RADIUS_FEATURE,
   /** Structured text parameter values exceeding 400 characters (up to 65536) on fields that declare `maxLength`. */
   partsLongTextValues: PARTS_LONG_TEXT_VALUES_FEATURE,
   /** A part type with more than 24 physical connectors. */
@@ -473,6 +474,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewSchematicDetail,
   PROTOCOL_FEATURES.annotationTextStyles,
   PROTOCOL_FEATURES.viewLinkRouting,
+  PROTOCOL_FEATURES.viewLinkCornerRadius,
   PROTOCOL_FEATURES.partsLongTextValues,
   PROTOCOL_FEATURES.partsExtendedConnectors,
   PROTOCOL_FEATURES.viewAnalysisOverlay,
@@ -599,6 +601,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewSchematicDetail,
   PROTOCOL_FEATURES.annotationTextStyles,
   PROTOCOL_FEATURES.viewLinkRouting,
+  PROTOCOL_FEATURES.viewLinkCornerRadius,
   PROTOCOL_FEATURES.partsLongTextValues,
   PROTOCOL_FEATURES.partsExtendedConnectors,
   PROTOCOL_FEATURES.viewAnalysisOverlay,

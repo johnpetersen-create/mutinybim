@@ -325,6 +325,14 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         typeof opts?.designDayOnly === "boolean"
           ? opts.designDayOnly
           : !annualRequested && runPeriod === undefined && !weatherId && resolvedEpwText === undefined;
+      if (designDayOnly && annualCompileOptions !== undefined) {
+        return {
+          engine: ENERGYPLUS_NATIVE_ENGINE,
+          ...(request.label ? { label: request.label } : {}),
+          status: "failed",
+          error: "An annual run or a calendar period needs weather data. Remove designDayOnly or set it to false.",
+        };
+      }
       const levelIdRaw = readNonEmptyString(opts, "levelId");
       const indoorCoolingTempC = readFiniteNumber(opts, "indoorCoolingTempC");
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
@@ -345,7 +353,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
 
       const compileOptions: EpJsonCompileOptions = {
         ...(levelIdRaw ? { levelId: asElementId(levelIdRaw) } : {}),
-        ...(designDayOnly === false || annualCompileOptions !== undefined ? { runWeatherFilePeriod: true } : {}),
+        runWeatherFilePeriod: !designDayOnly,
         ...(indoorCoolingTempC !== undefined ? { coolingSetpointC: indoorCoolingTempC } : {}),
         ...(indoorHeatingTempC !== undefined ? { heatingSetpointC: indoorHeatingTempC } : {}),
         ...(hvacMode !== undefined ? { hvacMode } : {}),

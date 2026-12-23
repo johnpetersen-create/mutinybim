@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CopyPlus, Trash2 } from 'lucide-react'
-import { quantityText, systemRules, unitSystemOf, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
+import { quantityText, segmentAxisLengthMm, systemRules, unitSystemOf, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
 import { PipeHydraulicsEngine, pipeCarriesLine } from '@permitzip/bim-pack-plumbing'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -56,7 +56,7 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
   const carries = el.kind === 'run_segment' ? pipeCarriesLine(hydraulics, model, el.id) : null
   const rows: [string, string][] = [['System', system?.kind === 'mep_system' ? system.name : el.systemId]]
   if (el.kind === 'run_segment') {
-    const len = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)
+    const len = segmentAxisLengthMm(el)
     const vertical = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01
     rows.push(['Size', sizeLabel(el.size)], ['Length', units === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z, units)])
     if (vertical) rows.push(['To height', feetInches(el.end.z, units)])

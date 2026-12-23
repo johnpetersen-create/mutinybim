@@ -10,6 +10,7 @@ export { mechanismDims, modelDims3, resolvePartModel3 } from "./resolve-3";
 export { float32Ulp } from "./resolve-common";
 export * from "./commands";
 export { previewPartReloadImpact, type PartReloadImpact } from "./reload-impact";
+export { previewTypeChangeImpact, type TypeChangeImpact, type TypeChangeImpactSpec, type TypeChangeInstance, type TypeChangeValue } from "./type-change-impact";
 export * from "./types-table";
 export { connectorPlacementWarnings, partConnectorWarnings, type PlacedConnectorFrame, type PlacementBox } from "./connector-placement";
 export { exampleFloorDrain, exampleFoldingLeaves, exampleRooftopUnit, rectangleOnPlanes } from "./examples";

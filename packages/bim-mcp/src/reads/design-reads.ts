@@ -1,5 +1,6 @@
-import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, authorWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionOutcomeLabel, questionThread, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
+import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionThread, threadEntryWords, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import type { SliceBranchQuestions } from "@permitzip/bim-script";
 import { PACK_READ_POINT, activePackSet } from "@permitzip/bim-kernel/packs";
 import { serviceLinkFacts } from "@permitzip/bim-sync";
 
@@ -123,21 +124,10 @@ const THREAD_LINES = 8;
 
 function threadOf(model: Pick<ModelState, "elements">, q: Question) {
   const entries = questionThread(model.elements, q.id)?.entries ?? [];
-  return entries.slice(-THREAD_LINES).map((e) =>
-    e.kind === "answer"
-      ? (() => {
-          const v = recordValidity(model.elements, e.id);
-          return { who: e.record.answer.author ? authorWords(e.record.answer.author) : e.record.answer.by, did: `answered: ${questionOutcomeLabel(e.record.answer.outcome).toLowerCase()}`, text: e.record.answer.text, at: e.record.answer.at, ...(v.state === "may_not_hold" ? { may_no_longer_hold: v.words } : {}) };
-        })()
-      : {
-          who: authorWords(e.record.reply.author),
-          did: e.record.reply.event ? e.record.reply.event.kind.replace(/_/g, " ") : e.record.reply.statusChange ? `set it ${e.record.reply.statusChange.to.replace(/_/g, " ")}` : "replied",
-          ...(e.record.reply.event?.to ? { to: e.record.reply.event.to.label } : {}),
-          ...(e.record.reply.event?.reason ? { reason: e.record.reply.event.reason } : {}),
-          ...(e.record.reply.text ? { text: e.record.reply.text } : {}),
-          at: e.record.reply.at,
-        },
-  );
+  return entries.slice(-THREAD_LINES).map((e) => {
+    const v = e.kind === "answer" ? recordValidity(model.elements, e.id) : null;
+    return { ...threadEntryWords(e), ...(v?.state === "may_not_hold" ? { may_no_longer_hold: v.words } : {}) };
+  });
 }
 
 /**
@@ -198,6 +188,38 @@ export function questionsList(model: Pick<ModelState, "elements">, which?: "all"
     holding_issue: open.filter((q) => q.blocksIssue).length,
     rows: shown.map((q) => questionRow(model, q, which === "all")),
     ...(which === "all" && submittalsIn(model.elements).length > 0 ? { submittals: submittalsIn(model.elements).length } : {}),
+  };
+}
+
+/** Longest question or reply a summary quotes; a script reads the whole one. */
+const SUMMARY_WORDS = 240;
+const SUMMARY_ABOUT = 5;
+
+/** What the model's other branches say that this one doesn't have, for the summary: who it waits for and where to read on. */
+export function otherBranchQuestions(read: SliceBranchQuestions) {
+  const cut = (words: string) => (words.length > SUMMARY_WORDS ? `${words.slice(0, SUMMARY_WORDS - 3)}...` : words);
+  return {
+    note: read.note,
+    count: read.total,
+    waiting_for_this_branch: read.waiting,
+    rows: read.questions.map((q) => {
+      const last = q.replies.at(-1);
+      return {
+        id: q.id,
+        number: q.number,
+        branch: q.line.name,
+        ...(q.waiting ? { waiting: true } : {}),
+        ...(q.type === "question" ? {} : { type: q.type }),
+        status: q.status,
+        ask_of: q.askOf,
+        ...(q.askedBy ? { asked_by: q.askedBy } : {}),
+        text: cut(q.text),
+        about: q.elementIds.slice(0, SUMMARY_ABOUT),
+        ...(last ? { latest_reply: { branch: last.line.name, who: last.who, did: last.did, ...(last.text ? { text: cut(last.text) } : {}) } } : {}),
+      };
+    }),
+    ...(read.notRead ? { branches_not_read: read.notRead } : {}),
+    read_more: "In a script: reads { branchQuestions: true }, branches.questions(ctx) and documents.replyQuestion.",
   };
 }
 

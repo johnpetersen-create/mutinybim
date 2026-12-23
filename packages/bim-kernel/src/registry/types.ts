@@ -130,6 +130,11 @@ export interface ObjectClass {
   readonly symbolId?: string;
   /** Contract 1.18.0. Its parts are assemblies of separate pieces: sections, elevations and 3D views draw the line where two of a part's solids meet flush. Absent: flush solids read as one body. */
   readonly drawsJoints?: boolean;
+  /**
+   * Its members carry the building over the floor (beams, posts, trusses): a floor plan of another discipline leaves out
+   * one whose lowest point is above the cut (`planCutLeavesOut`). Subclasses inherit it. Absent: only the view range decides.
+   */
+  readonly hiddenAboveCut?: boolean;
 }
 
 export type FieldValueType = "quantity" | "text" | "boolean" | "choice" | "element";

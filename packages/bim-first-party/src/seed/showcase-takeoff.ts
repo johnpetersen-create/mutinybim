@@ -2,6 +2,7 @@
 import { takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
 import { SHELL_CROSSINGS_GROUP } from "./showcase-shell-crossings";
+import { STUD_SPACE_GROUP } from "./showcase-stud-space";
 import { EXCLUDE_PAD_STUDIES } from "./showcase-pad-footing";
 import { CEILING_PLAN_HEADERS_GROUP } from "./showcase-ceiling-plan-headers";
 import { FURNITURE_PLANS_GROUP } from "./showcase-furniture-plans";
@@ -24,7 +25,7 @@ export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 export const EXCLUDE_FRAMING_STUDIES = {
   path: "group_id",
   op: "not_in",
-  value: [WOOD_TRUSS_GROUP, SHELL_CROSSINGS_GROUP, EXCLUDE_STRUCTURAL_ANNOTATION.value, OWN_SECTION_GROUP, SHOWCASE_STEEL_GROUP, EXCLUDE_SECONDARY_GIRDER.value],
+  value: [WOOD_TRUSS_GROUP, SHELL_CROSSINGS_GROUP, STUD_SPACE_GROUP, EXCLUDE_STRUCTURAL_ANNOTATION.value, OWN_SECTION_GROUP, SHOWCASE_STEEL_GROUP, EXCLUDE_SECONDARY_GIRDER.value],
 } as const;
 
 /** The same isolated examples stay out of CAD, wall inventory and both quantity schedules.

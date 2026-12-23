@@ -20,6 +20,9 @@ import {
   partTypeDefinitionSchema,
   partTypeIssues,
   previewPartReloadImpact,
+  previewTypeChangeImpact,
+  type TypeChangeImpact,
+  type TypeChangeImpactSpec,
   type PartReloadImpact,
   type ClearanceZone,
   type ConnectorDisposition,
@@ -85,7 +88,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny } from "./working";
+import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -2109,6 +2113,10 @@ function fixedPoint(frame: ReturnType<typeof planeFrame>, u: number, v: number):
   return [frame.origin[0] + frame.uAxis[0] * u + frame.vAxis[0] * v, frame.origin[1] + frame.uAxis[1] * u + frame.vAxis[1] * v, frame.origin[2] + frame.uAxis[2] * u + frame.vAxis[2] * v];
 }
 
+export type { TypeChangeImpact, TypeChangeImpactSpec, TypeChangeInstance, TypeChangeValue } from "@permitzip/bim-kernel";
+
+const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
+
 export interface PartTypeReloadSpec {
   readonly typeId: string;
   readonly partId: string;
@@ -2186,6 +2194,20 @@ export const parts = {
         typeId: spec.typeId, partId: spec.partId, reason: "The replacement does not read as a native part definition." };
       return previewPartReloadImpact(model, spec.typeId, spec.partId, replacement.data);
     });
+  },
+  /**
+   * Before changing a part type's values: every placed part of the type, with the parameters and
+   * connector flows, voltages and sizes each would read differently, and the parts that
+   * would read the same. Stages nothing.
+   */
+  typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact {
+    assertKnownOptions(spec, TYPE_CHANGE_IMPACT_OPTIONS, "parts.typeChangeImpact");
+    // Every placed part of the type, or the report would understate what the change reaches.
+    const slice = sliceOf(ctx);
+    if (slice && !slice.complete && !sliceHoldsAll(slice, "part")) {
+      throw new ScriptReadError('parts.typeChangeImpact lists every placed part of the type, but this script reads only some parts. Add "part" to reads.kinds (or set reads.all) and run it again.');
+    }
+    return onWorking(ctx, "parts.typeChangeImpact", (model) => previewTypeChangeImpact(model, spec, "parts.typeChangeImpact"));
   },
   /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */
   starterTypes(ctx: ScriptContext, words?: string): readonly LibraryEntry[] {

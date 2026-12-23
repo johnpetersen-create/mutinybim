@@ -10,7 +10,7 @@ import { asElementId, type BimElement, type ElementId, type ModelState, type Vec
 import { workAxes, workingAngleOf } from "../work-frame";
 import { Chain } from "./command-chain";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
-import { connectorSize, isPlumbRiserSegment, isVertical, partConnector, portInfo } from "./geometry";
+import { connectorSize, isPlumbRiserSegment, isVertical, partConnector, portInfo, segmentAxisLengthMm } from "./geometry";
 import { frameShiftMm } from "./levels-across";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { isGravity } from "./pipe/design";
@@ -532,14 +532,7 @@ function described(after: ModelState, prefix: string): Pick<ConnectIntoSourcePla
   const flexSeg = after.elements[`${prefix}-flex`];
   let flex: ConnectIntoSourcePlan["flex"] = null;
   if (flexSeg?.kind === "run_segment" && flexSeg.flex) {
-    const pts = [flexSeg.start, ...flexSeg.flex.path, flexSeg.end];
-    let length = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1];
-      const b = pts[i];
-      if (a && b) length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-    }
-    flex = { lengthMm: Math.round(length) };
+    flex = { lengthMm: Math.round(segmentAxisLengthMm(flexSeg)) };
   }
   return {
     fittings: fittings.map((f) => ({ partDefinitionId: f.family ?? f.fittingType, label: f.label ?? f.family ?? f.fittingType })),

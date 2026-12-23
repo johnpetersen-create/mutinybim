@@ -1,5 +1,5 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, sub3, unit3, worldConnector } from "../geometry";
+import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
 import { isBranchTakeoff } from "../topology";
 import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
@@ -1044,6 +1044,22 @@ export function takeoffRimFit(elements: Elements, f: RunFitting): { hostMm: numb
   return { hostMm: 2 * halfHost, rimMm: 2 * halfRim, marginMm: halfHost - halfRim - offset };
 }
 
+/** Stations occupied by the actual opening or hosted body, including asymmetric and flared rims. */
+export function takeoffRimSpan(elements: Elements, host: RunSegment, f: RunFitting): { start: number; end: number } | null {
+  if (!isBranchTakeoff(f) || f.host?.segmentId !== host.id) return null;
+  const body = fittingBody(elements, f);
+  if (body.lengthMm !== undefined && body.lengthMm > 0) {
+    const half = body.lengthMm / 2;
+    return { start: f.host.s - half, end: f.host.s + half };
+  }
+  const rim = body.tubes[0]?.rings[0];
+  if (!rim) return null;
+  const axis = segmentAxis(host);
+  const center = dot3(sub3(rim.center, host.start), axis);
+  const half = ringReach(rim, axis);
+  return { start: center - half, end: center + half };
+}
+
 /** How far the fitting at the other end of `port`'s link reaches into `seg` there (0 when nothing is linked). */
 export function segmentCutback(elements: Elements, seg: RunSegment, port: "start" | "end"): number {
   const link = seg.links[port];
@@ -1056,15 +1072,7 @@ export function segmentCutback(elements: Elements, seg: RunSegment, port: "start
 /** A segment's straight duct after the fittings at both ends take their share: start, end and length. */
 export function straightPiece(elements: Elements, seg: RunSegment): { start: RunPoint; end: RunPoint; lengthMm: number; cutStart: number; cutEnd: number } {
   if (seg.flex) {
-    // Flex: its whole length along the curve, end to end.
-    const pts = [seg.start, ...seg.flex.path, seg.end];
-    let lengthMm = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1];
-      const b = pts[i];
-      if (a && b) lengthMm += len3(sub3(b, a));
-    }
-    return { start: seg.start, end: seg.end, lengthMm, cutStart: 0, cutEnd: 0 };
+    return { start: seg.start, end: seg.end, lengthMm: segmentAxisLengthMm(seg), cutStart: 0, cutEnd: 0 };
   }
   const axis = sub3(seg.end, seg.start);
   const total = len3(axis);

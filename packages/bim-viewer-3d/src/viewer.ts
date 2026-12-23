@@ -77,6 +77,7 @@ import { matchCamera, orthoZoomFor, type Projection, type ViewCamera } from "./p
 import { makeCameraControls, pinOrbitPoint, zoomFloorFor, type PointZoomControls, type ZoomAnchorQuery } from "./navigation";
 import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
+import { WalkTogether, type Walker, type WalkPose } from "./walk-together";
 import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
 import { NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type ReplacedBySource } from "./reference-replaced";
@@ -449,6 +450,8 @@ export class ModelViewer3D {
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
   private gameWalk = new GameWalkController();
   private gameWalkOn = false;
+  private together: WalkTogether | null = null;
+
   private pendingTeleport: { readonly eye: THREE.Vector3; readonly target: THREE.Vector3 } | null = null;
   private releaseGameWalkMode: (() => void) | null = null;
   private readonly gameWalkListeners = new Set<(active: boolean) => void>();
@@ -895,6 +898,7 @@ export class ModelViewer3D {
     const delta = this.nextFrameDelta();
     if (this.gameWalkOn) {
       if (this.gameWalk.step(delta)) this.renderDirty = true;
+      if (this.together?.step(this.gameWalk, this.perspective, delta)) this.renderDirty = true;
     } else {
       this.stepWalk(delta);
       this.controls.update(delta);
@@ -941,6 +945,8 @@ export class ModelViewer3D {
     if (this.mode === "3d" && cam instanceof THREE.PerspectiveCamera && this.planarReflectionController.activePlaneCount() > 0) {
       this.planarReflectionController.render(this.renderer, this.scene, cam);
     }
+    // Only the interactive frame sees people. Still captures and exports share this scene.
+    if (this.together) this.together.group.visible = true;
     let handled = false;
     if (realisticFrame && this.activeBackend && this.realisticStyle) {
       handled = this.activeBackend.render({
@@ -958,6 +964,7 @@ export class ModelViewer3D {
     if (!handled) {
       this.renderer.render(this.scene, cam);
     }
+    if (this.together) this.together.group.visible = false;
     if (this.cropOutline.object.visible) {
       // The outline sits exactly on the clipping planes; draw it in its own pass with clipping off.
       const planes = this.renderer.clippingPlanes;
@@ -3702,9 +3709,31 @@ export class ModelViewer3D {
     return () => this.walkSpeedListeners.delete(listener);
   }
 
+  /** Attach a single live connection for the current first-person walk. */
+  shareWalk(publish: (pose: WalkPose | null) => void, count: (n: number) => void) {
+    this.endSharedWalk();
+    if (!this.gameWalkOn) return;
+    const walk = new WalkTogether(this.scene, publish, count);
+    this.together = walk;
+    return () => { if (this.together === walk) this.endSharedWalk(); };
+  }
+
+  updateWalker(connection: string, person: Walker | null) {
+    if (!this.together) return;
+    this.together.receive(connection, person);
+    this.renderDirty = true;
+  }
+
+  private endSharedWalk() {
+    this.together?.dispose();
+    this.together = null;
+    this.renderDirty = true;
+  }
+
   private finishGameWalk(): void {
     if (!this.gameWalkOn) return;
     this.gameWalkOn = false;
+    this.endSharedWalk();
     this.releaseGameWalkMode = null;
     this.gameWalk.stop();
     // Sync orbit controls smoothly to wherever the eye ended up so exiting never snaps back.
@@ -3764,6 +3793,10 @@ export class ModelViewer3D {
           rel?.();
         },
         (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
+        (fovDeg, settle) => {
+          this.setFovDeg(fovDeg, { settle });
+          this.renderDirty = true;
+        },
       );
       this.renderDirty = true;
       for (const listener of this.gameWalkListeners) listener(true);

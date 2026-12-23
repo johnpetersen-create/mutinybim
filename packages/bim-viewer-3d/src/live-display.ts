@@ -8,7 +8,7 @@
 import { disciplineTone, displayResolver, elementLook, phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, lookTone, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
-export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string };
+export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string; readonly viewType?: ViewElement["viewType"] };
 
 const SHOWN: ElementDisplay = { visible: true, halftone: false, dashed: false };
 const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false };
@@ -63,13 +63,13 @@ export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, vie
 /**
  * In plan, the live model leaves out what the plan's printed drawing leaves
  * out, by the same tests: work wholly above the view's top or below its
- * bottom (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
+ * bottom, and a roof above its cut (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
  * other disciplines' runs (`leftOutOfDisciplineView`). Null outside plan, or
  * when the view leaves nothing out.
  */
 export function liveViewRangeExcludes(model: ModelState, view: CategoryView | null, planMode: boolean): ((el: BimElement) => boolean) | null {
   if (!planMode || !view?.props) return null;
-  const range = planViewRangeExcludes(model, { viewType: "floor_plan", props: view.props });
+  const range = planViewRangeExcludes(model, { viewType: view.viewType === "ceiling_plan" ? "ceiling_plan" : "floor_plan", props: view.props });
   if (!view.props.discipline) return range;
   return (el) => leftOutOfDisciplineView(view, el) || (range?.(el) ?? false);
 }

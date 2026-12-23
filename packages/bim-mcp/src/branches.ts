@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
-import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
+import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -596,7 +596,7 @@ export interface MergeIntoSessionInput {
   readonly source?: string;
   readonly target: string;
   readonly summary?: string;
-  readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+  readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
   readonly closeSource?: boolean;
   /** true: plan only, nothing saved. */
   readonly preview: boolean;
@@ -644,7 +644,7 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
     target: resolved.target.branchId,
     ...(input.preview ? { preview: true } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
-    ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: [...input.resolutions] } : {}),
+    ...(input.resolutions && input.resolutions.length > 0 ? { resolutions: input.resolutions.map(r => "elementIds" in r ? { choose: r.choose, elementIds: [...r.elementIds] } : r) } : {}),
     ...(input.closeSource ? { closeSource: true } : {}),
     ...(input.expect ? { expect: input.expect } : {}),
   });

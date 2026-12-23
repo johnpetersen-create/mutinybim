@@ -1,6 +1,8 @@
 import { framedLayoutOf } from "../hosting/framed-layout";
 import { outsideWallCut, PLAN_CUT_HEIGHT_MM, planGapsOf, wallOverGaps } from "../hosting/voids";
+import { classFramingOf } from "../kinds/class-solids-point";
 import { resolveElementMaterial } from "../materials";
+import { activeClassRegistry } from "../registry";
 import type { KindPlanGraphicsFace, PlanGraphic } from "../registry/kind-row-faces";
 import type { Vec2 } from "../types";
 import { layerJointPoint, layerJointsOf } from "./layer-joints";
@@ -68,7 +70,7 @@ export const lineJoinPlanGraphics: KindPlanGraphicsFace = (el, ctx) => {
     // Storefront / glazed assembly in plan (AIA / ISO 128): backing mask, thin frame rails, double glazing pane and
     // hollow mullions from the layout the 3D view draws, broken at hosted openings.
     // Returns early so opaque solid-wall cut lines never draw over the glazing or create blobs at wall joins.
-    const layout = framedLayoutOf(ctx.elements, el, "height" in el && typeof el.height === "number" ? el.height : 0, standing);
+    const layout = framedLayoutOf(ctx.elements, el, "height" in el && typeof el.height === "number" ? el.height : 0, standing, classFramingOf(el, ctx.elements, activeClassRegistry()));
     if (layout) {
       const frameHalf = Math.min(j.widthMm * 0.42, 48);
       const glassHalf = Math.min(j.widthMm * 0.14, 14);

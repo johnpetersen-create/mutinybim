@@ -142,6 +142,36 @@ describe("duplicate-footprint", () => {
     }
   });
 
+  it("updates only the proximity messages when the display units change", () => {
+    const m = new Model();
+    m.placeDiffuser("d1", { x: 0, y: 0 });
+    m.placeDiffuser("d2", { x: FT, y: 0 });
+    for (const [id, y] of [["a", 0], ["b", 100]] as const) {
+      m.ok({
+        type: "route_run", idPrefix: id, levelId: "lvl-1", domain: "pipe", elevationMm: 1800,
+        system: { id: id + "-sys", kind: "domestic_cold_water", name: "Test " + id },
+        size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+        points: [{ x: 0, y }, { x: 10 * FT, y }],
+      });
+    }
+    const engine = new LintEngine([DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE]);
+    engine.build(m.head);
+    const read = () => engine.check({ config: config() });
+    const us = read();
+    expect(us).toMatchObject([
+      { rule: "duplicate-run", message: expect.stringContaining(`overlap for 10'-0" within 0'-5 7/8"`) },
+      { rule: "nearby-family", message: expect.stringContaining(`1'-0" apart`) },
+    ]);
+    const changed = m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    engine.advance(m.head, changed);
+    const metric = read();
+    expect(metric).toMatchObject([
+      { rule: "duplicate-run", message: expect.stringContaining("overlap for 3 048 mm within 150 mm") },
+      { rule: "nearby-family", message: expect.stringContaining("305 mm apart") },
+    ]);
+    expect(metric.map((f, i) => ({ ...f, message: us[i]!.message }))).toEqual(us);
+  });
+
   it("reports 825 mm same-family spacing for review, excluding 1 m and above", () => {
     const m = new Model();
     m.placeDiffuser("d1", { x: 0, y: 0 });
@@ -194,7 +224,7 @@ describe("duplicate-footprint", () => {
       return check.check({ config: config() });
     });
     expect(compare(0)).toEqual([]);
-    expect(compare(-3000)).toMatchObject([{ rule: "duplicate-run", message: expect.stringContaining("3000 mm") }]);
+    expect(compare(-3000)).toMatchObject([{ rule: "duplicate-run", message: expect.stringContaining(`9'-10 1/8"`) }]);
   });
 
   it("compares generic parts within one family, including different types", () => {

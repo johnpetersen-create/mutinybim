@@ -11,7 +11,13 @@ import { lineageClientMessageSchemas, type LineageServerMessage } from "./lineag
 export const presenceSchema = z.object({
   actor: actorSchema,
   activity: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("idle") }),
+    // Older hubs strip this optional field and still understand ordinary idle presence.
+    z.object({ kind: z.literal("idle"), walk: z.object({
+      // Scene metres (east, up, south) at the feet, angles in radians.
+      x: z.number().min(-1e8).max(1e8), y: z.number().min(-1e8).max(1e8), z: z.number().min(-1e8).max(1e8),
+      yaw: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-Math.PI / 2).max(Math.PI / 2),
+      eyeHeight: z.number().min(0.1).max(4),
+    }).optional() }),
     z.object({
       kind: z.literal("dragging_tap"),
       tapId: z.string(),

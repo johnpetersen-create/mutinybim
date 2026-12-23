@@ -78,6 +78,7 @@ import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
+import { indoorAirQuality, saveIndoorAirQualityDesign, type IndoorAirQualityReport, type IndoorAirQualitySpec } from "./kit-indoor-air-quality";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -2537,6 +2538,24 @@ export const mechanical = {
       detail: res.run.detail,
       raw: res,
     };
+  },
+
+  /**
+   * Engineered ventilation: a steady contaminant balance over a unit's zones,
+   * and two tests reported apart, IMC 403.2's exception against the 403.3 rate
+   * and ASHRAE 62.1's IAQ procedure limits. Emission rates and outdoor levels
+   * are inputs with their sources. A cleaner with no test for a contaminant
+   * gets no credit, and a missing input is never a pass. The code official has
+   * to accept an engineered design. Needs `mech.indoor_air_quality` in
+   * reads.calc.
+   */
+  indoorAirQuality(ctx: ScriptContext, spec: IndoorAirQualitySpec | { readonly saved: string }): IndoorAirQualityReport {
+    return indoorAirQuality(ctx, spec);
+  },
+
+  /** Keeps an indoor air quality design in the project under a name, to run again with `{ saved: name }`. Gives back the name. */
+  saveIndoorAirQualityDesign(ctx: ScriptContext, name: string, design: IndoorAirQualitySpec): string {
+    return saveIndoorAirQualityDesign(ctx, name, design);
   },
 
   /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */

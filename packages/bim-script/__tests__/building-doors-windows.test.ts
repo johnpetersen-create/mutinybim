@@ -81,6 +81,46 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
     expect(out.kind).toBe("edits");
   });
 
+  it("stores a storefront's mullion settings on the wall or its type, and refuses in words what can't be built", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["wall", "element_type"] },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+        const line = { level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(6000), y: units.mm(0) }, height: units.mm(3000), thickness: units.mm(127) };
+        const front = building.curtainWall(ctx, { ...line, id: "front", mullions: { positions: [units.mm(4000), units.ft(5)], width: units.in(2), transoms: [] } });
+        const values = (id: string) => {
+          const el = ctx.model.get(id);
+          return "values" in el ? el.values : undefined;
+        };
+        expect(values(front)).toMatchObject({
+          "architecture.mullion_positions": "1524, 4000", "architecture.mullion_width": 50.8, "architecture.transom_heights": "none",
+        });
+        building.setMullions(ctx, front, { positions: null, spacing: units.mm(900) });
+        expect(values(front)).not.toHaveProperty(["architecture.mullion_positions"]);
+        expect(values(front)).toHaveProperty(["architecture.mullion_spacing"], 900);
+        ctx.edit({ type: "create_element_type", typeId: "t", name: "Storefront", forKinds: ["wall"], values: { "architecture.wall_function": "CURTAIN" } });
+        building.setMullions(ctx, "t", { transoms: [units.mm(2100)] });
+        expect(values("t")).toHaveProperty(["architecture.transom_heights"], "2100");
+
+        const plain = building.wall(ctx, { ...line, id: "plain", from: { x: units.mm(0), y: units.mm(5000) }, to: { x: units.mm(6000), y: units.mm(5000) } });
+        expect(() => building.setMullions(ctx, plain, { width: units.mm(50) })).toThrow(/not a storefront/);
+        expect(() => building.setMullions(ctx, front, { spacing: units.mm(900), positions: [units.mm(900)] })).toThrow(/not both/);
+        expect(() => building.setMullions(ctx, front, { spacing: units.mm(20) })).toThrow(/at least/);
+        expect(() => building.setMullions(ctx, front, { width: units.mm(900) })).toThrow(/face width/);
+        expect(() => building.setMullions(ctx, front, { positions: [] })).toThrow(/at least one/);
+        expect(() => building.setMullions(ctx, front, { transoms: [units.mm(2100), units.mm(2100)] })).toThrow(/same/);
+      },
+    });
+    const empty: ModelState = { modelId: "mullions", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const out = await runScript(script, {
+      slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+      values: {}, scriptHash: "sha256:mullions",
+    });
+    expect(out.kind).toBe("edits");
+  });
+
   it("writes canonical door operation, swing, hinge, handing, fireRating, flipDoor, and window partitioning", async () => {
     const script = defineScript({
       kind: "layout",
@@ -113,8 +153,8 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
           external: true,
         });
         expect(() => building.door(ctx, {
-          wall: walls.element(1), along: units.ft(14), width: units.ft(4), height: units.ft(7), operation: "double", glazedLeaf: true,
-        })).toThrow(/single swing/);
+          wall: walls.element(1), along: units.ft(14), width: units.ft(4), height: units.ft(7), operation: "sliding_double", glazedLeaf: true,
+        })).toThrow(/door that swings/);
         const dFlip = building.door(ctx, {
           id: "d-flip",
           wall: walls.element(1),

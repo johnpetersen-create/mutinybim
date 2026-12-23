@@ -1,7 +1,7 @@
 /**
  * `@permitzip/bim-script-runner`: runs one MutinyBIM script in a fresh
  * process with the kit's caps. Hosts that run other people's scripts put the
- * two bundled files on a sealed machine (`ContainerScriptRunner` starts one
+ * bundled files on a sealed machine (`ContainerScriptRunner` starts one
  * sealed container per run); `LocalScriptRunner` runs them on this computer
  * for one person's own scripts.
  */

@@ -96,7 +96,7 @@ const hundredths = (mm: number): number => Math.round(mm * 100) / 100;
 
 /** A layer's role matters even if its material and thickness match another layer. */
 function layerKey(layers: readonly MaterialLayer[]): string {
-  return JSON.stringify(layers.map((l) => [l.materialId, hundredths(l.thicknessMm), l.function]));
+  return JSON.stringify(layers.map((l) => [l.materialId, hundredths(l.thicknessMm), l.function, l.studSpace]));
 }
 
 const IFC_CATEGORY_FUNCTIONS: Readonly<Record<string, string>> = { loadbearing: "structure", insulation: "insulation", finish: "finish" };

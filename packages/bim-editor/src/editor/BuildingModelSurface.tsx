@@ -645,6 +645,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setQuestionFocus({ questionId })
     setCoordinationOpen(true)
   }, [])
+  const closeCoordination = useCallback(() => {
+    setCoordinationOpen(false)
+    setQuestionFocus(null)
+  }, [])
   /** One loads engine per open model, advanced from each edit (k2-loads). */
   const [loadsLayer] = useState(() => new LoadsLayer())
   const [sectionOn, setSectionOn] = useState(false)
@@ -5059,6 +5063,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onOpen3dView={(id) => openItem({ kind: 'view', id })}
               walkDropActive={walkDropMode}
               onWalkToggle={handleWalkToggle}
+              walkSession={socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem ? live : null}
             />
           )}
           {walkDropMode && viewer && live3dOpen && (
@@ -5612,21 +5617,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {gameWalking && !showDrawing && !planOpen && (
             <div
-              className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
+              className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[95%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 whitespace-nowrap rounded-xl border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
               data-testid="walk-controls-hud"
               style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2) } : undefined}
             >
-              <span className="font-semibold">WASD / Arrows</span> Move
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Click or Drag</span> Look
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Shift</span> Sprint
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">C</span> Crouch
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Scroll</span> Speed
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Esc</span> Exit
+              <span><strong>WASD / Arrows</strong> Move</span>
+              <span><strong>Move pointer or swipe</strong> Look</span>
+              <span><strong>Click</strong> Lock cursor</span>
+              <span><strong>Pinch</strong> Zoom</span>
+              <span><strong>Wheel</strong> Speed</span>
+              <span><strong>Shift</strong> Sprint</span>
+              <span><strong>C</strong> Crouch</span>
+              <span><strong>Esc</strong> Exit</span>
             </div>
           )}
           {!gameWalking && toolHint && !dragHint && !blocker && (
@@ -5984,9 +5986,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       }
                     }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
-                    onClose={() => setCoordinationOpen(false)}
+                    onClose={closeCoordination}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
-                      setCoordinationOpen(false)
+                      closeCoordination()
                       openMergeReview()
                     } : undefined}
                     questions={{

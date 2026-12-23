@@ -37,6 +37,7 @@ export const priceBookRateSchema = z.object({
   code: z.string().trim().min(1).max(80),
   stageId: z.string().trim().min(1).max(120).nullable(),
   typeKey: z.string().trim().min(1).max(200).nullable(),
+  classId: z.string().trim().min(1).max(200).optional(),
   measure: z.string().regex(/^qto\.[a-z][a-z0-9_]{0,40}$/),
   unit: z.string().trim().min(1).max(20),
   unitRateMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),

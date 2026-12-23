@@ -144,8 +144,11 @@ for c in expected["checks"]:
     elif "allowed" in c:  # every severe message must be one recorded here, as often as recorded
         left = list(c["allowed"])
         extra = [m for m in got if not (m in left and not left.remove(m))]
-        outcome = "PASS" if not extra else "FAIL"
+        reported = measure("eplus.severe")
+        outcome = "PASS" if not extra and reported == len(got) else "FAIL"
         detail = f"{len(got)} severe, {len(extra)} not recorded" + (f": {extra[0][:120]}" if extra else "")
+        if reported != len(got):
+            detail += f" (eplusout.end reports {reported}, eplusout.err contains {len(got)})"
     elif "max" in c:
         outcome = "PASS" if got is not None and got <= c["max"] else "FAIL"
         detail = f"{got} (max {c['max']})"

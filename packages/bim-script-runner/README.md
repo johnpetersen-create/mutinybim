@@ -1,13 +1,21 @@
 # @permitzip/bim-script-runner
 
 Runs one MutinyBIM script in a fresh process with the kit's caps (1 GB of
-memory, 30 s, 2 MB of output) and prints one result. It bundles to two files
+memory, 30 s, 2 MB of output) and prints one result. Build and deploy the entire output directory
 (`src/build.ts`):
 
 - `script-runner.cjs`: reads one request file, starts the script as a fresh
   child process with an empty environment and Node's permission model, and
   prints one JSON line;
-- `script-child.cjs`: the kit, kernel and add-ons, which runs the script.
+- `script-child.cjs`: loads the kit, kernel and add-ons from `script-child.cjs.bundle`.
+  The optional `script-child.cjs.cache` holds V8 code from initializing that bundle
+  before any script runs. Keep it as trusted and read-only as the bundle.
+  V8's `cachedDataVersionTag()` determines which CPU features and flags affect
+  reuse. Changing the heap limit can change that tag on some Node versions.
+  If the tag, Node version, architecture or bundle differs, or V8 rejects
+  the cache, the child compiles the bundle itself.
+  The bundle also carries the solid geometry engine, so a script's clash checks
+  read modeled parts as the host's do. A script can't reach the engine itself.
 
 Three ways to run them:
 
@@ -32,7 +40,7 @@ docker build -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner
 ```
 
 The image is `node:22-bookworm-slim` with npm, npx, corepack and yarn removed,
-plus the two runner files in `/runner`, owned by root and read-only. It runs
+plus the runner files in `/runner`, owned by root and read-only. It runs
 as user 65534 (nobody). Nothing else from MutinyBIM goes in: the build stage
 that bundles the files is thrown away.
 

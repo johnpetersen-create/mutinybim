@@ -3,6 +3,7 @@
 import { type ViewElement, type ViewPropsPatch } from '@permitzip/bim-kernel'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { resolveCircuitGraphics, type CircuitGraphicStyle, type CircuitGraphicsProps, type HashMarkStyle } from '@permitzip/bim-pack-electrical'
+import { WireRadiusField } from '../electrical/WireProperties'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
@@ -109,6 +110,18 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
             {disabledHint ?? (defaulted ? `${hint} ${view.props?.discipline === 'electrical' ? 'Electrical plans draw arcs unless you pick otherwise.' : 'Plans of other disciplines draw none unless you pick a style.'}` : hint)}
           </FieldDescription>
         </Field>
+        {resolved.style === 'chamfered' && (
+          <WireRadiusField
+            key={view.id + ':' + resolved.chamferRadiusMm}
+            scope="view"
+            value={resolved.chamferRadiusMm}
+            disabled={!canEdit}
+            onChange={(mm) => {
+              const { chamferRadiusMm: _old, ...rest } = current
+              set({ circuitGraphics: mm === null ? rest : { ...rest, chamferRadiusMm: mm } }, 'change default wire radius')
+            }}
+          />
+        )}
         {([
           ['showCircuits', 'Branch power lines', 'branch power lines', 'Draw branch power wires and home runs. Turn off with Switch legs on for a dedicated lighting controls schematic plan.', resolved.showCircuits],
           ['homeRuns', 'Home runs', 'home runs', 'An arrow and the source tag (L1-1) on the device nearest the source. Drag its tip, shaft or label on the plan to adjust.', resolved.homeRuns],
@@ -215,6 +228,7 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
                     Object.entries(current.hints ?? {}).map(([id, h]) => [
                       id,
                       {
+                        ...(h.chamferRadiiMm ? { chamferRadiiMm: h.chamferRadiiMm } : {}),
                         ...(h.priority !== undefined ? { priority: h.priority } : {}),
                         ...(h.mwbcGroup !== undefined ? { mwbcGroup: h.mwbcGroup } : {}),
                       },

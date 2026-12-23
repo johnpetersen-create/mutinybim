@@ -749,7 +749,7 @@
       "panel": 2
     },
     "packages/bim-kernel/src/routing/fitting-commands.ts": {
-      "duct": 46,
+      "duct": 45,
       "drainage": 3,
       "gas": 2,
       "conduit": 1,

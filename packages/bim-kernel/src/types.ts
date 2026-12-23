@@ -163,6 +163,11 @@ export interface MaterialLayer {
   readonly materialId: string;
   readonly thicknessMm: number;
   readonly function?: MaterialLayerFunction;
+  /**
+   * Contract 1.23.0. True: framing members with open or insulated space between them, so a post, a pipe or a box can
+   * stand in this layer. False: solid, whatever its material. Absent: see `isStudSpaceLayer`.
+   */
+  readonly studSpace?: boolean;
 }
 
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */

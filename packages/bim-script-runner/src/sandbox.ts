@@ -1,5 +1,5 @@
 /**
- * Sealed scripts on Linux: the open runner's two bundled files
+ * Sealed scripts on Linux: the open runner's bundled files
  * (`@permitzip/bim-script-runner`, the same ones a host app and the local
  * tool server run), started for each run inside a locked box on this
  * machine.
@@ -36,7 +36,7 @@ import { RUNNER_CONTRACT, type DiscoveryRequest, type RunnerLimits, type ScriptR
 import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
 import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
-/** Where the image keeps the runner's two files, root-owned and read-only. */
+/** Where the image keeps the runner's files, root-owned and read-only. */
 export const DEFAULT_RUNNER_DIR = "/usr/local/lib/mutinybim/script-runner";
 
 const BOX_RUNNER = "/runner";
@@ -50,7 +50,7 @@ const PROBE_RETRY_MS = 5 * 60_000;
 export type SandboxAvailability = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface ScriptSandboxOptions {
-  /** Holds script-runner.cjs and script-child.cjs (DEFAULT_RUNNER_DIR in the image). */
+  /** Holds script-runner.cjs and the script child files (DEFAULT_RUNNER_DIR in the image). */
   readonly runnerDir: string;
   /** Request files go here, one per run, removed after it. */
   readonly workDir: string;
@@ -264,7 +264,7 @@ export class ScriptSandbox {
       if (!existsSync(file)) return { ok: false, reason: `${what} isn't installed (${file})` };
     }
     if (!this.options.bindCurrentNode && !this.node.startsWith("/usr/")) return { ok: false, reason: `Node must live under /usr to run in the script box (it is at ${this.node})` };
-    for (const file of [SCRIPT_RUNNER_FILE, SCRIPT_CHILD_FILE]) {
+    for (const file of [SCRIPT_RUNNER_FILE, SCRIPT_CHILD_FILE, SCRIPT_CHILD_FILE + ".bundle"]) {
       if (!existsSync(path.join(this.options.runnerDir, file))) return { ok: false, reason: `the script runner isn't built (${path.join(this.options.runnerDir, file)} is missing)` };
     }
     const requestFile = this.requestFile("probe");

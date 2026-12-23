@@ -60,6 +60,8 @@ export interface ApplyAccess {
   readonly branch: string | null;
   readonly script: boolean;
   readonly privateNotes: boolean;
+  /** Other lines of the model whose questions the call read (`reads.branchQuestions`), by id. */
+  readonly lines?: readonly string[];
 }
 
 interface Running {
@@ -84,6 +86,12 @@ const current = new AsyncLocalStorage<Running>();
 export function pinApplyAccess(access: ApplyAccess): void {
   const running = current.getStore();
   if (running) running.access ??= access;
+}
+
+/** The call also read questions on these lines: a replay needs them readable too. */
+export function pinApplyLines(lines: readonly string[]): void {
+  const running = current.getStore();
+  if (running?.access && !running.access.lines) running.access = { ...running.access, lines };
 }
 
 /** Inside an apply: what it waits for now (the gate and the edit say it). */

@@ -26,7 +26,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { PointReadsBuilder } from "./point-reads-idle";
-import type { ClientMessage, Presence, ServerMessage } from "./protocol";
+import { presenceSchema, type ClientMessage, type Presence, type ServerMessage } from "./protocol";
 import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./protocol-version";
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
@@ -821,9 +821,11 @@ export class SyncClient implements SyncAdapter {
         }
         return;
       }
-      case "presence":
-        this.events.onPresence?.(msg.connectionId, msg.presence);
+      case "presence": {
+        const parsed = presenceSchema.safeParse(msg.presence);
+        if (parsed.success && typeof msg.connectionId === "string") this.events.onPresence?.(msg.connectionId, parsed.data);
         return;
+      }
       case "left":
         this.events.onPresence?.(msg.connectionId, null);
         for (const channel of this.scheduleChannels) channel.left(msg.connectionId);
