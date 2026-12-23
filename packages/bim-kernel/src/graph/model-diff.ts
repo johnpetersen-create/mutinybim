@@ -137,6 +137,15 @@ function collectFieldDiffs(
 }
 
 /**
+ * The changes to one record a person reads, without the import's check value (`provenance.ifcSetsOf`): a command that
+ * renews it changes nothing a person can judge. It stays when it is all that changed, so no changed record goes unnamed.
+ */
+export function withoutImportCheckValue<T>(changes: readonly T[], pathOf: (change: T) => string): readonly T[] {
+  const readable = changes.filter((c) => pathOf(c) !== "provenance.ifcSetsOf");
+  return readable.length > 0 ? readable : changes;
+}
+
+/**
  * Compares two element maps (for example from a `state_at` branch compare or
  * two `ModelState` heads). Private notes are stripped fail-closed before any
  * comparison runs.
@@ -176,8 +185,10 @@ export function compareModelSnapshots(
 
     const cleanBefore = withoutPrivateNote(rawBefore!, null);
     const cleanAfter = withoutPrivateNote(rawAfter!, null);
-    const fields: ElementFieldDiff[] = [];
-    collectFieldDiffs(cleanBefore, cleanAfter, "", fields, maxFields);
+    const found: ElementFieldDiff[] = [];
+    // One more than fits, in place of the check value left out.
+    collectFieldDiffs(cleanBefore, cleanAfter, "", found, maxFields + 1);
+    const fields = withoutImportCheckValue(found, (f) => f.path).slice(0, maxFields);
     if (fields.length > 0) {
       modified.push({ id, kind: cleanAfter.kind, label: recordLabel(cleanAfter), status: "modified", fields });
     }

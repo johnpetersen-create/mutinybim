@@ -170,6 +170,27 @@ export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = [
   return hash64(canonicalJson(fields));
 }
 
+/**
+ * The element without the group, phases and construction stage it is assigned to. They say nothing of its shape, and no
+ * import has any when it stamps an element: it is given its group and phase after, and its stage only by a person.
+ */
+export function withoutGroupPhasesAndStage(el: BimElement): BimElement {
+  const staged: BimElement & { readonly constructionStageId?: string } = el;
+  if (staged.groupId === undefined && staged.phaseCreated === undefined && staged.phaseDemolished === undefined && staged.constructionStageId === undefined) return el;
+  const { groupId: _group, phaseCreated: _created, phaseDemolished: _demolished, constructionStageId: _stage, ...rest } = staged;
+  return rest as BimElement;
+}
+
+/**
+ * Whether the element's kept quantity sets, and the sizes among its kept properties, still describe it: it is as it
+ * landed, with the same openings in it, whatever group, phase or construction stage it is in now. Ask this before
+ * showing or writing a kept quantity. To know whether it was given another group, phase or stage too, ask
+ * `keptSetsCurrent`.
+ */
+export function keptQuantitiesHold(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
+  return keptSetsCurrent(withoutGroupPhasesAndStage(el), elements);
+}
+
 /** The kept-set list an element stores, shared sets by reference. */
 function storedEntries(el: BimElement | undefined): readonly IfcKeptSetEntry[] {
   if (!el || !("provenance" in el) || !el.provenance) return [];
@@ -206,8 +227,11 @@ export function keptSetsOf(el: BimElement | undefined, elements?: Readonly<Recor
 }
 
 /**
- * Whether the element still is what it was when it landed, with the same openings in it, so its kept quantity sets
- * (and the sizes among its kept properties) still describe it. `elements` is the model the element is in.
+ * Whether the element's own fields, and the openings cut in it, are what they were when it landed. `elements` is the
+ * model the element is in. The strict check, for telling an element nobody changed: its group, phases and construction
+ * stage count, also a group or phase it was given on landing. It doesn't see its lock, how settled its values are
+ * (`valueBasis`), its provenance, a rename of its level, what in an opening doesn't shape the hole (its phase, its mark),
+ * or a change that was put back. To know whether its kept quantities still describe it, ask `keptQuantitiesHold`.
  */
 export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
   if (!("provenance" in el)) return false;

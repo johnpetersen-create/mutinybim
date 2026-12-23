@@ -10,6 +10,7 @@ import { tiedHeightMm, tiedToAny, topTieOf, withTiedHeight } from "../placement/
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { peerReads } from "../elements/feature";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { hostedCuts, keptQuantitiesHold, keptSetsFingerprint, withoutGroupPhasesAndStage } from "../import/kept-sets";
 
 /** How a refusal names an element: its kind and id (wall arch-wall-3). */
 const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())} ${el.id}`;
@@ -282,6 +283,18 @@ export function renameLevelReferences(el: BimElement, from: string, to: string):
   return next;
 }
 
+/**
+ * `next`, which is `current` with its level's new name in it, stamped as still what it was when it landed if `current`
+ * was: a renamed level is no edit of an imported element, so the quantities it kept from its file still describe it.
+ * The stamp leaves out its group, phases and construction stage, as the import's does, so the strict check still sees those.
+ * One that was edited keeps its old stamp and stays edited. The openings it hosts are read from `before`, the model as
+ * it was before the command, so the order the records are written in doesn't matter.
+ */
+function withKeptSetsRenewed(current: BimElement, next: BimElement, before: ModelState["elements"]): BimElement {
+  if (!("provenance" in next) || !next.provenance || !keptQuantitiesHold(current, before)) return next;
+  return { ...next, provenance: { ...next.provenance, ifcSetsOf: keptSetsFingerprint(withoutGroupPhasesAndStage(next), hostedCuts(before, next.id)) } };
+}
+
 interface LevelChange {
   readonly level: Level;
   readonly name: string;
@@ -359,7 +372,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
         const next = renameLevelReferences(current, from, c.name);
         if (!next) continue;
         reader.get(el.id);
-        working[el.id] = next;
+        working[el.id] = withKeptSetsRenewed(current, next, reader.model.elements);
         touched.push(el.id);
       }
     }
