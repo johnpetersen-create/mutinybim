@@ -15,10 +15,10 @@ const SHOWN = 50;
 function placementOf(text: string | undefined): BasePlacement | undefined {
   if (text === undefined) return undefined;
   const parts = text.split(",").map((v) => (v.trim() === "" ? NaN : Number(v)));
-  const [x, y, z, rotationDeg] = parts;
+  const [x = NaN, y = NaN, z = NaN, rotationDeg = NaN] = parts;
   if (parts.length !== 4 || !parts.every(Number.isFinite)) throw new BaseExportUsage("--base-placement takes four numbers: x,y,z in metres, then degrees (12.5,-3,0,30).");
   // The app stores the link's place in metres and turns it into millimetres the same way.
-  return { dx: x! * 1000, dy: y! * 1000, dz: z! * 1000, rotationDeg: rotationDeg! };
+  return { dx: x * 1000, dy: y * 1000, dz: z * 1000, rotationDeg };
 }
 
 export async function exportOntoBase(io: MutinyIo, p: Parsed, out: Out, readModel: () => ModelState | Promise<ModelState>): Promise<number> {

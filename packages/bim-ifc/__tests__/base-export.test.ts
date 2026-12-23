@@ -314,12 +314,12 @@ describe("a change it can't write stops the export and names the object", () => 
     ["a value", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { values: { ...(Reflect.get(w, "values") as object), color: "red" } }); }, /IfcWall "Wall A".*changed: color/],
     ["a class a person set", (x) => patchOf(x, find(x, "component").id, { classId: "arch.casework", classSource: undefined }), /Table.*changed: classId/],
     ["a field nobody knows yet", (x) => patchOf(x, find(x, "component").id, { zzNew: 1 }), /Table.*changed: zzNew/],
-    ["a kept property", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { provenance: { ...(Reflect.get(w, "provenance") as object), ifcSets: [] } }); }, /1 of the \d+ imported objects[^]*IfcWall "Wall A".*changed: provenance/],
+    ["a kept property", (x) => { const w = byName(x, text, "Wall A"); return patchOf(x, w.id, { provenance: { ...(Reflect.get(w, "provenance") as object), ifcSets: [] } }); }, /1 of the \d+ imported objects[^]*IfcWall "Wall A".*differs in: provenance/],
     ["a level at another height", (x) => { const l = Object.values(x.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))!; return patchOf(x, l.id, { elevationMm: 3600 }); }, /level "Level 2".*changed: elevationMm; used by .*Diffuser/],
     ["a type several objects use", (x) => { const t = Object.values(x.elements).find((e) => e.kind === "part_type")!; return patchOf(x, t.id, { zz: 1 }); }, /part type.*changed: zz; used by .*Diffuser/],
     ["a copy", (x) => ({ ...x, elements: { ...x.elements, copy: { ...find(x, "part"), id: "copy" } as BimElement } }), /Diffuser.*a copy \(copy\)/],
     ["a copy whose original is gone", (x) => { const p = find(x, "part"); return without({ ...x, elements: { ...x.elements, copy: { ...p, id: "copy" } as BimElement } }, p.id); }, /Diffuser.*a copy \(copy\)/],
-    ["a new wall", (x) => ({ ...x, elements: { ...x.elements, w9: { ...byName(x, text, "Wall B"), id: "w9", provenance: undefined } as unknown as BimElement } }), /wall \(w9\): new in the model/],
+    ["a new wall", (x) => ({ ...x, elements: { ...x.elements, w9: { ...byName(x, text, "Wall B"), id: "w9", provenance: undefined } as unknown as BimElement } }), /wall \(w9\): in the model, but not in the file/],
     ["an object the file doesn't give", (x) => ({ ...x, elements: { ...x.elements, "imp.v1.other": { ...find(x, "component"), id: "imp.v1.other", provenance: undefined } as unknown as BimElement } }), /imp\.v1\.other.*this file doesn't give/],
     ["a connection", (x) => ({ ...x, connections: [{ id: "c1", a: { elementId: find(x, "part").id, end: "start" }, b: { elementId: find(x, "component").id, end: "end" } }] as unknown as ModelState["connections"] }), /Diffuser.*newly connected to.*Table/],
   ];
@@ -444,6 +444,202 @@ describe("the wrong file, or the right one placed elsewhere", () => {
   });
 });
 
+describe("every plan point of a moved object shifts alike", () => {
+  const RING = [[0, 0], [5000, 0], [5000, 4000], [0, 4000]] as const;
+  const HOLE = [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]] as const;
+  const text = scene("mm", (t) => {
+    const ring = (pts: readonly (readonly [number, number])[]) => t.add("IFCPOLYLINE", `(${[...pts, pts[0]!].map(([x, y]) => `#${t.pt(x, y)}`).join(",")})`);
+    const profile = t.add("IFCARBITRARYPROFILEDEFWITHVOIDS", `.AREA.,$,#${ring(RING)},(#${ring(HOLE)})`);
+    t.product("Level 1", "IFCCOVERING", "Board", [500, 20_000, 0], t.body([t.extrude(profile, 20, t.axis3([0, 0, 2700]))]), ".CEILING.");
+  });
+  const ceiling = (m: ModelState) => find(m, "ceiling") as BimElement & { readonly outline: readonly { x: number; y: number }[]; readonly holes: readonly (readonly { x: number; y: number }[])[] };
+  const by = (pts: readonly { x: number; y: number }[], x: number) => pts.map((p) => ({ x: p.x + x, y: p.y }));
+
+  it("a ceiling whose outline moved and its hole didn't: stops", () => {
+    const m = imported(text);
+    const c = ceiling(m);
+    expect(c.holes).toHaveLength(1);
+    expect(refusal(run(m, { type: "edit_ceiling", ceilingId: c.id, outline: by(c.outline, 100) } as Command), text)).toMatch(/IfcCovering "Board".*changed: outline/);
+  });
+
+  it("a ceiling whose outline and hole moved alike: a plain move", () => {
+    const m = imported(text);
+    const c = ceiling(m);
+    const r = back(run(m, { type: "edit_ceiling", ceilingId: c.id, outline: by(c.outline, 100), holes: c.holes.map((h) => by(h, 100)) } as Command), text);
+    expect(went(text, textFrom(r))).toEqual({ Board: [100, 0, 0, 0, 0] });
+    expect(refusal(run(m, { type: "edit_ceiling", ceilingId: c.id, holes: c.holes.map((h) => by(h, 100)) } as Command), text)).toMatch(/"Board".*changed: holes/);
+  });
+
+  it.each([
+    ["a ceiling", "ceiling", { reference: { x: 1, y: 1 } }, "reference"],
+    ["a ceiling's tile grid", "ceiling", { grid: { spacingXMm: 600, spacingYMm: 600, origin: { x: 1, y: 1 } } }, "grid"],
+    ["a wall", "wall", { corner: { x: 1, y: 1 } }, "corner"],
+    ["a table", "component", { corner: { x: 1, y: 1 } }, "corner"],
+  ])("%s that got another point as well as moving: stops", (_name, kind, extra, key) => {
+    const m = imported(text);
+    const el = find(m, kind);
+    const point = Reflect.has(el, "outline") ? patchOf(m, el.id, { outline: by((el as unknown as { outline: { x: number; y: number }[] }).outline, 100), holes: ceiling(m).holes.map((h) => by(h, 100)) }) : move(m, el, 100, 0);
+    expect(refusal(patchOf(point, el.id, extra), text)).toMatch(new RegExp(`changed: .*${key}`));
+  });
+
+  it.each(["component", "part"])("a %s whose position got something else than a new x and y: stops", (kind) => {
+    const m = imported(text);
+    const el = find(m, kind);
+    const position = Reflect.get(el, "position") as object;
+    expect(refusal(patchOf(m, el.id, { position: { ...position, z: 250 } }), text)).toMatch(/changed: position/);
+    expect(refusal(patchOf(move(m, el, 100, 0), el.id, { position: { x: 5, y: 5, z: 250 } }), text)).toMatch(/changed: position/);
+  });
+});
+
+describe("the model's own records the file has something for", () => {
+  const text = scene();
+
+  it("a renamed level that one of the file's storeys became: says the file keeps its own name", () => {
+    // Nothing the import keeps names the level here, so when it got its name can't be told.
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.product("Level 1", "IFCFURNISHINGELEMENT", "Table", [4000, 2000, 0], t.body([t.extrude(t.rect(1800, 900), 750)]));
+    const alone = t.text();
+    const r = back(run(imported(alone), { type: "update_level", levelId: "L1", name: "Ground" } as Command), alone);
+    expect(textFrom(r)).toBe(alone);
+    expect(r.report.warnings.join("\n")).toContain('Level "Ground" is "Level 1" in the file. The file keeps its own.');
+    expect(back(imported(alone), alone).report.warnings.join("\n")).not.toContain('Level "');
+  });
+
+  it("a renamed level that imported walls name: stops and names it", () => {
+    expect(refusal(run(imported(text), { type: "update_level", levelId: "L1", name: "Ground" } as Command), text)).toMatch(/The likely reason is a level.*: level "Ground" is called "Level 1" in the file\. Undo that/);
+  });
+
+  it("two levels with one name: the one the import used is meant", () => {
+    const m = imported(text);
+    const r = back({ ...m, elements: { ...m.elements, L9: { ...m.elements["L1"], id: "L9", elevationMm: 90_000 } as BimElement } }, text);
+    expect(r.report.warnings.join("\n")).toMatch(/1 level with nothing on it isn't in the file: Level 1/);
+    expect(r.report.warnings.join("\n")).not.toContain('Level "');
+  });
+
+  it("grid lines, new or older than the import: stops and names them", () => {
+    const m = imported(text);
+    const line = (id: string, label: string, a: readonly [number, number], b: readonly [number, number]) => ({ id, kind: "grid", version: 1, authoredRev: {}, label, start: { x: a[0], y: a[1] }, end: { x: b[0], y: b[1] } }) as unknown as BimElement;
+    const lines = [line("g1", "1", [0, 0], [0, 9000]), line("g2", "2", [5000, 0], [5000, 9000]), line("ga", "A", [0, 0], [9000, 0]), line("gb", "B", [0, 5000], [9000, 5000])];
+    const words = refusal({ ...m, elements: { ...m.elements, ...Object.fromEntries(lines.map((l) => [l.id, l])) } }, text);
+    for (const l of lines) expect(words).toContain(`(${l.id}): in the model, but not in the file`);
+    // A view beside them isn't in any IFC export, so it isn't named.
+    const view = { id: "v1", kind: "view", version: 1, authoredRev: {}, name: "Plan", viewType: "plan", cropMin: { x: 0, y: 0 }, cropMax: { x: 1, y: 1 } } as unknown as BimElement;
+    const both = refusal({ ...m, elements: { ...m.elements, v1: view, ...Object.fromEntries(lines.map((l) => [l.id, l])) } }, text);
+    expect(both).toContain("(g1)");
+    expect(both).not.toContain("v1");
+  });
+
+  it("the site's true north: stops and says it may be older than the import", () => {
+    const m = run(imported(text), { type: "set_true_north", angleDeg: 20 } as Command);
+    expect(refusal(m, text)).toMatch(/site.*true north.*before or after the import/);
+  });
+});
+
+describe("untouched objects that don't read back: says what probably caused it", () => {
+  const text = scene("mm", (t, _k, ids) => t.pset("Pset_Own", [ids.a!, ids.b!, ids.table!, ids.diffuser!], { Kind: "x" }));
+
+  it("the model's own level was moved after the import: names the level, and doesn't blame the file first", () => {
+    const words = refusal(run(imported(text), { type: "update_level", levelId: "L1", elevationMm: 400 } as Command), text);
+    expect(words).toMatch(/don't read back.*The likely reason is a level changed after the import.*: level "Level 1" is at 400 mm, and the file has it at 0 mm/);
+    expect(words).not.toContain("changed: ");
+  });
+
+  it("a level the file calls something else: names it both ways, and its height", () => {
+    const other = text.replace("'Level 1'", "'Floor 0'");
+    expect(other).not.toBe(text);
+    const m = imported(other);
+    expect(textFrom(back(m, other))).toBe(other);
+    expect(refusal(run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command), other)).toContain('level "Ground" is called "Floor 0" in the file');
+    // Renamed on the level alone: the walls still say what it was called.
+    expect(refusal(patchOf(m, "L1", { name: "Ground" }), other)).toContain('level "Ground" was called "Level 1"');
+    expect(refusal(run(m, { type: "update_level", levelId: "L1", elevationMm: 400 } as Command), other)).toContain('level "Level 1" is at 400 mm, and the file has it at 0 mm');
+  });
+
+  it("that level was deleted", () => {
+    expect(refusal(without(imported(text), "L1"), text)).toMatch(/The likely reason is a level.*the level that was "Level 1" in the file \(L1\) is gone/);
+  });
+
+  /** A material whose colour the file states. */
+  function colour(t: IfcText, name: string, rgb: string): number {
+    const m = t.add("IFCMATERIAL", `'${name}',$,$`);
+    const shade = t.add("IFCSURFACESTYLESHADING", `#${t.add("IFCCOLOURRGB", `$,${rgb}`)},$`);
+    const item = t.add("IFCSTYLEDITEM", `$,(#${t.add("IFCSURFACESTYLE", `'${name}',.BOTH.,(#${shade})`)}),$`);
+    t.add("IFCMATERIALDEFINITIONREPRESENTATION", `$,$,(#${t.add("IFCSTYLEDREPRESENTATION", `#${t.context},'Style','Material',(#${item})`)}),#${m}`);
+    return m;
+  }
+
+  /** Wall A has two coloured layers, and wall B one plain coloured material. */
+  const coloured = scene("mm", (t, _k, ids) => {
+    const layers = [[colour(t, "Brick", "0.7,0.2,0.1"), 90], [colour(t, "Block", "0.5,0.5,0.4"), 110]].map(([m, mm]) => `#${t.add("IFCMATERIALLAYER", `#${m},${mm},.F.,$,$,$,$`)}`);
+    const set = t.add("IFCMATERIALLAYERSET", `(${layers.join(",")}),'Brick wall',$`);
+    t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.a}),#${t.add("IFCMATERIALLAYERSETUSAGE", `#${set},.AXIS2.,.POSITIVE.,-100.,$`)}`);
+    t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.b}),#${colour(t, "Concrete", "0.6,0.6,0.6")}`);
+  });
+  /** As an import before colours were read left it: materials grey and unmarked, plain ones not named by their elements. */
+  function greyed(m: ModelState, which: "layers" | "plain"): ModelState {
+    return { ...m, elements: Object.fromEntries(Object.values(m.elements).map((e) => {
+      const rec = e as unknown as Record<string, unknown> & { entry?: Record<string, unknown>; values?: Record<string, unknown> };
+      const { displayColorOnly, ...entry } = rec.entry ?? {};
+      if (which === "layers" && displayColorOnly && entry.name !== "Concrete") return [e.id, { ...rec, entry: { ...entry, color: "#a6a6a6" } }];
+      const { "material.id": plain, ...values } = rec.values ?? {};
+      return [e.id, which === "plain" && plain ? { ...rec, values } : rec];
+    })) as unknown as ModelState["elements"] };
+  }
+
+  it.each(["layers", "plain"] as const)("imported before material colours were read (%s): one message, and what to do", (which) => {
+    const m = imported(coloured);
+    expect(textFrom(back(m, coloured))).toBe(coloured);
+    const old = greyed(m, which);
+    expect(old).not.toEqual(m);
+    const words = refusal(old, coloured);
+    expect(words).toMatch(/^An older version of MutinyBIM probably imported this file, before material colours were read: \d.*no file was written\. Import the original again into a new model/);
+    expect(words).not.toMatch(/changed: |only moved objects can/);
+  });
+
+  it("one object whose material a person took away isn't taken for an older import", () => {
+    const two = scene("mm", (t, _k, ids) => t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.a},#${ids.b}),#${colour(t, "Concrete", "0.6,0.6,0.6")}`));
+    const m = imported(two);
+    const wall = byName(m, two, "Wall B");
+    const { "material.id": had, ...values } = (wall as unknown as { values: Record<string, unknown> }).values;
+    expect(had).toBeDefined();
+    expect(refusal(patchOf(m, wall.id, { values }), two)).toMatch(/^1 change can't[^]*"Wall B".*changed: material\.id/);
+  });
+
+  it("a material a person recoloured isn't taken for an older import", () => {
+    const m = imported(coloured);
+    const brick = Object.values(m.elements).find((e) => e.kind === "service_catalog" && JSON.stringify(e).includes('"Brick"'))!;
+    expect(refusal(patchOf(m, brick.id, { entry: { ...(brick as unknown as { entry: object }).entry, color: "#a6a6a6" } }), coloured)).toMatch(/^1 change can't[^]*material "Brick": changed: color/);
+  });
+
+  it("many objects that miss the same thing: an older version, or an edited file", () => {
+    const m = imported(text);
+    const all = (fields: object) => ({ ...m, elements: Object.fromEntries(Object.values(m.elements).map((e) => {
+      const rec = e as unknown as { provenance?: { ifcSets?: unknown; ifcGlobalId?: string }; values?: object };
+      return [e.id, rec.provenance?.ifcSets && rec.provenance.ifcGlobalId ? { ...rec, provenance: { ...rec.provenance, ifcSetsOf: "older" }, ...fields } : e];
+    })) as unknown as ModelState["elements"] });
+    // Where they are, or which layer set they use, also differs in another file or after an edit in the model.
+    for (const fields of [{ elevationMm: 5 }, { values: { "material.layer_set": "x" } }]) expect(refusal(all(fields), text)).toMatch(/^\d of the \d+ imported objects still in the model don't read back/);
+    expect(refusal(all({ extra: 1 }), text)).toMatch(/^An older version of MutinyBIM probably imported this file, or the file was edited since: \d objects \(extra\) differ from it in the same way.*Import the original again/);
+  });
+});
+
+describe("what was deleted", () => {
+  it("a level, a type and a property set the import made are named", () => {
+    const text = scene();
+    const m = imported(text);
+    const kinds = ["level", "part_type", "ifc_set"];
+    const ids = Object.values(m.elements).filter((e) => e.id.startsWith("imp.") && kinds.includes(String(e.kind)));
+    expect(new Set(ids.map((e) => String(e.kind)))).toEqual(new Set(kinds));
+    for (const el of ids) {
+      const r = back(without(m, el.id), text);
+      expect(textFrom(r)).toBe(text);
+      expect(r.report.warnings.join("\n")).toMatch(/no longer in the model/);
+      expect(r.report.warnings.join("\n")).toContain(el.id);
+    }
+  });
+});
+
 describe("the materials and layer sets the import made", () => {
   /** Wall A of 90 brick and 110 of a material with no name. */
   const layered = scene("mm", (t, _k, ids) => {
@@ -467,6 +663,22 @@ describe("the materials and layer sets the import made", () => {
     ["Brick", { color: "#ff0000" }, 'material "Brick": changed: color'],
   ])("%s edited to %j: stops and names it", (name, fields, said) => {
     expect(refusal(edit(imported(layered), name, fields), layered)).toContain(said);
+  });
+
+  it("a deleted one is named", () => {
+    const m = imported(layered);
+    for (const name of ["Brick", "Brick wall"]) {
+      const r = back(without(m, entryOf(m, name).id), layered);
+      expect(textFrom(r)).toBe(layered);
+      expect(r.report.warnings.join("\n")).toMatch(new RegExp(`no longer in the model.*"${name}"`));
+    }
+  });
+
+  it("one with the same id that may be older than the import: stops and says so", () => {
+    const m = imported(layered);
+    const brick = { ...entryOf(m, "Brick"), entry: { type: "material", id: "project.brick", name: "Brick", color: "#aa3322" } } as unknown as BimElement;
+    const m2 = imported(layered, undefined, { ...MODEL, elements: { ...MODEL.elements, [brick.id]: brick } });
+    expect(refusal(m2, layered)).toMatch(/material "Brick": .*color.*before the import/);
   });
 
   it("ones the model had before the import are used as they are", () => {

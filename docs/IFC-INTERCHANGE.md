@@ -14,17 +14,18 @@ A [remote export](../packages/bim-cli/README.md#remote-models) uses the same loc
 
 `mutiny export ifc <model> --base <original.ifc> --out <new.ifc>` starts from the IFC file the model was imported from instead of writing a new one. Objects nobody touched keep their bytes. An object that was moved gets a new placement and nothing else. With no change at all the output is the original file, byte for byte.
 
-It imports the original again and compares every record with the model. Anything other than a move stops the export, names the objects and writes no file: a new size, type, value or level, a new or copied object, a new or removed connection, an edited material or layer set the imported objects use. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Doors, windows, furniture and equipment are what it suits today.
+It imports the original again and compares every record with the model. Anything other than a move stops the export, names the objects and writes no file: a new size, type, value or level, a new or copied object, a new or removed connection, an edited material or layer set the imported objects use, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. It can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Doors, windows, furniture and equipment are what it suits today.
 
 - A door slides with its own hole. A moved wall takes its doors, windows and holes along, and equipment takes its ports. Anything else placed relative to a moved object stays where it was, and the report names it.
-- An object deleted in the model stays in the file, with a warning.
+- An object, level, type, property set or material of the import that was deleted in the model stays in the file, with a warning that names it.
+- A level the model had before the import, and that one of the file's storeys was put on, keeps its own name and height in the model, and the storey keeps its own in the file. The report names those that differ. Renaming or raising such a level after the import stops the export when it changes how the objects on it read.
 - If the link was moved or turned before the import, give its place with `--base-placement x,y,z,degrees` (metres, then degrees). When every object is off by one shift, the error suggests the numbers. A model where you moved every object by one shift looks the same, so it stops too.
 - `--schema`, `--name` and `--time` aren't allowed with `--base`: the original decides them. Its header and owner history stay as they are.
 
 What it can't tell you:
 
 - **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, nothing in the model shows it. The command prints the original's SHA-384 so you can check which file it was.
-- A later version of MutinyBIM may import the same file differently. The export then stops rather than guess.
+- Another version of MutinyBIM may import the same file differently. The export then stops rather than guess. A model imported before material colours were read stops too: import the original again into a new model, or export without `--base`.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. Room boundaries and wall connections in the file still describe a moved object where it was.
 
 ## Try it on synthetic data
