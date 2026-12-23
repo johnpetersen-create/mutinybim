@@ -92,8 +92,8 @@ const SKIPPED: ReadonlySet<string> = new Set(["version", "authoredRev", "schemaV
  * The fields that differ. Four are left out, because an edit always shows in another field that is compared:
  * `version` and `authoredRev` (when it was edited), `schemaVersion` (the record's layout, which MutinyBIM raises
  * by itself) and an opening's `position` (worked out from its host and its offset). A class MutinyBIM recognised
- * by itself (`classSource`) follows the other fields; one a person or the file set is compared. A level without a
- * partition and one with the global partition are the same: importers differ in which they write.
+ * by itself (`classSource`) follows the other fields; one a person or the file set is compared. A level or a part
+ * type without a partition is the same as one with the global partition: importers differ in which they write.
  */
 function changedFields(now: Fields, was: Fields): string[] {
   const out: string[] = [];
@@ -101,7 +101,7 @@ function changedFields(now: Fields, was: Fields): string[] {
   for (const key of keysOf(now, was)) {
     if (SKIPPED.has(key)) continue;
     if ((key === "position" && now.kind === "opening") || (key === "classId" && recognised)) continue;
-    if (key === "partition" && now.kind === "level" && was.kind === "level" && equal(now[key] ?? GLOBAL_PARTITION, was[key] ?? GLOBAL_PARTITION)) continue;
+    if (key === "partition" && now.kind === was.kind && (was.kind === "level" || was.kind === "part_type") && equal(now[key] ?? GLOBAL_PARTITION, was[key] ?? GLOBAL_PARTITION)) continue;
     if (!equal(key === "provenance" ? withoutBasis(now[key]) : now[key], key === "provenance" ? withoutBasis(was[key]) : was[key])) out.push(key);
   }
   return out;
