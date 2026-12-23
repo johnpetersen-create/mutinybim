@@ -400,6 +400,9 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   const pairs: Array<readonly [Vec2, Vec2]> = [];
   /** Records whose mark of the import differs: by which other fields, and whether the file still gives the same data for them. */
   const marksOff: Array<{ readonly by: string; readonly sameData: boolean }> = [];
+  /** Those the file gives the same data for, and objects that are no longer as they were imported: the level they stand on may say why. */
+  const offLevel: Fields[] = [];
+  const editedHere: Fields[] = [];
   let placeProved = false;
   let noted = 0;
   let stretched = 0;
@@ -459,9 +462,11 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       if (same && marked && facts.length > 0 && !keptSetsCurrent(held, unslid)) {
         const differs = `differs from the file in: ${whatChanged(now, was, facts)}`;
         refused.push({ object: words(was), why: phaseOnly(held) ? `${differs}; apart from its phase and group it is as it was imported` : `no longer as it was imported; ${differs}` });
+        if (!phaseOnly(held)) editedHere.push(now);
         continue;
       }
       marksOff.push({ by: whatChanged(now, was, facts), sameData: same });
+      if (same) offLevel.push(now);
       // Only the doors in it differ, or its property sets.
       if (facts.length === 0) {
         onlyMark.push({ object: words(was), why: same ? "the doors or windows in it differ, or the name of its level" : "its property sets or source differ" });
@@ -536,11 +541,40 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
     standsFor.add(level.id);
     return levelOff(level, storey) ?? [];
   });
+  /** How the levels these objects stand on in the model differ from their storeys in the file. A door goes by its wall. */
+  const levelsUnder = (objects: readonly Fields[]) => {
+    const seen = new Map<string, { readonly byImport: boolean; readonly how: string }>();
+    for (const el of objects) {
+      const storey = storeys.find((s) => globalIdsOf(el).some((id) => storeyOf.get(id) === s.sourceId));
+      if (!storey) continue;
+      const held = el.kind === "opening" ? model.elements[String(el.hostId)] : model.elements[String(el.id)];
+      // A wall names its level only, and two can have that name by now: then the one nearest the storey.
+      const offBy = (l: BimElement): number => (l.kind === "level" ? Math.abs(l.elevationMm - storey.elevationMm) : 0);
+      const level = held && [...levelsHeld].sort((a, b) => offBy(a) - offBy(b)).find((l) => levelIdOf(fieldsOf(held), [l]) === l.id);
+      const how = levelOff(level, storey);
+      if (level && how !== null) seen.set(level.id, { byImport: level.id.startsWith(imported), how });
+    }
+    return [...seen.values()];
+  };
   if (placedOff.length > 0) throw new IfcBaseRefusal(`The original file has ${count(placedOff.length, "object")} at another height than when it was imported, and nobody moved ${placedOff.length === 1 ? "it" : "them"} in the model: the file was edited since the import, or another version of MutinyBIM read it. Give the file that was imported. No file was written.`, placedOff);
   // A door edited in a wall that reads differently now takes the wall's mark with it; the door says why.
   if (marksOff.length > 0 && (refused.length === 0 || levelsOff.length > 0 || marksOff.some((m) => m.by !== "" || !m.sameData))) {
     const start = `${marksOff.length} of the ${count(wasMade.length - missing.length, "imported object")} still in the model don't read back from this file as they were imported.`;
-    if (levelsOff.length > 0 && marksOff.every((m) => m.sameData)) throw new IfcBaseRefusal(`${start} The file gives the same data for them, so the likely reason is a level changed after the import: ${listed(levelsOff, "; ")}. Undo that, then export again. Otherwise the link was placed elsewhere (--base-placement), or another version of MutinyBIM imported the file.`, differ);
+    // One the import made was as the file has it. One the model had may have been otherwise before the import.
+    const sure = storeys.flatMap((storey) => {
+      const made = wasMade.find((el) => el.kind === "level" && el.source?.storeyId === storey.sourceId);
+      return (made && levelOff(model.elements[made.id], storey)) ?? [];
+    });
+    if ((levelsOff.length > 0 || sure.length > 0) && marksOff.every((m) => m.sameData)) {
+      const ownUnder = (objects: readonly Fields[]) => levelsUnder(objects).filter((l) => !l.byImport).map((l) => l.how);
+      // When the levels under them are as in the file, another one took the name or the place of theirs.
+      const under = ownUnder(offLevel);
+      const maybe = under.length > 0 || sure.length > 0 ? under : ownUnder(own.map(fieldsOf));
+      const reason = sure.length > 0
+        ? `: ${listed(sure, "; ")}. Undo that, then export again.${maybe.length > 0 ? ` These differ too, maybe since before the import: ${listed(maybe, "; ")}.` : ""}`
+        : `. What differs: ${listed(maybe.length > 0 ? maybe : levelsOff, "; ")}. If you changed that since the import, change it back, then export again.`;
+      throw new IfcBaseRefusal(`${start} The file gives the same data for them, so the likely reason is a level changed after the import${reason} Otherwise the link was placed elsewhere (--base-placement), or another version of MutinyBIM imported the file.`, differ);
+    }
     throw new IfcBaseRefusal(`${start} Either this isn't the file that was imported, or it was edited since, or the link was placed elsewhere (--base-placement), or another version of MutinyBIM imported it, or a level or material the model had before the import was changed or deleted. No file was written. If the file is the right one, import it again into a new model and make your changes there, or export without --base, which writes a new file.`, differ);
   }
   if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal("Not one object is where the file has it, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.", refused.slice(0, 5));
@@ -557,6 +591,7 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
     const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !keptSetsCurrent(el, unslid) && !phaseOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
     const placed = ids.length > 0 && phaseOnly(el) ? `, and it has a phase or group the file doesn't (${["phaseCreated", "groupId"].filter((k) => record[k] !== undefined).join(", ")})` : "";
     (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${edited}${placed}` });
+    if (edited) editedHere.push(record);
     if (kept) for (const id of ids) {
       moves.set(id, { move: el.kind === "opening" ? byId.get(el.hostId) ?? null : null, el: record });
       unsureIds.add(id);
@@ -609,7 +644,9 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   if (refused.length > 0) {
     const joined = stretched > 0 ? " Moving a wall also stretches the walls, slabs and ceilings joined to it, and those count as changed too." : "";
     const active = refused.some((o) => /\b(phaseCreated|groupId)\b/.test(o.why)) ? " If you didn't put them in that phase or group, another phase or group was the active one when the file was imported, which can't be told from an edit." : "";
-    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active} If you didn't make these changes, the file may have been edited since the import, or another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
+    const under = levelsUnder(editedHere).map((l) => l.how);
+    const level = under.length > 0 ? ` An object moved before its level was renamed or raised also counts as changed, and that may be so here: ${listed(under, "; ")}. If you changed that since the import, change it back for the export.` : "";
+    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active}${level} If you didn't make these changes, the file may have been edited since the import, or another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
   }
   if (unsure.length > 0 && !input.keepOriginal) throw new IfcBaseRefusal(`${count(unsure.length, "difference")} from the original file can't be told from an edit: made in the model, made in the file, or read differently by another version of MutinyBIM. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original. No file was written.`, unsure);
 

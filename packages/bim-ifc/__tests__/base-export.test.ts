@@ -65,6 +65,12 @@ function refusal(m: ModelState, text: string, placement?: BasePlacement): string
   throw new Error("the export went through");
 }
 
+/** `now` with the marks of the import as they were in `was`, as a version that didn't renew them left it. */
+const withMarksOf = (was: ModelState, now: ModelState): ModelState => ({ ...now, elements: Object.fromEntries(Object.entries(now.elements).map(([id, e]) => {
+  const before = was.elements[id];
+  return [id, before && "provenance" in before && before.provenance ? { ...e, provenance: before.provenance } : e];
+})) as ModelState["elements"] });
+
 /** A material whose colour the file states. */
 function colour(t: IfcText, name: string, rgb: string): number {
   const m = t.add("IFCMATERIAL", `'${name}',$,$`);
@@ -539,14 +545,71 @@ describe("the model's own records the file has something for", () => {
   });
 
   it("a level renamed and raised at once: stops and gives both", () => {
-    expect(refusal(run(imported(text), rename("L1", "Ground", { elevationMm: 30 })), text)).toContain('Level "Ground" is at 30 mm; the file has it named "Level 1" and at 0 mm. Undo that');
+    expect(refusal(run(imported(text), rename("L1", "Ground", { elevationMm: 30 })), text)).toContain('Level "Ground" is at 30 mm; the file has it named "Level 1" and at 0 mm. If you changed that since the import, change it back');
     // Too far off for the import to use it, so only the general causes can be given.
     expect(refusal(run(imported(text), rename("L1", "Ground", { elevationMm: 400 })), text)).toMatch(/a level or material the model had before the import was changed or deleted/);
   });
 
-  it("two levels that swapped names: stops, because the import goes by a level's name first", () => {
-    const swapped = [rename("L1", "Between"), rename("L2", "Level 1"), rename("L1", "Level 2")].reduce(run, imported(text, undefined, TWO));
-    expect(refusal(swapped, text)).toContain('Level "Level 1" is at 3500 mm; the file has it at 0 mm; Level "Level 2" is at 0 mm; the file has it at 3500 mm. Undo that');
+  describe("a level that can't go through is named by what was done to it", () => {
+    /** Two storeys, each with a wall with a door, and a table, all with property sets. */
+    const german = (() => {
+      const t = IfcText.start();
+      for (const [storey, z, n] of [["Erdgeschoss", 0, "EG"], ["Dachgeschoss", 2700, "DG"]] as const) {
+        t.storey(storey, z);
+        const wall = t.wall(storey, `Wand ${n}`, [0, 0], 5000, 200, 2500);
+        const door = t.door(storey, wall, [0, 0], 1500, 900, 2100, `T-${n}`);
+        const table = t.product(storey, "IFCFURNISHINGELEMENT", `Tisch ${n}`, [2000, 2000, 0], t.body([t.extrude(t.rect(800, 800), 700)]));
+        t.pset("Pset_X", [wall, door, table], { A: "1" });
+      }
+      return t.text();
+    })();
+    const levels = (...of: Array<readonly [string, string, number]>) => hostModel(of.map(([id, name, elevationMm]) => ({ id, name, elevationMm })));
+    /** Only the message: what comes after it lists the objects. */
+    const said = (m: ModelState) => refusal(m, german).split("\n")[0] ?? "";
+    const ifChanged = "If you changed that since the import, change it back";
+
+    it("two levels that swapped names: stops, because the import goes by a level's name first", () => {
+      const m = imported(german, undefined, levels(["L1", "Erdgeschoss", 0], ["L2", "Dachgeschoss", 2700]));
+      const swapped = [rename("L1", "Between"), rename("L2", "Erdgeschoss"), rename("L1", "Dachgeschoss")].reduce(run, m);
+      expect(said(swapped)).toContain(`What differs: Level "Dachgeschoss" is named "Erdgeschoss" in the file; Level "Erdgeschoss" is named "Dachgeschoss" in the file. ${ifChanged}`);
+    });
+
+    it("a level given the name of another storey of the file", () => {
+      for (const host of [levels(["L1", "Erdgeschoss", 0], ["L2", "Dachgeschoss", 2700]), MODEL]) {
+        expect(said(run(imported(german, undefined, host), rename("L1", "Dachgeschoss")))).toContain(`What differs: Level "Dachgeschoss" is named "Erdgeschoss" in the file. ${ifChanged}`);
+      }
+    });
+
+    it("a level whose storey another level of the model within 50 mm takes: names the renamed one, not the other", () => {
+      const words = said(run(imported(german, undefined, levels(["N", "Near", 30], ["L1", "Erdgeschoss", 0])), rename("L1", "Ground")));
+      expect(words).toContain(`What differs: Level "Ground" is named "Erdgeschoss" in the file. ${ifChanged}`);
+      expect(words).not.toContain("Near");
+    });
+
+    it("one the import made, beside one that had another name before the import: names the renamed one only", () => {
+      const m = imported(german);
+      const upper = Object.values(m.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
+      const words = said(run(m, rename(upper, "Attic")));
+      expect(words).toContain('the likely reason is a level changed after the import: Level "Attic" is named "Dachgeschoss" in the file. Undo that');
+      expect(words).not.toContain("Erdgeschoss");
+      // Also when the model's own level is just as in the file.
+      const same = imported(german, undefined, levels(["L1", "Erdgeschoss", 0]));
+      expect(said(run(same, rename(upper, "Attic")))).toContain('after the import: Level "Attic" is named "Dachgeschoss" in the file. Undo that');
+      // With the marks of an older version both show; only what surely changed is to be undone.
+      const both = run(run(m, rename(upper, "Attic")), rename("L1", "Ground"));
+      expect(said(withMarksOf(m, both))).toContain('Level "Attic" is named "Dachgeschoss" in the file. Undo that, then export again. These differ too, maybe since before the import: Level "Ground" is named "Erdgeschoss" in the file.');
+    });
+
+    it.each(["Wand EG", "Tisch EG"])("%s moved before its level was renamed: names the level and the way out", (name) => {
+      const m = imported(german);
+      const moved = move(m, byName(m, german, name), 0, 100);
+      expect(said(run(moved, rename("L1", "Ground")))).toMatch(/An object moved before its level was renamed or raised also counts as changed, and that may be so here: Level "Ground" is named "Erdgeschoss" in the file\. If you changed that since the import, change it back for the export\./);
+      expect(back(run(run(moved, rename("L1", "Ground")), rename("L1", "Level 1")), german).report.moved.map((o) => o.name)).toContain(name);
+      // On a level that is as in the file, an edited object isn't put down to it.
+      const own = imported(german, undefined, levels(["L1", "Erdgeschoss", 0]));
+      const edited = byName(own, german, name);
+      expect(said(patchOf(own, edited.id, { mark: "X-9" }))).not.toContain("before its level");
+    });
   });
 
   it("a renamed level whose old name a new level got: stops", () => {
@@ -574,11 +637,7 @@ describe("the model's own records the file has something for", () => {
   it("a level renamed by a version that left the marks as they were: stops and names it", () => {
     const m = imported(text);
     const renamed = run(m, rename("L1", "Ground"));
-    const older = { ...renamed, elements: Object.fromEntries(Object.entries(renamed.elements).map(([id, e]) => {
-      const was = m.elements[id];
-      return [id, was && "provenance" in was && was.provenance ? { ...e, provenance: was.provenance } : e];
-    })) as ModelState["elements"] };
-    expect(refusal(older, text)).toMatch(/the likely reason is a level.*: Level "Ground" is named "Level 1" in the file\. Undo that/);
+    expect(refusal(withMarksOf(m, renamed), text)).toMatch(/the likely reason is a level.*: Level "Ground" is named "Level 1" in the file\. If you changed that since the import/);
   });
 
   it.each<[string, string, (id: string) => Command[]]>([
