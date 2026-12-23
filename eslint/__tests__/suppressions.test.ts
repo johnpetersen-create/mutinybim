@@ -78,6 +78,10 @@ it("lets a moved file keep the allowances of its old path, and no more", () => {
     // The old path keeping counts of its own takes back its allowance: the move doesn't double it.
     save({ "new.ts": { [rule]: { count: 2 } }, "old.ts": { [rule]: { count: 1 } } });
     expect(check(base).stderr).toContain("new.ts: @typescript-eslint/no-non-null-assertion suppressions grew from 0 to 2");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 it("records a new rule's first counts, then holds them, even after they reach zero", () => {
   const cwd = mkdtempSync(join(tmpdir(), "lint-new-rule-"));
