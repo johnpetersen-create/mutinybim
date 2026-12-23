@@ -1,6 +1,6 @@
 /**
  * Read one linked IFC file into what Propose changes lands on a branch (the
- * same `readIfcSource` the model server runs), in its own process so a large
+ * same `readIfcFile` the model server runs), in its own process so a large
  * file never blocks the dev server or shares its memory. The dev server sends
  * the file's path (inside its linked models folder) and the read options over
  * the IPC channel; nothing here takes a path from a person.
@@ -57,9 +57,9 @@ async function read(request: ReadRequest): Promise<void> {
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!/^\s*ISO-10303-21;/.test(text.replace(/^\uFEFF/, ""))) return answer({ ok: false, message: UNREADABLE });
   // Install the watchdog before loading the IFC reader, which can take seconds on a cold start.
-  const { readIfcSource } = await import("@permitzip/bim-ifc");
+  const { readIfcFile } = await import("@permitzip/bim-ifc");
   if (parentGone()) throw new ParentGone();
-  const source = readIfcSource(text, request.read);
+  const source = readIfcFile(text, `sha384:${createHash("sha384").update(bytes).digest("hex")}`, request.read);
   if (parentGone()) throw new ParentGone();
   await answer({ ok: true, source });
 }

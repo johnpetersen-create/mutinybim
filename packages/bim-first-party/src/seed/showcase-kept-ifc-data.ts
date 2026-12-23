@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  ifcImportRecord,
+  ifcImportSummaries,
   keptSetsOf,
   keptValueText,
   landImport,
+  landImportChunk,
   planIfcImport,
+  sha384Digest,
   type Command,
   type IfcKeptSet,
   type ImportPoint,
@@ -16,14 +20,17 @@ import {
  * importer as it would from another tool's file: a straight wall the model converts, with a type. It keeps every
  * property set and quantity set the file gives it, its type's merged under its own: single values, a list, a range,
  * a choice from an enumeration, a table and a group of properties, and its base quantities. The sheet's table is read
- * from the wall's kept sets, the same data `ifc.keptSets` gives a script.
+ * from the wall's kept sets, the same data `ifc.keptSets` gives a script. A small table under it says which file that
+ * was, from the record the import left (`ifc.imports`).
  */
 const FT = 304.8;
 const SHEET = "sheet-g912-kept-ifc-data";
 const TABLE = "view-g912-kept-ifc-data";
+const FILE_TABLE = "view-g912-ifc-import";
 export const KEPT_IFC_DATA_SHOWCASE_SHEET = SHEET;
 /** The import's source key and the wall's GlobalId in the file: the wall lands as `imp.<key>.<GlobalId>`. */
 const SOURCE_KEY = "showcase-ifc";
+const SOURCE = "showcase-ifc-partition";
 const WALL_GLOBAL_ID = "2kEpT0dQX3x8vUa1Lr5wQe";
 export const KEPT_IFC_DATA_WALL_ID = `imp.${SOURCE_KEY}.${WALL_GLOBAL_ID}`;
 
@@ -121,14 +128,19 @@ function importedWall(): ImportProduct {
 /** The Showcase with the imported wall landed as the importer lands it. */
 export function showcaseKeptIfcWall(model: ModelState): ModelState {
   const source = {
-    id: "showcase-ifc-partition", label: "Partition from another tool", disciplines: ["architecture"],
+    id: SOURCE, label: "Partition from another tool", disciplines: ["architecture"],
     storeys: [{ sourceId: "showcase-ifc-level-1", name: "Level 1", elevationMm: 0 }], groups: [], products: [importedWall()], unreadable: [],
   };
-  const plan = planIfcImport(source, { model, referenceId: "showcase-ifc-partition", sourceKey: SOURCE_KEY });
+  const plan = planIfcImport(source, { model, referenceId: SOURCE, sourceKey: SOURCE_KEY });
   if (!plan.records.some((r) => r.id === KEPT_IFC_DATA_WALL_ID)) throw new Error(`showcase: the imported partition didn't convert (${JSON.stringify(plan.report.classes)})`);
   const landed = landImport(model, plan.records);
   if (landed.dropped.length > 0) throw new Error(`showcase: the imported partition didn't land (${JSON.stringify(landed.dropped)})`);
-  return landed.model;
+  // The partition has no file: the digest is of its name, where an import has the digest of the bytes it read.
+  const file = { digest: sha384Digest(new TextEncoder().encode(source.id)), schema: "IFC4", placement: { dx: -200_000, dy: 250_000, dz: 0, rotationDeg: 0 } };
+  const record = ifcImportRecord({ main: model, landed: landed.model, source: { ...source, file }, referenceId: SOURCE, sourceKey: SOURCE_KEY, planned: plan.records });
+  const noted = record && landImportChunk(landed.model, [record]);
+  if (!noted?.ok) throw new Error("showcase: the imported partition's record didn't land");
+  return noted.model;
 }
 
 /** Sheet G-912: the wall's kept sets as a table, read from the wall. */
@@ -150,7 +162,32 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
     { key: "form", label: "FORM" },
     { key: "value", label: "VALUE AS THE FILE GIVES IT" },
   ];
+  const from = ifcImportSummaries(model.elements).find((i) => i.referenceId === SOURCE);
+  const metres = (mm: number) => `${mm / 1000} m`;
+  const facts = from ? [
+    { fact: "Linked model", value: from.label },
+    { fact: "Schema", value: from.schema },
+    { fact: "Digest (SHA-384)", value: `${from.digest.slice(0, 31)}…` },
+    { fact: "Link moved by", value: from.placement ? `${metres(from.placement.dx)}, ${metres(from.placement.dy)}, ${metres(from.placement.dz)}, turned ${from.placement.rotationDeg}°` : "Not moved" },
+    { fact: "Storeys went on", value: from.storeys.map((l) => l.levelName ?? "A deleted level").join(", ") },
+    { fact: "Objects still here", value: String(from.objects) },
+  ] : [];
   return [
+    {
+      type: "create_view", viewId: FILE_TABLE, name: "Imported from", viewType: "schedule",
+      props: {
+        discipline: "architecture",
+        scheduleV2: {
+          name: "Imported from",
+          source: { kind: "static", columns: [{ key: "fact", label: "WHAT" }, { key: "value", label: "AS THE IMPORT KEPT IT" }], rows: facts },
+          columns: [{ id: "fact", kind: "field", path: "fact", heading: "WHAT" }, { id: "value", kind: "field", path: "value", heading: "AS THE IMPORT KEPT IT" }],
+          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.2, emptyText: "—" },
+          footerNotes: ["Read from the record the import left (ifc.imports in a script)."],
+        },
+      },
+    },
     {
       type: "create_view", viewId: TABLE, name: "Imported wall: kept IFC data", viewType: "schedule",
       props: {
@@ -175,5 +212,6 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-g912-kept-ifc-data", sheetId: SHEET, viewId: TABLE, center: { x: 140, y: 120 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g912-ifc-import", sheetId: SHEET, viewId: FILE_TABLE, center: { x: 140, y: 210 }, title: "none" },
   ];
 }

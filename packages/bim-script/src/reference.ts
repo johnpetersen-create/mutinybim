@@ -8701,6 +8701,20 @@ export interface IfcHole {
 export interface IfcHolesRead { readonly hostId: string; readonly kind: "wall" | "slab"; readonly ifcGlobalId: string | null; readonly holes: readonly IfcHole[] }
 /** A room's floor offset from its level and its stated height, mm: the body an IFC export sweeps it to. heightMm null: not stated (an export sweeps it to the next storey). */
 export interface IfcRoomBodyRead { readonly roomId: string; readonly floorOffsetMm: number; readonly heightMm: number | null }
+/** One IFC import of the model, as ifc.imports reads it. */
+export interface IfcImportRead {
+  readonly id: string;
+  /** The linked model's name, and its id. */
+  readonly label: string; readonly referenceId: string;
+  /** sha384:<hex> of the file, and its schema ("" when its header names none). */
+  readonly digest: string; readonly schema: string;
+  /** Where the link sat, mm and degrees; null: where the file has it. */
+  readonly placement: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } | null;
+  /** The level each storey's objects went on; levelName is its name now, null when it is gone. */
+  readonly storeys: readonly { readonly ifcGlobalId: string; readonly levelId: string; readonly levelName: string | null }[];
+  /** How many of its objects are still in the model; null when the script doesn't read the whole model (reads.all). */
+  readonly objects: number | null;
+}
 export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; readonly emissive?: boolean; }
 export interface RenderingLayerSetFilter { readonly query?: string; }

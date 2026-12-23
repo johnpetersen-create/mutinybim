@@ -1,0 +1,290 @@
+/**
+ * @jest-environment node
+ *
+ * The record an IFC import leaves (`ifc_import`): what it says, that the same import run beside only that gives the
+ * same objects, that a damaged one reads as none, that no export writes or counts it, when it may be deleted, and that
+ * it stays under its size. Every file here is made up.
+ */
+import { createHash } from "node:crypto";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import {
+  DEFAULT_SETTINGS, IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, asElementId, canonicalJson, executeCommand, hostedOpenings, ifcImportOf, ifcImportRecord, ifcImportSummaries, ifcImportsOf, importFingerprint, isOrganized, landImport, landImportChunk,
+  partitionOf, planIfcImport, withUpgradePolicy, type BimElement, type Command, type IfcImportRecordInput, type ModelState,
+} from "@permitzip/bim-kernel";
+import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource, type BasePlacement } from "../src";
+import { bytesOfText } from "../src/step-patch";
+import { LINK, scene } from "./base-fixtures";
+import { IfcText, hostModel } from "./i9-fixtures";
+
+beforeAll(() => installFirstPartyAddOns());
+
+const sha384 = (text: string) => `sha384:${createHash("sha384").update(text).digest("hex")}`;
+const all = <T>(work: () => T): T => withUpgradePolicy(() => true, work);
+
+function run(m: ModelState, ...commands: Command[]): ModelState {
+  return commands.reduce((model, command) => {
+    const r = all(() => executeCommand(model, command));
+    if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
+    return r.model;
+  }, m);
+}
+const refused = (m: ModelState, command: Command): string => {
+  const r = all(() => executeCommand(m, command));
+  if (r.ok) throw new Error("it went through");
+  return r.error.message;
+};
+
+/** A material whose colour the file states. */
+function colour(t: IfcText, name: string, rgb: string): number {
+  const m = t.add("IFCMATERIAL", `'${name}',$,$`);
+  const shade = t.add("IFCSURFACESTYLESHADING", `#${t.add("IFCCOLOURRGB", `$,${rgb}`)},$`);
+  const item = t.add("IFCSTYLEDITEM", `$,(#${t.add("IFCSURFACESTYLE", `'${name}',.BOTH.,(#${shade})`)}),$`);
+  t.add("IFCMATERIALDEFINITIONREPRESENTATION", `$,$,(#${t.add("IFCSTYLEDREPRESENTATION", `#${t.context},'Style','Material',(#${item})`)}),#${m}`);
+  return m;
+}
+
+/** Wall A in two coloured layers, wall B in one plain coloured material. */
+const coloured = (brick = "0.7,0.2,0.1", concrete = "0.6,0.6,0.6") => scene("mm", (t, _k, ids) => {
+  const layers = [[colour(t, "Brick", brick), 90], [colour(t, "Block", "0.5,0.5,0.4"), 110]].map(([m, mm]) => `#${t.add("IFCMATERIALLAYER", `#${m},${mm},.F.,$,$,$,$`)}`);
+  const set = t.add("IFCMATERIALLAYERSET", `(${layers.join(",")}),'Brick wall',$`);
+  t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.a}),#${t.add("IFCMATERIALLAYERSETUSAGE", `#${set},.AXIS2.,.POSITIVE.,-100.,$`)}`);
+  t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.b}),#${colour(t, "Concrete", concrete)}`);
+});
+
+function importInto(host: ModelState, text: string, key = "v1", placement?: BasePlacement, more: Partial<IfcImportRecordInput> = {}) {
+  const source = readIfcFile(text, sha384(text), { sourceId: `ver-${key}`, label: "Sample shell", disciplines: ["architecture"], ...(placement ? { placement } : {}) });
+  return all(() => {
+    const plan = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: key });
+    const landed = landImport(host, plan.records).model;
+    const record = ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: key, planned: plan.records, ...more });
+    if (!record) throw new Error("no record");
+    const r = landImportChunk(landed, [record]);
+    if (!r.ok) throw new Error(r.error.message);
+    const stored = r.model.elements[record.id];
+    const read = ifcImportOf(stored);
+    if (!stored || !read) throw new Error("the record doesn't read back");
+    return { source, plan, landed, model: r.model, stored, read };
+  });
+}
+
+const objects = (m: ModelState, key: string) => Object.fromEntries(Object.values(m.elements).filter((el) => el.id.startsWith(`imp.${key}.`) && String(el.kind) !== IFC_IMPORT_KIND).map((el) => [el.id, canonicalJson({ ...el, version: 0, authoredRev: {} })]));
+
+describe("what the record says", () => {
+  it("names the file, its schema, the link's place and the level of each storey, and leaves out what is a default", () => {
+    const text = scene();
+    const { read, stored, model } = importInto(hostModel(), text, "v1", LINK);
+    expect(read).toMatchObject({ kind: "ifc_import", label: "Sample shell", provenance: { ifcReferenceId: "ref", source: "ver-v1" }, file: { digest: sha384(text), schema: "IFC4", placement: LINK } });
+    expect(partitionOf(stored)).toEqual({ level: "*", zone: "*", discipline: "architecture" });
+    expect(isOrganized(stored)).toBe(false);
+    expect(Object.values(read.storeys ?? {}).map((id) => (model.elements[id] as { name?: string }).name).sort()).toEqual(["Level 1", "Level 2"]);
+    expect(Object.values(read.storeys ?? {})).toContain("L1");
+    expect(read.met).toEqual([expect.objectContaining({ id: "L1", kind: "level", name: "Level 1" })]);
+    for (const key of ["phase", "firstPhase", "group", "organization", "grids", "north", "packs", "toleranceMm", "meshFiles", "slopeGroups", "blocked", "notLanded", "leftOut"]) expect(Object.keys(read)).not.toContain(key);
+  });
+
+  it("fingerprints what the import made without a mark, and nothing that has one or whose id is its content", () => {
+    const { read, landed, model } = importInto(hostModel(), coloured());
+    const made = Object.keys(read.made ?? {});
+    const kinds = new Set(made.map((id) => String(landed.elements[id]?.kind)));
+    expect(kinds).toContain("level");
+    expect(kinds).toContain("service_catalog");
+    expect(kinds).not.toContain("ifc_set");
+    for (const el of Object.values(landed.elements)) {
+      const marked = "provenance" in el && el.provenance?.ifcSetsOf !== undefined;
+      if (marked) expect(made).not.toContain(el.id);
+    }
+    for (const id of made) expect(importFingerprint(model.elements[id] as BimElement, model.elements)).toBe(read.made?.[id]);
+    const brick = made.map((id) => model.elements[id]).find((el) => JSON.stringify(el).includes('"Brick"'));
+    expect(importFingerprint({ ...brick, entry: { ...(brick as unknown as { entry: object }).entry, color: "#000000" } } as BimElement, model.elements)).not.toBe(read.made?.[brick?.id ?? ""]);
+  });
+
+  it("a fingerprint changes with a hole the wall hosts, and not with the partition", () => {
+    const { model } = importInto(hostModel(), scene());
+    const cut = Object.values(model.elements).flatMap((el) => { const [hole] = el.kind === "wall" ? hostedOpenings(model.elements, el.id) : []; return hole ? [{ wall: el, hole }] : []; })[0];
+    if (!cut) throw new Error("no wall with a hole");
+    const { wall, hole } = cut;
+    const was = importFingerprint(wall, model.elements);
+    expect(importFingerprint({ ...wall, partition: { level: "elsewhere", zone: "*", discipline: "architecture" } }, model.elements)).toBe(was);
+    const { [hole.id]: _gone, ...rest } = model.elements;
+    expect(importFingerprint(wall, rest)).not.toBe(was);
+  });
+
+  it("keeps the active phase and group, the phases, grids and true north the model had, its tolerance and what didn't land", () => {
+    const host = run(hostModel(), { type: "create_phase", phaseId: "later", name: "Later" } as Command, { type: "set_active_phase", phaseId: "later" } as Command,
+      { type: "create_group", groupId: "grp-east", name: "East" } as Command, { type: "set_active_group", groupId: "grp-east" } as Command);
+    const grid = { id: "grid-a", kind: "grid", version: 0, authoredRev: {}, label: "A", start: { x: 0, y: 0 }, end: { x: 0, y: 9000 } } as unknown as BimElement;
+    const site = { id: "site", kind: "site", version: 0, authoredRev: {}, basePoint: { x: 1, y: 2 }, basePointShared: { eastingM: 3, northingM: 4, elevationM: 5 }, trueNorthDeg: 12, surveyPoint: { x: 0, y: 0 } } as unknown as BimElement;
+    const main: ModelState = { ...host, elements: { ...host.elements, [grid.id]: grid, [site.id]: site }, settings: { ...host.settings, connectorToleranceMm: DEFAULT_SETTINGS.connectorToleranceMm + 5, packs: [{ id: "test.pack", version: "1.2.3" }] } };
+    const { read, plan } = importInto(main, scene(), "v1", undefined, { meshFiles: true, reviewedPipeSlopeGroups: ["g1"], blockedPartDisciplines: ["fire"], planned: [] });
+    expect(read).toMatchObject({ phase: "later", group: "grp-east", toleranceMm: DEFAULT_SETTINGS.connectorToleranceMm + 5, meshFiles: true, slopeGroups: ["g1"], blocked: ["fire"], packs: [{ id: "test.pack", version: "1.2.3" }], north: { trueNorthDeg: 12, basePoint: { x: 1, y: 2 } } });
+    expect(Object.keys(read.grids ?? {})).toEqual(["grid-a"]);
+    expect(Object.keys(read.organization ?? {})).toEqual(expect.arrayContaining(["later", "grp-east"]));
+    const landed = all(() => landImport(main, plan.records)).model;
+    const wall = plan.records.find((r) => r.kind === "wall");
+    const { [wall?.id ?? ""]: _gone, ...rest } = landed.elements;
+    const source = readIfcFile(scene(), sha384(scene()), { sourceId: "ver-v1", label: "x", disciplines: [] });
+    const missing = ifcImportRecord({ main, landed: { ...landed, elements: rest }, source, referenceId: "ref", sourceKey: "v1", planned: plan.records });
+    expect(ifcImportOf(missing ?? undefined)?.notLanded).toEqual([wall?.id]);
+  });
+
+  it("the same import beside only what the record holds gives the same objects, also where names were taken", () => {
+    // The first import leaves materials and a layer set of the same names; one is recoloured, so the second needs new names for some.
+    const first = importInto(hostModel(), coloured(), "first").model;
+    const { read, plan, landed, source } = importInto(run(first, { type: "update_level", levelId: "L1", name: "Ground floor" } as Command), coloured("0.1,0.2,0.7", "0.2,0.2,0.2"), "second");
+    const used = new Set(plan.records.filter((r) => r.kind === "service_catalog").map((r) => r.id));
+    expect([...used].some((id) => /_2$/.test(id))).toBe(true);
+    const beside: ModelState = { ...hostModel(), elements: Object.fromEntries((read.met ?? []).map((el) => [el.id, { ...el, version: 0, authoredRev: {} } as unknown as BimElement])) };
+    const again = all(() => landImport(beside, planIfcImport(source, { model: beside, referenceId: "ref", sourceKey: "second" }).records)).model;
+    expect(objects(again, "second")).toEqual(objects(landed, "second"));
+    // Not so beside the levels alone.
+    const levels: ModelState = { ...beside, elements: Object.fromEntries(Object.entries(beside.elements).filter(([, el]) => el.kind === "level")) };
+    const bare = all(() => landImport(levels, planIfcImport(source, { model: levels, referenceId: "ref", sourceKey: "second" }).records)).model;
+    expect(objects(bare, "second")).not.toEqual(objects(landed, "second"));
+  });
+
+  it("two imports alike add one and the same record, and two that differ add two", () => {
+    const a = importInto(hostModel(), scene());
+    expect(importInto(hostModel(), scene()).stored.id).toBe(a.stored.id);
+    const other = importInto(hostModel(), scene(), "v1", LINK);
+    expect(other.stored.id).not.toBe(a.stored.id);
+    expect(other.stored.id).toMatch(/^imp\.v1\.import\.[0-9a-f]{16}$/);
+  });
+
+  it("is left out when the reader didn't say which file it read, or said it wrongly", () => {
+    const source = readIfcSource(scene(), { sourceId: "ver-v1", label: "x", disciplines: [] });
+    const input = { main: hostModel(), landed: hostModel(), referenceId: "ref", sourceKey: "v1", planned: [] };
+    expect(ifcImportRecord({ ...input, source })).toBeNull();
+    expect(ifcImportRecord({ ...input, source: { ...source, file: { digest: "sha256:abc", schema: "IFC4" } } })).toBeNull();
+  });
+
+  it("a header without a schema, or one that can't be read, never fails the read", () => {
+    const read = (text: string) => readIfcFile(text, sha384(text), { sourceId: "s", label: "x", disciplines: [] }).file?.schema;
+    expect(read(scene().replace(/FILE_SCHEMA[^;]*;/, ""))).toBe("");
+    expect(read(scene().replace("ISO-10303-21;", "ISO-10303-21;/* DATA; */"))).toBe("");
+  });
+});
+
+describe("the summary for a table or a script", () => {
+  it("counts each import's own objects that are left, and gives a level's name as it is now", () => {
+    const both = importInto(importInto(hostModel(), scene(), "one").model, scene(), "two").model;
+    const own = (key: string) => Object.values(both.elements).filter((el) => el.id.startsWith(`imp.${key}.`) && "provenance" in el && el.provenance?.ifcGlobalId);
+    const [one, two] = ifcImportSummaries(both.elements);
+    expect([one?.objects, two?.objects]).toEqual([own("one").length, own("two").length]);
+    const wall = own("one").find((el) => el.kind === "wall");
+    const L1 = both.elements.L1;
+    if (!wall || !L1) throw new Error("no wall or level");
+    const [after, same] = ifcImportSummaries({ ...both.elements, [wall.id]: { ...wall, deleted: true } as BimElement, L1: { ...L1, name: "Ground" } as BimElement });
+    expect([after?.objects, same?.objects]).toEqual([own("one").length - 1, own("two").length]);
+    expect(after?.storeys.find((s) => s.levelId === "L1")?.levelName).toBe("Ground");
+    const [gone] = ifcImportSummaries({ ...both.elements, L1: { ...L1, deleted: true } as BimElement });
+    expect(gone?.storeys.find((s) => s.levelId === "L1")?.levelName).toBeNull();
+  });
+});
+
+describe("the record's size", () => {
+  const crowded = (): ModelState => {
+    const host = hostModel();
+    const levels = Array.from({ length: 9000 }, (_, i) => ({ id: `lv-${i}`, kind: "level", version: 0, authoredRev: {}, name: `Extra level ${i}`, elevationMm: 100_000 + i * 3000 }) as unknown as BimElement);
+    return { ...host, elements: { ...host.elements, ...Object.fromEntries(levels.map((l) => [l.id, l])) } };
+  };
+  const size = (el: BimElement) => Buffer.byteLength(JSON.stringify(el));
+
+  it("leaves the copies out of a model with very many levels, and says so", () => {
+    const { read, stored } = importInto(crowded(), scene());
+    expect(read.leftOut).toEqual(["met"]);
+    expect(read.met).toBeUndefined();
+    expect(read.made).toBeDefined();
+    expect(read.file.digest).toBe(sha384(scene()));
+    expect(size(stored)).toBeLessThan(IFC_IMPORT_MAX_BYTES);
+  });
+
+  it("leaves out list after list until it fits, and always keeps the file", () => {
+    const { read, stored } = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: 600 });
+    expect(read.leftOut).toEqual(expect.arrayContaining(["met", "made"]));
+    for (const list of read.leftOut ?? []) expect(Object.keys(read)).not.toContain(list);
+    expect(read.file).toEqual({ digest: sha384(scene()), schema: "IFC4", placement: LINK });
+    expect(size(stored)).toBeLessThan(1000);
+  });
+});
+
+describe("a damaged record", () => {
+  it.each<[string, object]>([
+    ["no file", { file: undefined }],
+    ["a digest that isn't one", { file: { digest: "sha384:zz", schema: "IFC4" } }],
+    ["a place that isn't numbers", { file: { digest: `sha384:${"0".repeat(96)}`, schema: "IFC4", placement: { dx: "far" } } }],
+    ["lists that aren't lists", { met: "all of it" }],
+    ["fingerprints that aren't text", { made: { a: 1 } }],
+    ["deleted", { deleted: true }],
+  ])("%s: reads as none, and the model can still be edited and exported", (_what, patch) => {
+    const text = scene();
+    const { model, stored } = importInto(hostModel(), text);
+    const hurt: ModelState = { ...model, elements: { ...model.elements, [stored.id]: { ...stored, ...patch } as BimElement } };
+    expect(ifcImportOf(hurt.elements[stored.id])).toBeNull();
+    expect(ifcImportsOf(hurt.elements)).toEqual([]);
+    expect(run(hurt, { type: "update_level", levelId: "L1", name: "Ground" } as Command).elements.L1).toMatchObject({ name: "Ground" });
+    expect(Buffer.from(exportIfcOntoBase({ model: hurt, base: bytesOfText(text) }).bytes).toString()).toBe(text);
+  });
+
+  it("fields a newer version adds are kept, and don't hide it", () => {
+    const { model, stored } = importInto(hostModel(), scene());
+    const newer = { ...stored, someday: { a: 1 } } as unknown as BimElement;
+    expect(ifcImportsOf({ ...model.elements, [stored.id]: newer })).toEqual([expect.objectContaining({ someday: { a: 1 } })]);
+  });
+});
+
+describe("exports", () => {
+  const options = { project: { id: "8a0c1d2e-3f40-4a5b-9c6d-7e8f90a1b2c3", name: "Demo" }, timeStamp: "2026-12-23T00:00:00Z" };
+  it("an ordinary export is the same with and without it, and doesn't count it", () => {
+    const { model, landed } = importInto(hostModel(), coloured());
+    const [withIt, without] = [model, landed].map((m) => all(() => exportIfc({ model: { ...m, revision: landed.revision }, ...options })));
+    expect(withIt?.text).toBe(without?.text);
+    expect(withIt?.report).toEqual(without?.report);
+  });
+
+  it("the export onto the original accepts a model that has it, and says the same", () => {
+    const text = coloured();
+    const { model, landed } = importInto(hostModel(), text);
+    const [withIt, without] = [model, landed].map((m) => exportIfcOntoBase({ model: m, base: bytesOfText(text) }));
+    expect(Buffer.from(withIt?.bytes ?? []).toString()).toBe(text);
+    expect(withIt?.report).toEqual(without?.report);
+  });
+});
+
+describe("deleting it", () => {
+  it("is refused while anything of that import stays, whatever the policy, and goes with the last of it", () => {
+    const { model, stored } = importInto(hostModel(), scene());
+    for (const policy of ["refuse", "cascade", "disconnect"] as const) {
+      expect(refused(model, { type: "delete_elements", ids: [stored.id], policy } as Command)).toMatch(/^Nothing deleted: \d+ records of this IFC import are still in the model/);
+    }
+    const made = Object.values(model.elements).filter((el) => el.id.startsWith("imp.v1.")).map((el) => el.id);
+    const gone = run(model, { type: "delete_elements", ids: made, policy: "cascade" } as Command);
+    expect(ifcImportsOf(gone.elements)).toEqual([]);
+    const objectsOnly = run(model, { type: "delete_elements", ids: made.filter((id) => id !== stored.id), policy: "cascade" } as Command);
+    expect(ifcImportsOf(objectsOnly.elements)).toHaveLength(1);
+    expect(ifcImportsOf(run(objectsOnly, { type: "delete_elements", ids: [stored.id], policy: "refuse" } as Command).elements)).toEqual([]);
+  });
+
+  it("a second record of the same import doesn't hold it", () => {
+    const { model, stored } = importInto(hostModel(), scene());
+    const bare = run(model, { type: "delete_elements", ids: Object.keys(model.elements).filter((id) => id.startsWith("imp.v1.") && id !== stored.id), policy: "cascade" } as Command);
+    const twin = { ...stored, id: asElementId("imp.v1.import.0000000000000000") };
+    const two: ModelState = { ...bare, elements: { ...bare.elements, [twin.id]: twin } };
+    expect(ifcImportsOf(run(two, { type: "delete_elements", ids: [stored.id], policy: "refuse" } as Command).elements).map((i) => i.id)).toEqual([twin.id]);
+  });
+
+  it("another import in the model doesn't hold it", () => {
+    const first = importInto(hostModel(), scene(), "one");
+    const both = importInto(first.model, scene(), "two");
+    const ones = Object.values(both.model.elements).filter((el) => el.id.startsWith("imp.one.") && el.kind !== "level").map((el) => el.id);
+    const left = Object.values(both.model.elements).filter((el) => el.id.startsWith("imp.one.") && el.kind === "level");
+    expect(refused(both.model, { type: "delete_elements", ids: ones, policy: "cascade" } as Command)).toMatch(new RegExp(`${left.length} record`));
+    expect(ifcImportsOf(both.model.elements)).toHaveLength(2);
+  });
+
+  it("deleting or renaming a level it holds a copy of goes as without it, and leaves the copy", () => {
+    const { model, landed, read } = importInto(hostModel(), scene());
+    const [withIt, without] = [model, landed].map((m) => run(m, { type: "update_level", levelId: "L1", name: "Ground" } as Command, { type: "delete_elements", ids: ["L1"], policy: "cascade" } as Command));
+    expect(Object.keys(withIt?.elements ?? {}).filter((id) => id !== read.id)).toEqual(Object.keys(without?.elements ?? {}));
+    expect(ifcImportsOf(withIt?.elements ?? {})[0]?.met).toEqual(read.met);
+  });
+});

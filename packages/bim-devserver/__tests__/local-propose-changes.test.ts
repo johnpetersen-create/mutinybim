@@ -393,7 +393,8 @@ describe('Propose changes in the local demo', () => {
     await writeFile(ifcPath, IFC);
     const read = { sourceId: 'v1', label: 'Shell', disciplines: ['architecture'], collectObjectEvidence: true };
     const source = await childProcessReader({ ifcPath, expectedSha256: sha256(IFC), read }).result;
-    expect(source).toEqual(readIfcSource(IFC.toString('utf8'), read));
+    // Which file it was, by the digest of the very bytes it read.
+    expect(source).toEqual({ ...readIfcSource(IFC.toString('utf8'), read), file: { digest: `sha384:${createHash('sha384').update(IFC).digest('hex')}`, schema: 'IFC4' } });
     await writeFile(path.join(dir, 'broken.ifc'), 'not an ifc file');
     await expect(childProcessReader({ ifcPath: path.join(dir, 'broken.ifc'), expectedSha256: sha256('not an ifc file'), read }).result).rejects.toThrow(/couldn't be read as an IFC model/);
     await writeFile(path.join(dir, 'empty.ifc'), '');

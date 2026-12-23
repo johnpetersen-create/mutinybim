@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, planIfcImport, withUpgradePolicy, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, planIfcImport, withUpgradePolicy, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { exportIfc } from "./export";
 import { readIfcSource, type IfcReadOptions } from "./import";
@@ -353,7 +353,8 @@ const JOINED = new Set(["wall", "slab", "ceiling"]);
 
 /** Export `model` onto `base`. Throws `IfcBaseRefusal` (or `StepPatchError`) when it can't be done exactly; nothing is half written. */
 export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResult {
-  const { model, base, placement } = input;
+  const { base, placement } = input;
+  const model = withoutIfcImports(input.model);
   const own = Object.values(model.elements).filter((el) => /^imp\.[^.]+\./.test(el.id));
   const keys = new Set(own.map((el) => el.id.split(".")[1]));
   const sources = new Set(own.flatMap((el) => provenance(fields(el)).source ?? []));

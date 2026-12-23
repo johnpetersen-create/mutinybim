@@ -1724,6 +1724,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
   },
   {
+    name: "ifc-imports",
+    title: "List the IFC files a model was imported from",
+    builds: "Reads the import behind the partition on Showcase G-912: the file's name, digest and schema, where the link sat, the level its storey went on, and how many of its objects are still in the model. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "linked model", "source file", "digest", "schema", "placement", "storey", "round trip"],
+  },
+  {
     name: "ifc-holes",
     title: "List the holes an imported wall and slab came in with",
     builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",

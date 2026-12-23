@@ -1,8 +1,10 @@
 import type { ElementKindItem, KindRecordRead } from "../../registry/element-kind-point";
 import { storedField } from "../index";
+import type { BimElement } from "../../types";
 import { QUESTION_ANSWERS_FEATURE, QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, QUESTION_THREADS_FEATURE, readQuestionAnswerBody, readQuestionReplyBody } from "../../questions/records";
 import { readDivergenceBody, readSubmittalBody } from "../../submittals/records";
 import { DIVERGENCE_KIND, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_KIND, SUBMITTAL_RECORDS_FEATURE } from "../../submittals/types";
+import { IFC_IMPORT_KIND, ifcImportOf } from "../../import/import-record";
 import { IFC_SET_KIND } from "../../import/kept-sets";
 import { MESH_FILE_KIND, meshFileInfoOf } from "../../part-model/mesh-file";
 
@@ -88,4 +90,15 @@ export const MESH_FILE_KIND_ROW: ElementKindItem = {
   read: (record) => (meshFileInfoOf(record as never) ? { ok: true } : { ok: false, reason: "a mesh file record has no digest" }),
 };
 
-export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW, MESH_FILE_KIND_ROW];
+/**
+ * What an IFC import knew when it ran (`import/import-record.ts`): the file's digest, the link's place and what of the
+ * model it went by. Written only by an import, after its last chunk, gated like `ifc_set`. A damaged one reads as none.
+ */
+export const IFC_IMPORT_KIND_ROW: ElementKindItem = {
+  kind: IFC_IMPORT_KIND,
+  label: "IFC import",
+  nature: "record",
+  read: (record) => (ifcImportOf(record as BimElement) ? { ok: true } : { ok: false, reason: "an IFC import record is damaged, so it reads as none" }),
+};
+
+export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW, MESH_FILE_KIND_ROW, IFC_IMPORT_KIND_ROW];

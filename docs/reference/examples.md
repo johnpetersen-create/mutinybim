@@ -23260,6 +23260,47 @@ export default defineScript({
 });
 ```
 
+## List the IFC files a model was imported from
+
+Reads the import behind the partition on Showcase G-912: the file's name, digest and schema, where the link sat, the level its storey went on, and how many of its objects are still in the model. Makes no edits.
+
+Run it: `npm run example -- ifc-imports --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-imports.ts`](../../packages/bim-script/examples/ifc-imports.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-imports --showcase
+ *
+ * Lists the IFC files a model was imported from. An import leaves a record of
+ * what it knew when it ran: the file's digest and schema, where the link sat,
+ * and the level each of the file's storeys went on. Showcase sheet G-912 shows
+ * the one behind its imported partition.
+ *
+ * `ifc.imports` reads them. Compare `digest` with the SHA-384 of a file to
+ * tell whether it is the one that was imported. On a model with no import, or
+ * one from before this was kept, the list is empty and the script says so.
+ * Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const imports = ifc.imports(ctx);
+    if (imports.length === 0) {
+      ctx.report("No IFC imports", "This model has no record of an IFC import. Run with --showcase.");
+      return;
+    }
+    for (const i of imports) {
+      ctx.report(i.label, { schema: i.schema, digest: i.digest, movedBy: i.placement, objectsLeft: i.objects });
+      ctx.report(`${i.label}: storeys`, i.storeys.map((s) => ({ storey: s.ifcGlobalId, level: s.levelName })));
+    }
+  },
+});
+```
+
 ## List the holes an imported wall and slab came in with
 
 Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.

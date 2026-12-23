@@ -11,6 +11,7 @@
  *     merges (`"merge"`), ready for SVG, PDF, CLI, or AI-agent consumption.
  */
 import type { Changeset } from "../changeset";
+import { IFC_IMPORT_RECORD_LABEL } from "../import/import-record";
 import { parseBranchModelId, type BranchRef, type SavedVersion } from "./types";
 
 export const HISTORY_MAIN_LINEAGE_ID = "main";
@@ -213,6 +214,7 @@ function formatCommandSummary(cmdType: string, cmd: Record<string, unknown>, cs:
   if (cmdType === "lock_group" && typeof cmd.groupId === "string") {
     return `${cmd.locked ? "Locked" : "Unlocked"} group ${cmd.groupId}`;
   }
+  if (cmdType === "import_elements" && cmd.label === IFC_IMPORT_RECORD_LABEL) return IFC_IMPORT_RECORD_LABEL;
   const readable = cmdType.replaceAll("_", " ");
   const count = cs.elements.length + (cs.removedIds?.length ?? 0);
   return `${readable.charAt(0).toUpperCase()}${readable.slice(1)}${count > 0 ? ` (${count} record${count === 1 ? "" : "s"})` : ""}`;

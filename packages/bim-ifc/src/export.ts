@@ -218,8 +218,8 @@ export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
   readonly report: IfcExportReport<Schema>;
 }
 
-/** Records the exporter writes in their own way (spatial tree, groups, ports). */
-const STRUCTURE_KINDS = new Set(["organization", "site", "level", "space", "room", "zone", "mep_system", "service_link", "load_point"]);
+/** Records the exporter writes in their own way (spatial tree, groups, ports), and the note an import leaves, which it never writes or counts. */
+const STRUCTURE_KINDS = new Set(["organization", "site", "level", "space", "room", "zone", "mep_system", "service_link", "load_point", "ifc_import"]);
 /** Physical kinds that are drawing aids, not built things: a work plane parts are hosted on. */
 const DRAWING_AID_KINDS = new Set(["mounting_plane"]);
 

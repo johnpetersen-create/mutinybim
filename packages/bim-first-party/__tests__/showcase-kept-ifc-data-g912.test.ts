@@ -4,7 +4,7 @@
  * Showcase G-912: a partition that came in from an IFC file, converted to a native wall, keeps every property set and
  * quantity set the file gave it, and the sheet's table is read from them.
  */
-import { DEFAULT_PHASE_ID, executeCommand, keptQuantitiesHold, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_PHASE_ID, executeCommand, ifcImportsOf, keptQuantitiesHold, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { KEPT_IFC_DATA_SHOWCASE_SHEET, KEPT_IFC_DATA_WALL_ID } from "../src/seed/showcase-kept-ifc-data";
 
@@ -59,6 +59,20 @@ it("puts G-912 in the sheet list with the table of the wall's kept data on it", 
   expect(rows).toContainEqual({ set: "Pset_FieldData", kind: "Property set", property: "TransmissionLoss", form: "Table", value: "125 Hz → 36; 500 Hz → 48; 2000 Hz → 56" });
   expect(rows).toContainEqual({ set: "Pset_FieldData", kind: "Property set", property: "InstallTolerance", form: "Range", value: "-3 to 3 mm" });
   expect(rows).toContainEqual({ set: "Qto_WallBaseQuantities", kind: "Quantity set", property: "NetSideArea", form: "Quantity (area)", value: "11.148 m2" });
+});
+
+it("shows which file it was imported from, read from the record the import left", () => {
+  expect(ifcImportsOf(model.elements)).toHaveLength(1);
+  const table = model.elements["view-g912-ifc-import"];
+  const rows = Reflect.get(Reflect.get(Reflect.get(Reflect.get(table ?? {}, "props") ?? {}, "scheduleV2") ?? {}, "source") ?? {}, "rows") as Record<string, string>[];
+  expect(rows).toEqual([
+    { fact: "Linked model", value: "Partition from another tool" },
+    { fact: "Schema", value: "IFC4" },
+    { fact: "Digest (SHA-384)", value: expect.stringMatching(/^sha384:[0-9a-f]{24}…$/) },
+    { fact: "Link moved by", value: "-200 m, 250 m, 0 m, turned 0°" },
+    { fact: "Storeys went on", value: "Level 1" },
+    { fact: "Objects still here", value: "1" },
+  ]);
 });
 
 it("leaves the model valid", () => {

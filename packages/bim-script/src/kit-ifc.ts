@@ -2,12 +2,19 @@ import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesH
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
+import { IFC_IMPORT_KIND, ifcImportSummaries, type IfcImportSummary } from "@permitzip/bim-kernel";
 
 /**
  * Reads of the data an imported element kept from its IFC file: every property set and quantity set the file gave it
  * (its type's merged under its own), with lists, ranges, choices, tables and quantities as the file wrote them. An
  * element that came in from a file keeps them when it converts to a native element; one drawn here has none.
  */
+
+/** One IFC import of the model, as `ifc.imports` reads it. */
+export interface IfcImportRead extends Omit<IfcImportSummary, "objects"> {
+  /** How many of its objects are still in the model; null when the script doesn't read the whole model (`reads.all`). */
+  readonly objects: number | null;
+}
 
 /** What an element kept from the file it was imported from, as `ifc.keptSets` reads it. */
 export interface IfcKeptSetsRead {
@@ -172,5 +179,19 @@ export const ifc = {
     if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
     const body = roomBody(el);
     return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
+  },
+
+  /**
+   * The IFC files this model was imported from: each file's name, digest and schema, where the link sat, the level each
+   * storey went on, and how many of its objects are still here. Imports from before MutinyBIM kept this aren't listed.
+   * Reads the model only.
+   */
+  imports(ctx: ScriptContext): readonly IfcImportRead[] {
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, IFC_IMPORT_KIND)) {
+      throw new ScriptReadError(`To list the model's IFC imports with ifc.imports, include "${IFC_IMPORT_KIND}" in reads.kinds or set reads.all to true.`);
+    }
+    const whole = !slice || slice.complete || slice.reads.all === true;
+    return onWorking(ctx, "ifc.imports", (model) => ifcImportSummaries(model.elements).map((i) => ({ ...i, objects: whole ? i.objects : null })));
   },
 };
