@@ -153,7 +153,8 @@ const provenance = (el: Fields): Fields => fields(el.provenance);
 const gone = (el: BimElement | undefined): boolean => !el || ("deleted" in el && el.deleted === true);
 const globalIdsOf = (el: Fields): string[] => {
   const p = provenance(el);
-  return [p.ifcGlobalId, ...(Array.isArray(p.ifcPartGlobalIds) ? p.ifcPartGlobalIds : [])].filter((id): id is string => typeof id === "string");
+  const parts: readonly unknown[] = Array.isArray(p.ifcPartGlobalIds) ? p.ifcPartGlobalIds : [];
+  return [p.ifcGlobalId, ...parts].filter((id): id is string => typeof id === "string");
 };
 /** The materials and layer sets among `from`, by record id, that the imported records use. They carry no mark of the import. */
 function catalogUsed(own: readonly BimElement[], from: readonly BimElement[]): ReadonlySet<string> {

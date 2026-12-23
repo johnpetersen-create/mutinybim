@@ -115,7 +115,8 @@ it("with a moved table, changes one line; --json gives the same facts", async ()
   expect(r).toMatchObject({ code: 0, err: "" });
   const [before, after] = [bytes("original.ifc"), bytes("new.ifc")].map((b) => b.toString("latin1").split("\n")) as [string[], string[]];
   expect(after.filter((l, i) => l !== before[i])).toEqual([expect.stringContaining("IFCCARTESIANPOINT((4300.,2200.,0.))")]);
-  expect(JSON.parse(r.out)).toMatchObject({ status: "written", base: { digest: expect.stringMatching(/^sha384:[0-9a-f]{96}$/) }, report: { moved: [{ entity: "IfcFurnishingElement", name: "Table" }], changedRecords: 1, addedRecords: 0, linked: 1 } });
+  const digest: unknown = expect.stringMatching(/^sha384:[0-9a-f]{96}$/);
+  expect(JSON.parse(r.out)).toMatchObject({ status: "written", base: { digest }, report: { moved: [{ entity: "IfcFurnishingElement", name: "Table" }], changedRecords: 1, addedRecords: 0, linked: 1 } });
 });
 
 it("a change it can't write: names the object, exits 1 and leaves the output file as it was", async () => {
