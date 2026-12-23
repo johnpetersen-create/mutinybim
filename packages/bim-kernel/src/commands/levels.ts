@@ -171,9 +171,15 @@ const fromStorey = (level: Level, referenceId: string, storeyId: string): boolea
  * linked model's whose storey is gone) with the same name, ignoring case,
  * punctuation and leading zeros; else one at the same elevation; else a new
  * level. Each level is matched at most once.
+ *
+ * Older imports made levels without a stored partition, and a sync that didn't
+ * see them added a second level for the same storey. Levels that state their
+ * partition are tried first, so such a model's syncs keep to the level they
+ * have been updating.
  */
 export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>, referenceId: string, storeys: readonly SyncStorey[]): LevelSyncPlan {
-  const levels = modelLevels(model);
+  const all = modelLevels(model);
+  const levels = [...all.filter((l) => l.partition), ...all.filter((l) => !l.partition)];
   const claimed = new Set<string>();
   const wanted = new Set(storeys.map((s) => s.storeyId));
   const sorted = [...storeys].sort((a, b) => a.elevationMm - b.elevationMm);
