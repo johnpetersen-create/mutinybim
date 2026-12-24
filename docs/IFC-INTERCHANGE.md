@@ -37,7 +37,14 @@ An import now leaves [a record of itself](#what-an-import-remembers) in the mode
 - A level the model had before the import can still be renamed, and the report says it was. A level the import made needs `--keep-original` for a new name.
 - **A level raised or lowered since the import, with imported objects on it, always stops**, because the file has them at the old height.
 
-The record is never trusted over the file. What nobody touched has to read back beside what the record says. If it doesn't, the export works as it does without a record. The same happens when the record left something out, doesn't know a storey's level, is damaged, or isn't the only one for that file, and when two levels of the model have one name. The digest is checked in any case where a record can be read.
+The record is never trusted over the file. What nobody touched has to read back beside what the record says. If it doesn't, the export works as it does without a record, and **the report or the error says why the record wasn't used**. The same happens when the record left something out, doesn't know a storey's level, is damaged, or isn't the only one for that file, and when two levels of the model have one name.
+
+Some of what a readable record says still counts then, because it only compares the model with the record. It can stop an export or name an edit, but never let one through:
+
+- The file has to be the one that was imported.
+- A `--base-placement` that differs from the recorded place is refused, unless an object nobody touched reads back there. Then that place is used and the report gives both.
+- A material, layer set, type or level that was edited since is named and needs `--keep-original`, or stops the export where it would without a record. The same goes for one the import used that was deleted.
+- A level that was raised or lowered since, with imported objects on it, stops the export. The error gives both heights. If the level is now at the height the file has, it is only named.
 
 ### When the importer has changed
 

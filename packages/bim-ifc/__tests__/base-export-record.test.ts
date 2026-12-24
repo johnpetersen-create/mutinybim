@@ -363,7 +363,8 @@ describe("the phase and group active at the import", () => {
   it("every object in the other phases again: as without the record", () => {
     const flat: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).map(([id, el]) => [id, "phaseCreated" in el || "groupId" in el ? as({ ...el, phaseCreated: undefined, groupId: undefined }) : el])) };
     expect(() => back(flat, text)).toThrow();
-    expect(refusal(flat, text)).toBe(refusal(bare(flat), text));
+    expect(refusal(flat, text).split("\n").slice(1)).toEqual(refusal(bare(flat), text).split("\n").slice(1));
+    expect(refusal(flat, text)).toContain("no object has the phase it says was active");
   });
 
   it("one that was the first phase already, and existing in the defaults", () => {
@@ -423,7 +424,7 @@ describe("grid lines, phases and true north", () => {
   });
 });
 
-describe("a record that can't be relied on counts as none", () => {
+describe("a record that can't be relied on", () => {
   const text = scene();
   /** Swapped names: only a usable record gets it through. */
   const swapped = (m: ModelState) => run(m, rename("L1", "x"), rename("L2", "Level 1"), rename("L1", "Level 2"));
@@ -438,41 +439,260 @@ describe("a record that can't be relied on counts as none", () => {
     expect(refusal(bare(withRecord({})), text)).not.toBe("");
   });
 
-  it.each<[string, object]>([
-    ["left something out", { leftOut: ["grids"] }],
-    ["a storey it doesn't know", { storeysUnknown: [first] }],
-    ["puts a storey on another level", { storeys: { ...storeys, [first]: "elsewhere" } }],
-    ["says the levels were higher", { met: met.map((el) => ({ ...el, elevationMm: Number(el.elevationMm) + 20 })) }],
-    ["a copy without a height", { met: met.map((el) => ({ ...el, elevationMm: undefined })) }],
-    ["the levels had names nobody can tell apart", { met: met.map((el) => ({ ...el, name: "Level 1" })) }],
-    ["another link", { provenance: { ifcReferenceId: "other", source: "ver-v1" } }],
-    ["another version of the link", { provenance: { ifcReferenceId: "ref", source: "ver-v2" } }],
-    ["another phase was active", { phase: "phase-existing" }],
-    ["the link sat elsewhere", { file: { ...(rec(stored).file as object), placement: LINK } }],
-    ["damaged", { file: {} }],
-  ])("%s", (_what, fields) => {
-    const m = withRecord(fields);
-    expect(refusal(m, text)).toBe(refusal(bare(m), text, "file" in fields && _what !== "damaged" ? { placement: LINK } : {}));
+  const FLAT: BasePlacement = { dx: 0, dy: 0, dz: 0, rotationDeg: 0 };
+  /** The same stop on the same objects as without a record, and why the record wasn't gone by. */
+  const asWithout = (m: ModelState, why: string, options?: Options) => {
+    const [mine = "", ...objects] = refusal(m, text).split("\n");
+    const [plain = "", ...same] = refusal(bare(m), text, options).split("\n");
+    expect(objects).toEqual(same);
+    expect(mine.slice(0, 40)).toBe(plain.slice(0, 40));
+    expect(mine).toContain(`The import's record doesn't fit, so the export went on without it: ${why}`);
+    expect(mine).not.toMatch(/this isn't the file|the file was edited|it was edited since/);
+  };
+
+  it.each<[string, object, string]>([
+    ["left something out", { leftOut: ["grids"] }, "it was too big to keep whole (left out: grids)."],
+    ["a storey it doesn't know", { storeysUnknown: [first] }, "it doesn't know which level a storey"],
+    ["puts a storey on another level", { storeys: { ...storeys, [first]: "elsewhere" } }, "the file's storeys don't go on the levels it says."],
+    ["says the levels were higher", { met: met.map((el) => ({ ...el, elevationMm: Number(el.elevationMm) + 20 })) }, ""],
+    ["a copy without a height", { met: met.map((el) => ({ ...el, elevationMm: undefined })) }, "its copies of the model's levels and materials are damaged."],
+    ["the levels had names nobody can tell apart", { met: met.map((el) => ({ ...el, name: "Level 1" })) }, "two levels of the model had one name when"],
+    ["another link", { provenance: { ifcReferenceId: "other", source: "ver-v1" } }, ""],
+    ["another version of the link", { provenance: { ifcReferenceId: "ref", source: "ver-v2" } }, "it is damaged, or it is of another version of the linked model."],
+    ["another phase was active", { phase: "phase-existing" }, "no object has the phase it says was active."],
+    ["the link sat elsewhere", { file: { ...(rec(stored).file as object), placement: LINK } }, ""],
+    ["damaged", { file: {} }, "it is damaged, or it is of another version of the linked model."],
+  ])("%s: works as without one, and says why", (_what, fields, why) => {
+    const place = "file" in fields && _what !== "damaged";
+    asWithout(withRecord(fields), why, place ? { placement: LINK } : {});
     // And where the model alone is enough, it still is.
-    const calm = patched(model, stored.id, fields);
-    expect(textFrom(back(calm, text, "file" in fields && _what !== "damaged" ? { placement: { dx: 0, dy: 0, dz: 0, rotationDeg: 0 } } : {}))).toBe(text);
+    const r = back(patched(model, stored.id, fields), text, place ? { placement: FLAT } : {});
+    expect(textFrom(r)).toBe(text);
+    // A height the record has otherwise is named, and stops nothing when all of it reads back.
+    expect(said(r).includes("lowered since the import, from 20 to 0 mm")).toBe(_what === "says the levels were higher");
+    expect(said(r)).toContain(`The import's record doesn't fit, so the export went on without it: ${why}`);
   });
 
   it("two records that put the link in two places", () => {
     const twin = as({ ...rec(stored), id: "imp.v1.import.0000000000000000", file: { ...(rec(stored).file as object), placement: LINK } });
-    expect(textFrom(back({ ...model, elements: { ...model.elements, [twin.id]: twin } }, text))).toBe(text);
+    const r = back({ ...model, elements: { ...model.elements, [twin.id]: twin } }, text);
+    expect(textFrom(r)).toBe(text);
+    expect(said(r)).toContain("the model has 2 records of this import.");
+    expect(said(r)).not.toContain("the link's place and later edits");
   });
 
   it("two records of one import", () => {
     const twin = as({ ...rec(stored), id: "imp.v1.import.0000000000000000", label: "Twin" });
     const m = swapped({ ...model, elements: { ...model.elements, [twin.id]: twin } });
-    expect(refusal(m, text)).toBe(refusal(bare(m), text));
+    asWithout(m, "the model has 2 records of this import.");
     expect(refusal(m, `${text} `)).toContain(sha384(text));
   });
 
   it("two levels of one name in the model now", () => {
     const m = patched(withRecord({}), "L9", { id: "L9", kind: "level", version: 0, authoredRev: {}, name: "Level 1", elevationMm: 20_000 });
-    expect(refusal(m, text)).toBe(refusal(bare(m), text));
+    asWithout(m, "two levels of the model have one name now.");
+  });
+});
+
+describe("what a record that doesn't fit still shows to be edited", () => {
+  const text = coloured();
+  const hosted = run(TWO(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.mine", name: "Brick", color: "#222222" } }));
+  const { model, stored } = importInto(hosted, text);
+  const twin = (m: ModelState) => ({ ...m, elements: { ...m.elements, "imp.v1.import.0000000000000000": as({ ...m.elements[stored.id], id: "imp.v1.import.0000000000000000", label: "Twin" }) } });
+  /** Records the export can't go by: contradicted by the file, by the model, not whole, and two of them. */
+  const unfit: ReadonlyArray<[string, (m: ModelState) => ModelState, string]> = [
+    ["the phase", (m) => patched(m, stored.id, { phase: "phase-existing" }), "no object has the phase"],
+    ["the storeys", (m) => patched(m, stored.id, { storeys: { ...(rec(stored).storeys as object), extra: "L1" } }), "the file's storeys don't go"],
+    ["left out", (m) => patched(m, stored.id, { leftOut: ["grids"] }), "it was too big to keep whole"],
+    ["two records", twin, "the model has 2 records"],
+  ];
+
+  describe.each(unfit)("%s", (_what, broken, why) => {
+    it("nothing edited: goes through, and the report says why the record wasn't used", () => {
+      const r = back(broken(model), text);
+      expect(textFrom(r)).toBe(text);
+      expect(said(r)).toContain(why);
+      expect(r.report).toMatchObject({ sameFile: true, keptOriginal: [] });
+    });
+
+    it("a material of the model's own, edited or deleted: needs the option and is named", () => {
+      const edited = broken(recoloured(model, "Brick"));
+      // Without the record it goes through.
+      expect(textFrom(back(bare(edited), text))).toBe(text);
+      const words = refusal(edited, text);
+      expect(words).toContain('material "Brick": edited since the import: differs in color');
+      expect(words).toMatch(/1 edited since the import\. .*add --keep-original/);
+      expect(words).toContain(why);
+      const r = back(edited, text, { keep: true });
+      expect(textFrom(r)).toBe(text);
+      expect(r.report.keptOriginal.join()).toContain('material "Brick"');
+      expect(said(r)).toContain(why);
+
+      const { [entryNamed(model, "Brick").id]: _gone, ...rest } = model.elements;
+      expect(refusal(broken({ ...model, elements: rest }), text)).toContain('material "Brick": the import used it, and it was deleted since');
+    });
+
+    it("a material the import made, edited, with nothing on it any more: the same", () => {
+      const concrete = entryNamed(model, "Concrete");
+      const using = Object.values(model.elements).filter((el) => JSON.stringify(rec(el).values ?? {}).includes(String(concrete.entry?.id))).map((el) => String(el.id));
+      const left = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id, el]) => !using.includes(id) && !using.includes(String(rec(el).hostId)))) };
+      expect(refusal(broken(recoloured(left, "Concrete")), text)).toContain('material "Concrete": edited since the import');
+      expect(textFrom(back(broken(left), text))).toBe(text);
+    });
+
+    it.each([["a little", 30], ["a lot", 300]])("a level of the model's own raised %s: stops with the option too, first in the list, with both heights", (_much, mm) => {
+      const m = broken(run(model, cmd({ type: "update_level", levelId: "L1", elevationMm: mm })));
+      for (const keep of [false, true]) {
+        const [message = "", object] = refusal(m, text, { keep }).split("\n");
+        expect(object).toBe(`level "Level 1": raised since the import, from 0 to ${mm} mm, with imported objects on it`);
+        expect(message).toContain(why);
+        expect(message).not.toMatch(/likely reason|Not one object|placed elsewhere/);
+      }
+    });
+
+    it("a level the import made: raised it stops, once in the list; renamed as well, both are said", () => {
+      const m = importInto(hostModel(), text);
+      const its = (x: ModelState) => broken({ ...x, elements: { ...x.elements, [stored.id]: as({ ...m.stored, id: stored.id }), [m.stored.id]: as({ ...m.stored, deleted: true }) } });
+      const id = madeLevel(m.model);
+      const up = refusal(its(run(m.model, cmd({ type: "update_level", levelId: id, elevationMm: 3620 }))), text, { keep: true });
+      expect(up.split("\n").filter((l) => l.startsWith('level "Level 2"'))).toEqual(['level "Level 2": raised since the import, from 3500 to 3620 mm, with imported objects on it']);
+      const both = refusal(its(run(m.model, rename(id, "Upper", { elevationMm: 3620 }))), text, { keep: true });
+      expect(both).toContain('level "Upper": raised since the import, from 3500 to 3620 mm');
+      expect(both).toMatch(/level "Upper" \(.*: edited since the import: differs in .*name/);
+    });
+
+    it("a raised level nothing of the file stands on: goes through", () => {
+      const roof = importInto(run(hosted, cmd({ type: "create_level", levelId: "R", name: "Roof", elevationMm: 9000 })), text);
+      const m = run(roof.model, cmd({ type: "update_level", levelId: "R", elevationMm: 9500 }));
+      expect(textFrom(back(broken({ ...m, elements: { ...m.elements, [stored.id]: as({ ...roof.stored, id: stored.id }), ...(roof.stored.id === stored.id ? {} : { [roof.stored.id]: as({ ...roof.stored, deleted: true }) }) } }), text))).toBe(text);
+    });
+
+    it("a --base-placement that differs from the recorded place: stops and gives both", () => {
+      const linked = importInto(hosted, text, "v1", LINK);
+      const its = broken({ ...linked.model, elements: { ...linked.model.elements, [stored.id]: as({ ...linked.stored, id: stored.id }), [linked.stored.id]: as({ ...linked.stored, deleted: true }) } });
+      expect(textFrom(back(its, text))).toBe(text);
+      for (const keep of [false, true]) {
+        const words = refusal(its, text, { keep, placement: { ...LINK, dx: LINK.dx + 500 } });
+        expect(words).toContain("The import kept where the link sat: 12.3456,-7.0123,0,30");
+        expect(words).toContain("--base-placement says 12.8456,-7.0123,0,30, and no untouched object shows that it sat there");
+        expect(words).toContain(why);
+      }
+    });
+
+    it("a renamed level of the model's own still goes through and is named with its old name", () => {
+      const r = back(broken(run(model, rename("L1", "Ground"))), text);
+      expect(textFrom(r)).toBe(text);
+      expect(said(r)).toContain('(renamed since the import; it was "Level 1")');
+    });
+  });
+
+  it("every object moved by one shift: isn't taken for a moved link, with or without that shift given", () => {
+    const plain = (() => { const t = IfcText.start(); t.storey("Level 1", 0); for (const [n, x] of [["One", 0], ["Two", 4000]] as const) t.product("Level 1", "IFCFURNISHINGELEMENT", n, [x, 0, 0], t.body([t.extrude(t.rect(900, 600), 750)])); return t.text(); })();
+    const m = importInto(hostModel(), plain);
+    const moved = patched(move(move(m.model, byName(m.model, plain, "One"), 300, 0), byName(m.model, plain, "Two"), 300, 0), m.stored.id, { leftOut: ["grids"] });
+    const shift: BasePlacement = { dx: 300, dy: 0, dz: 0, rotationDeg: 0 };
+    // Without the record that place is taken, and the edit is lost.
+    expect(textFrom(back(bare(moved), plain, { placement: shift }))).toBe(plain);
+    expect(refusal(moved, plain, { placement: shift })).toContain("The import kept where the link sat: 0,0,0,0");
+    const words = refusal(moved, plain);
+    expect(words).toContain("If you moved every object yourself");
+    expect(words).not.toContain("Try --base-placement");
+    const wrong = patched(m.model, m.stored.id, { file: { ...(rec(m.stored).file as object), placement: LINK } });
+    expect(refusal(wrong, plain)).toContain("not one object is where the file has it, with the link where it says");
+  });
+
+  it("a recorded place that untouched objects disprove: the one they show is asked for, taken when given, and named", () => {
+    const wrong = patched(model, stored.id, { file: { ...(rec(stored).file as object), placement: LINK } });
+    expect(refusal(wrong, text)).toMatch(/elsewhere when it was imported than the import's record says: 12\.3456,-7\.0123,0,30\. Try --base-placement 0,0,0,0/);
+    const r = back(wrong, text, { placement: { dx: 0, dy: 0, dz: 0, rotationDeg: 0 } });
+    expect(textFrom(r)).toBe(text);
+    expect(said(r)).toContain("The import's record has the link at 12.3456,-7.0123,0,30, but objects nobody touched read back with it at 0,0,0,0");
+  });
+
+  it("a level now at the height the file has: named, in the error when what stands on it no longer fits", () => {
+    const near = importInto(hostModel([{ id: "L1", name: "Level 1", elevationMm: 30 }, { id: "L2", name: "Level 2", elevationMm: 3500 }]), text);
+    const m = patched(run(near.model, cmd({ type: "update_level", levelId: "L1", elevationMm: 0 })), near.stored.id, { leftOut: ["grids"] });
+    expect(refusal(m, text)).toMatch(/lowered since the import, from 30 to 0 mm, with imported objects on it\. The file has it at the height it has now/);
+  });
+
+  it("a level the import made that was renamed is given, where the reason is only guessed", () => {
+    const m = importInto(hostModel(), text);
+    const id = madeLevel(m.model);
+    const swap = run(m.model, rename("L1", "x"), rename(id, "Level 1"), rename("L1", "Level 2"));
+    const broken = (x: ModelState) => patched(x, m.stored.id, { leftOut: ["grids"] });
+    // Reading the file again doesn't make that level, since the other has its name now.
+    expect(refusal(broken(swap), text)).toMatch(/level "Level 1" \(.*\): edited since the import, and reading this file again doesn't give this object/);
+    // With an object that doesn't read back, that alone would blame the other level.
+    const marked = scene("mm", (t, _k, ids) => t.pset("Pset_Own", [ids.diffuser ?? 0], { Kind: "x" }));
+    const its = importInto(hostModel(), marked);
+    const off = refusal(patched(run(its.model, rename("L1", "x"), rename(madeLevel(its.model), "Level 1"), rename("L1", "Level 2")), its.stored.id, { leftOut: ["grids"] }), marked);
+    expect(off).toContain("the likely reason is a level changed after the import");
+    expect(off).toMatch(/The import's record shows this was edited since: level "Level 1" \(.*\) \(its storey in the file is "Level 2"\)\./);
+    const up = refusal(broken(run(swap, cmd({ type: "update_level", levelId: id, elevationMm: 3620 }))), text, { keep: true });
+    expect(up.split("\n")[1]).toBe('level "Level 1": raised since the import, from 3500 to 3620 mm, with imported objects on it');
+  });
+
+  it("another change stops it: the edits the record shows are given too", () => {
+    const m = patched(patched(recoloured(model, "Brick"), byName(model, text, "Table").id, { width: 1 }), stored.id, { leftOut: ["grids"] });
+    const words = refusal(m, text, { keep: true });
+    expect(words).toMatch(/1 change can't be written.*The import's record shows this was edited since: material "Brick"/);
+    expect(words).not.toContain("the file may have been edited");
+  });
+
+  const whole = (m: ModelState) => patched(m, stored.id, { leftOut: ["grids"] });
+  /** A second record that has `el` in the model's levels and materials of then, with other `fields`. */
+  const second = (m: ModelState, el: Rec, fields: object = {}) => {
+    const first = rec(m.elements[stored.id]);
+    const met = (first.met as Rec[]).map((was) => (was.id === el.id ? { ...was, ...(el.entry ? { entry: el.entry } : { name: el.name, elevationMm: el.elevationMm }) } : was));
+    return { ...m, elements: { ...m.elements, "imp.v1.import.ffffffffffffffff": as({ ...first, id: "imp.v1.import.ffffffffffffffff", met, ...fields }) } };
+  };
+  const listedTimes = (words: string, start: string) => words.split("\n").filter((l) => l.startsWith(start)).length;
+
+  it("two records that disagree on a material or a height: no edit is known", () => {
+    const edited = recoloured(model, "Brick");
+    expect(textFrom(back(second(edited, entryNamed(edited, "Brick")), text))).toBe(text);
+    const raised = run(model, cmd({ type: "update_level", levelId: "L1", elevationMm: 30 }));
+    expect(refusal(second(raised, rec(raised.elements.L1)), text)).not.toContain("raised since the import");
+    // One of another file says nothing about this one.
+    const other = { file: { ...(rec(stored).file as object), digest: sha384("another file") } };
+    expect(refusal(second(edited, entryNamed(edited, "Brick"), other), text)).toContain('material "Brick": edited since the import');
+  });
+
+  it("each edit is listed once, also when the file gives a material of that id, or reading it again doesn't lead to it", () => {
+    const same = importInto(run(TWO(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.brick", name: "Brick", color: "#222222" } })), text);
+    expect(listedTimes(refusal(patched(recoloured(same.model, "Brick"), same.stored.id, { leftOut: ["grids"] }), text), 'material "Brick"')).toBe(1);
+    const brick = entryNamed(model, "Brick");
+    const renamed = refusal(whole(patched(model, brick.id, { entry: { ...brick.entry, name: "Mine" } })), text);
+    expect(listedTimes(renamed, 'material "Mine"')).toBe(1);
+    expect(renamed).toContain('material "Mine": edited since the import: differs in name');
+    expect(listedTimes(refusal(whole(recoloured(model, "Concrete")), text), 'material "Concrete"')).toBe(1);
+  });
+
+  it("a material of the model's own whose id the import only wanted may be edited", () => {
+    const m = importInto(run(hosted, cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.concrete", name: "Old stuff", color: "#333333" } })), text);
+    expect((m.read.met ?? []).map((el) => el.id)).toContain("etype:material:PROJECT.CONCRETE");
+    const broken = patched(recoloured(m.model, "Old stuff"), m.stored.id, { leftOut: ["grids"] });
+    expect(textFrom(back(broken, text))).toBe(text);
+  });
+
+  it("a type nobody edited that this version reads otherwise isn't called edited", () => {
+    const typed = scene("mm", (t, _k, ids) => t.type("IFCAIRTERMINALTYPE", "Diffuser type", [ids.diffuser ?? 0]));
+    const older = reading((e) => (e.kind === "part_type" ? { ...e, definition: { ...(e.definition as object), description: "Old" } } : e));
+    const m = importInto(hostModel(), typed, "v1", undefined, {}, older);
+    const words = refusal(patched(m.model, m.stored.id, { leftOut: ["grids"] }), typed);
+    expect(words).toContain("1 that can't be told from an edit");
+    expect(words).not.toContain("edited since the import");
+    const type = Object.values(m.model.elements).find((e) => e.kind === "part_type");
+    const edited = patched(m.model, type?.id ?? "", { definition: { ...(rec(type).definition as object), name: "Mine" } });
+    expect(refusal(patched(edited, m.stored.id, { leftOut: ["grids"] }), typed)).toMatch(/1 edited since the import[^]*edited since the import: differs in definition/);
+  });
+
+  it("both ways stop: the edits the record shows are given with the other reason", () => {
+    const m = patched(run(recoloured(model, "Brick"), rename("L1", "x"), rename("L2", "Level 1"), rename("L1", "Level 2")), stored.id, { leftOut: ["grids"] });
+    const words = refusal(m, text);
+    expect(words).toContain("the likely reason is a level changed after the import");
+    expect(words).toContain('The import\'s record shows this was edited since: material "Brick"');
+    expect(words).toContain("it was too big to keep whole");
   });
 });
 

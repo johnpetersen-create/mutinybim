@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, planIfcImport, withUpgradePolicy, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type PlanImportOptions, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
-import { RecordContradicted, placeText, rememberedImport, samePlace, type ImportThen } from "./base-record";
+import { RecordContradicted, hasOtherRecord, placeText, rememberedImport, samePlace, type ImportThen } from "./base-record";
 import { exportIfc } from "./export";
 import { readIfcSource, type IfcReadOptions } from "./import";
 import { bytesOfText, textOfBytes } from "./step-patch";
@@ -367,30 +367,48 @@ const JOINED = new Set(["wall", "slab", "ceiling"]);
 /** What the import's record adds: the model as it was then, and where the link sat. */
 interface FromRecord {
   readonly then?: ImportThen;
+  /** What the records say, for telling later edits when `then` can't be gone by. */
+  readonly facts: readonly ImportThen[];
   /** The place comes from the record. */
   readonly place: boolean;
-  /** Another place was asked for. */
-  readonly elsewhere?: BasePlacement;
+  /** Another place was asked for than the one the record has, `kept`. */
+  readonly elsewhere?: { readonly asked: BasePlacement; readonly kept: BasePlacement | undefined };
 }
 
 /** Export `model` onto `base`. Throws `IfcBaseRefusal` (or `StepPatchError`) when it can't be done exactly; nothing is half written. */
 export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResult {
   const { key, source } = theImport(withoutIfcImports(input.model));
-  const said = rememberedImport(input.model.elements, `imp.${key}.`, source, input.base);
-  if (!said) return ontoBase(input);
+  const imported = `imp.${key}.`;
+  const said = rememberedImport(input.model.elements, imported, source, input.base);
+  if (!said) return hasOtherRecord(input.model.elements, imported) ? unfit("it is damaged, or it is of another version of the linked model", "", () => ontoBase(input)) : ontoBase(input);
   const { placement: asked, ...rest } = input;
   const at = said.place?.at;
-  if (said.then && said.place) {
+  const elsewhere = said.place && asked && !samePlace(asked, at) ? { elsewhere: { asked, kept: at } } : {};
+  const { facts } = said;
+  let why = typeof said.then === "string" ? said.then : "";
+  if (typeof said.then !== "string" && said.place) {
     try {
-      const elsewhere = asked && !samePlace(asked, at) ? { elsewhere: asked } : {};
-      return ontoBase({ ...rest, ...(at ? { placement: at } : {}) }, { then: said.then, place: true, ...elsewhere });
+      return ontoBase({ ...rest, ...(at ? { placement: at } : {}) }, { then: said.then, facts, place: true, ...elsewhere });
     } catch (err) {
-      // What nobody touched doesn't read back beside what the record says: then it counts for nothing.
+      // What nobody touched doesn't read back beside what the record says.
       if (!(err instanceof RecordContradicted)) throw err;
+      why = err.message;
     }
   }
-  const placement = asked ?? at;
-  return ontoBase({ ...rest, ...(placement ? { placement } : {}) }, { place: asked === undefined });
+  const placement = elsewhere.elsewhere || !said.place ? asked : at;
+  const still = ` What it says of the file${said.place ? ", the link's place" : ""} and later edits still counts.`;
+  return unfit(why, still, () => ontoBase({ ...rest, ...(placement ? { placement } : {}) }, { facts, place: said.place !== null, ...elsewhere }));
+}
+
+/** An export that couldn't go by the import's record: its report or its error says why. */
+function unfit(why: string, still: string, run: () => IfcBaseExportResult): IfcBaseExportResult {
+  const note = `The import's record doesn't fit, so the export went on without it: ${why}.${still}`;
+  try {
+    const { bytes, report } = run();
+    return { bytes, report: { ...report, warnings: [note, ...report.warnings] } };
+  } catch (err) {
+    throw err instanceof IfcBaseRefusal ? new IfcBaseRefusal(`${err.message} ${note}`, err.objects) : err;
+  }
 }
 
 /** The one import a model holds: its key in the ids, and what its objects say they came from. */
@@ -447,7 +465,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     if (then) {
       // The record holds the materials and layer sets the import used of the model's own, or whose names it wanted.
       const all = importBeside([...then.met.values()].filter((el) => el.kind === "service_catalog"));
-      if (!then.storeysHold(read, all.beside, key)) throw new RecordContradicted();
+      if (!then.storeysHold(read, all.beside, key)) throw new RecordContradicted("the file's storeys don't go on the levels it says");
       // Also through a layer set the import made: it can name one of the model's materials.
       const reused = new Set([...catalogUsed(Object.values(all.again.elements).filter((el) => el.id.startsWith(imported)), Object.values(all.again.elements))].filter((id) => then.met.has(id)));
       const without = reused.size === 0 ? all : importBeside([...then.met.values()].filter((el) => el.kind === "service_catalog" && !reused.has(el.id)));
@@ -491,8 +509,12 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
   const unsure: Array<{ object: string; why: string }> = [];
   /** Known edits among them, which only the import's record can tell. */
   let known = 0;
+  const knownEdits: string[] = [];
+  /** Levels the import made that were edited since, when the file isn't read beside the levels of then. */
+  const levelEdits: string[] = [];
   const markEdited = (object: string, why: string): void => {
     unsure.push({ object, why });
+    knownEdits.push(object);
     known += 1;
   };
   const editedSince = (object: string, how: string): void => markEdited(object, `edited since the import: differs in ${how}`);
@@ -505,10 +527,12 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
   const onlyMark: Array<{ object: string; why: string }> = [];
   const pairs: Array<readonly [Vec2, Vec2]> = [];
   /** Records whose mark of the import differs: by which other fields, and whether the file still gives the same data for them. */
-  const marksOff: Array<{ readonly by: string; readonly sameData: boolean }> = [];
+  const marksOff: Array<{ readonly object: string; readonly by: string; readonly sameData: boolean }> = [];
   /** Those the file gives the same data for, and objects that are no longer as they were imported: the level they stand on may say why. */
   const offLevel: Fields[] = [];
   const editedHere: Fields[] = [];
+  /** Levels of the import with another height and nothing else: where they are in `refused`. */
+  const heightOnly = new Map<string, number>();
   let placeProved = false;
   let noted = 0;
   let stretched = 0;
@@ -516,7 +540,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
   // Objects land in the phase and the group that were active then. When none is there, those weren't it.
   for (const field of ["phaseCreated", "groupId"] as const) {
     const given = wasMade.filter((el) => el[field] !== undefined && !gone(model.elements[el.id]));
-    if (then && given.length > 0 && !given.some((el) => model.elements[el.id]?.[field] === el[field])) throw new RecordContradicted();
+    if (then && given.length > 0 && !given.some((el) => model.elements[el.id]?.[field] === el[field])) throw new RecordContradicted(`no object has the ${field === "groupId" ? "group" : "phase"} it says was active`);
   }
   const levels = Object.values(again.elements).flatMap((el) => (el.kind === "level" ? [then?.levelNow(el) ?? el] : []));
   const namesThen = then?.namesThen(Object.values(again.elements)) ?? new Map<string, string>();
@@ -528,6 +552,11 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
   }
   /** Whether an object is as it landed: its mark says so, or for one without a mark the import's record. */
   const asLanded = (el: BimElement): boolean => (then ? then.unedited(el, again.elements[el.id], unslid, namesThen) : keptSetsCurrent(el, unslid));
+  const facts = said?.facts ?? [];
+  /** Whether a record is one the import made and was edited since, as every record of the import has it. */
+  const madeThenEdited = (el: BimElement): boolean => facts.length > 0 && facts.every((f) => f.record.made?.[el.id] !== undefined && !f.asMade(el, unslid));
+  /** An untouched object reads back at the place the file was read at, or shows the link sat elsewhere. */
+  let placeByMark: "here" | "elsewhere" | null = null;
   /** A record nobody edited that the file gives otherwise now: this version reads it so. */
   const rereads: string[] = [];
   /**
@@ -581,6 +610,24 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
       }
     }
     // An edit never touches where a record came from, so a difference there is the file's, the link's or the importer's.
+    if (!then && !plainRecord && made.kind !== "opening" && anchorOf(was) && placeByMark !== "here" && asLanded(held)) {
+      if (changed.length === 0) placeByMark = "here";
+      else if (changed.some((k) => WHERE.has(k))) placeByMark = "elsewhere";
+    }
+    if (!then && plainRecord && changed.length > 0 && madeThenEdited(held)) {
+      const how = whatChanged(now, was, changed);
+      if (unmarked(made)) {
+        editedSince(words(now), how);
+        continue;
+      }
+      if (made.kind === "level") {
+        const before = changed.includes("name") ? ` (it was "${String(was.name)}")` : "";
+        refused.push({ object: words(now), why: `edited since the import: differs in ${how}${before}` });
+        levelEdits.push(`${words(now)}${before}`);
+        if (changed.every((k) => k === "elevationMm")) heightOnly.set(made.id, refused.length - 1);
+        continue;
+      }
+    }
     const asImported = !changed.includes("provenance");
     const facts = changed.filter((k) => k !== "provenance");
     const marked = provenance(now).ifcSetsOf !== undefined;
@@ -594,7 +641,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
         if (!phaseOnly(held)) editedHere.push(now);
         continue;
       }
-      marksOff.push({ by: whatChanged(now, was, facts), sameData: same });
+      marksOff.push({ object: words(was), by: whatChanged(now, was, facts), sameData: same });
       if (same) offLevel.push(now);
       // Only the doors in it differ, or its property sets.
       if (facts.length === 0) {
@@ -633,10 +680,32 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     }
   }
 
+  // The model's own that the import used, against the copies its record keeps.
+  const metNow = facts.flatMap((f) => [...f.met.values()].filter((el) => el.kind === "service_catalog"));
+  const usedOfMet = then ? reused : catalogUsed([...own, ...wasMade], [...Object.values(again.elements), ...metNow, ...catalog]);
+  const editedOwn = new Set<string>();
+  for (const id of new Set(metNow.map((el) => String(el.id)))) {
+    const copies = facts.map((f) => f.met.get(id));
+    if (!usedOfMet.has(id) || copies.some((was) => !was || gone(was))) continue;
+    const held = model.elements[id];
+    const offs = copies.flatMap((was) => {
+      if (!was) return [];
+      const [now, before] = [held && !gone(held) ? fieldsOf(held) : null, fieldsOf(was)];
+      const changed = now ? changedFields(now, before) : [];
+      return now && changed.length === 0 ? [] : [{ now, before, changed }];
+    });
+    const [off] = offs;
+    if (!off || offs.length < copies.length) continue;
+    editedOwn.add(id);
+    if (off.now) editedSince(words(off.now), whatChanged(off.now, off.before, off.changed));
+    else markEdited(words(off.before), "the import used it, and it was deleted since");
+  }
+
   // What else the import makes, without a mark of the import on it: materials, layer sets, mesh files.
   const beside = Object.values(again.elements).filter((el) => !el.id.startsWith(imported) && el.kind !== "level" && !reused.has(el.id) && !(then ? then.met.has(el.id) : el.kind === "service_catalog" && alone.elements[el.id] === model.elements[el.id]));
   const unmade: Fields[] = [];
   for (const made of beside) {
+    if (!then && editedOwn.has(made.id)) continue;
     const held = model.elements[made.id];
     if (!held || gone(held)) {
       unmade.push(fieldsOf(made));
@@ -646,7 +715,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     const changed = changedFields(now, was);
     if (changed.length === 0) continue;
     if (then?.asMade(held, unslid)) rereads.push(words(now));
-    else if (then?.record.made?.[made.id] !== undefined) editedSince(words(now), whatChanged(now, was, changed));
+    else if (madeThenEdited(held)) editedSince(words(now), whatChanged(now, was, changed));
     else unsure.push({ object: words(now), why: `differs in: ${whatChanged(now, was, changed)}, or the model had its own before the import` });
   }
 
@@ -654,31 +723,57 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
   const usedAgain = catalogUsed(wasMade, Object.values(again.elements));
   const notLedTo = new Set([...catalogUsed(own, catalog), ...reused].filter((id) => !usedAgain.has(id)));
   for (const id of notLedTo) {
+    if (!then && editedOwn.has(id)) continue;
     const el = model.elements[id];
     if (el && then?.asMade(el, unslid)) rereads.push(words(fieldsOf(el)));
-    else if (el && then?.record.made?.[id] !== undefined) markEdited(words(fieldsOf(el)), "edited since the import, and reading the file again doesn't lead to it");
+    else if (el && madeThenEdited(el)) markEdited(words(fieldsOf(el)), "edited since the import, and reading the file again doesn't lead to it");
     else if (el) unsure.push({ object: words(fieldsOf(el)), why: "imported objects use it, and reading this file again doesn't lead to it" });
   }
 
-  // The model's own that the import used, against the copies its record keeps.
-  for (const id of then ? reused : []) {
-    const was = then?.met.get(id);
-    if (!was || gone(was)) continue;
-    const held = model.elements[id];
-    if (!held || gone(held)) {
-      markEdited(words(fieldsOf(was)), "the import used it, and it was deleted since");
-      continue;
+  // Without the setting of then, a level the import made isn't made again when another has its name by now.
+  const levelsNotMade = new Set(then ? [] : own.filter((el) => el.kind === "level" && !gone(el) && !again.elements[el.id] && madeThenEdited(el)).map((el) => el.id));
+  for (const id of levelsNotMade) {
+    const el = model.elements[id];
+    if (el?.kind === "level") levelEdits.push(`${words(fieldsOf(el))}${el.source && el.source.storeyName !== el.name ? ` (its storey in the file is "${el.source.storeyName}")` : ""}`);
+  }
+  // And a material or layer set it made that nothing uses any more isn't compared with the file.
+  if (!then) {
+    for (const el of catalog) {
+      if (!editedOwn.has(el.id) && !notLedTo.has(el.id) && !beside.some((b) => b.id === el.id) && madeThenEdited(el)) markEdited(words(fieldsOf(el)), "edited since the import");
     }
-    const [now, before] = [fieldsOf(held), fieldsOf(was)];
-    const changed = changedFields(now, before);
-    if (changed.length > 0) editedSince(words(now), whatChanged(now, before, changed));
   }
 
-  if (then && (marksOff.length > 0 || placedOff.length > 0 || (!placeProved && pairs.length > 0))) throw new RecordContradicted();
-  if (said?.elsewhere) throw new IfcBaseRefusal(`The import kept where the link sat: ${placeText(placement)} (x, y, z in metres, then degrees), and what nobody touched reads back there. --base-placement says ${placeText(said.elsewhere)}. Leave it out. No file was written.`);
-  if (then) refused.unshift(...levelsRaised(model, [...own, ...wasMade], levelsHeld, levels));
+  if (then && marksOff.length + placedOff.length > 0) {
+    const off = [...marksOff, ...placedOff];
+    throw new RecordContradicted(`${count(off.length, "imported object")} ${off.length === 1 ? "doesn't" : "don't"} read back beside the levels and materials it kept: ${listed(off.map((o) => o.object))}`);
+  }
+  if (then && !placeProved && pairs.length > 0) throw new RecordContradicted("not one object is where the file has it, with the link where it says");
+  if (said?.elsewhere && (then || placeByMark !== "here")) {
+    throw new IfcBaseRefusal(`The import kept where the link sat: ${placeText(said.elsewhere.kept)} (x, y, z in metres, then degrees)${then ? ", and what nobody touched reads back there" : ""}. --base-placement says ${placeText(said.elsewhere.asked)}${then ? "" : ", and no untouched object shows that it sat there"}. Leave it out. No file was written.`);
+  }
+  // Without the setting of then, a level of the model's own is compared with the copies the record keeps.
+  const { raised, asFile } = then
+    ? { raised: levelsRaised(model, [...own, ...wasMade], levelsHeld, levels, levels), asFile: [] }
+    : raisedByRecord(model, facts, [...own, ...wasMade], levelsHeld, levels, storeys);
+  if (raised.length > 0 && !then) {
+    const twice = new Set(raised.flatMap((l) => heightOnly.get(l.id) ?? []));
+    refused.splice(0, refused.length, ...refused.filter((_, i) => !twice.has(i)));
+  }
+  refused.unshift(...raised.map(({ object, why }) => ({ object, why })));
+  // A raised level is known, so what follows needn't guess.
+  const guessing = then !== undefined || raised.length === 0;
+  const nowAsFile = asFile.length === 0 ? "" : `The import's record has ${listed(asFile, "; ")}. The file has ${asFile.length === 1 ? "it" : "them"} at the height ${asFile.length === 1 ? "it has" : "they have"} now.`;
+  const recordShows = (edits: readonly string[]): string =>
+    `${nowAsFile && ` ${nowAsFile}`}${!then && edits.length > 0 ? ` The import's record shows ${edits.length === 1 ? "this was" : "these were"} edited since: ${listed(edits)}.` : ""}`;
+  const shown = recordShows([...levelEdits, ...knownEdits]);
 
-  const better = placeProved ? null : betterPlacement(pairs, placement);
+  const better = placeProved || !guessing ? null : betterPlacement(pairs, placement);
+  if (better !== null && said?.place && placeByMark !== "elsewhere") {
+    throw new IfcBaseRefusal(`Every object is off by the same shift from where the import kept the link: ${placeText(placement)} (x, y, z in metres, then degrees). If you moved every object yourself, that can't be told from a link that was moved, and it can't be exported this way yet. No file was written.${shown}`);
+  }
+  if (better !== null && said) {
+    throw new IfcBaseRefusal(`Every object is off by the same shift, so the link seems to have been placed elsewhere when it was imported${said.place ? ` than the import's record says: ${placeText(placement)}` : ""}. Try --base-placement ${better} (x, y, z in metres, then degrees). If you moved every object yourself, this can't be told from a link that was moved, and it can't be exported this way yet. No file was written.${shown}`);
+  }
   if (better !== null) throw new IfcBaseRefusal(`Every object is off by the same shift, so the link seems to have been placed elsewhere when it was imported. Try --base-placement ${better} (x, y, z in metres, then degrees), or read the link's exact place in the app. That is right only if the link was moved or turned in the app: if it wasn't, the file was edited since the import, so give the file that was imported. If you moved every object yourself, this can't be told from a link that was moved, and it can't be exported this way yet.`);
   // Not something a person changed, as far as can be told, so it isn't called that.
   const differ = [...onlyMark, ...refused].slice(0, 5).map((o) => ({ ...o, why: o.why.replace(/^changed: /, "differs in: ") }));
@@ -690,7 +785,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     if (!level || level.id.startsWith(imported)) return [];
     standsFor.add(level.id);
     const how = levelOff(level, storey);
-    const before = then?.met.get(level.id);
+    const before = facts[0]?.met.get(level.id);
     return how === null ? [] : [before?.kind === "level" && before.name !== level.name ? `${how} (renamed since the import; it was "${before.name}")` : how];
   });
   /** How the levels these objects stand on in the model differ from their storeys in the file. A door goes by its wall. */
@@ -708,9 +803,9 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     }
     return [...seen.values()];
   };
-  if (placedOff.length > 0) throw new IfcBaseRefusal(`The original file has ${count(placedOff.length, "object")} at another height than when it was imported, and nobody moved ${placedOff.length === 1 ? "it" : "them"} in the model: the file was edited since the import, or another version of MutinyBIM read it. Give the file that was imported. No file was written.`, placedOff);
+  if (placedOff.length > 0 && guessing) throw new IfcBaseRefusal(said ? `The original file has ${count(placedOff.length, "object")} at another height than when it was imported, and nobody moved ${placedOff.length === 1 ? "it" : "them"} in the model. It is the file that was imported, so another version of MutinyBIM read it. No file was written.${shown}` : `The original file has ${count(placedOff.length, "object")} at another height than when it was imported, and nobody moved ${placedOff.length === 1 ? "it" : "them"} in the model: the file was edited since the import, or another version of MutinyBIM read it. Give the file that was imported. No file was written.`, placedOff);
   // A door edited in a wall that reads differently now takes the wall's mark with it; the door says why.
-  if (marksOff.length > 0 && (refused.length === 0 || levelsOff.length > 0 || marksOff.some((m) => m.by !== "" || !m.sameData))) {
+  if (marksOff.length > 0 && guessing && (refused.length === 0 || levelsOff.length > 0 || marksOff.some((m) => m.by !== "" || !m.sameData))) {
     const start = `${marksOff.length} of the ${count(wasMade.length - missing.length, "imported object")} still in the model don't read back from this file as they were imported.`;
     // One the import made was as the file has it. One the model had may have been otherwise before the import.
     const sure = storeys.flatMap((storey) => {
@@ -731,11 +826,12 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
       const reason = sure.length > 0
         ? `: ${listed(sure, "; ")}. Undo that, then export again.${maybe.length > 0 ? ` These differ too, maybe since before the import: ${listed(maybe, "; ")}.` : ""}`
         : `. What differs: ${listed(maybe.length > 0 ? maybe : levelsOff, "; ")}. If you changed that since the import, change it back, then export again.`;
-      throw new IfcBaseRefusal(`${start} The file gives the same data for them, so the likely reason is a level changed after the import${reason} Otherwise the link was placed elsewhere (--base-placement), or another version of MutinyBIM imported the file.`, differ);
+      throw new IfcBaseRefusal(`${start} The file gives the same data for them, so the likely reason is a level changed after the import${reason} Otherwise ${said?.place ? "" : "the link was placed elsewhere (--base-placement), or "}another version of MutinyBIM imported the file.${shown}`, differ);
     }
+    if (said) throw new IfcBaseRefusal(`${start} It is the file that was imported, so ${said.place ? "" : "the link was placed elsewhere (--base-placement), or "}another version of MutinyBIM imported it, or a level or material the model had before the import was changed or deleted. No file was written. Import it again into a new model and make your changes there, or export without --base, which writes a new file.${shown}`, differ);
     throw new IfcBaseRefusal(`${start} Either this isn't the file that was imported, or it was edited since, or the link was placed elsewhere (--base-placement), or another version of MutinyBIM imported it, or a level or material the model had before the import was changed or deleted. No file was written. If the file is the right one, import it again into a new model and make your changes there, or export without --base, which writes a new file.`, differ);
   }
-  if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal("Not one object is where the file has it, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.", refused.slice(0, 5));
+  if (!placeProved && pairs.length > 0 && guessing) throw new IfcBaseRefusal(said?.place ? `Not one object is where the file has it, with the link where the import kept it: ${placeText(placement)} (x, y, z in metres, then degrees). No file was written.${shown}` : "Not one object is where the file has it, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.", refused.slice(0, 5));
 
   // ------------------------------------------------------------ what the file doesn't have
   const notAgain = own.filter((el) => !again.elements[el.id] && !gone(el));
@@ -752,7 +848,7 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     const kept = ids.length > 0 ? asLanded(el) && ids.every((id) => inFile.has(id)) && (el.kind === "opening" || levelAtStorey(record) !== null) : unmarked(el);
     const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !asLanded(el) && !phaseOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
     const placed = ids.length > 0 && phaseOnly(el) ? `, and it has a phase or group the file doesn't (${["phaseCreated", "groupId"].filter((k) => record[k] !== undefined).join(", ")})` : "";
-    (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${edited}${placed}` });
+    (kept ? unsure : refused).push({ object: words(record), why: `${levelsNotMade.has(el.id) ? "edited since the import, and " : ""}reading this file again doesn't give this object${edited}${placed}` });
     if (edited) editedHere.push(record);
     if (kept) for (const id of ids) {
       moves.set(id, { move: el.kind === "opening" ? byId.get(el.hostId) ?? null : null, el: record });
@@ -820,11 +916,12 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
     // With the names of then, only one renamed more than once can still be the reason.
     const under = levelsUnder(editedHere).filter((l) => !then || [...namesThen.keys()].some((name) => name !== namesThen.get(name) && levelsHeld.some((h) => h.id === l.id && h.kind === "level" && h.name === name))).map((l) => l.how);
     const level = under.length > 0 ? ` An object moved before its level was renamed or raised also counts as changed, and that may be so here: ${listed(under, "; ")}. If you changed that since the import, change it back for the export.` : "";
-    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active}${level} If you didn't make these changes, ${then ? "" : "the file may have been edited since the import, or "}another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
+    const blame = !guessing && refused.length > raised.length ? ` The ${raised.length === 1 ? "level that was raised or lowered comes" : "levels that were raised or lowered come"} first in the list, and the other changes may only follow from ${raised.length === 1 ? "it" : "them"}.` : "";
+    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active}${level}${blame}${recordShows(knownEdits)} If you didn't make these changes, ${said ? "" : "the file may have been edited since the import, or "}another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
   }
-  if (then && unsure.length > 0 && !input.keepOriginal) {
+  if (said && unsure.length > 0 && !input.keepOriginal) {
     const others = unsure.length - known;
-    const what = [...(known > 0 ? [`${known} edited since the import`] : []), ...(others > 0 ? [`${others} read differently by this version of MutinyBIM`] : [])].join(", ");
+    const what = [...(known > 0 ? [`${known} edited since the import`] : []), ...(others > 0 ? [then ? `${others} read differently by this version of MutinyBIM` : `${others} that can't be told from an edit, made in the model or read differently by another version of MutinyBIM`] : [])].join(", ");
     throw new IfcBaseRefusal(`${count(unsure.length, "difference")} can't be written onto the original file yet: ${what}. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original. No file was written.`, unsure);
   }
   if (unsure.length > 0 && !input.keepOriginal) throw new IfcBaseRefusal(`${count(unsure.length, "difference")} from the original file can't be told from an edit: made in the model, made in the file, or read differently by another version of MutinyBIM. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original. No file was written.`, unsure);
@@ -856,15 +953,16 @@ function ontoBase(input: IfcBaseExportInput, said?: FromRecord): IfcBaseExportRe
       addedRecords: done?.addedRecords ?? 0,
       notIncluded,
       warnings: [
-        ...(placement && said?.place ? [`The link sat at ${placeText(placement)} (x, y, z in metres, then degrees) when the file was imported, as the import kept it.`] : placement ? [`Compared with the link placed at ${[placement.dx, placement.dy, placement.dz].map((v) => tidy(v / 1000)).join(",")},${placement.rotationDeg} (--base-placement: x, y, z in metres, then degrees). If the link wasn't there in the app when the file was imported, this isn't the file that was imported, or it was edited since.`] : []),
+        ...(said?.elsewhere ? [`The import's record has the link at ${placeText(said.elsewhere.kept)}, but objects nobody touched read back with it at ${placeText(placement)} (--base-placement: x, y, z in metres, then degrees), so that place was used.`] : placement && said?.place ? [`The link sat at ${placeText(placement)} (x, y, z in metres, then degrees) when the file was imported, as the import kept it.`] : placement ? [`Compared with the link placed at ${[placement.dx, placement.dy, placement.dz].map((v) => tidy(v / 1000)).join(",")},${placement.rotationDeg} (--base-placement: x, y, z in metres, then degrees). If the link wasn't there in the app when the file was imported, this isn't the file that was imported, or it was edited since.`] : []),
         ...(unsure.length > 0 ? [`Kept as the original file has ${unsure.length === 1 ? "it" : "them"}, so any edit to ${unsure.length === 1 ? "it" : "them"} isn't in the file: ${unsure.map((o) => o.object).join(", ")}.`] : []),
-        ...(more.length > 0 ? [`The file gives more for ${count(more.length, "object")} nobody touched in the model than when it was imported: another version of MutinyBIM read it${then ? "" : ", or the file was edited since"}. ${more.length === 1 ? "It is" : "They are"} as the file has ${more.length === 1 ? "it" : "them"}: ${listed(more.map(objectWords))}.`] : []),
+        ...(more.length > 0 ? [`The file gives more for ${count(more.length, "object")} nobody touched in the model than when it was imported: another version of MutinyBIM read it${said ? "" : ", or the file was edited since"}. ${more.length === 1 ? "It is" : "They are"} as the file has ${more.length === 1 ? "it" : "them"}: ${listed(more.map(objectWords))}.`] : []),
         ...(rereads.length > 0 ? [`Not edited since the import, but this version of MutinyBIM reads ${rereads.length === 1 ? "it" : "them"} otherwise: ${listed(rereads)}. The file keeps its own.`] : []),
         ...(leftOut.length > 0 ? [`In the model since before the import, so not in the file: ${listed(leftOut)}.`] : []),
         ...(away.length > 0 ? [`${count(away.length, "object")} not in the model (not brought in by the import, or deleted since) ${away.length === 1 ? "is" : "are"} still in the file: ${listed(away.map(objectWords))}.`] : []),
         ...(awayRecords.length > 0 ? [`${count(awayRecords.length, "level, type, property set or material", "levels, types, property sets or materials")} not in the model (not brought in by the import, or deleted since) ${awayRecords.length === 1 ? "is" : "are"} still in the file: ${listed(awayRecords)}.`] : []),
         ...(missing.length > 0 && unusedMaterials.length > 0 ? [`No object uses ${unusedMaterials.join(", ")}, so ${unusedMaterials.length === 1 ? "it wasn't" : "they weren't"} compared with the file. If a deleted object did, an edit to ${unusedMaterials.length === 1 ? "it" : "them"} isn't in the file.`] : []),
         ...(levelsOff.length > 0 ? [`${listed(levelsOff, "; ")}. The file keeps its own.`] : []),
+        ...(nowAsFile ? [nowAsFile] : []),
         ...(done && done.stayed.length > 0 ? [`${count(done.stayed.length, "object")} placed relative to a moved one stayed where ${done.stayed.length === 1 ? "it was" : "they were"}: ${listed(done.stayed.map(objectWords))}.`] : []),
         ...(done && done.staleRelations > 0 ? [`${count(done.staleRelations, "room boundary or wall connection record")} of a moved object ${done.staleRelations === 1 ? "is" : "are"} as before the move.`] : []),
         ...(materialsOff.length > 0 ? [`The import used ${count(materialsOff.length, "material or layer set", "materials or layer sets")} the model already had, and ${materialsOff.length === 1 ? "it isn't" : "they aren't"} as the file has ${materialsOff.length === 1 ? "it" : "them"}${then ? "" : ", before or since"}: ${listed(materialsOff)}. The file keeps its own.`] : []),
@@ -890,18 +988,50 @@ const samePacks = ({ record }: ImportThen, model: ModelState): boolean => {
   return equal(said(record.packs), said(model.settings.packs));
 };
 
+interface Raised { readonly id: string; readonly object: string; readonly why: string }
+
 /**
  * Levels raised or lowered since the import with objects of it on them, by the model or by the file. The file has
- * those objects at the old height, and nothing here moves a storey.
+ * those objects at the old height, and nothing here moves a storey. `were` are the levels at their heights of then,
+ * and `levels` the ones `objects` read from the file stand on.
  */
-function levelsRaised(model: ModelState, objects: readonly BimElement[], held: readonly BimElement[], levels: readonly BimElement[]): Array<{ object: string; why: string }> {
-  const raised = levels.flatMap((was) => {
+function levelsRaised(model: ModelState, objects: readonly BimElement[], held: readonly BimElement[], levels: readonly BimElement[], were: readonly BimElement[]): Raised[] {
+  const raised = were.flatMap((was) => {
     const now = model.elements[was.id];
     return was.kind === "level" && now?.kind === "level" && !gone(now) && Math.abs(now.elevationMm - was.elevationMm) > SAME_HEIGHT_MM ? [{ was, now }] : [];
   });
   if (raised.length === 0) return [];
   const stood = new Set(objects.filter((el) => el.kind !== "level" && !gone(model.elements[el.id])).flatMap((el) => [levelIdOf(fields(model.elements[el.id]), held), levelIdOf(fields(el), levels)]));
-  return raised.filter(({ was }) => stood.has(was.id)).map(({ was, now }) => ({ object: `level "${now.name}"`, why: `${now.elevationMm > was.elevationMm ? "raised" : "lowered"} since the import, from ${tidy(was.elevationMm)} to ${tidy(now.elevationMm)} mm, with imported objects on it` }));
+  return raised.filter(({ was }) => stood.has(was.id)).map(({ was, now }) => ({ id: was.id, object: `level "${now.name}"`, why: `${now.elevationMm > was.elevationMm ? "raised" : "lowered"} since the import, from ${tidy(was.elevationMm)} to ${tidy(now.elevationMm)} mm, with imported objects on it` }));
+}
+
+/**
+ * The same when the file wasn't imported beside the levels of then: the heights come from the record's copies, or for
+ * a level the import made from the file. A level that is now at its storey's height loses nothing, so it is only named (`asFile`).
+ */
+function raisedByRecord(model: ModelState, facts: readonly ImportThen[], objects: readonly BimElement[], held: readonly BimElement[], levels: readonly BimElement[], storeys: readonly ImportStorey[]): { readonly raised: Raised[]; readonly asFile: string[] } {
+  const [first] = facts;
+  if (!first) return { raised: [], asFile: [] };
+  const height = (el: BimElement | undefined): number | null => (el?.kind === "level" ? el.elevationMm : null);
+  const met = [...first.met.values()].filter((was) => {
+    const now = height(model.elements[was.id]);
+    return now !== null && facts.every((f) => {
+      const then = height(f.met.get(was.id));
+      return then !== null && Math.abs(then - now) > SAME_HEIGHT_MM;
+    });
+  });
+  // The import makes a level at its storey's height.
+  const made = objects.flatMap((el) => {
+    const storey = el.kind === "level" && facts.every((f) => f.record.made?.[el.id] !== undefined) ? storeys.find((s) => s.sourceId === el.source?.storeyId) : undefined;
+    return el.kind === "level" && storey ? [{ ...el, elevationMm: storey.elevationMm }] : [];
+  }).filter((el, i, all) => all.findIndex((other) => other.id === el.id) === i);
+  const all = levelsRaised(model, objects, held, levels, [...met, ...made]);
+  const isFiles = ({ id }: Raised): boolean => {
+    const its = storeys.filter((s) => facts.some((f) => f.storeys[s.sourceId] === id));
+    const now = height(model.elements[id]);
+    return its.length > 0 && now !== null && its.every((s) => !heightOff(now, s));
+  };
+  return { raised: all.filter((l) => !isFiles(l)), asFile: all.filter(isFiles).map((l) => `${l.object} ${l.why}`) };
 }
 
 /** A record from before the import, as the report names it. */

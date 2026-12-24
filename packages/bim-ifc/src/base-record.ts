@@ -1,5 +1,5 @@
 import {
-  DEFAULT_GROUPS, DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, ORGANIZATION_PARTITION, ORGANIZATION_SETTINGS_ID, asElementId, canonicalJson, existingConditionsTest, ifcImportsOf, importFingerprint, importIdPrefix,
+  DEFAULT_GROUPS, DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, IFC_IMPORT_KIND, ORGANIZATION_PARTITION, ORGANIZATION_SETTINGS_ID, asElementId, canonicalJson, elementValues, existingConditionsTest, ifcImportsOf, importFingerprint, importIdPrefix,
   importStoreyLevels, keptQuantitiesHold, keptSetsCurrent, keptSetsFingerprint, sha384Digest, type BimElement, type IfcImportRecord, type ImportSource, type ModelState, type OrganizationEntry,
 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, type BasePlacement } from "./base-moves";
@@ -8,20 +8,24 @@ import { IfcBaseRefusal, type BasePlacement } from "./base-moves";
  * What the import's own record (`ifc_import`) says, for the export onto the original file (`base-export.ts`): which
  * file it read, where the link sat, and what the model was like then. The file is imported again beside that, not
  * beside what the model is like now. The record is never taken over the file: when what nobody touched doesn't read
- * back that way (`RecordContradicted`), the export runs again as it does for a model without a record.
+ * back that way (`RecordContradicted`), the export runs again as it does for a model without a record. What the record
+ * shows was edited since still counts then: that compares the model with the record alone, so it can only stop an
+ * export or name an edit, never let one through.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
 type Level = BimElement & { readonly kind: "level" };
 
-/** The model or the file doesn't bear out what the import's record says, so it counts for nothing. */
+/** The model or the file doesn't bear out what the import's record says. The message says what: "because ...". */
 export class RecordContradicted extends Error {}
 
 export interface Remembered {
   /** Where the link sat. Null: its records disagree. Without `at`: where the file has it. */
   readonly place: { readonly at?: BasePlacement } | null;
-  /** What the model was like when it was imported. Null when the record leaves some of it out or can't tell. */
-  readonly then: ImportThen | null;
+  /** What the model was like when it was imported, or why the record can't tell. */
+  readonly then: ImportThen | string;
+  /** What each record of this file says, whole or not, to tell what was edited since. */
+  readonly facts: readonly ImportThen[];
 }
 
 const gone = (el: BimElement | undefined): boolean => !el || ("deleted" in el && el.deleted === true);
@@ -53,11 +57,17 @@ export function rememberedImport(elements: Elements, imported: string, source: s
     throw new IfcBaseRefusal(`This isn't the file that was imported. The model remembers a file with the digest ${[...new Set(records.map((r) => r.file.digest))].join(" or ")}, and this one has ${digest}. A file that was only saved again is another file too. Give the file that was imported; --keep-original doesn't change this. No file was written.`);
   }
   const places = records.map((r) => r.file.placement);
+  const facts = records.filter((r) => r.file.digest === digest).map((r) => new ImportThen(r, metBy(r) ?? [], elements));
   return {
+    facts,
     place: places.every((p) => samePlace(p, places[0])) ? { ...(places[0] ? { at: places[0] } : {}) } : null,
-    then: records.length === 1 ? importThen(record, elements) : null,
+    then: records.length === 1 ? importThen(record, elements) : `the model has ${records.length} records of this import`,
   };
 }
+
+/** Whether the model has a record of this import that can't be read, or that names another version of the linked model. */
+export const hasOtherRecord = (elements: Elements, imported: string): boolean =>
+  elementValues(elements).some((el) => String(el.kind) === IFC_IMPORT_KIND && !gone(el) && importIdPrefix(el.id) === imported);
 
 /** What the import met, as records again. Null when a copy isn't what it should be. */
 function metBy(record: IfcImportRecord): readonly BimElement[] | null {
@@ -75,11 +85,15 @@ function metBy(record: IfcImportRecord): readonly BimElement[] | null {
 
 const twice = (levels: readonly Level[]): boolean => new Set(levels.map((l) => l.name)).size < levels.length;
 
-function importThen(record: IfcImportRecord, elements: Elements): ImportThen | null {
+function importThen(record: IfcImportRecord, elements: Elements): ImportThen | string {
   const met = metBy(record);
   const held = Object.values(elements).filter((el) => isLevel(el) && !gone(el)).filter(isLevel);
   // A wall names its level only, so with two of one name nothing says which it stands on.
-  if (!met || record.leftOut || record.storeysUnknown || twice(met.filter(isLevel)) || twice(held)) return null;
+  if (!met) return "its copies of the model's levels and materials are damaged";
+  if (record.leftOut) return `it was too big to keep whole (left out: ${record.leftOut.join(", ")})`;
+  if (record.storeysUnknown) return "it doesn't know which level a storey of the file went on";
+  if (twice(met.filter(isLevel))) return "two levels of the model had one name when the file was imported";
+  if (twice(held)) return "two levels of the model have one name now";
   return new ImportThen(record, met, elements);
 }
 
