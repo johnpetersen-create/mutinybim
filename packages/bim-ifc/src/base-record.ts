@@ -56,7 +56,7 @@ export function rememberedImport(elements: Elements, imported: string, source: s
   if (digests.size === 0) return null;
   const digest = sha384Digest(base);
   if (!digests.has(digest)) {
-    throw new IfcBaseRefusal(`This isn't the file that was imported. The model remembers a file with the digest ${[...digests].join(" or ")}, and this one has ${digest}. A file that was only saved again is another file too. Give the file that was imported; --keep-original doesn't change this.${record ? "" : " The import's record is otherwise damaged, so nothing else in it was used."} No file was written.`);
+    throw new IfcBaseRefusal(`This isn't the file that was imported. The model remembers a file with the digest ${[...digests].join(" or ")}, and this one has ${digest}. A file that was only saved again is another file too. Give the file that was imported; --keep-original doesn't change this.${record ? "" : ` The import's record couldn't be used for anything else: ${UNREADABLE}.`} No file was written.`);
   }
   if (!record || !records.some((r) => r.file.digest === digest)) return { facts: [], place: null, then: UNREADABLE };
   const places = records.map((r) => r.file.placement);
@@ -190,9 +190,14 @@ export class ImportThen {
     return was !== undefined && was === importFingerprint(el, elements);
   }
 
-  /** Whether a level the import made is still at the height it gave it. `made` is the level as the file gives it: a new name is no other height. */
-  heightAsMade(level: Level, made: Level | undefined, elements: Elements): boolean {
-    return this.asMade(level, elements) || (made !== undefined && this.asMade({ ...level, name: made.name, buildingStory: made.buildingStory }, elements));
+  /**
+   * Whether the import made a level at this height, mm. The record holds only a fingerprint, so a height can be tried
+   * but not read. `made` is the level as the file gives it now; a new name is no other height.
+   */
+  madeAtHeight(level: Level, elevationMm: number, made: Level | undefined, elements: Elements): boolean {
+    const at: Level = { ...level, elevationMm };
+    const named = [made?.name, level.source?.storeyName].flatMap((name) => (name === undefined ? [] : [{ ...at, name, buildingStory: made ? made.buildingStory : at.buildingStory }]));
+    return [at, ...named].some((as) => this.asMade(as, elements));
   }
 
   /** The phase and group a record was given when it landed. */

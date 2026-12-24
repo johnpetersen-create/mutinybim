@@ -111,12 +111,19 @@ describe("the file", () => {
       const words = refusal(m, sameOneElse, { keep });
       expect(words).toContain("This isn't the file that was imported.");
       expect(words).toContain(sha384(text));
-      expect(words).toContain("The import's record is otherwise damaged, so nothing else in it was used.");
+      expect(words).toContain("The import's record couldn't be used for anything else: it is damaged, or it is of another version of the linked model.");
     }
     const r = back(m, text);
     expect(textFrom(r)).toBe(text);
     expect(r.report.sameFile).toBe(true);
     expect(said(r)).toContain("it is damaged, or it is of another version of the linked model. Only its digest was used, and it is this file's.");
+  });
+
+  it("a damaged record that has the link's place: the report says it couldn't be used, not that it doesn't have it", () => {
+    const { model, stored } = importInto(hostModel(), text, "v1", LINK);
+    const r = back(patched(model, stored.id, { phase: 3 }), text, { placement: LINK });
+    expect(textFrom(r)).toBe(text);
+    expect(said(r)).toContain("then degrees), because the import's record couldn't be used for that.");
   });
 
   it("a record without a digest that can be one says nothing about the file", () => {
@@ -138,7 +145,7 @@ describe("the file", () => {
     expect(textFrom(back(both, text))).toBe(text);
     expect(said(back(both, text))).toContain("it is damaged, or it is of another version of the linked model. Only its digest was used");
     expect(refusal(both, sameOneElse)).toContain(sha384("another file"));
-    expect(refusal(both, sameOneElse)).not.toContain("otherwise damaged");
+    expect(refusal(both, sameOneElse)).not.toContain("couldn't be used");
   });
 
   it("the right one goes through, whatever the import kept of itself", () => {
@@ -266,9 +273,42 @@ describe("levels changed since", () => {
     expect(refusal(moreOff, text)).not.toContain("that was raised or lowered");
     expect(refusal(patched(m, "L1", { name: "Level 2" }), text)).toContain(`level "Level 2": ${line}`);
     if ("leftOut" in fields) expect(refusal(moreOff, text)).toContain("The level at another height comes first in the list");
-    // A new name is no other height, and one raised as well is.
+    // A new name is no other height.
     expect(refusal(run(m, rename(madeLevel(m), "Upper")), text)).toContain(`level "Upper": ${line}`);
-    expect(refusal(run(m, cmd({ type: "update_level", levelId: madeLevel(m), elevationMm: 3600 })), text)).toContain('level "Level 2": raised since the import, from 3500 to 3600 mm');
+    // Raised or lowered as well: the record has a fingerprint only, so nothing says from where, or which way.
+    for (const mm of [3510, 3600, 3400]) {
+      const words = refusal(run(m, cmd({ type: "update_level", levelId: madeLevel(m), elevationMm: mm })), text);
+      expect(words.split("\n")[1]).toBe(`level "Level 2": at ${mm} mm with imported objects on it, and the file has it at 3500 mm. The height it had when it was imported isn't known`);
+      expect(words).not.toMatch(/raised|lowered/);
+      const beside = refusal(run(moreOff, cmd({ type: "update_level", levelId: madeLevel(m), elevationMm: mm })), text);
+      expect(beside).not.toMatch(/raised|lowered/);
+      if ("leftOut" in fields) expect(beside).toContain("The level at another height comes first in the list");
+    }
+    // At the height the file has now nothing is lost.
+    expect(textFrom(back(run(m, cmd({ type: "update_level", levelId: madeLevel(m), elevationMm: 3500 })), text))).toBe(text);
+  });
+
+  it("one the import made, renamed and raised: from where to where, as far as the record shows", () => {
+    const { model, stored } = importInto(hostModel(), text);
+    const m = run(model, rename(madeLevel(model), "Upper", { elevationMm: 3600 }));
+    for (const fields of [{}, { leftOut: ["grids"] }]) expect(refusal(patched(m, stored.id, fields), text)).toContain('level "Upper": raised since the import, from 3500 to 3600 mm');
+  });
+
+  it("one that a second import of the file met, or whose fingerprint was left out: its name, its height and the file's", () => {
+    const marked = scene("mm", (t) => t.product("Level 2", "IFCFURNISHINGELEMENT", "Desk", [4000, 3000, 0], t.body([t.extrude(t.rect(1200, 600), 750)])));
+    const one = importInto(hostModel(), marked);
+    const id = madeLevel(one.model);
+    // Everything the import made is deleted but its level, and the file imported again beside that.
+    const cleared = { ...one.model, elements: Object.fromEntries(Object.entries(one.model.elements).filter(([key]) => !key.startsWith("imp.") || key === id || key === one.stored.id)) };
+    const again = importInto(cleared, marked);
+    expect((rec(again.stored).met as Rec[]).map((el) => el.id)).toContain(id);
+    expect(textFrom(back(again.model, marked))).toBe(marked);
+    for (const m of [again.model, patched(one.model, one.stored.id, { made: undefined, leftOut: ["made"] })]) {
+      for (const keep of [false, true]) {
+        expect(refusal(run(m, cmd({ type: "update_level", levelId: id, elevationMm: 3600 })), marked, { keep })).toContain('changed: elevationMm (level "Level 2" is at 3600 mm, and the file has it at 3500 mm)');
+        expect(refusal(run(m, rename(id, "Upper", { elevationMm: 3600 })), marked, { keep })).toMatch(/elevationMm \(level "Upper" is at 3600 mm, and the file has it at 3500 mm\)/);
+      }
+    }
   });
 
   it("one the import had nothing on may be raised", () => {
@@ -578,6 +618,9 @@ describe("a record that can't be relied on", () => {
     expect(textFrom(given)).toBe(text);
     expect(said(given)).toContain("Compared with the link placed at 0,0,0,0 (--base-placement: x, y, z in metres, then degrees), because the import's records disagree on where it sat.");
     expect(said(given)).not.toMatch(/isn't the file|edited since\./);
+    // One of another file disagrees just the same.
+    const other = as({ ...rec(twin), file: { ...(rec(twin).file as object), digest: sha384("another file") } });
+    expect(said(back({ ...model, elements: { ...model.elements, [other.id]: other } }, text, { placement: FLAT }))).toContain("because the import's records disagree on where it sat.");
     const table = byName(model, text, "Table");
     const others = Object.values(model.elements).filter((el) => el.id.startsWith("imp.") && rec(el).provenance?.ifcGlobalId && el.id !== table.id).map((el) => el.id);
     const words = refusal(both(patched(run(model, cmd({ type: "delete_elements", ids: others })), table.id, { provenance: { ...rec(table).provenance, ifcSetsOf: undefined }, typeName: "Bench", rotationDeg: 45, position: { x: 1, y: 1 }, placement: { ...(rec(table).placement as object), position: { x: 1, y: 1 }, rotationDeg: 45 } })), text);

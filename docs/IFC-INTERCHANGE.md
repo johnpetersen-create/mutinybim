@@ -28,14 +28,14 @@ It imports the original again and compares the imported records with the model. 
 
 An import now leaves [a record of itself](#what-an-import-remembers) in the model. When it is there, the export uses it, and the points above and below that say "it can't tell" change:
 
-- **The file has to be the one that was imported**, by its SHA-384. Another one stops the export, with `--keep-original` too, and the error gives both digests. A file that was only saved again by another program is another file. So linked objects can't have been edited in it either, and the command says it is the file that was imported. A damaged record still stops another file as long as its SHA-384 can be read.
+- **The file has to be the one that was imported**, by its SHA-384. Another one stops the export, with `--keep-original` too, and the error gives both digests. A file that was only saved again by another program is another file. So linked objects can't have been edited in it either, and the command says it is the file that was imported. A damaged record still stops another file as long as its SHA-384 can be read. With several records of the import, the file is refused when no readable SHA-384 fits it. One that fits is enough.
 - **The link's place comes from the record.** `--base-placement` isn't needed, and one that differs is refused. Moving every object by one shift isn't mistaken for a moved link.
 - **The file is imported again beside the levels, materials and layer sets as they were then.** So levels that swapped names, a new level with an old name, or a material added since don't matter. An object moved before its level was renamed goes through.
 - **The phase and group that were active then aren't an edit.** Another one given since is.
 - **Grid lines, phases, groups and a true north from before the import are left out of the file, and the report names them.** One added or changed since stops the export. Of the site, only the true north and shared coordinates are compared. The report says that its other settings, such as its location, coordinate system, survey point and working angle, weren't, and that they aren't in the file.
 - **What the import made without a mark has a fingerprint in the record:** types, materials, layer sets, new levels, and objects without property sets. Types, materials, layer sets and levels nobody edited go through, even when this version reads them differently, and the report names those (a level it reads at another height is the exception, see below). **Edited ones need `--keep-original`** and are listed as "edited since the import". The same goes for a material or layer set the model had before, if the import used it and it was edited or deleted since. An object without property sets now follows the rules for one with a mark.
 - A level the model had before the import can still be renamed, and the report says it was. A level the import made needs `--keep-original` for a new name.
-- **A level raised or lowered since the import, with imported objects on it, always stops**, because the file has them at the old height. It stops too when the level is now at the height the file has. A level nobody raised or lowered that this version reads at another height stops the same way, and the error says so.
+- **A level raised or lowered since the import, with imported objects on it, always stops**, because the file has them at the old height. It stops too when the level is now at the height the file has. A level nobody raised or lowered that this version reads at another height stops the same way, and the error says so. For a level the import made, the record holds only a fingerprint. If this version may read it at another height than the import did, and it was also raised or lowered, the height it had then isn't known. The error then gives its height now and the one in the file.
 
 The record is never trusted over the file. What nobody touched has to read back beside what the record says. If it doesn't, the export works as it does without a record, and **the report or the error says why the record wasn't used**. The same happens when the record left something out, doesn't know a storey's level, is damaged, or isn't the only one for that file, and when two levels of the model have one name.
 
@@ -44,7 +44,7 @@ Some of what a readable record says still counts then, because it only compares 
 - The file has to be the one that was imported.
 - A `--base-placement` that differs from the recorded place is refused, unless an object nobody touched reads back there. Then that place is used and the report gives both.
 - A material, layer set, type or level that was edited since is named and needs `--keep-original`, or stops the export where it would without a record. The same goes for one the import used that was deleted.
-- A level that was raised or lowered since, with imported objects on it, stops the export. The error gives both heights, or all of them when two records disagree. Only here, a level that is now at the height the file has doesn't stop the export by itself: it is named.
+- A level that was raised or lowered since, with imported objects on it, stops the export. The error gives its height now and the one it had then, or all of them when two records disagree. If the height it had then isn't known, it gives the one in the file instead. Only here, a level that is now at the height the file has doesn't stop the export by itself: it is named.
 
 ### When the importer has changed
 
@@ -63,7 +63,9 @@ What it can't tell you:
 
 Known limits without a record: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. So does a level renamed in an older version, which left the marks as they were.
 
-Known limits with one: an object that was moved between two renames of its level stops when it has property sets. So does a model with walls or other objects of its own from before the import, because the record doesn't list those. An edit made and undone again counts as no edit.
+Known limits with one: an object that was moved between two renames of its level stops when it has property sets. So does a model with walls or other objects of its own from before the import, because the record doesn't list those. An edit made and undone again counts as no edit. A level whose height at the import isn't known, and that is now at the height the file has, goes through without being named.
+
+With or without a record, the export can stop with "Not one object is where the file has it" although nothing was moved: when the levels were renamed, and another phase or group than the default was active at the import.
 
 ## What an import remembers
 
