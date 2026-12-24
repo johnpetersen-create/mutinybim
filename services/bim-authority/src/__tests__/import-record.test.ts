@@ -10,7 +10,7 @@ import {
   IFC_IMPORT_KIND, elementValues, ifcImportsOf, summarizeChangeset, type BimElement, type Command, type MergeApprovalRecord, type ModelState, type ReadImportSource, type Responsibility,
 } from "@permitzip/bim-kernel";
 import { DurableLog, GroupCommitMemoryStore, InMemoryBranchHost, Sequencer, StaleLeaseError, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage } from "@permitzip/bim-sync";
-import { readIfcFile } from "@permitzip/bim-ifc";
+import { exportIfcOntoBase, readIfcFile } from "@permitzip/bim-ifc";
 import { confirmedProposalObject, proposalObjectFocus } from "../../../../packages/bim-editor/src/editor/ifc-import/proposal-object-focus";
 import { architectureAndStructure, hostModel, mechanicalAndSprinkler } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { attach, avery, settle } from "../../../../packages/bim-sync/__tests__/support/b8-branch-host";
@@ -69,6 +69,14 @@ describe("landing it", () => {
     expect(changes.at(-1)?.elements.map((el) => el.id)).toEqual([record?.id]);
     expect(done.result.landed).toBe(imported(done.head).length);
     expect((await host.main.store.head()).revision).toBe(main().revision);
+  });
+
+  it("the export back onto the file goes by it: the link's place, and which file it was", async () => {
+    const done = await land(await InMemoryBranchHost.start(main()));
+    const { bytes, report } = exportIfcOntoBase({ model: done.head, base: new TextEncoder().encode(TEXT) });
+    expect(Buffer.from(bytes).toString()).toBe(TEXT);
+    expect(report).toMatchObject({ sameFile: true, keptOriginal: [], warnings: expect.arrayContaining([expect.stringContaining("The link sat at 1,2,0,0")]) as unknown });
+    expect(() => exportIfcOntoBase({ model: done.head, base: new TextEncoder().encode(`${TEXT}\n`) })).toThrow("This isn't the file that was imported");
   });
 
   it("\"show this object\" in the import report opens at the revision that ends with the record", async () => {

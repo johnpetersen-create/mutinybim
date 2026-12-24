@@ -5,67 +5,24 @@
  * same objects, that a damaged one reads as none, that no export writes or counts it, when it may be deleted, and that
  * it stays under its size. Every file here is made up.
  */
-import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  DEFAULT_SETTINGS, IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, asElementId, canonicalJson, executeCommand, hostedOpenings, ifcImportOf, ifcImportRecord, ifcImportSummaries, ifcImportsOf, importFingerprint, isOrganized, landImport, landImportChunk,
-  partitionOf, planIfcImport, withUpgradePolicy, type BimElement, type Command, type IfcImportRecordInput, type ModelState,
+  DEFAULT_SETTINGS, IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, asElementId, canonicalJson, executeCommand, hostedOpenings, ifcImportOf, ifcImportRecord, ifcImportSummaries, ifcImportsOf, importFingerprint, isOrganized, landImport,
+  partitionOf, planIfcImport, type BimElement, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
-import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource, type BasePlacement } from "../src";
+import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource } from "../src";
 import { bytesOfText } from "../src/step-patch";
 import { LINK, scene } from "./base-fixtures";
 import { IfcText, hostModel } from "./i9-fixtures";
+import { all, coloured, importInto, run, sha384 } from "./record-fixtures";
 
 beforeAll(() => installFirstPartyAddOns());
 
-const sha384 = (text: string) => `sha384:${createHash("sha384").update(text).digest("hex")}`;
-const all = <T>(work: () => T): T => withUpgradePolicy(() => true, work);
-
-function run(m: ModelState, ...commands: Command[]): ModelState {
-  return commands.reduce((model, command) => {
-    const r = all(() => executeCommand(model, command));
-    if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
-    return r.model;
-  }, m);
-}
 const refused = (m: ModelState, command: Command): string => {
   const r = all(() => executeCommand(m, command));
   if (r.ok) throw new Error("it went through");
   return r.error.message;
 };
-
-/** A material whose colour the file states. */
-function colour(t: IfcText, name: string, rgb: string): number {
-  const m = t.add("IFCMATERIAL", `'${name}',$,$`);
-  const shade = t.add("IFCSURFACESTYLESHADING", `#${t.add("IFCCOLOURRGB", `$,${rgb}`)},$`);
-  const item = t.add("IFCSTYLEDITEM", `$,(#${t.add("IFCSURFACESTYLE", `'${name}',.BOTH.,(#${shade})`)}),$`);
-  t.add("IFCMATERIALDEFINITIONREPRESENTATION", `$,$,(#${t.add("IFCSTYLEDREPRESENTATION", `#${t.context},'Style','Material',(#${item})`)}),#${m}`);
-  return m;
-}
-
-/** Wall A in two coloured layers, wall B in one plain coloured material. */
-const coloured = (brick = "0.7,0.2,0.1", concrete = "0.6,0.6,0.6") => scene("mm", (t, _k, ids) => {
-  const layers = [[colour(t, "Brick", brick), 90], [colour(t, "Block", "0.5,0.5,0.4"), 110]].map(([m, mm]) => `#${t.add("IFCMATERIALLAYER", `#${m},${mm},.F.,$,$,$,$`)}`);
-  const set = t.add("IFCMATERIALLAYERSET", `(${layers.join(",")}),'Brick wall',$`);
-  t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.a}),#${t.add("IFCMATERIALLAYERSETUSAGE", `#${set},.AXIS2.,.POSITIVE.,-100.,$`)}`);
-  t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${ids.b}),#${colour(t, "Concrete", concrete)}`);
-});
-
-function importInto(host: ModelState, text: string, key = "v1", placement?: BasePlacement, more: Partial<IfcImportRecordInput> = {}) {
-  const source = readIfcFile(text, sha384(text), { sourceId: `ver-${key}`, label: "Sample shell", disciplines: ["architecture"], ...(placement ? { placement } : {}) });
-  return all(() => {
-    const plan = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: key });
-    const landed = landImport(host, plan.records).model;
-    const record = ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: key, planned: plan.records, ...more });
-    if (!record) throw new Error("no record");
-    const r = landImportChunk(landed, [record]);
-    if (!r.ok) throw new Error(r.error.message);
-    const stored = r.model.elements[record.id];
-    const read = ifcImportOf(stored);
-    if (!stored || !read) throw new Error("the record doesn't read back");
-    return { source, plan, landed, model: r.model, stored, read };
-  });
-}
 
 const objects = (m: ModelState, key: string) => Object.fromEntries(Object.values(m.elements).filter((el) => el.id.startsWith(`imp.${key}.`) && String(el.kind) !== IFC_IMPORT_KIND).map((el) => [el.id, canonicalJson({ ...el, version: 0, authoredRev: {} })]));
 
@@ -340,12 +297,12 @@ describe("exports", () => {
     expect(withIt?.report).toEqual(without?.report);
   });
 
-  it("the export onto the original accepts a model that has it, and says the same", () => {
+  it("the export onto the original accepts a model that has it, and says the same besides that it is the file", () => {
     const text = coloured();
     const { model, landed } = importInto(hostModel(), text);
     const [withIt, without] = [model, landed].map((m) => exportIfcOntoBase({ model: m, base: bytesOfText(text) }));
     expect(Buffer.from(withIt?.bytes ?? []).toString()).toBe(text);
-    expect(withIt?.report).toEqual(without?.report);
+    expect(withIt?.report).toEqual({ ...without?.report, sameFile: true });
   });
 });
 

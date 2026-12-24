@@ -24,6 +24,23 @@ It imports the original again and compares the imported records with the model. 
 - If the link was moved or turned before the import, give its place with `--base-placement x,y,z,degrees` (metres, then degrees). When every object is off by one shift, the error suggests the numbers. **Use them only if the link was moved in the app.** An original whose storey was shifted sideways with everything on it looks the same, and is accepted with those numbers. The report names the place that was used. A model where you moved every object by one shift looks the same, so it stops too.
 - `--schema`, `--name` and `--time` aren't allowed with `--base`: the original decides them. Its header and owner history stay as they are.
 
+### With the import's record
+
+An import now leaves [a record of itself](#what-an-import-remembers) in the model. When it is there, the export uses it, and the points above and below that say "it can't tell" change:
+
+- **The file has to be the one that was imported**, by its SHA-384. Another one stops the export, with `--keep-original` too, and the error gives both digests. A file that was only saved again by another program is another file. So linked objects can't have been edited in it either, and the command says it is the file that was imported.
+- **The link's place comes from the record.** `--base-placement` isn't needed, and one that differs is refused. Moving every object by one shift isn't mistaken for a moved link.
+- **The file is imported again beside the levels, materials and layer sets as they were then.** So levels that swapped names, a new level with an old name, or a material added since don't matter. An object moved before its level was renamed goes through.
+- **The phase and group that were active then aren't an edit.** Another one given since is.
+- **Grid lines, phases, groups and a true north from before the import are left out of the file, and the report names them.** One added or changed since stops the export.
+- **What the import made without a mark has a fingerprint in the record:** types, materials, layer sets, new levels, and objects without property sets. Types, materials, layer sets and levels nobody edited go through, even when this version reads them differently, and the report names those. **Edited ones need `--keep-original`** and are listed as "edited since the import". The same goes for a material or layer set the model had before, if the import used it and it was edited or deleted since. An object without property sets now follows the rules for one with a mark.
+- A level the model had before the import can still be renamed, and the report says it was. A level the import made needs `--keep-original` for a new name.
+- **A level raised or lowered since the import, with imported objects on it, always stops**, because the file has them at the old height.
+
+The record is never trusted over the file. What nobody touched has to read back beside what the record says. If it doesn't, the export works as it does without a record. The same happens when the record left something out, doesn't know a storey's level, is damaged, or isn't the only one for that file, and when two levels of the model have one name. The digest is checked in any case where a record can be read.
+
+### When the importer has changed
+
 MutinyBIM's importer changes often, so a model imported a while ago can read differently from its own file now:
 
 - **An object with property sets carries a mark of how it was imported.** When the mark still fits, nobody edited the object. If the file only gives more for it now, such as a material or a room's height, it stays as the file has it and the report names it. A wall, slab or room that stood on its level when it was imported and is above or below it in the file stops the export: the file was edited since. When the model doesn't show where the object stood, such as a room imported before rooms kept their height, it needs `--keep-original`.
@@ -37,7 +54,9 @@ What it can't tell you:
 - The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. Room boundaries and wall connections in the file still describe a moved object where it was.
 
-Known limits: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. So does a level renamed in an older version, which left the marks as they were.
+Known limits without a record: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. So does a level renamed in an older version, which left the marks as they were.
+
+Known limits with one: an object that was moved between two renames of its level stops when it has property sets. So does a model with walls or other objects of its own from before the import, because the record doesn't list those. An edit made and undone again counts as no edit.
 
 ## What an import remembers
 
@@ -49,7 +68,7 @@ When an IFC import has landed on its branch, the server adds one more record to 
 - copies of the levels the model had, and of its materials and layer sets that the import used or whose name it wanted
 - fingerprints of what the import made that carries no mark of its own, and what the model refused
 
-Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn or scheduled. The export onto the original doesn't use it yet.
+Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn or scheduled. [The export onto the original file](#with-the-imports-record) uses it.
 
 - In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. Leads limited to certain levels never cover the record, so it needs the discipline's general lead, or else the project lead, even when a limited lead covers everything else. It can also need an approval the rest of a merge doesn't, when Main got that discipline's things after the import. A model without one works as before, and so does one whose record is damaged.
 - It is the last change of the import, and the history calls it "IFC import record". The editor's Undo covers only your own changes, so it reaches neither the import nor the record.
