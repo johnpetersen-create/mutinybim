@@ -238,6 +238,46 @@ describe("a proposed join commits only with its fitting", () => {
   });
 });
 
+describe("the quantities of a fitting whose runs are drawn on to it", () => {
+  /** An elbow with a quantity set, 100 mm short of both ducts it joins, landed in a model. */
+  const landedElbow = () => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [900, 0, 3000], 100);
+    const b = duct(t, "B", [1000, 100, 3000], [1000, 1000, 3000], 100);
+    const elbow = fitting(t, "Elbow", [900, -100, 2900], [1100, 100, 3100], 2);
+    join(t, a.ports[1]!, elbow.ports[0]!);
+    join(t, elbow.ports[1]!, b.ports[0]!);
+    const weight = t.add("IFCQUANTITYWEIGHT", "'GrossWeight',$,$,4.25");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctFittingBaseQuantities',$,$,(#${weight})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${elbow.id}),#${set}`);
+    const p = plan(t);
+    const bend = fittings(p)[0]!;
+    // The plan still holds the ends to go back to if the elbow is refused.
+    expect(bend).toHaveProperty("extensionOrigins");
+    const landed = landImport(hostModel(), p.records);
+    expect(landed.dropped).toEqual([]);
+    return { model: landed.model, bend: landed.model.elements[bend.id]! };
+  };
+  const exported = (model: ReturnType<typeof landedElbow>["model"]) =>
+    exportIfc({ model, project: { id: "test", name: "Elbow" }, timeStamp: "2026-12-24T00:00:00" }).text;
+
+  it("still describe it once it lands, and are exported", () => {
+    const { model, bend } = landedElbow();
+    expect(keptSetsCurrent(bend, model.elements)).toBe(true);
+    expect(exported(model)).toContain("Qto_DuctFittingBaseQuantities");
+    expect(exported(model)).toMatch(/IFCQUANTITYWEIGHT\('GrossWeight',\$,\$,4\.25/);
+  });
+
+  it("are left out once it is edited", () => {
+    const { model, bend } = landedElbow();
+    if (bend.kind !== "run_fitting") throw new Error("not a fitting");
+    const moved = { ...bend, position: { ...bend.position, z: bend.position.z + 50 } };
+    const edited = { ...model, elements: { ...model.elements, [bend.id]: moved } };
+    expect(keptSetsCurrent(moved, edited.elements)).toBe(false);
+    expect(exported(edited)).not.toContain("Qto_DuctFittingBaseQuantities");
+  });
+});
+
 describe("a fitting refused while landing the plan", () => {
   it("restores both native ends on retry but keeps them extended if the elbow lands", () => {
     const t = start();
