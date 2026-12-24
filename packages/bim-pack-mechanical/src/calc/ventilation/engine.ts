@@ -1,5 +1,5 @@
-import { convert, qty, to, type Quantity } from "@permitzip/bim-units";
-import { elementsOfKind, pinnedUse, resolveField, spaceBasis, spaceLabel, spaceMeasure, spacesOfZone, zonesServedBy, type BimElement, type ElementId, type Space, type Zone } from "@permitzip/bim-kernel";
+import { convert, qty, type Quantity } from "@permitzip/bim-units";
+import { elementsOfKind, pinnedUse, spaceBasis, spaceLabel, spaceMeasure, spacesOfZone, zonesServedBy, type BimElement, type ElementId, type Space } from "@permitzip/bim-kernel";
 import { contribute, type ErasedContribution } from "@permitzip/bim-kernel/packs";
 import {
   OUTDOOR_AIR_READER_POINT,
@@ -17,6 +17,7 @@ import {
   type ZoneVentilation,
 } from "./kernel-seam";
 import { storedEz, type StoredEz } from "../../fields/ventilation-inputs";
+import { evaluateMultiZoneSystemFromModel, type MultiZoneVentilationResult } from "./multi-zone";
 import { useRowCite, ventilateUnderStandard, type SpaceVentilationOverrides, type VentilationUseRow, type VentilationUseSource } from "./space";
 import { DEFAULT_EZ, resolveGoverningStandard, standardCite, VENTILATION_PACK_VERSION, VENTILATION_STANDARDS } from "./standards";
 
@@ -27,11 +28,17 @@ import { DEFAULT_EZ, resolveGoverningStandard, standardCite, VENTILATION_PACK_VE
  * so any read after an unrelated edit returns the kept value. `advance`
  * re-checks only the spaces a command changed (and the spaces built on a
  * changed room), the way the requirements engine moves along by changed ids.
- * Zones sum their spaces' kept results on read.
+ * Zones sum their spaces' kept results on read, and a zone's serving unit is
+ * compared by the multi-zone calculation, so the two never disagree.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
 type SpaceCore = Omit<SpaceVentilation, "governing">;
+
+interface ServingUnit {
+  readonly unit: ZoneServingUnit;
+  readonly note: string;
+}
 
 export interface VentilationEngineOptions {
   readonly uses: VentilationUseSource;
@@ -40,9 +47,6 @@ export interface VentilationEngineOptions {
   /** Per space id. Each carries its reason. */
   readonly overrides?: Readonly<Record<string, SpaceVentilationOverrides>>;
 }
-
-/** Unit parameters read as the serving unit's outdoor air, first found wins. */
-export const UNIT_OUTDOOR_AIR_PARAMS = ["outdoor_cfm", "oa_cfm", "outdoor_air_cfm"] as const;
 
 /** What a space's stored Ez values read as in the inputs list ("Ez cooling 1 (default), heating 0.8 (warm ceiling supply): heating governs"). */
 export function ezCasesText(stored: StoredEz): string {
@@ -62,6 +66,7 @@ export class VentilationEngine implements VentilationReader {
   private readonly kept: Map<ElementId, { readonly key: string; readonly value: SpaceCore }>;
   private readonly fingerprints = new WeakMap<Space, { readonly areaM2: number | null; readonly key: string }>();
   private readonly counter: { evaluations: number };
+  private readonly servingUnits = new WeakMap<Elements, Map<ElementId, ServingUnit>>();
 
   constructor(opts: VentilationEngineOptions, shared?: { readonly kept: Map<ElementId, { readonly key: string; readonly value: SpaceCore }>; readonly counter: { evaluations: number } }) {
     this.uses = opts.uses;
@@ -159,43 +164,52 @@ export class VentilationEngine implements VentilationReader {
   }
 
   zone(elements: Elements, zoneId: ElementId): ZoneVentilation | null {
+    const zone = this.zoneTotals(elements, zoneId);
+    if (!zone) return null;
+    const servedBy = this.servingUnit(elements, zoneId);
+    return { ...zone, servedBy: servedBy?.unit ?? null, systemNote: servedBy?.note ?? NO_UNIT };
+  }
+
+  private zoneTotals(elements: Elements, zoneId: ElementId): ZoneVentilation | null {
     const zone = elements[zoneId];
     if (zone?.kind !== "zone") return null;
     const spaces = spacesOfZone(elements, zone.id).map((s) => this.core(elements, s));
     const standards = Object.fromEntries(VENTILATION_STANDARD_IDS.map((id) => [id, zoneStandard(id, spaces)])) as Record<VentilationStandardId, ZoneStandardVentilation>;
-    const servedBy = this.servingUnit(elements, zone, standards[this.governing.standard]);
-    return { zoneId: zone.id, name: zone.name, spaceIds: spaces.map((s) => s.spaceId), standards, governing: this.governing, servedBy, systemNote: systemNote(servedBy, this.governing.standard) };
+    return { zoneId: zone.id, name: zone.name, spaceIds: spaces.map((s) => s.spaceId), standards, governing: this.governing, servedBy: null, systemNote: "" };
   }
 
-  private servingUnit(elements: Elements, zone: Zone, governing: ZoneStandardVentilation): ZoneServingUnit | null {
-    if (!zone.servedBy) return null;
-    const unit = elements[zone.servedBy];
+  /** The unit's outdoor air against its whole system's need, from the multi-zone calculation. One run per unit and model state. */
+  private servingUnit(elements: Elements, zoneId: ElementId): ServingUnit | null {
+    const zone = elements[zoneId];
+    const unit = zone?.kind === "zone" && zone.servedBy ? elements[zone.servedBy] : undefined;
     if (!unit) return null;
-    const mark = "mark" in unit && typeof unit.mark === "string" && unit.mark.trim() !== "" ? unit.mark : unit.id;
-    let outdoorAir: Quantity<"flow_air"> | null = null;
-    for (const p of UNIT_OUTDOOR_AIR_PARAMS) {
-      const v = resolveField(elements, unit.id, `param.${p}`).value;
-      if (typeof v === "number" && Number.isFinite(v)) {
-        outdoorAir = qty("flow_air", v, "cfm");
-        break;
-      }
-    }
-    const zones = zonesServedBy(elements, unit.id);
-    let need: Quantity<"flow_air"> | null = governing.voz;
-    if (zones.length > 1) {
-      let total = 0;
-      for (const z of zones) {
-        const r = z.id === zone.id ? governing : zoneStandard(this.governing.standard, spacesOfZone(elements, z.id).map((s) => this.core(elements, s)));
-        if (r.voz === null) {
-          need = null;
-          break;
-        }
-        total += r.voz;
-      }
-      if (need !== null) need = total as Quantity<"flow_air">;
-    }
-    const comparison = outdoorAir === null || need === null ? "unknown" : to(outdoorAir, "cfm") + 0.5 >= to(need, "cfm") ? "meets" : "short";
-    return { id: unit.id, mark, outdoorAir, zoneCount: zones.length, comparison };
+    let units = this.servingUnits.get(elements);
+    if (!units) this.servingUnits.set(elements, (units = new Map<ElementId, ServingUnit>()));
+    const kept = units.get(unit.id);
+    if (kept) return kept;
+    // The calculation reads rooms and zone totals here, never `zone`, which would ask for the unit again.
+    const reader: VentilationReader = { id: this.id, space: (els, id) => this.space(els, id), zone: (els, id) => this.zoneTotals(els, id) };
+    const standard = this.governing.standard;
+    const system = evaluateMultiZoneSystemFromModel(elements, unit.id, { engine: reader, standard });
+    const flow = (cfm: number | null | undefined): Quantity<"flow_air"> | null => (cfm === null || cfm === undefined ? null : qty("flow_air", cfm, "cfm"));
+    const check = system.unitCheck;
+    const zoneCount = zonesServedBy(elements, unit.id).length;
+    const found: ServingUnit = {
+      unit: {
+        id: unit.id,
+        mark: system.systemLabel,
+        outdoorAir: flow(system.unitOutdoorAirCfm),
+        ...(check?.heating ? { outdoorAirWarm: qty("flow_air", check.heating.outdoorCfm, "cfm") } : {}),
+        zoneCount,
+        comparison: system.unitComparison,
+        required: flow(check?.coolVotCfm),
+        ...(check?.warmVotCfm !== undefined && check.warmVotCfm !== check.coolVotCfm ? { requiredWarm: flow(check.warmVotCfm) } : {}),
+        ...(check?.atLeast ? { requiredAtLeast: true as const } : {}),
+      },
+      note: systemNote(system, zoneCount, VENTILATION_STANDARDS[standard]),
+    };
+    units.set(unit.id, found);
+    return found;
   }
 
   /** Re-check the spaces a command changed; returns the ones whose result was recomputed. */
@@ -254,11 +268,22 @@ function zoneStandard(id: VentilationStandardId, spaces: readonly SpaceCore[]): 
   return { standard: id, label: VENTILATION_STANDARDS[id].label, voz: missing.length > 0 || spaces.length === 0 ? null : (voz as Quantity<"flow_air">), exhaust: anyExhaust ? (exhaust as Quantity<"flow_air">) : null, missing };
 }
 
-function systemNote(unit: ZoneServingUnit | null, governing: VentilationStandardId): string {
-  const s = VENTILATION_STANDARDS[governing];
-  if (!unit) return "No serving unit: assign the zone to equipment in the Spaces panel to compare its outdoor air.";
-  if (unit.zoneCount <= 1) return `${unit.mark} serves this zone only: single-zone system, Vot = Voz (${s.code} ${s.edition} ${s.clauses.singleZone}).`;
-  return `${unit.mark} serves ${unit.zoneCount} zones: multi-zone system efficiency (Ev, ${s.code} ${s.edition} ${s.clauses.multiZone}) not calculated yet, so its outdoor air is compared with the uncorrected sum of the zones' Voz.`;
+const NO_UNIT = "No serving unit: assign the zone to equipment in the Spaces panel to compare its outdoor air.";
+
+/** How the unit's need was worked out, and why it wasn't compared when it wasn't. Its numbers print beside it, in the model's units. */
+function systemNote(system: MultiZoneVentilationResult, zoneCount: number, s: (typeof VENTILATION_STANDARDS)[VentilationStandardId]): string {
+  const mark = system.systemLabel;
+  const check = system.unitCheck;
+  const how = system.isSingleZone
+    ? `${mark} serves ${zoneCount === 1 ? "this zone only" : "one ventilation zone"}: single-zone system, Vot = Voz (${s.code} ${s.edition} ${s.clauses.singleZone}).`
+    : system.ev !== null && !check?.atLeast
+      ? `${mark} serves ${system.zones.length} ventilation zones: Vot = Vou / Ev, with Ev ${Math.round(system.ev * 1000) / 1000} and D ${system.occupantDiversityD} (${s.code} ${s.edition} ${s.clauses.multiZone}).`
+      : `${mark} serves several ventilation zones, so it needs Vot = Vou / Ev (${s.code} ${s.edition} ${s.clauses.multiZone}).`;
+  const least = check?.atLeast ? ["Its need here is only the uncorrected outdoor air Vou, the least it can be: the rooms' supply airflows don't give Ev."] : [];
+  const undecided = system.unitOutdoorAirCfm === null && !check?.heating ? [] : (check?.undecided ?? []);
+  // The table prints one verdict for the unit. With two airflows, say which of them it is.
+  const heating = check?.heating && check.heating.comparison !== "unknown" ? [`Its outdoor air for heating is ${check.heating.comparison === "short" ? "short of" : "enough for"} the need with warm supply air.`] : [];
+  return [how, ...(system.zoningNotes ?? []), ...least, ...heating, ...undecided].join(" ");
 }
 
 /**

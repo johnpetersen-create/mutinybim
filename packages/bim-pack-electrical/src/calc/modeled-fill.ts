@@ -64,7 +64,7 @@ function inventory(elements: Elements, link: ServiceLink): FillConductor[] | str
 /**
  * One reader per complete model snapshot or lint pass. Index assignments once
  * and visit each segment's own links. No topology or route inference.
- * NEC Chapter 9 Tables 1, 4 and 5. Built-in data needs licensed review.
+ * NEC Chapter 9 Tables 1, 4 and 5. Check built-in data against the adopted edition.
  */
 export function conduitFillReader(model: Pick<ModelState, "elements">) {
   const { elements } = model;
@@ -113,7 +113,7 @@ export function conduitFillReadIssue(scope?: PackReadScope): string | null {
 
 export const MODELED_CONDUIT_FILL_READ: PackReadDef = {
   id: "electrical.conduit_fill",
-  label: "Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9, needs licensed review)",
+  label: "Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9)",
   run(model, input, scope) {
     const parsed = fillInput.safeParse(input);
     if (!parsed.success) return { refused: "Provide one conduit segmentId." };

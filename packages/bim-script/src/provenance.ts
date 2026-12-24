@@ -1,4 +1,4 @@
-import type { AuthorRef } from "@permitzip/bim-kernel";
+import { partWithoutPictures, type AuthorRef } from "@permitzip/bim-kernel";
 import { PACK_CONTRACT_VERSION } from "@permitzip/bim-kernel/packs";
 import { compareRegenerated, partDefinitionHash, partTypeItemSchema, type PartTypeItem, type RegenerateVerdict, type ScriptItem, type ScriptProvenance, type ScriptValue } from "@permitzip/bim-library";
 import type { ScriptOutput } from "./output";
@@ -78,15 +78,17 @@ export function publicRunProvenance(provenance: ScriptRunProvenance): Omit<Scrip
  * A part script's output as library `part_type` items (product decision 2):
  * the kernel's own part-type definitions, each with provenance naming the
  * script version, values, kit and contract, so it can be regenerated and an
- * installer can reproduce it. Placing one never runs the script.
+ * installer can reproduce it. Placing one never runs the script. Pictures
+ * painted on it stay in their project (`partWithoutPictures`).
  */
 export function partTypeItemsFromRun(output: ScriptOutput, input: ProvenanceInput, revision = 1): PartTypeItem[] {
   if (output.kind !== "part_types") throw new Error("Only a part script's output becomes library part types.");
   const hash = input.script.contentHash;
   if (!hash) throw new Error(`Script ${input.script.key} ${input.script.version} has no content hash; load it through the library first.`);
   return output.types.map((t) => {
+    const { definition: kept } = partWithoutPictures(t.definition);
     // A part the kit made says which saved script version made it (its source is `script`); a hand-written definition keeps its own source.
-    const definition = t.definition.source.kind === "script" ? { ...t.definition, source: { kind: "script" as const, key: input.script.key, version: input.script.version } } : t.definition;
+    const definition = kept.source.kind === "script" ? { ...kept, source: { kind: "script" as const, key: input.script.key, version: input.script.version } } : kept;
     const provenance: ScriptProvenance = {
       script: { id: input.script.id, key: input.script.key, version: input.script.version, hash },
       values: { ...input.values },

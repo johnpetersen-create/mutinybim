@@ -47,6 +47,8 @@ export const HVAC_RATING_PARAMS = {
   supplementalHeatKw: "supplemental_heat_kw",
   airflowCfm: "supply_airflow_cfm",
   outdoorAirCfm: "outdoor_cfm",
+  /** The outdoor airflow set for heating, when it differs. Under CO2 control, `dcv_min_outdoor_heating_cfm` is a different value: how far that control may close the damper. */
+  heatingOutdoorAirCfm: "heating_outdoor_cfm",
   seer2: "seer2",
   eer2: "eer2",
   hspf2: "hspf2",
@@ -77,6 +79,7 @@ export const HVAC_RATING_PARAM_DEFS: readonly HvacRatingParamDef[] = [
   { name: HVAC_RATING_PARAMS.supplementalHeatKw, label: "Supplemental electric heat", kind: "number", unit: "kw", min: 0 },
   { name: HVAC_RATING_PARAMS.airflowCfm, label: "Rated supply airflow", kind: "number", unit: "cfm", min: 0 },
   { name: HVAC_RATING_PARAMS.outdoorAirCfm, label: "Outdoor airflow", kind: "number", unit: "cfm", min: 0 },
+  { name: HVAC_RATING_PARAMS.heatingOutdoorAirCfm, label: "Outdoor airflow, heating", kind: "number", unit: "cfm", min: 0 },
   { name: HVAC_RATING_PARAMS.seer2, label: "SEER2", kind: "number", unit: "none", min: 0, max: 60 },
   { name: HVAC_RATING_PARAMS.eer2, label: "EER2", kind: "number", unit: "none", min: 0, max: 40 },
   { name: HVAC_RATING_PARAMS.hspf2, label: "HSPF2", kind: "number", unit: "none", min: 0, max: 20 },
@@ -114,6 +117,8 @@ export interface HvacProductData {
   readonly supplementalHeatW?: Sourced<number>;
   readonly airflowM3s?: Sourced<number>;
   readonly outdoorAirM3s?: Sourced<number>;
+  /** Stated only when the unit has its own outdoor airflow for heating. */
+  readonly heatingOutdoorAirM3s?: Sourced<number>;
   readonly seer2?: Sourced<number>;
   readonly eer2?: Sourced<number>;
   readonly hspf2?: Sourced<number>;
@@ -134,18 +139,24 @@ export interface HvacProductDataInput {
   readonly sections: readonly PartSection[];
 }
 
-const positive = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+const rating = (name: string, v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && (v > 0 || (v === 0 && name === HVAC_RATING_PARAMS.heatingOutdoorAirCfm)) ? v : undefined;
 
 /** The part's own value of a parameter (instance, then type), then the first section that states it. */
 function readParam(input: HvacProductDataInput, name: string, sectionRole?: RegExp): Sourced<number> | undefined {
-  const own = positive(input.values[name]) ?? positive(paramValue(input.def, input.values as never, name));
+  const own = rating(name, input.values[name]) ?? rating(name, paramValue(input.def, input.values as never, name));
   if (own !== undefined) return { value: own, from: name };
   for (const sec of input.sections) {
     if (sectionRole && !sectionRole.test(`${sec.role} ${sec.name}`.toLowerCase())) continue;
-    const v = positive(sec.params?.[name]);
+    const v = rating(name, sec.params?.[name]);
     if (v !== undefined) return { value: v, from: `${sec.name || sec.role} section ${name}` };
   }
   return undefined;
+}
+
+/** The outdoor airflow a unit states for heating, m³/s. Everything that needs it reads it here. A stated 0 is an answer: none while heating. */
+export function readHeatingOutdoorAirflow(input: HvacProductDataInput): Sourced<number> | undefined {
+  return first(input, [[HVAC_RATING_PARAMS.heatingOutdoorAirCfm, CFM_TO_M3S]]);
 }
 
 function first(input: HvacProductDataInput, names: readonly (readonly [string, number])[], sectionRole?: RegExp): Sourced<number> | undefined {
@@ -298,6 +309,7 @@ export function readHvacProductData(input: HvacProductDataInput): HvacProductDat
     ["airflow", CFM_TO_M3S],
   ]);
   const outdoorAirM3s = first(input, [[HVAC_RATING_PARAMS.outdoorAirCfm, CFM_TO_M3S], ["oa_cfm", CFM_TO_M3S], ["outdoor_air_cfm", CFM_TO_M3S]]);
+  const heatingOutdoorAirM3s = readHeatingOutdoorAirflow(input);
   const afue = readParam(input, HVAC_RATING_PARAMS.afue);
   const burnerFraction = first(input, [["burner_efficiency", 1], ["heating_efficiency", 1], ["thermal_efficiency", 1]]);
   const burnerEfficiency: Sourced<number> | undefined = afue
@@ -316,6 +328,7 @@ export function readHvacProductData(input: HvacProductDataInput): HvacProductDat
     ...(supplementalHeatW ? { supplementalHeatW } : {}),
     ...(airflowM3s ? { airflowM3s } : {}),
     ...(outdoorAirM3s ? { outdoorAirM3s } : {}),
+    ...(heatingOutdoorAirM3s ? { heatingOutdoorAirM3s } : {}),
     ...optional("seer2", readParam(input, HVAC_RATING_PARAMS.seer2)),
     ...optional("eer2", readParam(input, HVAC_RATING_PARAMS.eer2)),
     ...optional("hspf2", readParam(input, HVAC_RATING_PARAMS.hspf2)),

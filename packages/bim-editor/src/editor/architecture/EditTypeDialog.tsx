@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { elementsOfKind, type Command, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { elementsOfKind, yieldingValueRefusal, type Command, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
@@ -78,7 +78,7 @@ export function EditTypeDialog({ model, type, create, submit, editBlocked, allow
   const trimmed = name.trim()
   const taken = create ? elementsOfKind(model.elements, 'element_type').some((t) => t.name.trim().toLowerCase() === trimmed.toLowerCase() && (!t.forKinds || t.forKinds.includes(create.kind))) : false
   const nameWhy = !create ? null : trimmed === '' ? `Name the ${create.noun} type.` : taken ? `A ${create.noun} type named ${trimmed} is already in this model; pick another name.` : null
-  const changeRefusal = 'refusal' in change ? change.refusal : validateValues?.(change.values) ?? null
+  const changeRefusal = 'refusal' in change ? change.refusal : validateValues?.(change.values) ?? yieldingValueRefusal(base?.name ?? `This ${create?.noun ?? 'element'} type`, base?.values ?? {}, change.values)
   const why = editBlocked ?? (changeRefusal ?? nameWhy ?? (!create && changes === 0 ? 'Nothing has changed yet.' : null))
   const groups = [...new Set(fields.map((f) => f.group))]
 

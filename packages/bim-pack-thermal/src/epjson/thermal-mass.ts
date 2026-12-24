@@ -275,7 +275,7 @@ function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, laye
  * 1. Its `MaterialLayerSet` total layer thickness (when provided)
  * 2. Direct `surface.thicknessMm` (if present)
  * 3. `wall.thickness` / `slab.thickness`
- * 4. Add-on/element `size.thicknessMm` (e.g. `architecture.roof`)
+ * 4. Add-on instance `thicknessMm` or `size.thicknessMm`
  * 5. Element or type `values` thickness keys or `element_type.size.thicknessMm`
  */
 export function resolveSurfaceThicknessMm(
@@ -302,6 +302,13 @@ export function resolveSurfaceThicknessMm(
 
   if (el.kind === "wall" || el.kind === "slab") {
     const t = positiveFinite(el.thickness);
+    if (t !== null) return t;
+  }
+
+  // Add-ons can store the resolved thickness on the instance. An explicit
+  // thickness wins over its type and remains meaningful after detaching it.
+  if ("thicknessMm" in el) {
+    const t = positiveFinite(el.thicknessMm);
     if (t !== null) return t;
   }
 

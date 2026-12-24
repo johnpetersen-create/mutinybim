@@ -209,7 +209,7 @@ const OFFICE_USE: SpaceUseRef = { libraryId: "ashrae-90.1", useId: "office_open"
 // Structural & performance invariants
 
 describe("envelopeRules metadata and incremental invariants", () => {
-  it("exports all 6 rules with scope === 'element', pack === 'coordination', and version === 1", () => {
+  it("exports all 6 rules with scope === 'element', pack === 'coordination', and its version", () => {
     expect(envelopeRules).toHaveLength(6);
     const ids = envelopeRules.map((r) => r.id);
     expect(ids).toEqual([
@@ -223,7 +223,8 @@ describe("envelopeRules metadata and incremental invariants", () => {
     for (const rule of envelopeRules) {
       expect(rule.scope).toBe("element");
       expect(rule.pack).toBe("coordination");
-      expect(rule.version).toBe(1);
+      // Version 2 of the thermal data rule reads what is over a slab and beyond each opening.
+      expect(rule.version).toBe(rule.id === "envelope-missing-thermal-data" ? 2 : 1);
       expect(rule.kinds && rule.kinds.length > 0).toBe(true);
     }
   });

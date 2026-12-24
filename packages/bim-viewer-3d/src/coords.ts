@@ -23,6 +23,11 @@ export function kernelToScene(x: number, y: number, elevationMm: number): Vec3Tu
   return [x * MM, elevationMm * MM, -y * MM];
 }
 
+/** Scene metres back to a kernel point, millimetres. */
+export function sceneToPoint(point: { readonly x: number; readonly y: number; readonly z: number }): { x: number; y: number; z: number } {
+  return { ...sceneToKernel(point), z: point.y / MM };
+}
+
 /** Scene metres back to kernel plan millimetres (elevation dropped). */
 export function sceneToKernel(point: { readonly x: number; readonly z: number }): { x: number; y: number } {
   return { x: point.x / MM, y: -point.z / MM };

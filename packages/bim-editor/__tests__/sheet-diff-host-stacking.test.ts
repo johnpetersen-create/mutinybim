@@ -131,8 +131,6 @@ describe('sheetDiffHost stacking order over 3D controls (#1496)', () => {
         z: orientationZ,
       },
       ...[
-        'walk-drop-capture',
-        'walk-drop-hud',
         'focus-isolation-hud',
         'linked-model-loading-pill',
         'walk-controls-hud',

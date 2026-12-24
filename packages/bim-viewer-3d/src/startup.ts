@@ -7,4 +7,4 @@ export { elevationCut } from "./orientation";
 export type { Projection } from "./projection-kinds";
 export { convertedSources } from "./reference-replaced";
 export { referenceTone } from "./reference-tone-plan";
-export { walkKeyOf, WALK_START_CODE } from "./walk-keys";
+export { GAME_WALK_HELP, walkKeyOf, WALK_START_CODE } from "./walk-keys";

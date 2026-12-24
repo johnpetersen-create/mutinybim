@@ -20,7 +20,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { elementsOfKind, quantityHandoff } from "@permitzip/bim-kernel";
 import { CORE_TOOLS, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
-import { LOCAL_RUNS_WHERE, createLocalHost, serveHttp, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+import { LOCAL_RUNS_WHERE, MemoryScriptLibrary, createLocalHost, serveHttp, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -181,6 +181,29 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
     const listed = await call("bim_script_reference", { library: "list" });
     expect(listed.scripts).toEqual([expect.objectContaining({ key: "local.sample_part", yours: true })]);
     await client.close();
+  }, 120_000);
+
+  it("saves what is painted on a part and leaves its picture file in the project, and says so before and after", async () => {
+    const opened = jest.spyOn(MemoryScriptLibrary.prototype, "forCaller");
+    const client = await connect();
+    try {
+      const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));
+      const plain = KIT_ENTRIES.find((e) => e.name === "PartBuilder.material")?.example ?? "";
+      const source = plain.replace("marks: [", `marks: [{ kind: "picture", picture: { fileId: "private-file", contentHash: "sha384:${"0".repeat(96)}" }, x: 0, y: 0, width: 64, height: 64 },`);
+      expect(source).not.toBe(plain);
+      const preview = await call("bim_run_script", { script: { source, reads: {} } });
+      const saved = await call("bim_save_part_type", { ...(preview.apply_with as { args: Body }).args, save_as: { key: "local.pictured", name: "Pictured", version: "1.0.0" } });
+      expect(saved).toMatchObject({ status: "saved", message: expect.stringContaining("Its picture stays in this project") });
+      expect(asked.at(-1)).toContain("Its picture stays in this project");
+      const library = opened.mock.results.at(-1)?.value as ReturnType<MemoryScriptLibrary["forCaller"]>;
+      const kept = JSON.stringify((await library.partTypes()).filter(({ body }) => body.key === "example.crate").map(({ body }) => body.definition));
+      expect(kept).toContain("part.wood");
+      expect(kept).toContain('"TOP"');
+      expect(kept).not.toContain("private-file");
+    } finally {
+      opened.mockRestore();
+      await client.close();
+    }
   }, 120_000);
 
   it("publishes the approved editing export once, then serves a read-only export directly from the saved model", async () => {

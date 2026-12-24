@@ -22,8 +22,8 @@ import { FIRST_PARTY_PACK_IDS } from "./first-party/manifests";
 
 export { PACK_CONTRACT_VERSION } from "./version";
 
-/** Namespaces no pack may take: built-in rows are bare, firm rows are `firm:`. */
-export const RESERVED_PACK_NAMESPACES: readonly string[] = ["firm", "core", "kernel", "builtin", "project", "user"];
+/** Namespaces no pack may take: built-in rows are bare, firm rows are `firm:`, and `use.*` is how something is used in a walk (use/settings.ts). */
+export const RESERVED_PACK_NAMESPACES: readonly string[] = ["firm", "core", "kernel", "builtin", "project", "user", "use"];
 
 const PACK_NAMESPACE_PATTERN = /^[a-z][a-z0-9_]{1,23}$/;
 const SEMVER_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;

@@ -1,4 +1,4 @@
-import { AudioLines, Building, Columns3, DoorOpen, Fence, Footprints, Frame, Grid3x3, House, Layers, Minus, PanelTop, RectangleHorizontal, Ruler, Square, SquareDashed, Triangle } from 'lucide-react'
+import { AudioLines, Building, Columns3, DoorOpen, Fence, Footprints, Frame, Grid3x3, House, Layers, Minus, PanelTop, RectangleHorizontal, Ruler, Square, SquareDashed, SquareDashedBottom, Triangle } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from '../ribbon/types'
 import { tradeTab } from '../ribbon/trade-tab'
@@ -44,6 +44,7 @@ const ICONS: Readonly<Record<ArchitectureToolId, ComponentType>> = {
   opening: SquareDashed,
   ceiling: Building,
   roof: Triangle,
+  roof_opening: SquareDashedBottom,
   column: Columns3,
   stair: Footprints,
   railing: Fence,

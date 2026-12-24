@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { MutinyThemeProvider, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
-import { editorIfcExport } from './browser-exports'
+import { editorIfcExport, meetingVoiceWorker } from './browser-exports'
 import { createLocalEditorHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
@@ -89,6 +89,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     firmParts,
     drawingSets: config.authority === 'in-process' && config.drawingSets ? createDemoDrawingSets(displayName) : undefined,
     ifcExport: editorIfcExport(displayName),
+    meetingVoiceWorker,
     pageBuild: pageBuildPort,
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
     linked: config.authority === 'in-process' && config.linkedModels

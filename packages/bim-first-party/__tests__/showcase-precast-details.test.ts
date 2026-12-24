@@ -42,6 +42,8 @@ describe("Showcase S-504 precast connection details", () => {
     expect(base?.options).toMatchObject({ allAround: true });
     const texts = buildViewScene(model, PRECAST_LEDGE_VIEW).scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
     expect(texts).toEqual(expect.arrayContaining(["1/4", "3"]));
+    // The stem bears half an inch above the 12 in. ledge: the zero inch prints, so it can't read as 1'-1".
+    expect(texts).toContain(`1'-0 1/2" STEM BRG.`);
   });
 
   it.each(views)("%s passes the detail check (no overlaps, crossings or clipping)", (viewId) => {

@@ -359,3 +359,11 @@ const STATED_ENUM_MEMBERS: Readonly<Record<StatedEnumAttribute, ReadonlySet<stri
 export function statedEnumMembers(attribute: StatedEnumAttribute): ReadonlySet<string> {
   return STATED_ENUM_MEMBERS[attribute];
 }
+
+/**
+ * A door's operation as seen from its other side. The schema names left and right looking along the door's own +y
+ * axis, the way it opens, so the same leaf is hinged on the other hand in a door turned round. One with no hand is itself.
+ */
+export function turnedOperation(member: string): string {
+  return member.replace(/_(LEFT|RIGHT)$/, (_, hand: string) => (hand === "LEFT" ? "_RIGHT" : "_LEFT"));
+}

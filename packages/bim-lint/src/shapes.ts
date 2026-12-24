@@ -697,15 +697,18 @@ export interface RoofRegion {
   readonly top: readonly P3[];
 }
 
-/** A roof's real faces, patch by patch: its slopes, with its cutouts and hosted openings left out. Null for anything that is not a roof. */
-export function roofRegions(elements: Elements, el: BimElement): readonly RoofRegion[] | null {
+/**
+ * A roof's real faces, patch by patch: its slopes, with its cutouts and hosted openings left out, or with `part`
+ * `"openings"` only what those openings cut away. Null for anything that is not a roof.
+ */
+export function roofRegions(elements: Elements, el: BimElement, part: "material" | "openings" = "material"): readonly RoofRegion[] | null {
   const row = surfaceFaceRow(el.kind);
   if (row?.role !== "roof") return null;
   const outer = row.footprint(el, elements);
-  const facets = row.planarFacets?.(el, elements);
+  const facets = row.planarFacets?.(el, elements, part === "openings");
   if (!outer || !facets?.length) return null;
   const holes = planHostHoles(elements, el);
-  const footprint = areaConvexPieces(outer, holes);
+  const footprint = part === "material" ? areaConvexPieces(outer, holes) : holes.flatMap((hole) => areaConvexPieces(hole));
   // Split only at changes of roof plane. A gable ridge can be higher than
   // every perimeter corner. Clipping also preserves cutouts and concavities.
   const plans = facets.length === 1 && facets[0] === outer ? footprint :
@@ -731,6 +734,11 @@ export function roofRegions(elements: Elements, el: BimElement): readonly RoofRe
 function roofShape(elements: Elements, el: BimElement): ElementShape | null {
   const pieces = roofRegions(elements, el)?.map(({ underside, top }) => loftConvex(underside, top));
   return pieces?.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
+}
+
+/** A roof's openings as solids that follow its slopes, drawn or hosted. Empty when nothing cuts it. */
+export function roofOpeningPieces(elements: Elements, el: BimElement): readonly Convex[] {
+  return roofRegions(elements, el, "openings")?.map(({ underside, top }) => loftConvex(underside, top)) ?? [];
 }
 
 /** A modelled bend whose port legs have no length. Its body comes from the swept rings. */

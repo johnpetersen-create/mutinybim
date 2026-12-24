@@ -2,6 +2,7 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import { controlName, controlsIndexOf, type ResolvedControlPoint } from "../controls/resolve";
 import { unitNames } from "./aliases";
+import { setpointIn } from "./setpoint-number";
 import { exhaustCfmOf, unitFactsOf, unitPointsOf, type Airflow, type UnitFacts } from "./unit";
 
 /**
@@ -12,7 +13,7 @@ import { exhaustCfmOf, unitFactsOf, unitPointsOf, type Airflow, type UnitFacts }
  * value missing has no numbers for what depends on it.
  *
  * Neutral design balance: relief = outdoor air - exhaust. Transfer and
- * infiltration are not included. Needs licensed review.
+ * infiltration are not included.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -42,8 +43,10 @@ const sum = (values: readonly (number | null)[]): number | null => (values.some(
 /** The outdoor airflow CO2 control raises to: the setting's own setpoint, read as CFM. */
 function cfmSetpoint(point: ResolvedControlPoint | undefined): Airflow | null {
   if (!point) return null;
-  const n = Number(point.point.setpoint.replace(/,/g, "").replace(/\s*cfm$/i, "").trim() || Number.NaN);
-  return Number.isFinite(n) && n >= 0 ? { cfm: n } : { cfm: null, reason: `${point.point.name} has no airflow` };
+  const { name, setpoint } = point.point;
+  if (setpoint.trim() === "") return { cfm: null, reason: `${name} has no airflow` };
+  const cfm = setpointIn(setpoint, "CFM");
+  return typeof cfm === "number" ? { cfm } : { cfm: null, reason: `${name} ${cfm}` };
 }
 
 export function airBalanceOf(elements: Elements, unitId: string): AirBalance | null {
@@ -97,7 +100,12 @@ export function airBalanceOf(elements: Elements, unitId: string): AirBalance | n
   const minimum = (f: UnitFacts) => minimums.get(f.unit.id) ?? null;
   const rows: BalanceRow[] = [row("Occupied", all, minimum, exhaustAll)];
   // One unit running still starts every fan that any of the units releases.
-  if (all.length > 1) for (const f of all) rows.push(row(`Occupied, only ${f.mark}`, [f], minimum, sum(fanRows.filter((x) => x.logic === "any").map((x) => x.cfm))));
+  const exhaustOfAny = sum(fanRows.filter((x) => x.logic === "any").map((x) => x.cfm));
+  if (all.length > 1) for (const f of all) rows.push(row(`Occupied, only ${f.mark}`, [f], minimum, exhaustOfAny));
+  // A unit with one outdoor airflow brings it in while heating too.
+  const heating = all.filter((f) => f.airflow.heatingOutdoor !== undefined);
+  if (heating.length > 0) rows.push(row("Heating", all, (f) => f.airflow.heatingOutdoor ?? minimum(f), exhaustAll));
+  if (all.length > 1) for (const f of heating) rows.push(row(`Heating, only ${f.mark}`, [f], () => f.airflow.heatingOutdoor ?? null, exhaustOfAny));
   if (boosts.size > 0) rows.push(row("CO2 control", all, (f) => (boosts.has(f.unit.id) ? (boosts.get(f.unit.id) ?? null) : minimum(f)), exhaustAll));
   if (all.some((f) => f.economizer)) rows.push(row("Free cooling", all, (f) => (f.economizer ? (supplies.get(f.unit.id) ?? null) : minimum(f)), exhaustAll));
   return { units: all.map((f) => f.mark), unitIds: all.map((f) => f.unit.id), fans: fanRows, rows, notes: [...new Set(notes)] };

@@ -3,7 +3,7 @@ import {
   MeshLambertMaterial, LineBasicMaterial, LineSegments, EdgesGeometry, Raycaster,
   OrthographicCamera, BufferGeometry, Float32BufferAttribute,
 } from 'three'
-import { localBounds, lyingMesh, materialOf, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
+import { localBounds, lyingMesh, partMaterial, resolveGeometry, type PartTypeDefinition, type ResolvedPrimitive } from '@permitzip/bim-kernel'
 import type { Point, Hit } from './catalog-surface'
 
 /** Exactly the same geometry in thumbnails, the viewport and the face picker. */
@@ -90,7 +90,7 @@ export function catalogObjects(definition: PartTypeDefinition) {
       }
     }
     const geometry = solidGeometry(p)
-    const swatch = materialOf(p.material ?? String(definition.typeValues.material_id ?? ''))
+    const swatch = partMaterial(definition, p.material ?? String(definition.typeValues.material_id ?? ''))
     const material = new MeshLambertMaterial({ color:swatch?.color ?? '#c2ced6', flatShading:true, polygonOffset:true, polygonOffsetUnits:1, polygonOffsetFactor:1 })
     const mesh = new Mesh(geometry,material)
     const lines = new LineSegments(new EdgesGeometry(geometry,20),edges)

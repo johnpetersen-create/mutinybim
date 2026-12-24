@@ -108,6 +108,11 @@ Open <http://127.0.0.1:3095/m/showcase-demo?view=plan>. The first start
 takes about a minute. The demo
 keeps its model in memory, so your edits are gone when you stop it.
 
+For a walkable meeting, run `npm run meetings` and open <http://127.0.0.1:3096/>.
+Customize the lobby, invite a second tab, and take everyone into the sample studio
+or an exported GLB. See [Mutiny Meetings](apps/mutiny-meetings/README.md)
+for cross-device hosting, voice and access controls.
+
 To start a separate project that saves edits in Postgres, stop the demo with
 Ctrl+C to free port 3095. Then run Docker Compose from the repository root.
 

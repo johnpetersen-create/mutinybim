@@ -4,6 +4,7 @@ import { canonicalJson, commandIssueMessage, commandSchema, type Command, type I
 import type { AgentSession } from "@permitzip/bim-sync";
 import { editResultBody, explain, failure, notSent, text } from "./answers";
 import { withAreaSessionVia } from "./area";
+import { sessionBranchStart } from "./branches";
 import type { BuiltCommand, ToolResult } from "./host";
 
 /**
@@ -44,6 +45,11 @@ export type ResolveBimCaller = (extra: Extra, projectId: string, write: boolean)
 export function editIdempotencyKey(runId: string, toolName: string, args: unknown, baseRevision: number): string {
   const digest = createHash("sha256").update(canonicalJson({ runId, toolName, args, baseRevision })).digest("hex").slice(0, 40);
   return `agent-${digest}`;
+}
+
+/** The key one apply's edit is saved under. It depends only on the call and the line it lands on, never on the run, so a later process can look it up. */
+export function savedApplyKey(saveKey: string, modelId: string, branchStart: string | null): string {
+  return `apply-${createHash("sha256").update(canonicalJson({ saveKey, modelId, branchStart })).digest("hex").slice(0, 40)}`;
 }
 
 export async function withSession<T>(who: BimCaller, modelId: string, interest: Interest | undefined, work: (session: AgentSession) => Promise<T>): Promise<T> {
@@ -122,7 +128,7 @@ export async function editAs(
   caller: ResolveBimCaller,
   tool: string,
   extra: unknown,
-  args: { project_id: string; model_id: string; base_revision?: number; level?: string; zone?: string },
+  args: { project_id: string; model_id: string; base_revision?: number; level?: string; zone?: string; save_key?: string | undefined },
   editArgs: unknown,
   build: (model: ModelState, key: string) => BuiltCommand,
 ): Promise<ToolResult> {
@@ -131,7 +137,8 @@ export async function editAs(
     const who = await caller(extra, args.project_id, true);
     return await withAreaSession(who, args.model_id, args, async (session) => {
       const base = args.base_revision ?? session.revision();
-      const idempotencyKey = editIdempotencyKey(who.runId, tool, { model_id: args.model_id, args: editArgs }, base);
+      const idempotencyKey = args.save_key ? savedApplyKey(args.save_key, session.model().modelId, await sessionBranchStart(session))
+        : editIdempotencyKey(who.runId, tool, { model_id: args.model_id, args: editArgs }, base);
       const built = build(session.model(), idempotencyKey);
       if (!built.ok) {
         // A kernel rule behind the builder's refusal: answer like any refused edit, with its code and elements.

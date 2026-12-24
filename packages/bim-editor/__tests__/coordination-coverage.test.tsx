@@ -16,6 +16,7 @@ const ready: Extract<CoordinationState, { readonly status: 'ready' }> = {
   linkedNote: null,
   notAvailable: [{ rule: 'test.rule-without-data', reason: 'No surface for this check.' }],
   availableRuleCount: 2,
+  partlyChecked: [{ rule: 'test.rule-partly', count: 3, message: 'not checked: 3 lights.' }],
 }
 
 test('distinguishes excluded, absent, unread and available linked data', () => {
@@ -35,6 +36,12 @@ test('receipt contains the revision, unavailable rules and per-finding evidence,
   expect(coordinationEvidence(ready, ready)).not.toHaveProperty('passed')
   expect(coordinationEvidence(ready, { modelId: 'sample', revision: 13 })).toBeNull()
   expect(coordinationEvidence(ready, { modelId: 'other', revision: 12 })).toBeNull()
+})
+
+test('says what a rule could not judge, on screen and in the receipt', () => {
+  render(<CoordinationCoverage state={ready} current={ready} />)
+  expect(screen.getByTestId('coordination-partly-checked')).toHaveTextContent('not checked: 3 lights.')
+  expect(coordinationEvidence(ready, ready)?.coverage.rulesPartlyChecked).toEqual([{ rule: 'test.rule-partly', count: 3, message: 'not checked: 3 lights.' }])
 })
 
 test('unavailable rules are visible even when there are findings and stale exports are disabled', () => {

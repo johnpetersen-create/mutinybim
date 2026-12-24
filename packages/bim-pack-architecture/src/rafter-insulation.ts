@@ -89,7 +89,13 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
   if (!roof || level?.kind !== "level" || roof.levelId !== levelId) return "Choose a roof and its level.";
   const facets = roofFacets(roof);
   const index = values["architecture.facet_index"] ?? (facets.length === 1 ? 0 : undefined);
-  const face = typeof index === "number" && Number.isInteger(index) && facets[index];
+  // A level bay can cross drainage zones below their common minimum elevation.
+  // Each zone rises from the roof datum. This lower bound proves clearance only.
+  // The checks below still require level rafter undersides and the entire body below that bound.
+  const acrossZones = index === undefined && roof.zones && facets.length > 1;
+  const face = acrossZones
+    ? { outline: roof.outline, low: { x: 0, y: 0 }, rise: { x: 0, y: 0 } }
+    : typeof index === "number" && Number.isInteger(index) && facets[index];
   if (!face) return "Specify one valid roof facetIndex, starting at zero.";
   const material = values[MATERIAL_ID_KEY], thickness = values[INSULATION_THICKNESS];
   if (typeof material !== "string" || !materialOf(material)) return "Choose a registered material for the insulation.";
@@ -129,11 +135,11 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
   const top = outline.map(pt => ({ ...pt, z: tiltedZ(block.z1, block.tilt1, pt) }));
   for (const { block: beam } of [a, b]) {
     if (bottom.some(pt => Math.abs(pt.z - tiltedZ(beam.z0, beam.tilt0, pt)) > EPS))
-      return "Both rafter undersides must share one plane parallel to the roof facet.";
+      return acrossZones ? "For sloping rafters choose one slope zone by its facetIndex." : "Both rafter undersides must share one plane parallel to the roof facet.";
     if (block.z1 - block.z0 > beam.z1 - beam.z0 + EPS) return "Reduce the insulation thickness to fit the rafter depth.";
   }
   if (top.some(pt => pt.z > tiltedZ(level.elevationMm + roof.baseOffsetMm, { at: face.low, rise: face.rise }, pt) + EPS))
-    return "The insulation reaches into the roof. Check the thickness and rafter elevations.";
+    return acrossZones ? "Keep a level bay below the lowest roof elevation or choose one slope zone by its facetIndex." : "The insulation reaches into the roof. Check the thickness and rafter elevations.";
 
   // Check other framing at commit time too, including a beam added since preview.
   const solid = loftConvex(bottom, top);

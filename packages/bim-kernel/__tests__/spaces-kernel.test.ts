@@ -183,6 +183,15 @@ describe("the no-BIM-link job: a PDF, calibrated, traced", () => {
     expect(m.refused({ type: "create_space", spaces: [{ spaceId: "s", number: "1", name: "A", levelId: L1, outline: rect(0, 0, 3000, 3000), origin: { kind: "traced", underlayId: "u" } }] }).message).toMatch(/hidden/);
   });
 
+  it.each(["1:0", "1:0.00", `1/0" = 1'`, `1 1/0" = 2'`])("refuses a zero paper scale %s and keeps the previous PDF calibration", (scale) => {
+    const m = new Model(emptyModel());
+    m.ok({ type: "place_underlay", underlayId: "u", levelId: L1, source: { format: "pdf", provider: "host.workspace", ref: "file", page: 1, name: "Plan.pdf" } });
+    m.ok({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "stated_scale", scale: "1:100" } });
+    expect(parseDrawingScale(scale)).toBeNull();
+    expect(m.refused({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "stated_scale", scale } }).code).toBe("invalid_value");
+    expect(m.underlay("u").calibration?.mmPerUnit).toBeCloseTo(2540 / 72, 9);
+  });
+
   it("reads printed scales the way sheets write them", () => {
     expect(parseDrawingScale(`1/8" = 1'-0"`)).toBe(96);
     expect(parseDrawingScale(`3/16"=1'-0"`)).toBeCloseTo(64, 9);

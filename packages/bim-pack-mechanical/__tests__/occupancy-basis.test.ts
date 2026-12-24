@@ -56,10 +56,10 @@ describe("a room's people beside the table's count", () => {
   it("the ventilation table prints both counts and a footnote for each override, and an ordinary room as before", () => {
     const lines = table(model(gym({ occupants: 12, occupantsBasis: OWNER }), space("c", "101", "Classroom", "classroom_5_8", 30, 30, { occupants: 30 }), space("l", "102", "Lockers", "locker_dressing_room", 20, 20, { occupants: 8 }), space("o", "104", "Office", "office_space", 20, 20)));
     // Vbz = 20 × 12 + 0.18 × 5,000 = 1,140 cfm. The classroom's table count: 900 ft² × 25 / 1,000 = 22.5 → 23.
-    expect(lines.find((l) => l.startsWith("103 Gym"))).toMatch(/\| 5,000 ft² \| 12 \(table 35\) \[3\] \|.*Vbz 1,140 \|/);
+    expect(lines.find((l) => l.startsWith("103 Gym"))).toMatch(/\| 5,000 ft² \| 12 \(table 35\) \[3\] \|.*\| 1,140 \| 1 \| 1,140 \|/);
     expect(lines.find((l) => l.startsWith("101 "))).toContain("| 30 (table 23) [1] |");
     expect(lines.find((l) => l.startsWith("102 "))).toContain("| 8 [2] |");
-    expect(lines.find((l) => l.startsWith("104 "))).toMatch(/\| 400 ft² \| 2 \| Rp/);
+    expect(lines.find((l) => l.startsWith("104 "))).toMatch(/\| 400 ft² \| 2 \| 5 \|/);
     expect(lines).toContain("[3] 103 Gym: 12 people entered, 23 fewer than the table's 35. Owner's count: Classes are limited to 12 people. Reference: Owner letter 4. Needs approval (IMC 2021 403.3.1.1, Exception (not verified)).");
     expect(lines).toContain("[1] 101 Classroom: 30 people entered, 7 more than the table's 23. No justification recorded.");
     expect(lines.find((l) => l.startsWith("[2] 102"))).toMatch(/8 people entered\. The table gives no occupant density for ".*", so there is no table count/);
@@ -70,6 +70,13 @@ describe("a room's people beside the table's count", () => {
     expect(read(gym({ occupants: 12, occupantsBasis: OWNER }))).toEqual(read(gym({ occupants: 12 })));
     expect(table(model(gym({ occupants: 35 }))).filter((l) => l.startsWith("["))).toEqual([]);
     expect(table(model(gym({ occupants: 35 })))).toEqual(table(model(gym())));
+  });
+
+  it("prints no footnote for a typed 0 in a room whose use has no density, and one for anyone counted there", () => {
+    const closets = (occupants: number) => table(model(...["toilet_public", "storage", "corridor"].map((use, i) => space(`r${i}`, `11${i}`, use, use, 10, 10, { occupants }))));
+    expect(closets(0).filter((l) => l.startsWith("["))).toEqual([]);
+    expect(closets(0).find((l) => l.startsWith("111 "))).toMatch(/\| 100 ft² \| 0 \|/);
+    expect(closets(2).filter((l) => /^\[\d\] 11\d .*2 people entered\. The table gives no occupant density/.test(l))).toHaveLength(3);
   });
 });
 

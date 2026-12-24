@@ -59,9 +59,10 @@ describe("bim-ifc structural elements and offset-wall openings", () => {
     // Raised wall at Z = 1200 mm and hosted window at Z = 1200 + 900 = 2100 mm
     expect(res.text).toContain("IFCCARTESIANPOINT((0.,4000.,1200.))");
     expect(res.text).toContain("IFCCARTESIANPOINT((3000.,4000.,2100.))");
-    // IFC4 OperationType & PartitioningType enums exported cleanly (including handing-resolved SINGLE_SWING_RIGHT) and type-inherited 600 mm footing depth.
+    // IFC4 OperationType & PartitioningType enums exported cleanly (including one resolved from the handing) and type-inherited 600 mm footing depth.
     expect(res.text).toContain(".DOUBLE_DOOR_SINGLE_SWING.");
-    expect(res.text).toContain(".SINGLE_SWING_RIGHT.");
+    // Right hand reverse: hinged right as seen from the wall's left, so left as seen the way it opens, which is how IFC says it.
+    expect(res.text).toContain(".SINGLE_SWING_LEFT.");
     expect(res.text).toContain(".DOUBLE_PANEL_HORIZONTAL.");
     expect(res.text).toContain("600.");
   });

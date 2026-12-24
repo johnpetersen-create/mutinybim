@@ -483,6 +483,32 @@ describe("Revit converter", () => {
     expect(pipe?.ok).toBe(false);
   });
 
+  it("keeps a pipe connector's gallons per minute as its flow only where its system counts gallons per minute (#1315)", () => {
+    // 10 gpm in cubic feet a second, as Revit exports it.
+    const cfs = 10 / 448.831;
+    const heater = (classification: string) =>
+      convertRevitType(
+        { id: 102, category: "Mechanical Equipment", builtInCategory: "OST_MechanicalEquipment", family: "Sample Heater", typeName: classification, parameters: [] },
+        {
+          point: [0, 0, 0],
+          rotation: 0,
+          bbox: { min: [-1, -1, 0], max: [1, 1, 2] },
+          parameters: [{ name: "System Classification", storage: "String", hasValue: true, readOnly: true, value: classification, display: classification }],
+          connectors: [{ domain: "DomainPiping", shape: "Round", origin: [1, 0, 1], direction: [1, 0, 0], radius: 0.0417, flow: cfs }],
+        },
+        { origin: "test" },
+      );
+    const hydronic = heater("Hydronic Supply");
+    expect(hydronic.ok && hydronic.definition.connectors[0]).toMatchObject({ systemKind: "hydronic_supply", flow: 10 });
+    for (const [classification, words] of [["Domestic Cold Water", "water supply fixture units (WSFU)"], ["Natural Gas", "thousand Btu per hour (MBH)"]] as const) {
+      const r = heater(classification);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.definition.connectors[0]?.flow).toBeUndefined();
+      expect(JSON.stringify(r.report)).toContain(`Pipe 1 carries 10 gpm in the export, but`);
+      expect(JSON.stringify(r.report)).toContain(`counts its flow in ${words}, so the flow was left off`);
+    }
+  });
+
   it("refuses runs and system families with a reason instead of inventing a part", () => {
     const r = convertRevitType({ id: 1, category: "Ducts", family: "Rectangular Duct", typeName: "Radius Elbows", parameters: [] }, null);
     expect(!r.ok && r.reason).toMatch(/connected run/);

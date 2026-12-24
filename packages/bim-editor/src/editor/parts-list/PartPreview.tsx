@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 import { solidGeometry } from './catalog-view'
-import { materialOf, partMesh, resolveGeometry, resolveConnectors, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { partMaterial, partMesh, resolveGeometry, resolveConnectors, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { initPartGeometry } from '../../contracts/bim/part-geometry'
 import { drawTriangles } from './catalog-raster'
 import { cn } from '../../ui/cn'
@@ -59,7 +59,7 @@ function renderPartPreview(def: PartTypeDefinition, angle: number, large: boolea
   let solid = 0
   triangles(def, (xyz, visit, material) => {
     const index = solid++
-    const swatch = materialOf(material ?? String(def.typeValues.material_id ?? ''))
+    const swatch = partMaterial(def, material ?? String(def.typeValues.material_id ?? ''))
     const rgb = index === selected ? 0x509bff : swatch ? parseInt(swatch.color.slice(1), 16) : 0xa1b6bd
     const start = vertices.length / 3
     for (let i = 0; i < xyz.length; i += 3) {

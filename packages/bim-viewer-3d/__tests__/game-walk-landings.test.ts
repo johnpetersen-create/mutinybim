@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 // @mutinybim-bare-kernel — exercise the controller on synthetic colliders only.
 import * as THREE from "three";
-import { GameWalkController } from "../src/game-walk";
+import { ColliderSpatialIndex, GameWalkController } from "../src/game-walk";
 
 function floor(start: number, end: number, height: number) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 0.1, end - start));
@@ -52,4 +52,32 @@ it("follows the actual support even when sprinting up multiple treads per frame"
   const { heights, distance } = walk([ground, ...stairs, floor(4.16, 12, 3.06)], 0, 12, 10, true);
   expect(distance).toBeGreaterThan(6);
   expect(heights.at(-1)).toBeCloseTo(3.06, 3);
+});
+
+describe.each([[10, false], [30, false], [60, false], [10, true], [60, true]])("at %i fps (sprint %s)", (fps, sprint) => {
+  it.each([0.02, 0.06, 0.1])("crosses a %f m seam", (gap) => {
+    const { heights, distance } = walk([ground, floor(-1, 1, 3.35), floor(1 + gap, 9, 3.35)], 3.35, fps, fps, sprint);
+    expect(distance).toBeGreaterThan(2);
+    expect(Math.min(...heights)).toBeCloseTo(3.35);
+  });
+
+  it.each([0.14, 0.17, 0.23])("stops at a %f m gap", (gap) => {
+    const { heights, distance } = walk([ground, floor(-1, 1, 3.35), floor(1 + gap, 9, 3.35)], 3.35, fps, fps, sprint);
+    expect(distance).toBeLessThanOrEqual(1);
+    expect(Math.min(...heights)).toBeCloseTo(3.35);
+  });
+});
+
+it("looks at no more of the model in a second at 10 fps than at 60", () => {
+  const query = jest.spyOn(ColliderSpatialIndex.prototype, "query");
+  try {
+    const looks = (frames: number, fps: number) => {
+      query.mockClear();
+      walk([ground], 0, frames, fps, true);
+      return query.mock.calls.length;
+    };
+    expect(looks(20, 10)).toBeLessThanOrEqual(looks(120, 60));
+    // A stall of ten seconds costs no more than a tenth of one.
+    expect(looks(5, 0.1)).toBe(looks(5, 10));
+  } finally { query.mockRestore(); }
 });

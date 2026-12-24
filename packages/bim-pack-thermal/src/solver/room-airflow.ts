@@ -17,7 +17,7 @@ import type { ThermalAirflowBasis } from "./types";
  * the room's design outdoor air.
  *
  * Method: ASHRAE Handbook—Fundamentals, nonresidential cooling and heating
- * load calculations. Needs licensed review.
+ * load calculations.
  */
 
 /** Room air less supply air in cooling, K: 20 °F, a 75 °F room with 55 °F supply air. */

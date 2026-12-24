@@ -3,7 +3,7 @@ import { planRings } from "../placement/plan-rings";
 import { areaConvexPieces } from "../placement/area-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
-import { wallBaseAtMm, wallBodyProfile } from "../placement/surface-bind";
+import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
 import { hostedIds } from "../qto/hosted";
 import type { Tilt } from "../geometry";
 import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";

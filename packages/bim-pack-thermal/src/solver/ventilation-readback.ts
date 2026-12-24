@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ElementId } from "@permitzip/bim-kernel";
 import { EMS_KEY, VENTILATION_VARIABLES, type CompiledUnitVentilation, type CompiledVentilation } from "../epjson/ventilation-export";
-import type { VentilationControl } from "../ventilation-control";
+import { roomOutdoorAirNeed, type VentilationControl } from "../ventilation-control";
 import { runSeries, type EsoSeries, type RunSeries } from "./eso-series";
 
 /**
@@ -60,7 +60,11 @@ export interface VentilationUnitResult {
   readonly designDay: string;
   /** While it brings in any: hours without are in `hoursSetBy.noOutdoorAir`. */
   readonly outdoorAir: { readonly leastM3PerS: number; readonly mostM3PerS: number; readonly meanM3PerS: number };
-  /** Against Σ (Rp·people + Ra·area) / Ez of its rooms, while anyone is in them. Null when a room has no rates, or its occupant count can't be read. */
+  /**
+   * Against its share of Σ (Rp·people + Ra·area) / Ez of its rooms, while anyone is in them: the people the run has in them then, and the
+   * Ez for the air supplied then. Not the code's system calculation, which adds occupant diversity (D) and system ventilation efficiency (Ev).
+   * Null when a room has no rates, or its occupant count or thermostat can't be read.
+   */
   readonly required: {
     readonly mostM3PerS: number;
     readonly hoursShort: number;
@@ -100,6 +104,10 @@ const LIMIT = { none: 0, minimum: 1, economizer: 2, exhaust: 3, demandControl: 6
 const LOST_CO2_PPM = 10;
 /** Under the requirement by more than 1% counts as short. */
 const SHORT = 0.99;
+
+/** What the outdoor air a unit's rooms need counts, and that it isn't the code's own system calculation. */
+export const VENTILATION_NEED_NOTE =
+  "The outdoor air a unit's rooms need is the sum of their own rates for the people the run has in them at each step. It has no occupant diversity (D), which can make it more than the code's system calculation asks for, and no system ventilation efficiency (Ev), which can make it less. Hours short are against this sum and are not a finding under the code. mechanical.ventilationMultiZone works out the code's outdoor air intake.";
 
 const round = (v: number, digits: number): number => Number(v.toFixed(digits));
 
@@ -204,12 +212,15 @@ export function readVentilationResult(compiled: CompiledVentilation | undefined,
     const limitedBy = read(u.airLoopName, VENTILATION_VARIABLES.limitedBy, problems);
     const target = u.ems ? read(EMS_KEY, u.ems.target, problems) : null;
     const served = u.rooms.flatMap((r) => { const s = roomSeries.get(r.zoneName); return s ? [{ ...s, rates: r }] : []; });
-    const zones = compiled.rooms.filter((r) => r.airLoopName === u.airLoopName).flatMap((r) => roomSeries.get(r.zoneName) ?? []);
+    const zones = compiled.rooms.filter((r) => r.airLoopNames.includes(u.airLoopName)).flatMap((r) => roomSeries.get(r.zoneName) ?? []);
     const whole = zones.length > 0 && zones.every((z) => z.co2 !== null);
     const uncounted = zones.filter((z) => z.people === null).map((z) => z.room.label);
     if (uncounted.length > 0) problems.push(`The run has no whole occupant count for ${uncounted.join(", ")}, so what the rooms need and the hours short of it aren't known.`);
     else if (u.areaFloorM3PerS === null) problems.push("A room this unit serves has no outdoor air rates.");
-    const required = uncounted.length > 0 || u.areaFloorM3PerS === null || served.length === 0 ? null : (i: number): number => served.reduce((a, s) => a + s.rates.perPersonM3PerS * (s.people?.(i) ?? 0) + s.rates.areaM3PerS, 0);
+    const calls = new Map([...new Set(served.flatMap((s) => (s.rates.warmSupplyFactor === undefined ? [] : [s.rates.thermostatZoneName])))].map((z) => [z, read(z, VENTILATION_VARIABLES.thermostatCall, problems)] as const));
+    const required = uncounted.length > 0 || u.areaFloorM3PerS === null || served.length === 0 || [...calls.values()].includes(null)
+      ? null
+      : (i: number): number => served.reduce((a, s) => a + roomOutdoorAirNeed(s.rates, s.people?.(i) ?? 0, (calls.get(s.rates.thermostatZoneName)?.[i] ?? 0) > 0), 0);
     const occupied = (i: number): boolean => zones.some((s) => (s.people?.(i) ?? 0) > 0);
     const worstRoom = (i: number): (typeof zones)[number] | undefined => zones.reduce<(typeof zones)[number] | undefined>((a, z) => (a && (a.co2?.[i] ?? 0) >= (z.co2?.[i] ?? 0) ? a : z), undefined);
     const roomSensors = u.sensorZoneNames.flatMap((z) => roomSeries.get(z) ?? []);
@@ -255,6 +266,6 @@ export function readVentilationResult(compiled: CompiledVentilation | undefined,
       };
     });
   });
-  if (compiled.units.some((u) => u.rooms.length > 1)) notes.push("The outdoor air a unit's rooms need is the sum of their own rates. A unit that serves several rooms can need more (system ventilation efficiency), which this sum leaves out.");
+  if (compiled.units.some((u) => u.rooms.length > 1)) notes.push(VENTILATION_NEED_NOTE);
   return { ...head, rooms, units, notes };
 }

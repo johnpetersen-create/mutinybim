@@ -29,7 +29,7 @@ const near = (a: Box, b: Box) => a.minX < b.maxX + GAP_MM && a.maxX > b.minX - G
 
 const showcase = createShowcaseDemoModel("showcase-print-cloud-label");
 
-describe.each([["imperial", "CLOUD 8'-10\""], ["metric", "CLOUD 2 700 mm"]] as const)("the Print 105 finish height in %s", (units, label) => {
+describe.each([["imperial", "CLOUD 8'-10 5/16\""], ["metric", "CLOUD 2 700 mm"]] as const)("the Print 105 finish height in %s", (units, label) => {
   const model = showcaseInUnits(showcase, units);
 
   it.each([["A-104", 1], ["E-102", 2], ["E-203", 1]] as const)("is clear of F2-9 and other labels on %s", (number, plans) => {

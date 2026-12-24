@@ -12,7 +12,7 @@
  * Loads are service dead and live; each calc factors them (the larger of
  * 1.4D and 1.2D + 1.6L) and reports every check with its clause. The
  * allowable bearing pressure is the geotechnical report's number: 4,000 psf
- * here is an assumption for the example. A licensed engineer reviews any
+ * here is an assumption for the example. Check any
  * result before it is used.
  *
  * Set showcase to true on the Showcase model to check pad footing F2B with
@@ -45,7 +45,7 @@ export default defineScript({
         largestDemandOverCapacity: v("max_utilisation")?.value ?? v("utilisation")?.value,
         values: Object.fromEntries(keys.map((k) => [k, `${v(k)?.value} ${v(k)?.unit === "1" ? "" : (v(k)?.unit ?? "")}`.trim()])),
         errors,
-        // A passing ratio still needs the engineer's review and the limits of the method.
+        // A passing ratio still rests on the inputs and the limits of the method.
         notices: r.run.issues.filter((i) => i.severity !== "error").map((i) => i.message),
       };
     };

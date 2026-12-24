@@ -99,6 +99,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          package-manager-cache: false
           registry-url: https://npm.pkg.github.com
           scope: "@permitzip"
       - name: Set the release version (not committed)

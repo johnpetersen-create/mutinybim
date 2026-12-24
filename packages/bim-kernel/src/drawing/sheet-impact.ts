@@ -26,6 +26,8 @@ import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
 import { textBlockFor, type TextBlock } from "../annotation/text-note";
+import { evaluateChart } from "../charts/evaluate";
+import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import type { DrawingItem } from "../documents";
@@ -1091,6 +1093,24 @@ function scheduleViewportDiff(
   }
 }
 
+/** Whether one chart, as it is defined now, draws differently on the two models. */
+function chartViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, box: SheetPaperRect): boolean {
+  const size = { x: box.max.x - box.min.x, y: box.max.y - box.min.y };
+  const drawn = (model: ModelState) => chartViewPrimitives(model, view, box.min, size);
+  return diffPrimitiveLists(drawn(beforeModel), drawn(afterModel)).changed;
+}
+
+/** Which of `ids` a chart reads, before or after. */
+function chartChangedIds(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, ids: readonly string[]): readonly string[] {
+  const def = view.props?.chart;
+  if (!def) return [];
+  const reaches = [beforeModel, afterModel].map((model) => ({ model, reads: chartReadsChange(evaluateChart(model, def).reads) }));
+  return ids.filter((id) => reaches.some(({ model, reads }) => {
+    const el = model.elements[id];
+    return el !== undefined && reads(id, el);
+  }));
+}
+
 /** Checks computed diagram viewports (one-line, risers, schematics, lighting controls) via `buildViewScene`. */
 function computedViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement): boolean {
   const props = view.props as { diagram?: unknown } | undefined;
@@ -1204,6 +1224,8 @@ export function findImpactedSheets(
   const impacted: (ImpactedSheet & { readonly sortOrder: number | null })[] = [];
   const matchedSheetIds = new Set<string>();
   const matchedDirectIds = new Set<string>();
+  /** Sheets with a chart figure, whose kind can read any record and doesn't say which: a match elsewhere rules nothing out. */
+  const figureSheetIds = new Set<string>();
 
   for (const sheetId of sheetIds) {
     const afterSheet =
@@ -1246,6 +1268,7 @@ export function findImpactedSheets(
     for (const idx of [beforeIdx, afterIdx]) {
       const ownItems = [...(idx.itemsByOwner.get(sheetId) ?? []), ...(idx.markupsBySheet.get(sheetId) ?? [])];
       for (const item of ownItems) {
+        if (item.shape === "figure" && item.figure?.kind === "chart") figureSheetIds.add(sheetId);
         if (changedSet.has(item.id)) {
           const info = statusById.get(item.id);
           if (info) {
@@ -1348,6 +1371,18 @@ export function findImpactedSheets(
         continue;
       }
 
+      if (view.viewType === "chart") {
+        if (beforeSheet && afterSheet && chartViewportDiff(beforeModel, afterModel, view, vpBox)) {
+          recordHit(view.id);
+          // Only what this chart reads: any other change may still show on a sheet not looked at yet.
+          const read = chartChangedIds(beforeModel, afterModel, view, baseChangedIds);
+          for (const id of read) matchedDirectIds.add(id);
+          addReason(`Chart "${view.name}" updated`);
+          highlights.push({ elementId: read[0] ?? view.id, status: "modified", label: view.name, min: vpBox.min, max: vpBox.max, viewportId: viewport.id });
+        }
+        continue;
+      }
+
       if ((view.props as { diagram?: unknown } | undefined)?.diagram) {
         if (beforeSheet && afterSheet && computedViewportDiff(beforeModel, afterModel, view)) {
           recordHit(view.id);
@@ -1414,8 +1449,9 @@ export function findImpactedSheets(
   // sheets so NO visual sheet change can ever be missed.
   const hasUnmappedChanges = baseChangedIds.some((id) => !matchedDirectIds.has(id));
   const shouldRunSceneFallback = options?.verifyWithSceneDiff ?? (settingsChanged || connectionsChanged || hasUnmappedChanges);
-  if (shouldRunSceneFallback) {
-    for (const sheetId of sheetIds) {
+  const figuresToCheck = options?.verifyWithSceneDiff === false ? new Set<string>() : figureSheetIds;
+  if (shouldRunSceneFallback || figuresToCheck.size > 0) {
+    for (const sheetId of shouldRunSceneFallback ? sheetIds : figuresToCheck) {
       if (matchedSheetIds.has(sheetId)) continue;
       const afterSheet =
         isLive(afterModel.elements[sheetId]) && afterModel.elements[sheetId]?.kind === "sheet"

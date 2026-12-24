@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { COOLING_MODE_LABELS, DEHUMIDIFICATION_MODES, coolingCapacityAt, topCoolingStage, type CoolingCapacityTables, type CoolingMode, type CoolingModeTable } from "@permitzip/bim-pack-thermal";
+import { COOLING_MODE_LABELS, DEHUMIDIFICATION_MODES, coolingCapacityAt, readsInWords, topCoolingStage, type CoolingCapacityTables, type CoolingMode, type CoolingModeTable } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { mixAir, psychrometricState, type PsychrometricState } from "./engine";
 
@@ -28,8 +28,7 @@ import { mixAir, psychrometricState, type PsychrometricState } from "./engine";
  * Airflows are standard-density: dry air at 20 °C and the site pressure, the
  * same basis EnergyPlus uses, so the two can be compared.
  *
- * Needs licensed review: a licensed mechanical engineer has not reviewed this
- * method for a project.
+ * A screening check, to compare with the manufacturer's selection.
  */
 
 const CP_DA = 1006;
@@ -361,6 +360,12 @@ export function selectUnit(input: UnitSelectionInput): UnitSelectionResult {
   const altitude = tablePressureIssue(input);
   const issues: string[] = [];
   if (altitude) issues.push(altitude);
+  /** Says when a reported capacity isn't all published. The steps of a search are not reported. */
+  const reported = (t: CoolingModeTable, got: ReturnType<typeof coolingCapacityAt>): void => {
+    const from = got.ok ? readsInWords(got.reads) : null;
+    const said = `Stage ${t.stage} ${COOLING_MODE_LABELS[t.mode]} at these conditions is read from ${from}, not only from published capacity.`;
+    if (from && !issues.includes(said)) issues.push(said);
+  };
 
   const stages = input.tables.stages.map((stage): SelectionStage & { readonly pass: Pass | null } => {
     const none = { availableTotalBtuh: null, availableSensibleBtuh: null, availableLatentBtuh: null };
@@ -373,6 +378,7 @@ export function selectUnit(input: UnitSelectionInput): UnitSelectionResult {
     const pass = solvePass(input, stage.airflowCfm, fanW, c.roomRelativeHumidity);
     if (typeof pass === "string") return { stage: stage.stage, airflowCfm: stage.airflowCfm, requiredTotalBtuh: null, requiredSensibleBtuh: null, requiredLatentBtuh: null, ...none, reason: pass, pass: null };
     const got = altitude ? { ok: false, reason: altitude } as const : readTable(stage, pass, c.outdoorDryBulbC);
+    reported(stage, got);
     return {
       stage: stage.stage,
       airflowCfm: stage.airflowCfm,
@@ -512,6 +518,7 @@ export function selectUnit(input: UnitSelectionInput): UnitSelectionResult {
         if (typeof atMode === "string") return { ...base, ...none, reason: atMode };
         const got = readTable(t, atMode, c.outdoorDryBulbC);
         if (!got.ok) return { ...base, ...none, reason: got.reason };
+        reported(t, got);
         const off = leavingAir(atMode, got.grossSensibleBtuh, got.grossLatentBtuh);
         return { ...base, totalBtuh: got.grossTotalBtuh, sensibleBtuh: got.grossSensibleBtuh, latentBtuh: got.grossLatentBtuh, leaving: off ? stateRow("coil_leaving", `Air leaving, ${COOLING_MODE_LABELS[t.mode]}`, off.state, top.airflowCfm) : null };
       }),

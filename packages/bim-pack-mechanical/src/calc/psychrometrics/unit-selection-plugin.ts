@@ -163,7 +163,7 @@ export const unitSelectionCalc = defineCalc({
   domain: "mechanical",
   title: "Packaged unit selection check",
   summary:
-    "Screens a packaged cooling unit against a stated mixed-air scenario and a published performance table. Checks total, sensible and latent loads at the stated fan duty, heating, humidity control and reheat. Ratings are shown separately. Fan heat at another airflow, missing performance data and unverified altitude corrections remain unknown. Verify outdoor air routing separately. Needs licensed review.",
+    "Screens a packaged cooling unit against a stated mixed-air scenario and a published performance table. Checks total, sensible and latent loads at the stated fan duty, heating, humidity control and reheat. Ratings are shown separately. Fan heat at another airflow, missing performance data and unverified altitude corrections remain unknown. Verify outdoor air routing separately. A screening check to compare with the manufacturer's selection.",
   codeFamily: null,
   needsModel: true,
   input: unitSelectionInput,
@@ -220,7 +220,7 @@ export const unitSelectionCalc = defineCalc({
       ...result.checks.flatMap((c) => c.status === "pass" && c.note && c.id === "cooling_latent"
         ? [{ label: "Moisture balance", detail: c.note, cite: CITES }] : []),
       { label: "Room humidity", detail: result.balance.note, cite: CITES },
-      { label: "Review", detail: "Needs licensed review: a licensed mechanical engineer checks the loads, the table and this result before use.", cite: [] },
+      { label: "Before use", detail: "A screening check. Compare the loads, the table and this result with the manufacturer's selection.", cite: [] },
     ];
     const severity = (c: SelectionCheck): CalcIssue["severity"] => (c.status === "fail" ? "error" : "warning");
     const issues: CalcIssue[] = [

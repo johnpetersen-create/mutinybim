@@ -36,6 +36,8 @@ export interface VentilationZoneRow {
   readonly byStandard: readonly { readonly id: VentilationStandardId; readonly label: string; readonly voz: string; readonly governing: boolean }[]
   readonly unit: string | null
   readonly unitOa: string
+  /** What the unit's whole system needs: "840 cfm", "at least 840 cfm", or null when it isn't known. */
+  readonly unitNeeds: string | null
   readonly verdict: 'meets' | 'short' | 'unknown' | 'no_unit'
   readonly note: string
   readonly problem: string | null
@@ -83,7 +85,10 @@ export function ventilationZoneRow(z: ZoneVentilation): VentilationZoneRow {
     voz: cfmText(g.voz),
     byStandard: standardsOf(z.governing.standard, (id) => z.standards[id].voz),
     unit: z.servedBy?.mark ?? null,
-    unitOa: z.servedBy ? (z.servedBy.outdoorAir === null ? 'not typed on the unit' : cfmText(z.servedBy.outdoorAir)) : '—',
+    unitOa: z.servedBy ? `${z.servedBy.outdoorAir === null ? 'not typed on the unit' : cfmText(z.servedBy.outdoorAir)}${z.servedBy.outdoorAirWarm !== undefined ? ` (${cfmText(z.servedBy.outdoorAirWarm)} with warm supply air)` : ''}` : '—',
+    unitNeeds: z.servedBy?.required
+      ? `${z.servedBy.requiredAtLeast ? 'at least ' : ''}${cfmText(z.servedBy.required)}${z.servedBy.requiredWarm ? ` (${cfmText(z.servedBy.requiredWarm)} with warm supply air)` : ''}`
+      : null,
     verdict: z.servedBy ? z.servedBy.comparison : 'no_unit',
     note: z.systemNote,
     problem: g.missing.length > 0 ? `${g.missing.length} of ${z.spaceIds.length} spaces can't be calculated: ${g.missing.map((m) => m.label).join(', ')}.` : z.spaceIds.length === 0 ? 'No spaces in this zone. Outdoor air is figured from the spaces a zone is made of; add spaces to see it.' : null,

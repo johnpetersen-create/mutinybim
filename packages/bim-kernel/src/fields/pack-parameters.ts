@@ -46,6 +46,12 @@ export interface PackParameter {
   readonly connectorLoadParam?: string;
   /** Explicit relationships to retarget on copy. Other text, even text matching an element id, is literal. */
   readonly copyReference?: "elementId" | { readonly idsIn: string };
+  /**
+   * Contract 1.25.0. Another parameter of the same add-on that is used in place of this one while the same record
+   * has a value for it (exact positions in place of a spacing). Setting this one then would change nothing, so
+   * `set_element_values` refuses it until the other is cleared, as it refuses a height on a wall whose top follows a level.
+   */
+  readonly yieldsTo?: string;
 }
 
 export interface PackParameterSet {
@@ -72,6 +78,23 @@ export function packParameterByKey(): ReadonlyMap<string, PackParameter> {
     for (const ps of set.items(PARAMETER_SET_POINT)) for (const p of ps.parameters) out.set(p.key, p);
     return out;
   });
+}
+
+/**
+ * Why `incoming` can't be written over `stored`: it sets a parameter that another one on the same record is used in
+ * place of (`yieldsTo`), so it would be kept and ignored. Null when every value takes effect. `name` says whose values they are.
+ */
+export function yieldingValueRefusal(name: string, stored: Readonly<Record<string, ParamValue>>, incoming: Readonly<Record<string, ParamValue | null>>): string | null {
+  const parameters = packParameterByKey();
+  for (const [key, value] of Object.entries(incoming)) {
+    const winner = value === null ? undefined : parameters.get(key)?.yieldsTo;
+    if (winner === undefined) continue;
+    const kept = winner in incoming ? incoming[winner] : stored[winner];
+    if (kept === undefined || kept === null || (typeof kept === "string" && kept.trim() === "")) continue;
+    const [mine, theirs] = [parameters.get(key)?.label ?? key, parameters.get(winner)?.label ?? winner];
+    return `${name} has "${theirs}", which is used in place of "${mine}". Clear "${theirs}" in the same edit, or leave "${mine}" out.`;
+  }
+  return null;
 }
 
 function storedValue(el: BimElement | undefined, key: string): unknown {

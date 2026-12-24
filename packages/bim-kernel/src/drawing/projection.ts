@@ -97,8 +97,9 @@ export interface ProjEdge {
   readonly piece: number;
   /**
    * Set by projectors that know each edge's faces (3D views). "back": both
-   * faces turn away, so its own closed convex piece hides it entirely.
-   * "front": at least one faces the viewer, so its own piece never hides it.
+   * faces turn away, so its own piece or mesh hides it entirely. "front": at
+   * least one faces the viewer, so its own convex piece never hides it. A
+   * mesh's front edge has neither: its other faces can hide it.
    */
   readonly facing?: "front" | "back";
 }
@@ -725,6 +726,28 @@ export class FaceIndex {
       for (let k = from; k < from + (nodes[at + 6] as number); k++) {
         const f = this.faces[this.slots[k] as number] as Face;
         if (f.maxU < minU || f.minU > maxU || f.maxV < minV || f.minV > maxV || passes(f.minU, f.minV, f.maxU, f.maxV)) continue;
+        if (visit(f)) return;
+      }
+    }
+  }
+
+  /** Calls `visit` with each face whose box overlaps `box` and that comes nearer than `behind`. Stops when `visit` returns true. */
+  over(box: Pick<Face, "minU" | "minV" | "maxU" | "maxV">, behind: number, visit: (f: Face) => boolean): void {
+    if (this.faces.length === 0) return;
+    const nodes = this.nodes ?? this.build();
+    const stack = [0];
+    while (stack.length > 0) {
+      const at = (stack.pop() as number) * NODE;
+      if ((nodes[at + 4] as number) <= behind || (nodes[at + 2] as number) <= box.minU || (nodes[at] as number) >= box.maxU || (nodes[at + 3] as number) <= box.minV || (nodes[at + 1] as number) >= box.maxV) continue;
+      const child = nodes[at + 5] as number;
+      if (child >= 0) {
+        stack.push(child, child + 1);
+        continue;
+      }
+      const from = -child - 1;
+      for (let k = from; k < from + (nodes[at + 6] as number); k++) {
+        const f = this.faces[this.slots[k] as number] as Face;
+        if (f.maxU <= box.minU || f.minU >= box.maxU || f.maxV <= box.minV || f.minV >= box.maxV) continue;
         if (visit(f)) return;
       }
     }

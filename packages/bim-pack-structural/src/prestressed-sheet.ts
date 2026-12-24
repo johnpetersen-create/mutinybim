@@ -112,7 +112,7 @@ export function prestressedMemberSheetSpec(model: ModelState, request: CalcSheet
     citations: [
       { section: "ACI 318-19 20.3.2.3.1, 22.2, 21.2.2, 9.6.2, 22.5.6.2, 24.2.2, 24.5", note: "Strand stresses, transfer and service stresses, flexure with the approximate fps, 1.2 Mcr, simplified shear, live deflection" },
       { section: "PCI Design Handbook, long-time camber multipliers", edition: "8th", note: "Martin's method" },
-      { section: "Licensed review", note: PRESTRESSED_REVIEW_NOTICE },
+      { section: "Use", note: PRESTRESSED_REVIEW_NOTICE },
     ],
     sections: [
       {

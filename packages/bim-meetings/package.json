@@ -1,0 +1,36 @@
+{
+  "name": "@permitzip/bim-meetings",
+  "version": "0.2.0",
+  "type": "module",
+  "sideEffects": false,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-meetings"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "Voice between browsers in a meeting, with screen sharing and direct messages where the caller allows them (./mesh), each voice heard from where that person stands when asked (./voice-stage), the encryption of our own on each frame of voice (./voice-lock, ./voice-worker), and the short-lived relay access a server hands out for them (./ice). The caller carries the connection notes, so the editor and the standalone meeting room share one implementation. Must not import any host app's code.",
+  "exports": {
+    "./mesh": "./src/mesh.ts",
+    "./certificate": "./src/certificate.ts",
+    "./voice-lock": "./src/voice-lock.ts",
+    "./voice-stage": "./src/voice-stage.ts",
+    "./voice-worker": "./src/voice-worker.ts",
+    "./talking": "./src/talking.ts",
+    "./ice": "./src/ice.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-sync": "*",
+    "zod": "^4.0.0"
+  }
+}

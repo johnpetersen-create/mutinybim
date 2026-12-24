@@ -8,7 +8,7 @@
  * and deflection and each footing's load, the same numbers the beam, column
  * and footing fields show. A member with no counted load reports null, not a
  * zero nobody calculated. One service-level case (dead + live + equipment,
- * unfactored): a licensed engineer checks it before anyone relies on it.
+ * unfactored): check it before relying on it.
  *
  * Set `showcase` to true to read the Showcase frame instead (sheet S-301's
  * Beam Schedule shows the same deflections); it changes nothing.

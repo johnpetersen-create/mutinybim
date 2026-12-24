@@ -28,9 +28,10 @@ describe("Showcase M-301: winter heating duty from the model", () => {
     const windows = 8.172176 * 1.98 * delta; // M-303 rounds this to 88 ft².
     expect(windows).toBeCloseTo(503, 0);
     expect(value(heat, "envelope_w")).toBeCloseTo(opaque + windows, 2);
-    // 22.993 cfm leakage gets no recovery. ERV acts only on balanced ventilation.
+    // 22.993 cfm leakage gets no recovery. ERV acts only on balanced ventilation:
+    // 19 people × 5 cfm + 378 ft² × 0.06 cfm, each rate as stored in m³/s.
     const wattsPerCfm = (100730 / (287.05 * 263.15)) * 1006 * 0.00047194745 * delta;
-    const total = opaque + windows + wattsPerCfm * (22.993 + 117.174 * (1 - 0.7 * 0.75));
+    const total = opaque + windows + wattsPerCfm * (22.993 + 117.679 * (1 - 0.7 * 0.75));
     expect(value(heat, "heating_w")).toBeCloseTo(total, 0);
     expect(value(power, "electrical_kw")).toBeCloseTo((total / 3 + 90) / 1000, 3);
     expect(note).toContain("WINTER ALTERNATE, 201 CONFERENCE");

@@ -254,3 +254,17 @@ it("shares repeated mesh buffers per draw while keeping both placements pickable
   view.setAuthored(log.head);
   expect(body("a").geometry).not.toBe(prior);
 });
+
+test("the crop box's outline and grips are put away while someone walks, and come back after", () => {
+  const view = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  camera.position.set(4, 4, 4);
+  camera.lookAt(0.5, 0, 0);
+  camera.updateMatrixWorld();
+  Object.assign(view, { cropBox: crop, cropOutline: { object: { visible: true } }, mode: "3d", gameWalkOn: false, camera: () => camera, size: () => ({ width: 800, height: 800 }) });
+  expect(view.cropGrips()?.length).toBeGreaterThan(0);
+  Object.assign(view, { gameWalkOn: true });
+  expect(view.cropGrips()).toBeNull();
+  Object.assign(view, { gameWalkOn: false });
+  expect(view.cropGrips()?.length).toBeGreaterThan(0);
+});

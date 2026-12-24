@@ -41,7 +41,7 @@
     "draftCloseGraceDays": 7,
     "readyNudgeDays": 7,
     "readyCloseGraceDays": 23,
-    "exemptLabels": ["keep-open", "ready-to-merge", "needs licensed review"]
+    "exemptLabels": ["keep-open", "ready-to-merge", "requested licensed review"]
   },
   "labels": {
     "needs-review": {

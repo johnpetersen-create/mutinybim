@@ -7,7 +7,7 @@
  * branch (conduit ends at a box) and a run bending more than 360° between
  * pull points.
  *
- * Worked example (needs licensed review): a 3/4" EMT run 20 ft east, then
+ * Worked example: a 3/4" EMT run 20 ft east, then
  * 10 ft north. The 90° bend's radius is 5 in. (Table 2, other bends), so it
  * reaches tan(45°) x 5 in. = 5 in. into each leg.
  */

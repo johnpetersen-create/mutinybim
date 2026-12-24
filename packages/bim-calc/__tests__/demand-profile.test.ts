@@ -178,7 +178,7 @@ describe("optional dwelling method (unverified)", () => {
   });
 
   it.each(NEC_EDITIONS)("notes, without refusing, circuit counts below the profile's defaults (%s)", (year) => {
-    // The defaults follow 210.11(C)(1) and (C)(2); refusing a lower count is left to the licensed reviewer.
+    // The defaults follow 210.11(C)(1) and (C)(2); refusing a lower count is left to the person using it.
     const r = evaluateDemandProfile(necDwellingOptionalProfile(necEdition(year)), { loads: [], facts: { floor_area: 100, small_appliance_circuits: 1, laundry_circuits: 1 } });
     expect(rowOf(r, "general")!.connected).toBe(3_300 + 1_500 + 1_500);
     expect(r.notes.filter((n) => n.includes("fewer than the"))).toEqual(["Small-appliance branch circuits: small_appliance_circuits is 1, fewer than the 2 this profile assumes by default. Check the count against the cited rule."]);

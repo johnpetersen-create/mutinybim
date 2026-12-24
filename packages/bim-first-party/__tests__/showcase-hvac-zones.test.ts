@@ -36,9 +36,12 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     expect(rtu).toMatchObject({ systemObject: "AirLoopHVAC:UnitarySystem", heating: { type: "gas" }, sizing: { coolingCapacity: { source: "product_data" }, airflow: { source: "product_data" } } });
     expect(rtu?.terminals?.length).toBe(rtu?.zoneNames.length);
     expect(rtu?.terminals).toHaveLength(7);
-    expect(rtu?.controlZone).toBeDefined();
+    // ZTS-1 is wired to DDC-1, which runs RTU-1: the energy model and RTU-1's controls sheets name the same room.
+    expect(rtu).toMatchObject({ controlZoneBasis: "thermostat", controlZoneDetail: "room temperature sensor ZTS-1 is linked to it through DDC-1" });
+    expect(rtu?.controlZone).toMatch(/_sp-104$/);
     expect(reviewRtu(model.elements, "rtu-1")?.spaceId).toBe("sp-104");
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
+    expect(note).toContain("Control zone: 104 DESIGN STUDIO, room temperature sensor ZTS-1 is linked to it through DDC-1.");
     expect(note).toContain("RTU-1 (RTU) = AirLoopHVAC:UnitarySystem");
     expect(note).toContain(`Terminals (${rtu!.terminals!.length}, AirTerminal:SingleDuct:ConstantVolume:NoReheat)`);
     expect(note).toContain("Control zone: ");

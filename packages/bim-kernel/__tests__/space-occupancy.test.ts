@@ -10,7 +10,7 @@
  */
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { executeSpaceDesignCommand, type SpaceDesignCommand } from "../src/spaces/space-commands";
-import { OCCUPANT_DENSITY_SOURCE_POINT, occupancyOf, type OccupantDensitySource } from "../src/spaces/occupancy";
+import { departsFromTable, OCCUPANT_DENSITY_SOURCE_POINT, occupancyOf, type OccupantDensitySource } from "../src/spaces/occupancy";
 import { occupantsBasisSchema, SPACES_OCCUPANTS_BASIS_FEATURE } from "../src/spaces/occupancy-basis";
 import { spaceBasis } from "../src/spaces/space-density";
 import { box, modelWith } from "./a13b-fixtures";
@@ -111,6 +111,19 @@ describe("the table's count beside the design count", () => {
     expect(read(m, "u").unknownReason).toMatch(/isn't drawn yet/);
     expect(read(m, "e")).toMatchObject({ relation: "unknown", designPeople: null, statement: expect.stringMatching(/^No count\. The table gives no occupant density/) });
     expect(occupancyOf(m.elements, "L1")).toBeNull();
+  });
+
+  it("a typed 0 agrees with a table that gives the use no density, and has nothing to explain", () => {
+    const zero = (use: Space["use"]) => read(model(room("k", 20, 20, { ...(use ? { use } : {}), occupants: 0 })), "k");
+    expect(zero(LOCKER)).toMatchObject({ relation: "equal", tablePeople: null, designPeople: 0, needsApproval: false, approval: "not_required", statement: '0 people entered. The table gives no occupant density for "Locker room", so it counts nobody either.' });
+    expect(departsFromTable(zero(LOCKER))).toBe(false);
+    // Anyone counted there still has to be explained, and so does a 0 with no table row to agree with.
+    expect(departsFromTable(read(model(room("k", 20, 20, { use: LOCKER, occupants: 1 })), "k"))).toBe(true);
+    expect(departsFromTable(zero(undefined))).toBe(true);
+    expect(zero(GYM)).toMatchObject({ relation: "below", needsApproval: true });
+    // Set without the density its row on file has: the table does count people there.
+    const { occupantsPerM2: _density, ...bare } = GYM;
+    expect(zero(bare)).toMatchObject({ relation: "unknown", unknownReason: expect.stringMatching(/no occupant density/) });
   });
 
   it("a zero density is a table count of 0, so any typed count is above it", () => {

@@ -57,7 +57,7 @@ afterEach(() => jest.restoreAllMocks());
 
 describe("the check after a save", () => {
   it.each([["a sheet title", TITLE], ["a text note", NOTE]])("indexes no geometry for %s, and says nothing is missing", (_what, command) => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(command);
     expect(landedNeedsClashCheck(input.before, input.after)).toBe(false);
     const verified = verifyLanded({ ...input, linkedNote: "The linked models could not be read." });
@@ -76,10 +76,12 @@ describe("the check after a save", () => {
 
   it("answers others between its steps, and never does two of the heavy ones in one", async () => {
     const order: string[] = [];
-    const build = LintEngine.prototype.build;
-    jest.spyOn(LintEngine.prototype, "build").mockImplementation(function (this: LintEngine, ...args) {
+    const build = LintEngine.prototype.buildSteps;
+    jest.spyOn(LintEngine.prototype, "buildSteps").mockImplementation(function* (this: LintEngine, ...args) {
       order.push("index");
-      return build.apply(this, args);
+      // As long as a real model takes.
+      for (const until = performance.now() + 20; performance.now() < until;);
+      yield* build.apply(this, args);
     });
     let checking = true;
     const other = () => { order.push("other"); if (checking) setTimeout(other, 0); };
@@ -94,7 +96,7 @@ describe("the check after a save", () => {
   });
 
   it("past its time it leaves the findings out and says so, but still compares what landed", async () => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(CROSSING);
     const late = await verifyLandedInTurns(input, { endsAt: 0 });
     expect(build).not.toHaveBeenCalled();
@@ -114,7 +116,7 @@ describe("the check after a save", () => {
   });
 
   it("counts linked elements toward the limit", () => {
-    const build = jest.spyOn(LintEngine.prototype, "build");
+    const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const input = edit(CROSSING);
     const big = verifyLanded({ ...input, linked: linkedOf(LANDED_FINDINGS_MAX_RECORDS) });
     expect(build).not.toHaveBeenCalled();

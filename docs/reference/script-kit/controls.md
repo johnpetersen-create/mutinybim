@@ -106,13 +106,13 @@ export default defineScript({
 
 ## controls.link
 
-Wire devices to a controller with one control link; returns the link's id. The controller is a placed panel or a unit with its own controller, and a device can be any trade's: a space sensor, an electrical occupancy sensor, a relay, a fan. Every point on those devices lands on that controller, unless the unit has its own `controls` section and the point doesn't name the link.
+Wire devices to a controller with one control link; returns the link's id. The controller is a placed panel or a unit with its own controller, and a device can be any trade's: a space sensor, an electrical occupancy sensor, a relay, a fan. Every point on those devices lands on that controller, unless the unit has its own `controls` section and the point doesn't name the link. The EnergyPlus export reads it too: a thermostat or room temperature sensor linked to a unit, or to the panel that runs it, makes its room the unit's control zone.
 
 ```ts
 link(ctx: ScriptContext, spec: ControlLinkSpec): string
 ```
 
-Topics: controls, control point, points list, BAS, BMS, DDC, sequence of operations, mechanical, control link, control wiring, occupancy sensor, thermostat, relay, controller, signal line, interlock wiring
+Topics: controls, control point, points list, BAS, BMS, DDC, sequence of operations, mechanical, control link, control wiring, occupancy sensor, thermostat, room temperature sensor, control zone, room that runs a rooftop unit, relay, controller, signal line, interlock wiring
 
 <details><summary>Example script</summary>
 

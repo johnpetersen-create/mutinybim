@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 import {
-  localBounds, materialOf, resolveConnectors, resolveGeometry,
+  localBounds, partMaterial, resolveConnectors, resolveGeometry,
   type Dim, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
@@ -373,7 +373,7 @@ export function PartElevation({ def, view, selection, onSelect, update, onAdd, o
       {spacing > 0 && <rect width="100%" height="100%" fill={`url(#${grid})`} />}
       <path d={`M0 ${oy}H${width} M${ox} 0V${height}`} stroke={muted} strokeDasharray="5 6" opacity={0.36} />
       {solids.map(({ g, index, min, max }) => {
-        const fill = materialOf(g.material ?? String(def.typeValues.material_id ?? ''))?.color ?? muted
+        const fill = partMaterial(def, g.material ?? String(def.typeValues.material_id ?? ''))?.color ?? muted
         const current = selected?.index === index
         return <g key={index} data-testid={'solid-' + index} data-solid={index}
           onPointerDown={e => start(e, { kind: 'solid', index })}

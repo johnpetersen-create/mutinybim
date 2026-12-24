@@ -3,6 +3,7 @@ import { civilStationText } from "./stationing";
 import {
   displayContextOf,
   displayResolver,
+  elementLook,
   elementsOfKind,
   estimatedTextBox,
   PartLabelIndex,
@@ -612,7 +613,10 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
   const prims = ctx.prims;
   const display = displayResolver(ctx.model, displayContextOf(ctx.view));
-  const zones = ([...elementsOfKind(ctx.model.elements, "zone")] as Zone[]).filter((z) => display(z).visible);
+  // Phase and group visibility, then the view's own: hidden elements and category overrides.
+  const zones = ([...elementsOfKind(ctx.model.elements, "zone")] as Zone[]).filter(
+    (z) => display(z).visible && elementLook(ctx.model, ctx.view, z).visible,
+  );
   const featureLines = readFeatureLines(ctx.model.elements).featureLines.filter((fl) => {
     const raw = ctx.model.elements[fl.id];
     return raw ? display(raw).visible : true;
@@ -620,7 +624,9 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
   const maskBuilding = hints.maskBuildingInterior ?? true;
   const elevationFrame = civilViewElevationFrame(ctx.model.elements, hints);
-  const stats = mode === "site_plan" ? evaluateSiteStatistics(ctx.model) : null;
+  // Bearings come from one parcel, so take the first this view shows: a hidden parcel's must not print on another.
+  const parcelId = zones.find((z) => isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel))?.id;
+  const stats = mode === "site_plan" ? evaluateSiteStatistics(ctx.model, parcelId ? { parcelId } : {}) : null;
 
   if (mode === "site_plan") {
     // 1. Paved drive aisles / fire lanes & sidewalks (subtle fills)

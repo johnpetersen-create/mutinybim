@@ -39,7 +39,7 @@ export const energyCodeStatusText = (c: Pick<ProvisionResult, "requirement" | "p
 /** An answer over all the units together: a limit met or not, rather than an option on a product. */
 export const overallStatusText = (c: Pick<ProvisionResult, "requirement" | "provided">): string => ({ stated: "Met", missing: "NOT MET", not_confirmed: "UNKNOWN", not_required: "Not required", unknown: "UNKNOWN" })[energyCodeStatus(c)];
 
-export const ENERGY_CODE_REVIEW_NOTE = "For review by a licensed professional against the locally adopted, amended energy code.";
+export const ENERGY_CODE_REVIEW_NOTE = "Check these against the locally adopted, amended energy code.";
 const NOT_STATED = "NOT STATED";
 const n = (v: number): string => (Math.round(v * 100) / 100).toLocaleString("en-US");
 const text = (v: Sourced<number | string> | undefined, unit = "", factor = 1): string => (v === undefined ? NOT_STATED : typeof v.value === "number" ? `${n(v.value * factor)}${unit}` : v.value.replaceAll("_", " "));

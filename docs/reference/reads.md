@@ -24,7 +24,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
-| `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9, needs licensed review) |
+| `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9) |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters, internal areas and bend radii |
 | `electrical.disconnect_plan` | Plan inserting or removing an inline disconnect |
 | `electrical.disconnect_starter` | Local disconnect type for the supply voltage and switch rating |

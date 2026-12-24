@@ -9,7 +9,7 @@ import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/elect
 const nec = necEdition("2023");
 const wire = (size: FillConductor["size"], count: number): FillConductor => ({ size, count, insulation: "THHN", role: "phase" });
 
-describe("ordinary NEC Chapter 9 fill on the specified Table 4 row (needs licensed review)", () => {
+describe("ordinary NEC Chapter 9 fill on the specified Table 4 row", () => {
   it.each([[1, 53], [2, 31], [3, 40]])("uses the Table 1 limit for %i conductors", (n, pct) => {
     const result = installedConduitFill(nec, "emt", 16, [wire("12", n)]);
     expect(result).toMatchObject({ status: "within_limit", fillPercent: pct, conductors: n });

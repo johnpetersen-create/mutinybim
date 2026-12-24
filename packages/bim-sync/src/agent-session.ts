@@ -1,4 +1,4 @@
-import { DISCARD_ON_MAIN, executeCommand, type Actor, type BranchBase, type BranchRef, type Changeset, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
+import { changedSettingsKeys, DISCARD_ON_MAIN, executeCommand, type Actor, type BranchBase, type BranchRef, type Changeset, type Command, type CommandError, type Connection, type ElementId, type Interest, type ModelState } from "@permitzip/bim-kernel";
 import { SyncClient, type BranchRequest, type LineageRequest, type MergeRequest } from "./client";
 import type { BranchServerMessage } from "./branches/protocol";
 import type { LineageServerMessage } from "./lineages/protocol";
@@ -55,6 +55,24 @@ export class AgentSessionError extends Error {
   }
 }
 
+/** What a saved change did, read from the change itself. Settings and connections are left out when it touched none. */
+export interface SavedChanges {
+  readonly changedIds: readonly ElementId[];
+  /** Model settings it changed, by name ("unitSystem"). */
+  readonly changedSettings?: readonly string[];
+  readonly changedConnections?: { readonly made: number; readonly cut: number };
+}
+
+export function savedChanges(saved: Changeset): SavedChanges {
+  const made = saved.addedConnections?.length ?? 0;
+  const cut = saved.removedConnections?.length ?? 0;
+  return {
+    changedIds: [...saved.elements.map(({ id }) => id), ...(saved.removedIds ?? [])],
+    ...(saved.settings ? { changedSettings: saved.beforeSettings ? changedSettingsKeys(saved.beforeSettings, saved.settings) : [] } : {}),
+    ...(made + cut > 0 ? { changedConnections: { made, cut } } : {}),
+  };
+}
+
 /** What happened to one edit, in the authority's words. */
 export type AgentEditResult =
   | {
@@ -64,8 +82,12 @@ export type AgentEditResult =
       readonly savedSnapshot?: { readonly modelId: string };
       /** The edit was decided against a newer head than the agent read (no conflict, so it still applied). */
       readonly rebased: boolean;
-      /** Elements the edit changed, as the kernel planned it on the head the agent read. */
+      /** Elements the edit changed: from the saved change, or as planned here when that couldn't be read. */
       readonly changedIds: readonly ElementId[];
+      readonly changedSettings?: SavedChanges["changedSettings"];
+      readonly changedConnections?: SavedChanges["changedConnections"];
+      /** Neither was available, so `changedIds` is empty because nobody knows, not because nothing changed. */
+      readonly changesUnread?: true;
       /** Observed from the matching authority changeset, never a local prediction. Only used for reviewed edits. */
       readonly confirmedWrites?: {
         readonly coverage: "whole-model" | "visible-slice";
@@ -318,7 +340,6 @@ export class AgentSession {
     }
     const model = this.model();
     const planned = this.predict(model, command);
-    const changedIds = planned.ok ? [...planned.changedIds, ...planned.removedIds] : [];
     const submitted = this.client.submit(command, { idempotencyKey: opts.idempotencyKey, baseRevision: opts.baseRevision });
     if (!submitted.ok) {
       return {
@@ -338,6 +359,7 @@ export class AgentSession {
     }
     if (outcome.status === "committed") {
       await this.waitForRevision(outcome.revision);
+      const changes: SavedChanges | null = await this.changedBy(outcome.revision, opts.idempotencyKey) ?? (planned.ok ? { changedIds: [...planned.changedIds, ...planned.removedIds] } : null);
       const observed = command.type === "batch_edits" && command.expectedHeadRevision !== undefined
         ? this.client.committed(outcome.revision) : null;
       return {
@@ -345,7 +367,7 @@ export class AgentSession {
         revision: outcome.revision,
         ...(peerHas(this.client.serverProtocolOf(), PROTOCOL_FEATURES.savedSnapshotReceipts) ? { savedSnapshot: { modelId: model.modelId } } : {}),
         rebased: outcome.rebased,
-        changedIds,
+        ...(changes ?? { changedIds: [], changesUnread: true as const }),
         ...(observed?.idempotencyKey === opts.idempotencyKey ? { confirmedWrites: {
           coverage: this.fullModel ? "whole-model" as const : "visible-slice" as const,
           updatedIds: observed.elements.map(({ id }) => id),
@@ -377,11 +399,19 @@ export class AgentSession {
     };
   }
 
+  /** What the save under `key` changed, from the change itself. Null when it can't be read. */
+  private async changedBy(revision: number, key: string): Promise<SavedChanges | null> {
+    // The edit is saved whether or not this read works.
+    await this.readUndoHistory(revision).catch((err: unknown) => console.warn("[bim-sync] reading what a save changed failed", { revision, err }));
+    const saved = this.client.committed(revision);
+    return saved?.idempotencyKey === key ? savedChanges(saved) : null;
+  }
+
   /** Decide locally the way the server will: gated record shapes (new service rows, zone bounds, view category overrides) only when the server advertised them. */
   private predict(model: ModelState, command: Command) {
     const server = this.client.serverProtocolOf();
-    // An undo is decided on the history the client holds (read from the server first when it didn't see it live).
-    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, command.type === "undo" || command.type === "discard_branch_changes" ? this.client.predictionContext() : {}));
+    // An undo is decided on the history the client holds (read from the server first when it didn't see it live), and some records name who wrote them.
+    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, this.client.predictionContext()));
   }
 
   /** What the server advertised it stores, as an upgrade policy: a host's own preview decides gated shapes the way the server will (round 9 lane Q9). */

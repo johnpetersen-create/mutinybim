@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { typingInField } from '../input/typing-in-field'
 
 /** How long after R the second key still counts (ms), as for Create similar's C then S. */
 export const ROOM_CHORD_MS = 1200
@@ -23,10 +24,6 @@ export class RoomChordTracker {
     if (!armed) return null
     return k === 'w' ? 'room_from_walls' : k === 'f' ? 'find_from_walls' : null
   }
-}
-
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
 }
 
 /**

@@ -61,8 +61,9 @@ export const OCCUPANT_DENSITY_SOURCE_POINT = defineExtensionPoint<OccupantDensit
 
 /**
  * `table`: nobody typed a count, so the table's stands. `equal`, `above`,
- * `below`: the typed count beside the table's. `unknown`: there is no table
- * count to compare with; `unknownReason` says why.
+ * `below`: the typed count beside the table's. A typed 0 is `equal` in a room
+ * whose use the table gives no density: both count nobody. `unknown`: there is
+ * no table count to compare with; `unknownReason` says why.
  */
 export type OccupancyRelation = "table" | "above" | "equal" | "below" | "unknown";
 
@@ -89,7 +90,7 @@ export interface SpaceOccupancy {
   readonly designPeople: number | null;
   readonly typed: boolean;
   readonly relation: OccupancyRelation;
-  /** Set only when `relation` is `unknown`. */
+  /** Why there is no table count. Null when there is one. */
   readonly unknownReason: string | null;
   readonly basis: OccupantsBasis | null;
   /** The reason given for a typed count; null when none is recorded. */
@@ -132,6 +133,14 @@ function densityOf(space: Space): OccupancyDensity | null {
   }
   if (row.per1000Ft2 === null) return { perM2, per1000Ft2, cite: null, note: `The library no longer gives "${row.name}" a density. This space keeps the ${per1000Ft2} per 1,000 ft² it was given.` };
   return { perM2, per1000Ft2, cite: row.cite, note: null };
+}
+
+/** Whether the use's table counts nobody: the use was set without a density, and no row on file here gives it one. */
+function tableCountsNobody(space: Space): boolean {
+  const pinned = pinnedUse(space);
+  if (!pinned || pinned.occupantsPerM2 !== undefined) return false;
+  const row = densitySources().filter((s) => s.libraryId === pinned.libraryId).at(-1)?.row(pinned.useId);
+  return (row?.per1000Ft2 ?? null) === null;
 }
 
 /** Why there is no table count, in words. */
@@ -182,7 +191,7 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
   const tablePeople = tableOccupants(space, areaM2);
   const typed = space.occupants !== undefined;
   const relation: OccupancyRelation =
-    tablePeople === null || designPeople === null ? "unknown" : !typed ? "table" : designPeople === tablePeople ? "equal" : designPeople > tablePeople ? "above" : "below";
+    typed && designPeople === 0 && tableCountsNobody(space) ? "equal" : tablePeople === null || designPeople === null ? "unknown" : !typed ? "table" : designPeople === tablePeople ? "equal" : designPeople > tablePeople ? "above" : "below";
   const basis = occupantsBasisOf(space);
   const below = relation === "below";
   const stated = basis?.approval?.status;
@@ -192,7 +201,7 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
   const needsApproval = below && approval !== "approved";
   const source = densitySources().filter((s) => s.libraryId === space.use?.libraryId).at(-1) ?? densitySources().at(-1);
   const approvalClause = below ? (source?.exception ?? null) : null;
-  const unknownReason = relation === "unknown" ? noTableCount(space, areaM2) : null;
+  const unknownReason = tablePeople === null ? noTableCount(space, areaM2) : null;
   const why = `${basisWords(basis)}${approval === "not_required" ? "" : ` ${approvalWords(approval, basis, approvalClause, approvalLapse, tablePeople)}`}`;
 
   let statement: string;
@@ -200,6 +209,8 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
     statement = typed && designPeople !== null ? `${people(designPeople)} entered. ${unknownReason ?? ""} ${why}` : `No count. ${unknownReason ?? ""}`;
   } else if (relation === "table") {
     statement = `${people(tablePeople ?? 0)} by the table.`;
+  } else if (tablePeople === null) {
+    statement = `0 people entered. The table gives no occupant density for "${space.use?.name ?? space.use?.useId ?? ""}", so it counts nobody either.${basis ? ` ${why}` : ""}`;
   } else if (relation === "equal") {
     statement = `${people(designPeople ?? 0)} entered, the same as the table.${basis ? ` ${why}` : ""}`;
   } else {

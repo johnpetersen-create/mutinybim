@@ -4,7 +4,7 @@ import { localShortcut } from '../escape-step'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, Cylinder, PenLine, Scissors, Rotate3D, ZoomIn, ZoomOut, Maximize2, Zap, Wind, Droplets, MousePointer2, GripVertical, Scan, ArrowLeft, ChevronLeft, ChevronRight, Copy, FlipVertical2, Plus, Redo2, RotateCcw, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
 import {
-  CONNECTOR_ROLES, PART_CONNECTOR_LIMIT, PART_GEOMETRY_LIMIT, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf,
+  CONNECTOR_ROLES, PART_CONNECTOR_LIMIT, PART_GEOMETRY_LIMIT, PART_CATEGORIES, PART_CATEGORY_LABELS, allMaterials, connectorEndTypeTable, localBounds, materialOf, partMaterial,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveDim, resolveGeometry, routeServiceChoices,
   type Dim, type ParamDef, type PartConnector, type PartPrimitive, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
@@ -255,7 +255,7 @@ function Solids({ def, update, index, pick, editOutline }: EditorFields & {editO
   const add = (solid: PartPrimitive) => set([...list, solid], list.length)
   const full = list.length >= 64
   return <>
-    <Pager name="Solid" items={list.map(g => [g.kind, materialOf(g.material)?.name].filter(Boolean).join(' · '))} index={index} pick={pick} />
+    <Pager name="Solid" items={list.map(g => [g.kind, partMaterial(def, g.material)?.name].filter(Boolean).join(' · '))} index={index} pick={pick} />
     <div className="flex flex-wrap gap-1">
       {s?.kind === 'extrusion' && <Button type="button" variant="outline" size="sm" disabled={!editOutline} onClick={editOutline}><PenLine />Edit outline</Button>}
       {s && <>

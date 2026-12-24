@@ -114,6 +114,12 @@ describe("reference top of steel", () => {
     expect(off(beamAt(3), roofRef)).toBe('+3"');
     expect(off(beamAt(-1.5), roofRef)).toBe('-1 1/2"');
     expect(off(beamAt(-15), roofRef)).toBe(`-1'-3"`);
+    // A fraction right after the feet keeps its zero inch, and rounding carries into the next foot.
+    expect(off(beamAt(-0.5), roofRef)).toBe('-1/2"');
+    expect(off(beamAt(-12.5), roofRef)).toBe(`-1'-0 1/2"`);
+    expect(off(beamAt(12.0625), roofRef)).toBe(`+1'-0 1/16"`);
+    expect(off(beamAt(11.98), roofRef)).toBe(`+1'-0"`);
+    expect(off(beamAt(23.98), roofRef)).toBe(`+2'-0"`);
     // Move the reference up 6": a beam at the old reference is now 6" below it.
     expect(off(beamAt(0), { ...roofRef, offsetMm: 6 * IN })).toBe('-6"');
     // A stated elevation does the same.

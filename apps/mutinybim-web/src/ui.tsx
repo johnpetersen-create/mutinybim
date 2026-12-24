@@ -37,7 +37,7 @@ export interface FrameOptions {
   readonly user: FrameUser | null;
   readonly quote: QuoteConfig | null;
   /** Which header link is the current page. */
-  readonly current?: "models" | "connect" | "settings" | "quote" | "approvals";
+  readonly current?: "models" | "meet" | "connect" | "settings" | "quote" | "approvals";
   /** A one-line message above the page (after a save, or a problem). */
   readonly flash?: Flash;
   readonly scripts?: readonly string[];
@@ -87,6 +87,7 @@ function Header({ user, quote, current }: Pick<FrameOptions, "user" | "quote" | 
           <>
             <nav className="flex flex-wrap items-center gap-1" aria-label="Main">
               <NavLink href="/models" label="My models" current={current === "models"} />
+              <NavLink href="/meet" label="Meet" current={current === "meet"} />
               <NavLink href="/connect" label="Connect an assistant" current={current === "connect"} />
               <NavLink href="/settings" label="Settings" current={current === "settings"} />
               <Button asChild variant="ghost" size="sm" className={current === "approvals" ? "bg-(--mutiny-accent-subtle) shadow-[inset_0_-2px_0_var(--mutiny-selection)]" : undefined}>

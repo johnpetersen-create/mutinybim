@@ -23,6 +23,8 @@ export interface LocalModelServer {
   seed(model: ModelState): Promise<void>;
   /** The committed head (in memory only): what a test asserts against. */
   head(modelId: string): Promise<ModelState | null>;
+  /** Optional hook run when the server closes, used by hosts to release owned runners. */
+  onClose?(listener: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -55,6 +57,7 @@ export interface InMemoryModelServerOptions extends Pick<HubOptions, "protocol">
 
 export function startInMemoryModelServer(options: InMemoryModelServerOptions = {}): LocalModelServer {
   const hosted = new Map<string, Promise<Hosted>>();
+  const closeListeners = new Set<() => void>();
   function assertModel(modelId: string): void {
     const baseId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
     if (!options.seededModelsOnly || hosted.has(baseId)) return;
@@ -135,7 +138,16 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
       const branch = await base.branchHost.open(modelId);
       return branch ? branch.sequencer.head() : null;
     },
+    onClose(listener) {
+      closeListeners.add(listener);
+      return () => {
+        closeListeners.delete(listener);
+      };
+    },
     async close() {
+      const listeners = [...closeListeners];
+      closeListeners.clear();
+      for (const listener of listeners) listener();
       hosted.clear();
     },
   };

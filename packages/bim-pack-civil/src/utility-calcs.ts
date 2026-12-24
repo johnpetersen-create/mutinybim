@@ -32,7 +32,7 @@ const FT2_PER_M2 = 10.763910416709722;
 const MIN_PER_DAY = 1440;
 
 export const UTILITY_CALC_REVIEW_NOTICE =
-  "A licensed civil engineer has not reviewed this site utility calculation. Needs licensed review before permit, bid, or construction use.";
+  "Preliminary site utility calculation. Not for permit, bid or construction: check the inputs, the method and the result first.";
 
 export const ISO_IFC_FIRE_FLOW_CITATION: CivilCitation = {
   source: "code",

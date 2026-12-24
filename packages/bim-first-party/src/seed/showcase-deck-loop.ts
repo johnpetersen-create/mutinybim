@@ -122,7 +122,7 @@ export function showcaseDeckLoopSheet(): readonly Command[] {
       type: "create_sheet", sheetId: DECK_LOOP_SHEET, number: "A-1093", name: "DECK RAILINGS & NET AREA", discipline: "architecture",
       group: "Architectural", sortOrder: 1093, titleBlock: "ansi_b_mutinybim",
     },
-    { type: "place_viewport", viewportId: "vp-a1093-plan", sheetId: DECK_LOOP_SHEET, viewId: DECK_LOOP_VIEW, center: { x: 112, y: 180 }, scale: 64, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1093-plan", sheetId: DECK_LOOP_SHEET, viewId: DECK_LOOP_VIEW, center: { x: 112, y: 174 }, scale: 64, title: "none" },
     { type: "place_viewport", viewportId: "vp-a1093-deck-area", sheetId: DECK_LOOP_SHEET, viewId: DECK_LOOP_AREA_VIEW, center: { x: 263, y: 120 } },
     { type: "place_viewport", viewportId: "vp-a1093-railings", sheetId: DECK_LOOP_SHEET, viewId: DECK_LOOP_RAILINGS_VIEW, center: { x: 263, y: 165 } },
     {

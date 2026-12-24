@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CORE_TOOLS, CORE_TOOL_BUDGET, PACK_CONTROL_TOOL, toolFamily } from "@permitzip/bim-mcp";
 import { AgentSession } from "@permitzip/bim-sync";
@@ -230,6 +231,58 @@ test("tokens: refresh rotates, a reused refresh token ends the sign-in, and sign
   await post(`/connect/assistants/${grantId}/delete`, {}, cookie);
   expect((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${second.access}`, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
 });
+
+test("records that don't answer in time end a tool call in words, not the site's error page", async () => {
+  const cookie = await signUp("late-records@example.test", "Late records");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const late = () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  const grants = jest.spyOn(app!.db, "assistantGrantByAccess").mockImplementation(late);
+
+  const ended = await client.callTool({ name: "bim_script_reference", arguments: {} });
+  expect(ended.isError).toBe(true);
+  expect(textOf(ended)).toBe("The server's records didn't answer in time, so this call wasn't run and nothing changed. Send it again.");
+  grants.mockRestore();
+  // The same call again, in the same session, is answered.
+  expect((await client.callTool({ name: "bim_script_reference", arguments: {} })).isError).not.toBe(true);
+
+  // Any other message gets a plain protocol error it can try again after.
+  jest.spyOn(app!.db, "assistantGrantByAccess").mockImplementationOnce(late);
+  const start = await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
+  expect(start.status).toBe(503);
+  expect(start.headers.get("retry-after")).toBe("2");
+  expect(await start.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32000, message: "The server's records didn't answer in time, so this request wasn't run and nothing changed. Send it again." } });
+  await client.close();
+}, 60_000);
+
+test("a message the tool server already has is never said not to have run", async () => {
+  const cookie = await signUp("handed-over@example.test", "Handed over");
+  const { access } = await signInAssistant(cookie);
+  const send = (body: unknown, session?: string) => fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session ? { "mcp-session-id": session } : {}) }, body: JSON.stringify(body) });
+  const start = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } };
+  const late = () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  const opened = await send(start);
+  const session = opened.headers.get("mcp-session-id") ?? "";
+  expect(session).not.toBe("");
+  await opened.text();
+
+  // Several calls in one message, then a person's answer to an approval box: it has an id but names no method.
+  for (const body of [[{ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bim_script_reference", arguments: {} } }], { jsonrpc: "2.0", id: 3, result: { action: "accept" } }]) {
+    const handled = jest.spyOn(WebStandardStreamableHTTPServerTransport.prototype, "handleRequest").mockImplementationOnce(late);
+    const answer = await send(body, session);
+    expect(handled).toHaveBeenCalled();
+    expect(answer.status).toBe(500);
+    expect(await answer.text()).not.toContain("wasn't run");
+    handled.mockRestore();
+  }
+  // A session that started, but whose record wasn't saved.
+  const saved = jest.spyOn(app!.db, "saveAssistantSession").mockImplementationOnce(late);
+  const unsaved = await send(start);
+  expect(saved).toHaveBeenCalled();
+  expect(await unsaved.text()).not.toContain("wasn't run");
+}, 60_000);
 
 test("shutdown drains a running MCP tool after its response stream disconnects", async () => {
   const cookie = await signUp("sam@example.com", "Sam Example");

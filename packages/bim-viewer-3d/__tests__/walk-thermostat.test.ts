@@ -18,8 +18,15 @@ it("faces the camera in front of the targeted device and aims at the closest vis
     display.show(camera, target, "Gym", 72);
     expect(display.group.visible).toBe(true);
     expect(display.group.position.distanceTo(camera.position)).toBeLessThan(target.distanceTo(camera.position));
-    const minus = display.button(-1).project(camera);
-    const plus = display.button(1).project(camera);
+    display.group.updateMatrixWorld(true);
+    const key = (delta: number) => {
+      const { grip, frame } = display.press(delta, 0.4);
+      // The finger comes at it from the walker's side.
+      expect(grip.out.clone().transformDirection(frame.matrixWorld).dot(camera.getWorldDirection(new THREE.Vector3()))).toBeLessThan(-0.9);
+      return grip.at.clone().applyMatrix4(frame.matrixWorld).project(camera);
+    };
+    const minus = key(-1);
+    const plus = key(1);
     expect(minus.x).toBeLessThan(plus.x);
     expect(minus.y).toBeCloseTo(plus.y);
     expect(display.aim(camera)).toBe(-side);

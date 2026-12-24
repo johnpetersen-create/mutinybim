@@ -86,7 +86,15 @@ describe("foot-relative horizontal collision (#1508)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
       controller.step(0.1);
       expect(resolve).toHaveBeenCalledTimes(8);
-      expect(camera.position.z).toBeLessThan(-0.25);
+      // One slow frame goes as far as the same time at 60 fps.
+      const slow = camera.position.z;
+      controller.stop();
+      camera.position.copy(eye);
+      controller.start(camera, null, () => []);
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
+      for (let i = 0; i < 6; i++) controller.step(1 / 60);
+      expect(slow).toBeLessThan(-0.19);
+      expect(slow).toBeCloseTo(camera.position.z, 9);
     } finally {
       controller.stop();
     }
@@ -154,7 +162,7 @@ function walk(top: number, resolveHorizontal?: HorizontalResolver, fps = 60) {
   try {
     window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
     controller.setCrouch(true);
-    for (let i = 0; i < fps / 2; i++) controller.step(1 / fps);
+    for (let i = 0; i < fps; i++) controller.step(1 / fps);
     return camera.position.z;
   } finally {
     controller.stop();

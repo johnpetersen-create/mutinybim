@@ -67,3 +67,6 @@ export const VIEW_LINK_ROUTING_FEATURE = "graphics:link_routing";
 
 /** Per-view paper-space radius for rounded corners on link paths. */
 export const VIEW_LINK_CORNER_RADIUS_FEATURE = "graphics:link_corner_radius";
+
+/** A view can omit link lines to loads already shown by a control path. */
+export const VIEW_LINK_LOAD_LINES_FEATURE = "graphics:link_load_lines";

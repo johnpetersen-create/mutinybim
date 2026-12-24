@@ -6,7 +6,7 @@
  * that measure sizes, which always block, keep every round. No run may measure nothing.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { REPO_ROOT, loadBudgets, roundFailure, runShape } from "../lib";
 
@@ -49,6 +49,25 @@ describe("a quick run of the perf gate", () => {
   });
 
   const workflow = readFileSync(path.join(REPO_ROOT, ".github/workflows/perf-gate.yml"), "utf8");
+
+  it("measures every suite's package and the packages the benchmarks import", () => {
+    const scope = new RegExp(/^ +scope='(.+)'$/m.exec(workflow)![1]!);
+    const runner = readFileSync(path.join(REPO_ROOT, "tools/perf/run-perf-suites.cjs"), "utf8");
+    const suites = runner.match(/packages\/[^"']+\.test\.ts/g) ?? [];
+    expect(suites.length).toBeGreaterThan(0);
+    const files = readdirSync(path.dirname(__dirname)).filter(file => file.endsWith(".ts"));
+    const inputs = new Set([
+      "package.json", "package-lock.json", "jest.config.cjs", ".github/scripts/report.sh", ".github/scripts/ci-report.cjs",
+      "tools/jest/esbuild-transform.cjs", "tools/jest/sequencer.cjs", "tools/jest/setup.cjs", "tools/jest/polyfills.cjs", ...suites,
+    ]);
+    for (const file of [...files.map(name => path.join(path.dirname(__dirname), name)), ...suites.map(name => path.join(REPO_ROOT, name))]) {
+      for (const [, pkg] of readFileSync(file, "utf8").matchAll(/(?:@permitzip|packages)\/(bim-[\w-]+)/g)) {
+        inputs.add(`packages/${pkg}/src/index.ts`);
+      }
+    }
+    expect([...inputs].filter(file => !scope.test(file))).toEqual([]);
+    expect(scope.test("docs/PERFORMANCE.md")).toBe(false);
+  });
 
   it("splits relative pull requests and merge groups behind one required Perf gate", () => {
     expect(workflow.match(/--quick|--runs/g)).toEqual(["--quick"]);

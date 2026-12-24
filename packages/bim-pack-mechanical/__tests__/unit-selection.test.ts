@@ -5,7 +5,7 @@
  * Unit selection: the air states come from ASHRAE Fundamentals Ch. 1 relations,
  * the coil load closes on the room, outdoor air, plenum and fan heat, and the
  * verdict compares it with the published table at the coil's real entering
- * air. Needs licensed review: a licensed engineer has not reviewed this method.
+ * air.
  *
  * Reference points, published for sea level (14.696 psia):
  * - 80 °F db / 67 °F wb, the AHRI indoor rating condition: humidity ratio
@@ -322,7 +322,7 @@ describe("mech.unit_selection", () => {
     const direct = select({ roomSensibleBtuh: 16_000, roomLatentBtuh: 9_000, maxRoomRelativeHumidity: 0.6, humiditySetpoint: 0.55 }, { tables: reheat });
     expect(values).toMatchObject({ verdict: "pass", cooling_total_required_btuh: Math.round(check(direct, "cooling_total").requiredBtuh), room_rh_pct: 55, room_drift_f: 0 });
     expect(Number(values.hot_gas_reheat_run_share) + Number(values.subcooling_run_share)).toBeGreaterThan(0);
-    expect(got.steps.at(-1)!.detail).toMatch(/Needs licensed review/);
+    expect(got.steps.at(-1)!.detail).toMatch(/^A screening check/);
   });
 
   it("says what is missing instead of guessing", () => {

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec, tiltedZ } from "./geometry";
 import { supportsPlacement } from "./materials/registry";
+import { carryHostedIndex } from "./qto/hosted";
+import { planGapsOf } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
 import { footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
 import { localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
@@ -394,15 +396,29 @@ export function nearestWallFace(
   model: ModelState,
   levelId: string,
   point: Vec2,
-  opts: {
-    readonly maxDistanceMm?: number;
-    readonly excludeIds?: ReadonlySet<string>;
-    /** Optional committed base record whose spatial index can be queried when `model.elements` is a mutable draft overlay. */
-    readonly baseElements?: SpatialElements;
-    /** Wall ids added or moved in the draft overlay beyond `baseElements`. */
-    readonly overlayWallIds?: ReadonlySet<string>;
-  } = {},
+  opts: WallFaceSearchOptions = {},
 ): NearestWallFace | null {
+  return wallFaceSearch(model, levelId, point, opts).face;
+}
+
+interface WallFaceSearchOptions {
+  /** Insertion height above the level. Without a part, use the plan cut. */
+  readonly heightMm?: number;
+  readonly maxDistanceMm?: number;
+  readonly excludeIds?: ReadonlySet<string>;
+  /** Optional committed base record whose spatial index can be queried when `model.elements` is a mutable draft overlay. */
+  readonly baseElements?: SpatialElements;
+  /** Wall ids added or moved in the draft overlay beyond `baseElements`. */
+  readonly overlayWallIds?: ReadonlySet<string>;
+  /** Include draft additions, removals and changes to opening hosts. A move only changes stations. */
+  readonly overlayChangedIds?: readonly ElementId[];
+}
+
+/** A blocked face is different from open space: a move into a doorway must
+ * not silently detach a hosted part. Another nearby solid face can still win. */
+export function wallFaceSearch(
+  model: ModelState, levelId: string, point: Vec2, opts: WallFaceSearchOptions = {},
+): { face: NearestWallFace | null; blocked: boolean } {
   const maxDist = opts.maxDistanceMm ?? 450;
   const levelEl = model.elements[levelId];
   const levelName = levelEl?.kind === "level" ? levelEl.name : undefined;
@@ -438,6 +454,7 @@ export function nearestWallFace(
     for (const id of opts.overlayWallIds) candidateIds.add(id);
   }
   let best: NearestWallFace | null = null;
+  let blocked = false;
   for (const wallId of candidateIds) {
     if (opts.excludeIds?.has(wallId)) continue;
     const wall = model.elements[wallId];
@@ -446,6 +463,12 @@ export function nearestWallFace(
     const hit = wallStationOf(wall, point);
     if (hit.distanceMm > maxDist) continue;
     if (!best || hit.distanceMm < best.distanceMm) {
+      if (opts.baseElements) carryHostedIndex(opts.baseElements, model.elements, opts.overlayChangedIds ?? []);
+      const gaps = planGapsOf(model.elements, wall.id, opts.heightMm);
+      if (gaps.some(gap => hit.stationMm >= gap.a && hit.stationMm <= gap.b)) {
+        blocked = true;
+        continue;
+      }
       best = {
         wallId: wall.id,
         stationMm: hit.stationMm,
@@ -457,7 +480,7 @@ export function nearestWallFace(
       };
     }
   }
-  return best;
+  return { face: best, blocked: !best && blocked };
 }
 
 /**
@@ -468,13 +491,9 @@ export function resolveMovedWallFacePart(
   model: ModelState,
   prev: PartInstance,
   candidatePos: Vec2,
-  opts: {
-    readonly wallFaceAllowed: boolean;
-    readonly baseElements?: SpatialElements;
-    readonly overlayWallIds?: ReadonlySet<string>;
-    readonly maxDistanceMm?: number;
-  },
-): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean } {
+  opts: WallFaceSearchOptions & { readonly wallFaceAllowed: boolean },
+): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean; readonly refusal?: string } {
+  const search = { ...opts, heightMm: opts.heightMm ?? prev.offsetMm };
   const hasLinks = Boolean(prev.links && Object.keys(prev.links).length > 0);
   const maxDistanceMm = opts.maxDistanceMm ?? 450;
   if (prev.host?.kind === "linked_wall_face") {
@@ -483,7 +502,7 @@ export function resolveMovedWallFacePart(
     const next = { ...host, stationMm };
     const frame = linkedWallFrame(next);
     const distance = Math.hypot(candidatePos.x - frame.position.x, candidatePos.y - frame.position.y);
-    const native = nearestWallFace(model, prev.levelId, candidatePos, { ...opts, maxDistanceMm });
+    const native = nearestWallFace(model, prev.levelId, candidatePos, search);
     if (distance <= maxDistanceMm && (!native || distance <= native.distanceMm) && (!hasLinks || frame.rotationDeg === prev.rotationDeg)) {
       return { position: frame.position, rotationDeg: frame.rotationDeg, host: next, changed: true };
     }
@@ -494,11 +513,11 @@ export function resolveMovedWallFacePart(
     return { position: candidatePos, rotationDeg: prev.rotationDeg, host: undefined, changed: true };
   }
   if (prev.host?.kind === "wall_face") {
-    const snap = nearestWallFace(model, prev.levelId, candidatePos, {
-      maxDistanceMm,
-      baseElements: opts.baseElements,
-      overlayWallIds: opts.overlayWallIds,
-    });
+    const { face: snap, blocked } = wallFaceSearch(model, prev.levelId, candidatePos, search);
+    if (blocked) {
+      return { position: prev.position, rotationDeg: prev.rotationDeg, host: prev.host, changed: false,
+        refusal: `${prev.mark || prev.id} would land in a wall opening. Move it onto a solid face or change its height` };
+    }
     if (snap) {
       const faceOffsetMm = prev.host.faceOffsetMm ?? 0;
       const wall = model.elements[snap.wallId];
@@ -527,11 +546,7 @@ export function resolveMovedWallFacePart(
     if (typeEl?.kind !== "part_type" || !isWallFaceMountable(typeEl.definition)) {
       return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     }
-    const snap = nearestWallFace(model, prev.levelId, candidatePos, {
-      maxDistanceMm,
-      baseElements: opts.baseElements,
-      overlayWallIds: opts.overlayWallIds,
-    });
+    const snap = nearestWallFace(model, prev.levelId, candidatePos, search);
     if (!snap) return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     const wall = model.elements[snap.wallId];
     const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, 0) : { position: snap.position, rotationDeg: snap.rotationDeg };

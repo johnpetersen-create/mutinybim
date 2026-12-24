@@ -3,7 +3,8 @@ import { canonicalJson } from "../canonical";
 import { catalogKey } from "../catalog/key";
 import { elementValues } from "../store";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, asElementId, isMaterialLayerFunction, type BimElement, type ElementId, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { MATERIAL_CUT_HATCHES, MATERIAL_PATTERNS, MATERIAL_RIPPLES, MATERIAL_SURFACE_HATCHES, type MaterialDef, type MaterialTextureMaps } from "./contract";
+import type { MaterialDef } from "./contract";
+import { MATERIAL_FIELDS } from "./material-fields";
 
 /**
  * Project materials and project layer sets: a model's own `kernel.material`
@@ -21,7 +22,8 @@ import { MATERIAL_CUT_HATCHES, MATERIAL_PATTERNS, MATERIAL_RIPPLES, MATERIAL_SUR
  *
  * Texture maps by address are not stored: a model record that made every
  * viewer fetch an outside image would be a privacy and size cost. A project
- * material uses the kernel's procedural patterns, scaled by its tile size.
+ * material uses the kernel's procedural patterns, scaled by its tile size, or
+ * is painted (`painting.ts`), where a picture file is an id and a digest.
  */
 
 /** The stored record type of a project material (`entry.type`). Frozen. */
@@ -45,23 +47,6 @@ const projectId = (what: string) =>
     .trim()
     .max(PROJECT_ASSET_ID_MAX_LENGTH, `A ${what} id is at most ${PROJECT_ASSET_ID_MAX_LENGTH} characters`)
     .regex(PROJECT_ASSET_ID_PATTERN, `A ${what} id starts with "project." followed by lower case letters, digits or underscores, such as project.white_stucco`);
-
-const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Give a colour as #rrggbb");
-const unit = z.number().finite().min(0).max(1);
-
-/** Real-world size of one repeat of the material's pattern, and its turn. No image addresses (see above). */
-const projectTextureSchema = z
-  .object({
-    /** Width of one repeat of the pattern on the surface, mm. */
-    tileWidthMm: z.number().finite().min(1).max(100_000).optional(),
-    /** Height of one repeat of the pattern on the surface, mm. */
-    tileHeightMm: z.number().finite().min(1).max(100_000).optional(),
-    /** Turn of the pattern on the surface, degrees. */
-    rotationDeg: z.number().finite().min(-360).max(360).optional(),
-    /** Strength of the pattern's relief, 0 to 4 (1 as made). */
-    normalScale: z.number().finite().min(0).max(4).optional(),
-  })
-  .strict();
 
 /** Library scopes a project record can have been copied from (`provenance.source.scope`). */
 export const PROJECT_ASSET_SOURCE_SCOPES = ["personal", "firm", "community", "builtin"] as const;
@@ -101,29 +86,7 @@ export const projectMaterialEntrySchema = z
     type: z.literal(PROJECT_MATERIAL_ENTRY_TYPE),
     id: projectId("material"),
     name: z.string().trim().min(1, "Give the material a name").max(120),
-    category: z.string().trim().min(1).max(60).optional(),
-    color: hexColor,
-    roughness: unit.optional(),
-    metalness: unit.optional(),
-    opacity: z.number().finite().gt(0).max(1).optional(),
-    pattern: z.enum(MATERIAL_PATTERNS).optional(),
-    ripples: z.enum(MATERIAL_RIPPLES).optional(),
-    supportsPlacement: z.boolean().optional(),
-    ior: z.number().finite().min(1).max(2.5).optional(),
-    transmission: unit.optional(),
-    textures: projectTextureSchema.optional(),
-    planCutFill: z.union([hexColor, unit]).optional(),
-    planCutHatch: z.enum(MATERIAL_CUT_HATCHES).optional(),
-    surfaceHatch: z.enum(MATERIAL_SURFACE_HATCHES).optional(),
-    thermalConductivityWPerMK: z.number().finite().positive().max(1000).optional(),
-    densityKgPerM3: z.number().finite().positive().max(30_000).optional(),
-    specificHeatJPerKgK: z.number().finite().positive().max(10_000).optional(),
-    reflectance: unit.optional(),
-    displayColorOnly: z.literal(true).optional(),
-    solarReflectance: unit.optional(),
-    thermalEmittance: unit.optional(),
-    clearcoat: unit.optional(),
-    clearcoatRoughness: unit.optional(),
+    ...MATERIAL_FIELDS,
     provenance: projectAssetProvenanceSchema.optional(),
   })
   .strict();
@@ -195,8 +158,7 @@ export function materialDefOfEntry(entry: Readonly<Record<string, unknown>>): Ma
   let def: MaterialDef | null = null;
   if (parsed.success) {
     const { type: _type, provenance: _provenance, ...rest } = parsed.data;
-    const textures: MaterialTextureMaps | undefined = rest.textures ? { ...rest.textures } : undefined;
-    def = stripUnknown({ ...rest, ...(textures ? { textures } : {}) });
+    def = stripUnknown(rest);
   } else if (typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.color === "string" && /^#[0-9a-fA-F]{6}$/.test(entry.color)) {
     // Written by a newer peer with a field this release reads differently: keep what reads, drop the rest.
     def = { id: entry.id, name: entry.name, color: entry.color, ...(typeof entry.category === "string" ? { category: entry.category } : {}) };

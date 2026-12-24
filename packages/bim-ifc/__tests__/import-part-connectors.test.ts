@@ -606,4 +606,28 @@ describe("importIfc reads ports from any file (#65)", () => {
       ["port_1", "Outlet"],
     ]);
   });
+
+  it("a pipe port's volume rate becomes its flow only where its system counts gallons per minute (#1315)", () => {
+    // 10 gpm in m3/s, the project's unit: a cold water, a gas and a heating water port each give it.
+    const tenGpm = (10 * 3.785411784e-3) / 60;
+    const { connectors, plan } = foreign((t) => {
+      const host = terminal(t, "UH-1", [5000, 4000, 2700], box(t));
+      nest(t, host, [
+        { name: "Cold water", at: [300, 0, 150], facing: [1, 0, 0], kind: ".SINK.,.PIPE.,.DOMESTICCOLDWATER.", set: ["Pset_DistributionPortTypePipe", { NominalDiameter: 15, VolumetricFlowRate: tenGpm }] },
+        { name: "Gas", at: [-300, 0, 150], facing: [-1, 0, 0], kind: ".SINK.,.PIPE.,.GAS.", set: ["Pset_DistributionPortTypePipe", { NominalDiameter: 25, VolumetricFlowRate: tenGpm }] },
+        { name: "Heating water", at: [0, 200, 150], facing: [0, 1, 0], kind: ".SINK.,.PIPE.,.HEATING.", set: ["Pset_DistributionPortTypePipe", { NominalDiameter: 20, VolumetricFlowRate: tenGpm }] },
+      ]);
+    });
+    const flowOf = (label: string) => connectors("UH-1").find((c) => c.label === label);
+    // 10 gpm isn't 10 fixture units or 10 MBH: those come in with their size and no flow, and the report says why.
+    expect(flowOf("Cold water")).toMatchObject({ systemKind: "domestic_cold_water", diameter: 15 });
+    expect(flowOf("Cold water")?.flow).toBeUndefined();
+    expect(flowOf("Gas")).toMatchObject({ systemKind: "natural_gas", diameter: 25 });
+    expect(flowOf("Gas")?.flow).toBeUndefined();
+    expect(flowOf("Heating water")?.flow).toBeCloseTo(10, 4);
+    expect(plan.report.notes.filter((n) => n.includes("gpm, but"))).toEqual([
+      expect.stringMatching(/Cold water gives 10 gpm, but .* counts its flow in water supply fixture units \(WSFU\), so that flow wasn't brought in/),
+      expect.stringMatching(/Gas gives 10 gpm, but .* counts its flow in thousand Btu per hour \(MBH\), so that flow wasn't brought in/),
+    ]);
+  });
 });
