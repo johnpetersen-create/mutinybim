@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, executeCommand, kindRowOf, surfaceFaceRow, withUpgradePolicy, type BimElement, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, signedPolygonArea, executeCommand, kindRowOf, surfaceFaceRow, withUpgradePolicy, type BimElement, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { measure } from "@permitzip/bim-units";
 import { ARCHITECTURE_PACK, ROOF_KIND, SLOPE_ZONE_KEY_PREFIX, asRoof, checkInsulationFit, checkInsulationPenetration, roofFacets } from "../src";
@@ -47,6 +47,32 @@ const refusal = (values: Record<string, number | string>): string => {
 };
 
 describe("a roof made of slope zones (#258)", () => {
+  it("cuts a courtyard through four slopes without changing the planes", () => {
+    const hole = [{ x: 5000, y: 5000 }, { x: 7000, y: 5000 }, { x: 7000, y: 7000 }, { x: 5000, y: 7000 }];
+    const create = (holes: Vec2[][]) => run(() => executeCommand(base(), {
+      type: "create_element", elementId: "roof", levelId: "L1", kind: ROOF_KIND,
+      placement: { kind: "area", outline: [...outline], holes }, values: zoneValues(fourToDrain),
+    }));
+    expect(create([hole, hole]).ok).toBe(false);
+    expect(create([hole.map(p => ({ ...p, x: p.x + 6000 }))]).ok).toBe(false);
+    const made = create([hole]);
+    if (!made.ok) throw new Error(made.error.message);
+    const { elements } = made.model;
+    const roof = elements.roof!;
+    const row = surfaceFaceRow(ROOF_KIND, packs)!;
+    const graphics = run(() => kindRowOf(ROOF_KIND)?.planGraphics?.(roof, { elements, levelId: "L1" } as never)) ?? [];
+    expect(graphics).toContainEqual({ form: "polyline", points: hole, closed: true, pen: "thin" });
+    for (const g of graphics) if (g.form === "line") {
+      const x = (g.a.x + g.b.x) / 2;
+      const y = (g.a.y + g.b.y) / 2;
+      expect(x > 5000 && x < 7000 && y > 5000 && y < 7000).toBe(false);
+    }
+    expect(row.faceAt(roof, elements, { x: 4000, y: 6000 })?.underside).toBeCloseTo(3040);
+    const solid = run(() => kindRowOf(ROOF_KIND)?.solid?.(roof, { elements, floorMm: 0 }));
+    if (solid?.form !== "prisms") throw new Error("expected prisms");
+    expect(solid.blocks.reduce((a, b) => a + Math.abs(signedPolygonArea(b.outline)), 0)).toBeCloseTo(140_000_000, 2);
+    expect(row.planarFacets?.(roof, elements)?.reduce((a, b) => a + Math.abs(signedPolygonArea(b)), 0)).toBeCloseTo(140_000_000, 2);
+  });
   it("stores each zone with its plane on the record, not as a value", () => {
     const { elements } = zoned();
     const roof = asRoof(elements.roof as BimElement)!;

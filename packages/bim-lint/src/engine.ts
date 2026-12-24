@@ -1,9 +1,9 @@
-import { isMemberPort, documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { isMemberPort, documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
-import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
+import { findingId, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
 import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
@@ -99,6 +99,8 @@ export interface RuleAvailability {
   readonly title: string;
   readonly available: boolean;
   readonly reason: string | null;
+  /** What it runs but can't judge, because the model doesn't say enough. Absent: nothing. */
+  readonly notChecked?: RuleNotChecked;
 }
 
 const DOC_KINDS = new Set(["view", "sheet", "viewport", "drawing_item"]);
@@ -203,7 +205,7 @@ export class LintEngine {
   /** `build` in small steps. The engine keeps what it had read until the last one. */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = []): Steps<void> {
     const state = new IndexState(model.elements);
-    yield* inPacksOf(model, state.buildSteps(linked));
+    yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked)));
     this.current = model;
     this.state = state;
     this.linkedModels = linked;
@@ -424,7 +426,7 @@ export class LintEngine {
       if (!el) continue;
       for (const r of rulesHere(id, el.kind)) {
         if (r.prepare) yield* r.prepare(ctx, el);
-        r.run(ctx, el);
+        timedWork(`rule ${r.id}`, undefined, () => r.run(ctx, el));
       }
       tick();
       yield;
@@ -565,7 +567,8 @@ export class LintEngine {
       const config = model ? effectiveLintConfig(model, given) : given;
       return rulesFor(this.rules, config).map((r) => {
         const reason = model && r.available ? r.available({ model, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
-        return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
+        const skipped = model && reason === null ? ruleNotChecked(r, model) : null;
+        return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason, ...(skipped ? { notChecked: skipped } : {}) };
       });
     });
   }

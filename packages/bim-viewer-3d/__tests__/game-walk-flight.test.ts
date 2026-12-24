@@ -1,6 +1,6 @@
 /** @mutinybim-bare-kernel Local viewer input and collision geometry. */
 import * as THREE from "three";
-import { GameWalkController } from "../src/game-walk";
+import { DEFAULT_GAME_WALK_CONFIG, GameWalkController } from "../src/game-walk";
 
 function slab(top: number, depth = 0.05) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(12, depth, 12), new THREE.MeshBasicMaterial());
@@ -74,6 +74,37 @@ it("flies, hovers, descends with Q and returns to gravity", () => {
   } finally { walk.stop(); }
 });
 
+it("flies three times as fast with Shift held, level, up and down, and Shift alone hovers", () => {
+  const { camera, walk, tick, y } = rig();
+  try {
+    doubleTap();
+    tick(20);
+    key("Space", "keyup");
+    const high = y() ?? 0;
+    let now = 1000;
+    const flown = (code: string, fast: boolean, axis: "y" | "z") => {
+      if (fast) key("ShiftLeft");
+      key(code, "keydown", (now += 1000));
+      tick(8);
+      const from = camera.position[axis];
+      tick(4);
+      const far = Math.abs(camera.position[axis] - from);
+      key(code, "keyup");
+      if (fast) key("ShiftLeft", "keyup");
+      tick(8);
+      return far;
+    };
+    key("ShiftLeft");
+    tick(5);
+    expect(y()).toBe(high);
+    key("ShiftLeft", "keyup");
+    expect(flown("KeyW", true, "z") / flown("KeyW", false, "z")).toBeCloseTo(3, 1);
+    // Up first, so there is height to come down through.
+    expect(flown("Space", true, "y") / flown("Space", false, "y")).toBeCloseTo(3, 1);
+    expect(flown("KeyQ", true, "y")).toBeGreaterThan(3.5);
+  } finally { walk.stop(); }
+});
+
 it.each(["KeyW", "ArrowUp"])("steers flight up and down as the camera pitches with %s held", code => {
   const { camera, walk, tick, look, y } = rig();
   try {
@@ -113,7 +144,7 @@ it.each([["KeyW", "ShiftLeft"], ["ArrowUp", "ShiftRight"]])("boosts %s along the
     const fast = camera.position.clone();
     tick();
     const advance = camera.position.clone().sub(fast);
-    expect(advance.length()).toBeCloseTo(0.65);
+    expect(advance.length()).toBeCloseTo(DEFAULT_GAME_WALK_CONFIG.sprintSpeedMps * 0.1);
     expect(advance.normalize().dot(camera.getWorldDirection(new THREE.Vector3()))).toBeCloseTo(1);
     key(forward, "keyup");
     const altitude = camera.position.y;

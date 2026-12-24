@@ -216,8 +216,13 @@ function interpolateAtmosphere(
   const exposureOffset = lerpField(a.exposureOffset, b.exposureOffset, t);
   const emitterDimmer = lerpField(a.emitterDimmer, b.emitterDimmer, t);
   const emitterColorTempK = lerpField(a.emitterColorTempK, b.emitterColorTempK, t, true);
+  const darkness = lerpField(a.darkness, b.darkness, t);
+  const flicker = lerpField(a.flicker, b.flicker, t);
   return {
     ...base,
+    ...(darkness !== undefined ? { darkness } : {}),
+    ...(flicker !== undefined ? { flicker } : {}),
+    ...(a.fog && b.fog ? { fog: { ...a.fog, visibilityMm: lerpNumber(a.fog.visibilityMm, b.fog.visibilityMm, t) } } : {}),
     ...(localTimeHours !== undefined ? { localTimeHours } : {}),
     ...(dayOfYear !== undefined ? { dayOfYear } : {}),
     ...(hdriIntensity !== undefined ? { hdriIntensity } : {}),

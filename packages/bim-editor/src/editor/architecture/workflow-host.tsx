@@ -76,6 +76,9 @@ function faceFor(model: ModelState, levelId: string, p: Vec2, room: boolean): Fa
   return { ok: false, message: h.message }
 }
 
+/** What undo calls the edit. */
+const drawLabel = (d: Draft): string => `${d.tool.mode === 'cut' ? 'Cut' : 'Draw'} ${d.tool.noun}`
+
 const TOOL_KEYS: ReadonlySet<string> = new Set(['Escape', 'Enter', 'Backspace', 'Tab', ' ', 'u', 'U', 'h', 'H', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.'])
 
 /**
@@ -163,7 +166,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     const beside = pickPlanPointAt(at.x + SNAP_PX, at.y)
     const toleranceMm = beside ? Math.hypot(beside.x - raw.x, beside.y - raw.y) : 300
     // A rectangle's opposite corner snaps to walls and grids, never square to its first corner (that would flatten it).
-    const snap = snapPoint({ model, levelId, raw, toleranceMm, corners: d.tool.mode === 'rectangle' ? [] : d.chain.points, gridMm: DRAFTING_GRID_MM, linked: linkedSnapNear(model, levelId, raw, toleranceMm) })
+    const snap = snapPoint({ model, levelId, raw, toleranceMm, corners: d.tool.mode === 'rectangle' || d.tool.mode === 'cut' ? [] : d.chain.points, gridMm: DRAFTING_GRID_MM, linked: linkedSnapNear(model, levelId, raw, toleranceMm) })
     return { point: snap.point, snap }
   }, [pickPlanPointAt, model, levelId])
   const planPoint = useCallback((): Vec2 | null => aimAt()?.point ?? null, [aimAt])
@@ -215,7 +218,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
         if (!p || !d) return true
         const step = clickDraft(d, ctx, p, ids)
         setDraft(step.draft)
-        send(step.command, `Draw ${d.tool.noun}`)
+        send(step.command, drawLabel(d))
         return true
       },
     })
@@ -252,7 +255,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
         return
       }
       const step = keyDraft(d, ctx, e.key, planPoint())
-      send(step.command, `Draw ${d.tool.noun}`)
+      send(step.command, drawLabel(d))
       setDraft(step.finish ? null : step.draft)
       if (step.finish) setAimed(null)
     }
@@ -261,7 +264,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
       const d = draftRef.current
       if (!d || (d.tool.mode !== 'chain' && d.tool.mode !== 'area')) return
       const step = keyDraft(d, ctx, 'Enter', null)
-      send(step.command, `Draw ${d.tool.noun}`)
+      send(step.command, drawLabel(d))
       setDraft(step.draft)
     }
     // Capture: the tool hears its keys before the surface's shortcuts (Backspace takes a corner back, it doesn't delete the selection).
@@ -306,7 +309,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
 
   const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door' || draft.tool.kind === 'opening') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind), unitSystemOf(model))} (change it in Properties after placing)` : null
   const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm, unitSystemOf(model))}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
-  const refused = (draft?.aim && !draft.aim.ok) || (draft?.tool.mode === 'room' && draft.face && !draft.face.ok)
+  const refused = (draft?.aim && !draft.aim.ok) || (draft?.roof && !draft.roof.ok) || (draft?.tool.mode === 'room' && draft.face && !draft.face.ok)
   const linkedWords = linkedReferenceWords(linkedReference)
   const hintText = draft ? [where, draftHint(draft), draft.tool.mode === 'chain' || draft.tool.mode === 'rectangle' ? linkedWords : null].filter((t): t is string => Boolean(t)).join(' · ') : ''
 

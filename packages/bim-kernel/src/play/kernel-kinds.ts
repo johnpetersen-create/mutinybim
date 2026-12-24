@@ -1,0 +1,212 @@
+import type { BimElement, MaterialLayer } from "../types";
+import { resolveViewProps, type ViewProps } from "../documents";
+import type { GroupEntry, OrganizationEntry, PhaseEntry, PhaseFilterEntry } from "../organization/model";
+import { modelLevels } from "../levels";
+import { partHostSchema, type PartHost } from "../spatial";
+import type { SiteContextMassing, SiteScatterGroup, SiteScatterInstance } from "../site";
+import type { view3dPropsShape } from "../view3d";
+import type { ViewAtmosphere, ViewFlashlight, ViewFog, ViewSiteContextVisibility } from "../view-atmosphere";
+import { partWithoutPictures } from "../materials/part-materials";
+import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
+import { usablesOf } from "../use/usable";
+import type { KindPlayFace, PlayContext } from "./face";
+import { playGame } from "./game";
+import { picturesLeft, playMaterial } from "./material";
+import { namedOnly, sentOf, travels, type Decided } from "./named";
+import { playPartType } from "./part-type";
+import { playValues } from "./values";
+
+type Kernel = BimElement["kind"];
+type KindOf<K extends Kernel> = Extract<BimElement, { kind: K }>;
+
+/** A kernel kind's face. `fields` are checked against the record's own. */
+function play<K extends Kernel>(
+  kind: K,
+  fields: readonly Exclude<keyof KindOf<K>, "values" | "version" | "provenance">[],
+  rest: { readonly blank?: Partial<KindOf<K>>; readonly shape?: (el: KindOf<K>, ctx: PlayContext) => Partial<KindOf<K>> | null; readonly picturesLeft?: (el: KindOf<K>, ctx: Pick<PlayContext, "usesType">) => number } = {},
+): readonly [K, KindPlayFace] {
+  const { blank, shape, picturesLeft } = rest;
+  return [kind, {
+    fields: fields as readonly string[],
+    ...(blank ? { blank: blank as Readonly<Record<string, unknown>> } : {}),
+    ...(shape ? { shape: (el, ctx) => (el.kind === kind ? (shape(el as KindOf<K>, ctx) as Readonly<Record<string, unknown>> | null) : null) } : {}),
+    ...(picturesLeft ? { picturesLeft: (el, ctx) => (el.kind === kind ? picturesLeft(el as KindOf<K>, ctx) : 0) } : {}),
+  }];
+}
+
+/** How the view looks. */
+const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "hiddenElementIds", "categoryOverrides"];
+/** Where a walk starts and what there is to play in it. Never whose view it is. A game goes word by word (`playGame`). */
+const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkGame: false, cropBox3d: true, workingFor: false };
+const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(VIEW_3D) as (keyof typeof VIEW_3D)[]).filter((key) => VIEW_3D[key])];
+
+const ATMOSPHERE: Decided<ViewAtmosphere> = {
+  lightingPreset: true, useSolarTime: true, localTimeHours: true, dayOfYear: true, hdriMode: true, hdriUri: false, hdriIntensity: true, hdriRotationDeg: true,
+  hdriAsBackground: true, exposureOffset: true, emitterDimmer: true, emitterColorTempK: true, interiorSpotShadows: true, siteContext: false,
+  darkness: true, fog: false, flicker: true, flashlight: false,
+};
+const FOG: Decided<ViewFog> = { visibilityMm: true, color: true };
+const FLASHLIGHT: Decided<ViewFlashlight> = { on: true, beamDeg: true, reachMm: true, brightness: true, color: true };
+const SITE_CONTEXT: Decided<ViewSiteContextVisibility> = { terrain: true, imagery: true, massing: true, scatter: true };
+
+/** A sky somebody uploaded, or one at an address, is a file; the rest of the light is not. */
+function playSky(from: ViewAtmosphere): ViewAtmosphere {
+  const { hdriUri, siteContext, fog, flashlight } = from;
+  return {
+    ...sentOf(from, ATMOSPHERE),
+    ...(hdriUri === undefined ? {} : hdriUri !== null && !travels(hdriUri) ? { hdriUri: null, hdriMode: "auto" } : { hdriUri }),
+    ...(siteContext ? { siteContext: sentOf(siteContext, SITE_CONTEXT) } : {}),
+    // Null says there is none.
+    ...(fog === undefined ? {} : { fog: fog && sentOf(fog, FOG) }),
+    ...(flashlight === undefined ? {} : { flashlight: flashlight && sentOf(flashlight, FLASHLIGHT) }),
+  };
+}
+
+function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
+  if (view.id !== ctx.startViewId) return null;
+  const from = resolveViewProps(ctx.elements, view).props;
+  const { atmosphere, level, walkGame } = from;
+  const props: Record<string, unknown> = {};
+  for (const key of VIEW_PROPS) if (from[key] !== undefined) props[key] = from[key];
+  const game = walkGame && playGame(walkGame);
+  if (game) props.walkGame = game;
+  if (atmosphere) props.atmosphere = playSky(atmosphere);
+  if (level !== undefined) {
+    const own = modelLevels({ elements: ctx.elements }).find((l) => l.id === level || l.name === level);
+    if (own) props.level = own.id;
+  }
+  return { props };
+}
+
+/** Copies of a typical unit are drawn on sheets only, with their labels and marks, so none of that goes. */
+const GROUP: Decided<GroupEntry> = { type: true, name: false, color: true, description: false, locked: true, defaultVisibility: true, order: true, typical: false };
+const PHASE: Decided<PhaseEntry> = { type: true, name: false, order: true };
+const PHASE_FILTER: Decided<PhaseFilterEntry> = { type: true, name: false, statuses: true, order: true };
+
+function playEntry(entry: OrganizationEntry): OrganizationEntry | null {
+  switch (entry.type) {
+    case "group":
+      return { ...sentOf(entry, GROUP), name: "Group", description: "" };
+    case "phase":
+      return { ...sentOf(entry, PHASE), name: "Phase" };
+    case "phase_filter":
+      return { ...sentOf(entry, PHASE_FILTER), name: "Filter" };
+    case "settings":
+      return { type: "settings", activeGroupId: entry.activeGroupId, activePhaseId: entry.activePhaseId };
+    // Which add-ons draw this model.
+    case "addon":
+      return { type: "addon", packId: entry.packId, version: entry.version, on: entry.on };
+    default:
+      return null;
+  }
+}
+
+/** Only these words of a name, for code that recognises a thing by them. */
+const wordsOnly = (name: string, words: RegExp): string => (name.match(words) ?? []).join(" ");
+
+/** What tells the light that a wall is glass, and which side of it is outdoors. */
+const WALL_WORDS = /\b(?:curtain|storefront|glass|glazed|window\s*wall|exterior|interior)\b/gi;
+/** A steel or concrete section's own name ("W16x26"), out of whatever else the member is called. */
+const SECTION_NAME = /(?<=^|\s)(?=\S*\d)[A-Za-z0-9.\/×-]+(?=\s|$)/;
+
+/** What it is called shows when someone can use it, and nowhere else. */
+const markShown = (el: BimElement & { readonly mark?: string }, ctx: PlayContext): { mark?: string } =>
+  (el.mark === undefined ? {} : { mark: el.mark && usablesOf(ctx.elements, el.id).length > 0 ? el.mark : "" });
+
+const LAYER: Decided<MaterialLayer> = { materialId: true, thicknessMm: true, function: true, studSpace: true };
+
+/** The project's own finishes, as they look. Every other catalog record stays behind. */
+function playCatalog(stored: object): Readonly<Record<string, unknown>> | null {
+  const entry = stored as Readonly<Record<string, unknown>>;
+  if (entry.type === PROJECT_LAYER_SET_ENTRY_TYPE) {
+    const set = layerSetOfEntry(entry);
+    return set && { type: entry.type, id: set.id, name: "Layers", layers: set.layers.map((layer) => sentOf(layer, LAYER)) };
+  }
+  const def = entry.type === PROJECT_MATERIAL_ENTRY_TYPE ? materialDefOfEntry(entry) : null;
+  return def && { type: entry.type, ...playMaterial(def) };
+}
+
+/** What stands around the building, as shapes. */
+const MASSING: Decided<SiteContextMassing> = { id: true, label: false, outline: true, baseElevationMm: true, heightMm: true, materialId: true };
+const SCATTER: Decided<SiteScatterGroup> = { id: true, assetId: true, label: false, instances: false };
+const SCATTERED: Decided<SiteScatterInstance> = { x: true, y: true, z: true, scale: true, rotationDeg: true };
+
+/** What a part stands on or hangs from: which record, and where on it. Never what a linked file calls it. */
+const playHost = (host: PartHost): PartHost => namedOnly(partHostSchema, "name" in host ? { ...host, name: "Host" } : host) as PartHost;
+
+const RUN = ["domain", "systemId", "levelId", "insulation"] as const;
+
+/**
+ * What a guest's copy holds of each kernel kind. A kind missing here stays
+ * out: a sheet or a note without a word, a physical one with the host told.
+ * `false` is a physical kind that nobody sees in a walk.
+ */
+export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>> = {
+  ...Object.fromEntries([
+    play("level", ["elevationMm", "buildingStory"], { shape: (level) => ({ name: level.id }) }),
+    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall" }) }),
+    play("slab", ["outline", "thickness", "edgeThickenings", "placement"]),
+    play("column", ["material", "position", "size", "height", "sectionOutline", "sectionHole", "placement"]),
+    play("beam", ["start", "end", "widthMm", "depthMm", "sectionOutline", "sectionHole", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),
+    play("component", ["category", "position", "size", "rotationDeg", "height", "placement"], { blank: { typeName: "" } }),
+    play("ceiling", ["levelId", "outline", "holes", "form", "heightMm", "thicknessMm", "reference", "slope", "grid", "placement"]),
+    play("opening", ["openingType", "hostId", "offset", "width", "height", "position", "placement"], { shape: markShown }),
+    play("room", ["outline", "areaSqM", "heightMm"], { blank: { name: "", number: "" } }),
+    play("space", ["levelId", "bounds", "ceilingHeightMm", "slabToSlabMm", "parentId"], { blank: { name: "", number: "", origin: { kind: "drawn" } } }),
+    play("part", ["typeId", "levelId", "position", "offsetMm", "rotationDeg", "curbMm", "positionId", "mount", "intakes", "links"], {
+      shape(part, ctx) {
+        // Not placed yet, so there is nothing to see.
+        if (part.planned) return null;
+        const type = ctx.elements[part.typeId];
+        const own = type?.kind === "part_type" ? playPartType(type.definition, ctx.viewWords).values : undefined;
+        const { host } = part;
+        // What it stands on in a linked file has that file's name on it, and where it stands is its own.
+        return { ...markShown(part, ctx), values: playValues(part.values, own), ...(host && !("linkedModelId" in host) ? { host: playHost(host) } : {}) };
+      },
+    }),
+    play("part_type", [], { shape: (type, ctx) => (ctx.usesType(type.id) ? { definition: playPartType(type.definition, ctx.viewWords).definition } : null),
+      picturesLeft: (type, ctx) => (ctx.usesType(type.id) ? partWithoutPictures(type.definition).pictures : 0) }),
+    play("element_type", ["forKinds", "size"], { shape: (type) => ({ name: type.id }) }),
+    play("mep_system", ["systemKind", "domain"], {
+      blank: { name: "" },
+      shape: ({ graphics }) => (graphics?.colour ? { graphics: { colour: graphics.colour } } : {}),
+    }),
+    play("run_segment", [...RUN, "start", "end", "size", "links", "branches", "flex", "widthAxis"], { blank: { flow: 0 } }),
+    play("run_fitting", [...RUN, "fittingType", "position", "angleDeg", "ports", "host", "family", "params"], { blank: { label: "" } }),
+    play("riser_segment", ["riserId", "service", "position", "profile"]),
+    play("organization", [], {
+      shape({ entry, deleted }) {
+        const kept = playEntry(entry);
+        return kept && { entry: kept, ...(deleted ? { deleted } : {}) };
+      },
+    }),
+    play("service_catalog", [], {
+      blank: { trade: "" },
+      picturesLeft: ({ entry }) => picturesLeft(entry),
+      shape: ({ entry }) => {
+        const kept = playCatalog(entry);
+        return kept && { entry: kept as KindOf<"service_catalog">["entry"] };
+      },
+    }),
+    play("mounting_plane", ["levelId", "heightMm", "min", "max"], { blank: { name: "" } }),
+    // Which way north is and what stands around it. Never where on earth it is, nor a picture of the place from above.
+    play("site", ["basePoint", "surveyPoint", "trueNorthDeg", "workingAngleDeg"], {
+      blank: { basePointShared: { eastWest: 0, northSouth: 0, elevation: 0 } },
+      shape({ visualContext }) {
+        if (!visualContext) return {};
+        const { surroundingMassing, scatterGroups } = visualContext;
+        return {
+          visualContext: {
+            ...(surroundingMassing ? { surroundingMassing: surroundingMassing.map((shape) => sentOf(shape, MASSING)) } : {}),
+            ...(scatterGroups ? { scatterGroups: scatterGroups.map((group) => ({ ...sentOf(group, SCATTER), instances: group.instances.map((at) => sentOf(at, SCATTERED)) })) } : {}),
+          },
+        };
+      },
+    }),
+    play("view", ["viewType", "cropMin", "cropMax"], { blank: { name: "Walk" }, shape: playView }),
+  ]),
+  grid: false,
+  load_point: false,
+  zone: false,
+  space_separator: false,
+};

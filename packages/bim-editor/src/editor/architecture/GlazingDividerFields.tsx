@@ -7,8 +7,8 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { SubmitCommand } from '../views-sheets/types'
 
 /** Edit both axes together so a rejected layout never changes either one. */
-export function GlazingDividerFields({ el, source, units, submit, blocked }: { el: Opening; source: ElementValueSource; units: UnitSystem; submit: SubmitCommand; blocked: boolean }): ReactNode {
-  const layout = readGlazingDividers(source.value, el.width, el.height)
+export function GlazingDividerFields({ el, source, bottomRailMm, units, submit, blocked }: { el: Opening; source: ElementValueSource; bottomRailMm: number; units: UnitSystem; submit: SubmitCommand; blocked: boolean }): ReactNode {
+  const layout = readGlazingDividers(source.value, el.width, el.height, bottomRailMm)
   const shown = { horizontal: layout?.horizontal?.join(', ') ?? '', vertical: layout?.vertical?.join(', ') ?? '' }
   const [draft, setDraft] = useState(shown)
   const [error, setError] = useState<string | null>(null)
@@ -17,7 +17,7 @@ export function GlazingDividerFields({ el, source, units, submit, blocked }: { e
   const problem = error ?? (invalidLayout && !changed ? 'The saved dividers do not fit this door. Enter new positions or apply blank fields for one pane.' : null)
   const canApply = !blocked && (changed || invalidLayout)
   const write = (value: string | null) => {
-    if (value === null && source.typeValue !== undefined && !readGlazingDividers(source.typeValue, el.width, el.height)) {
+    if (value === null && source.typeValue !== undefined && !readGlazingDividers(source.typeValue, el.width, el.height, bottomRailMm)) {
       setError('The type’s dividers do not fit this door. Enter new positions or apply blank fields for one pane.')
       return
     }
@@ -29,7 +29,7 @@ export function GlazingDividerFields({ el, source, units, submit, blocked }: { e
     const positions = (text: string) => text.trim() ? text.split(',').map(Number) : []
     let value: string
     try {
-      value = encodeGlazingDividers({ horizontal: positions(draft.horizontal), vertical: positions(draft.vertical) }, el.width, el.height, units)
+      value = encodeGlazingDividers({ horizontal: positions(draft.horizontal), vertical: positions(draft.vertical) }, el.width, el.height, units, bottomRailMm)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       return

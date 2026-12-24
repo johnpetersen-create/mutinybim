@@ -17,20 +17,22 @@ function same(a?: Float32Array | Uint32Array, b?: Float32Array | Uint32Array): b
  * and pick id. No cached model or GPU resources survive the draw's disposal.
  */
 export class DrawMeshes {
-  private readonly bodies = new Map<number, { mesh: Mesh; body: BufferGeometry }>();
+  private readonly bodies = new Map<number, { mesh: Mesh; laying: string; body: BufferGeometry }>();
   private readonly edges = new Map<BufferGeometry, BufferGeometry>();
 
-  body(mesh: Mesh, build: () => BufferGeometry): BufferGeometry {
+  /** `laying` is how a painting lies on it (`layingKey`): one shape can be painted two ways in one draw. */
+  body(mesh: Mesh, build: () => BufferGeometry, laying = ""): BufferGeometry {
     // One candidate per bucket bounds lookup even when many variants collide.
     // A hash hit alone must never cause one part to draw another part's shape.
     const { positions, indices, uvs } = mesh;
     const words = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
     let key = indices.length;
+    for (let i = 0; i < laying.length; i++) key = Math.imul(key ^ laying.charCodeAt(i), 16777619);
     for (const word of words) key = Math.imul(key ^ word, 16777619);
     const prior = this.bodies.get(key);
-    if (prior && same(positions, prior.mesh.positions) && same(indices, prior.mesh.indices) && same(uvs, prior.mesh.uvs)) return prior.body;
+    if (prior && prior.laying === laying && same(positions, prior.mesh.positions) && same(indices, prior.mesh.indices) && same(uvs, prior.mesh.uvs)) return prior.body;
     const body = build();
-    this.bodies.set(key, { mesh, body });
+    this.bodies.set(key, { mesh, laying, body });
     return body;
   }
 

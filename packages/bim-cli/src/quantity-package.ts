@@ -5,9 +5,10 @@ import {
 } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { modelPrintOptions, renderSheetPdf } from "@permitzip/bim-sheets";
+import { PlainError } from "./options";
 import { artifactZip, staticWorkbook } from "./workbook";
 
-export class QuantityPackageError extends Error {}
+export class QuantityPackageError extends PlainError {}
 
 const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const asJson = (data: unknown) => new TextEncoder().encode(canonicalJson(data) + "\n");

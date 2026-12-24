@@ -1,4 +1,5 @@
 import { asRevision, readModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { PlainError } from "./options";
 
 /**
  * A model file: one model as JSON, the head a model server holds (what
@@ -6,7 +7,7 @@ import { asRevision, readModelSettings, type ModelState } from "@permitzip/bim-k
  * The name `<anything>.model.json` is the convention; any path is read.
  */
 
-export class ModelFileError extends Error {
+export class ModelFileError extends PlainError {
   constructor(message: string) {
     super(message);
     this.name = "ModelFileError";

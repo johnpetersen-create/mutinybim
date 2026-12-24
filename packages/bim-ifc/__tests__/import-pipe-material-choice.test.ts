@@ -175,6 +175,25 @@ describe("pipes of a material this model doesn't know", () => {
     expect(runs(p)[0]?.provenance?.importChoices).toEqual([expect.objectContaining({ kind: "pipe_material", fileMaterial: null })]);
   });
 
+  it("offers the same stated DN as a known product only when its drawn width agrees", () => {
+    const t = start();
+    for (const [y, width] of [[0, 114.3], [1000, 88.9]] as const) {
+      const pipe = segment(t, "IFCPIPESEGMENT", "Pipe", [0, y, 3000], [3000, y, 3000], { r: width / 2 });
+      t.pset("Mechanical", [pipe.id], { ...SANITARY, Material: "Plastic" });
+      const prop = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(100.),$");
+      const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${prop})`);
+      t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe.id}),#${set}`);
+    }
+    const body = t.text();
+    const first = run(body);
+    expect(runs(first)).toHaveLength(0);
+    const pvc = groupFor(first, "Plastic", "PVC DWV, schedule 40");
+    expect(pvc.count).toBe(1);
+    const chosen = run(body, [pvc.id]);
+    expect(runs(chosen).map((r) => r.size)).toEqual([{ shape: "pipe", nominalMm: 101.6, material: "pvc", spec: "dwv_sch40" }]);
+    expect(linkedReasons(chosen)).toHaveLength(1);
+  });
+
   it("offers nothing for a width no product lists, or a pipe drawn at its label's nominal size", () => {
     // 44.5 mm across: no listed outside diameter is within 1 mm. 1½ in drawn at 38.1 mm: the nominal size, not a body.
     const body = file([[0, 44.5, "Plastic"], [1000, 38.1, "Plastic", '1 1/2"ø']]);

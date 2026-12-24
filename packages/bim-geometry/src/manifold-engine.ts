@@ -86,7 +86,7 @@ function revolve(wasm: ManifoldToplevel, scope: Scope, op: RevolveOp, circularSe
     .filter((l) => l.length >= 3)
     .map((l) => l.map((p) => ({ x: Math.max(0, (p[0] - au) * s[0] + (p[1] - av) * s[1]), y: (p[0] - au) * d[0] + (p[1] - av) * d[1] })));
   const cs = section(wasm, scope, contours, stepId);
-  const segments = Math.max(3, Math.round((circularSegments * sweep) / 360));
+  const segments = Math.max(3, Math.round(((op.segments ?? circularSegments) * sweep) / 360));
   // Manifold 4 interprets a numeric quality as a full circle. Preserve the divisions of this arc.
   const solid = scope.keep(cs.revolve(wasm.forDivisions(segments, sweep), sweep));
   const turned = Math.abs(op.startDeg) > EPS ? scope.keep(solid.rotate(0, 0, op.startDeg)) : solid;

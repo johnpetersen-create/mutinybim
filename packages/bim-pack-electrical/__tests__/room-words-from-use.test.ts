@@ -13,8 +13,8 @@ import { isEgressSpace, resolveNormalLightingTarget, roomWords } from "../src/ph
 
 const core = { version: 1, authoredRev: {} };
 const M = 1000;
-function model(useId: string, name = "Room"): ModelState {
-  const space: Space = { ...core, id: asElementId("R1"), kind: "space", number: "101", name, levelId: asElementId("L1"), bounds: { kind: "outline", outline: [{ x: 0, y: 0 }, { x: 6 * M, y: 0 }, { x: 6 * M, y: 5 * M }, { x: 0, y: 5 * M }] }, origin: { kind: "drawn" }, use: { libraryId: "builtin:space-uses", useId, name: useId, rates: [] } } as unknown as Space;
+function model(useId: string, name = "Room", builtinUseId?: string): ModelState {
+  const space: Space = { ...core, id: asElementId("R1"), kind: "space", number: "101", name, levelId: asElementId("L1"), bounds: { kind: "outline", outline: [{ x: 0, y: 0 }, { x: 6 * M, y: 0 }, { x: 6 * M, y: 5 * M }, { x: 0, y: 5 * M }] }, origin: { kind: "drawn" }, use: { libraryId: builtinUseId ? "firm" : "builtin:space-uses", useId, name: useId, rates: [], ...(builtinUseId ? { builtinUseId } : {}) } } as unknown as Space;
   const level = { ...core, id: asElementId("L1"), kind: "level", name: "L1", elevationMm: 0, buildingStory: true } as unknown as BimElement;
   return { modelId: "room-words", revision: 1, elements: { L1: level, R1: space }, connections: [], settings: DEFAULT_SETTINGS } as unknown as ModelState;
 }
@@ -32,6 +32,13 @@ describe("a room's use, read as words", () => {
     expect(BUILTIN_SPACE_USES.map((u) => u.id).filter((id) => isEgressSpace(id, "Room 101")).sort()).toEqual(["corridor", "main_entry_lobby", "reception_area"]);
     expect(evaluateEgressPhotometrics(model("lecture_hall")).paths).toEqual([]);
     expect([target("lecture_hall"), target("telephone_data_entry")]).toEqual(["classroom", "default"]);
+  });
+
+  it("follows the explicit built-in link before reading words from a firm use id", () => {
+    const lobby = model("firm.101", "Room 101", "main_entry_lobby");
+    const office = model("reception_area", "Room 101", "office_space");
+    expect(evaluateEgressPhotometrics(lobby).paths.map((p) => p.pathId)).toEqual(["R1"]);
+    expect(evaluateEgressPhotometrics(office).paths).toEqual([]);
   });
 
   it("gives each built-in use its own lighting target", () => {

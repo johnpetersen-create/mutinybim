@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/schedules";
+import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/received-files";
 import type { MutinyIo } from "./cli";
 import { readXlsxGanttEvidence } from "./xlsx-gantt-workbook";
 

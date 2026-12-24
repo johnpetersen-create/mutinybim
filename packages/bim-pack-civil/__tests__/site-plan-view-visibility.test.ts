@@ -1,0 +1,95 @@
+/**
+ * @jest-environment node
+ *
+ * The civil overlay draws zones itself, so it has to ask the view what it
+ * shows: hidden elements and category overrides as well as phase and group.
+ */
+import { asElementId, type BimElement, type ModelState, type Primitive, type ViewElement, type ViewGraphicsContext, type ViewProps } from "@permitzip/bim-kernel";
+import { PackSet, withPackSet } from "@permitzip/bim-pack";
+import { CIVIL_PACK, CIVIL_SITE_GRAPHICS_ROW, SITE_LAYOUT_CLASS } from "../src";
+import type { CivilSiteViewProps } from "../src/site-plan-overlay";
+
+const SET = PackSet.create([CIVIL_PACK]);
+type Mode = NonNullable<CivilSiteViewProps["mode"]>;
+
+/** A square zone `size` mm wide with its corner at `x`; `purpose` is how scripts classify civil zones. */
+function zone(id: string, classId: string, x: number, size = 20_000): BimElement {
+  return {
+    id: asElementId(id), kind: "zone", name: id, purpose: classId, version: 1,
+    bounds: { kind: "outline", outline: [{ x, y: 0 }, { x: x + size, y: 0 }, { x: x + size, y: size }, { x, y: size }] },
+  } as unknown as BimElement;
+}
+
+function modelOf(...zones: BimElement[]): ModelState {
+  return { modelId: "m", revision: 1, elements: Object.fromEntries(zones.map((z) => [z.id, z])), connections: new Map() } as unknown as ModelState;
+}
+
+function draw(model: ModelState, mode: Mode, props: ViewProps = {}, hints: CivilSiteViewProps = {}): Primitive[] {
+  const prims: Primitive[] = [];
+  const view = { id: "v", kind: "view", viewType: "floor_plan", name: "C-101", props } as unknown as ViewElement;
+  withPackSet(SET, () => CIVIL_SITE_GRAPHICS_ROW.draw({
+    model, view, shown: [], scale: 200, detail: "medium", prims,
+    toPaper: (p: { x: number; y: number }) => ({ x: p.x / 200, y: p.y / 200 }),
+    window: { min: { x: -500, y: -500 }, max: { x: 2000, y: 2000 } },
+  } as unknown as ViewGraphicsContext, { mode, ...hints }));
+  return prims;
+}
+
+const texts = (prims: readonly Primitive[]) => prims.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+
+/** For each mode, a zone class it draws. */
+const CASES: ReadonlyArray<readonly [Mode, string]> = [
+  ["site_plan", SITE_LAYOUT_CLASS.easement],
+  ["site_plan", SITE_LAYOUT_CLASS.parcel],
+  ["site_plan", SITE_LAYOUT_CLASS.setback],
+  ["site_plan", SITE_LAYOUT_CLASS.pavementArea],
+  ["site_plan", SITE_LAYOUT_CLASS.parkingBay],
+  ["esc", SITE_LAYOUT_CLASS.escSeedingZone],
+  ["esc", SITE_LAYOUT_CLASS.escStockpile],
+  ["esc", SITE_LAYOUT_CLASS.escLod],
+  ["landscaping", SITE_LAYOUT_CLASS.landscapeBed],
+  ["utilities", SITE_LAYOUT_CLASS.sidewalk],
+  ["photometrics", SITE_LAYOUT_CLASS.sidewalk],
+];
+
+describe("civil overlay view visibility", () => {
+  it.each(CASES)("%s: a hidden %s zone draws nothing in that view and stays in others", (mode, classId) => {
+    const model = modelOf(zone("z", classId, 0));
+    // Legends and quantities describe the model, not the view; compare the linework and labels.
+    const hints = { showLegend: false, maskBuildingInterior: false };
+    const shown = draw(model, mode, {}, hints);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(draw(model, mode, { hiddenElementIds: [asElementId("z")] }, hints)).toEqual(draw(modelOf(), mode, {}, hints));
+    expect(draw(model, mode, { hiddenElementIds: [asElementId("other")] }, hints)).toEqual(shown);
+  });
+
+  it("hides a civil class by category override and leaves the other zones as they were", () => {
+    const easement = zone("wash", SITE_LAYOUT_CLASS.easement, 0);
+    const setback = zone("yard", SITE_LAYOUT_CLASS.setback, 30_000);
+    const hidden = draw(modelOf(easement, setback), "site_plan", { categoryOverrides: { [SITE_LAYOUT_CLASS.easement]: { visible: false } } });
+    expect(texts(hidden)).not.toContain("WASH");
+    expect(hidden).toEqual(draw(modelOf(setback), "site_plan"));
+  });
+
+  it("prints a shown parcel's bearings, not a hidden parcel's", () => {
+    const first = zone("first", SITE_LAYOUT_CLASS.parcel, 0, 10_000);
+    const second = zone("second", SITE_LAYOUT_CLASS.parcel, 30_000, 40_000);
+    const hidden = draw(modelOf(first, second), "site_plan", { hiddenElementIds: [asElementId("first")] });
+    expect(hidden).toEqual(draw(modelOf(second), "site_plan"));
+  });
+
+  it("still follows the view's phase and group", () => {
+    const later = { ...zone("later", SITE_LAYOUT_CLASS.easement, 0), phaseCreated: "phase-new" } as BimElement;
+    const grouped = { ...zone("grouped", SITE_LAYOUT_CLASS.easement, 30_000), groupId: "grp-coordination" } as BimElement;
+    const model = modelOf(later, grouped);
+    expect(texts(draw(model, "site_plan", { phaseId: "phase-existing" }))).not.toContain("LATER");
+    expect(texts(draw(model, "site_plan", { groupDisplay: { "grp-coordination": "hide" } }))).not.toContain("GROUPED");
+    expect(texts(draw(model, "site_plan", {}))).toEqual(expect.arrayContaining(["LATER", "GROUPED"]));
+  });
+
+  it("adds nothing to views without the civil overlay, such as architectural and MEP plans", () => {
+    const model = modelOf(zone("z", SITE_LAYOUT_CLASS.easement, 0));
+    expect(draw(model, "off")).toEqual([]);
+    expect(draw(model, "off", { hiddenElementIds: [asElementId("z")] })).toEqual([]);
+  });
+});

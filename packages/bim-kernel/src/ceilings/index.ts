@@ -7,6 +7,7 @@ export {
   ceilingGridCellCenter,
   ceilingHeightAtPoint,
   ceilingHeightRange,
+  ceilingHeightText,
   ceilingLabel,
   ceilingReference,
   ceilingRole,

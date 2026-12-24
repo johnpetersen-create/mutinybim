@@ -8,6 +8,7 @@ import { kitExampleSource } from "./example-source";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
 import { namespacePage, type KitNamespaceQueryResult, type NamespacePageOptions } from "./namespace-page";
 import { stepRefusal } from "./output";
+import { KitTypes } from "./kit-types";
 import { CONTROL_DECLARATIONS, CONTROL_ENTRIES } from "./reference-controls";
 import { SEQUENCE_DECLARATIONS, SEQUENCE_ENTRIES } from "./reference-sequence";
 import { KIT_ENTRIES as BASE_KIT_ENTRIES, KIT_NAMESPACE_SEARCH_PREFIXES, KIT_RECIPES, type KitEntry, type KitRecipe } from "./reference-entries";
@@ -186,7 +187,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.returnPlenum",
-    summary: "Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data or omit it to keep each room’s setting. The return, radiant and visible shares must total at most 100% in every room. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements. Needs licensed review.",
+    summary: "Draws an unconditioned ceiling space above rooms on one level. Each room takes `ceilingHeight` as its ceiling. The plenum extends up by `depth`. In EnergyPlus auto mode check `summary.hvacTopology.returnPlenums` for the room paths. Draw one plenum per loop. Name direct returns in `ductedRooms`. Set `lightingToReturnPct` from lighting data or omit it to keep each room’s setting. The return, radiant and visible shares must total at most 100% in every room. A run reports the sensible change to the outlet in `hvacSystems[].returnPlenums[].heatPickupW`. Check recirculation and relief separately from outdoor air. For a separate selection at the same hour pass only verified positive recirculated gain as `plenumHeat: units.of('thermal_power', watts, 'W')`. A bare number means Btu/h. Do not add the same heat twice. Read all elements.",
     topics: ["thermal", "energyplus", "return plenum", "ceiling plenum", "plenum return", "return air", "ducted return", "AirLoopHVAC:ReturnPlenum", "plenum heat", "lighting heat", "space role", "coil load"],
     searchPhrases: ["return air plenum", "plenum heat pickup", "open plenum return", "ceiling space return air", "heat gain in the return air"],
     signature: "returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced",
@@ -216,6 +217,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Zero infiltration trial", infiltrationAch: 0, hvacMode: "auto", annual: true, writeback: false });\n  },\n});\n`,
   },
   {
+    name: "thermal.unitOperatingModel",
+    summary: "Read how a packaged unit runs, worked out once from the unit's data, its sequence of operation and the run. `modes` has fan only, each cooling stage, subcooling and hot gas reheat, and each heating stage, with supply airflow, least outdoor airflow and capacity (the published table's curves, one rating, or missing). `controls` has the thermostat differentials, stage delays, compressor minimum run and off times, humidity on and off, economizer limits and night setpoints that apply to the unit. Each value says its `source`: unit, sequence, run or assumed. A value nobody states is null and is in `gaps` with how to set it; nothing is guessed. `conflicts` lists settings the unit and its sequence disagree on; the unit's data is used. The EnergyPlus export reads the same model, and adds the heating a unit gets only through its connections, such as an outdoor unit or hot water piping. A view with the diagram kind `mechanical.unit_operation` and the unit as its root prints it on a sheet. Use `reads: { all: true }`.",
+    topics: ["thermal", "energyplus", "operating model", "operating modes", "control settings", "rooftop unit", "packaged unit", "two-stage", "stages", "stage-up delay", "minimum run time", "minimum off time", "thermostat differential", "dead band", "humidity setpoint", "dehumidification", "hot gas reheat", "subcooling", "economizer high limit", "night setback", "fan only", "sequence of operation", "missing settings", "BA-206"],
+    searchPhrases: ["what modes does the rooftop unit have", "what is missing from the unit's controls", "compressor minimum on and off time", "does the unit agree with its sequence", "stage 2 delay", "which settings does the energy model use"],
+    signature: "unitOperatingModel(ctx: ScriptContext, unit: string | { id: string }, run?: { indoorRelativeHumidity?: number }): UnitOperatingModel",
+    example: kitExampleSource("unit-operating-model"),
+  },
+  {
     name: "thermal.unitAirStates",
     summary: "Read the saved EnergyPlus result of one packaged unit. Use `reads: { all: true }` to check the saved inputs against the whole model. `values` has the air leaving each section (dry bulb, wet bulb, humidity ratio, relative humidity, airflow), coil total and sensible, and fan power, by section id and mode: cooling, subcooling, hot_gas_reheat, economizer, heating. Units are SI. A value or mode the run did not give is `null` with its `reason`, never zero. `parts` names the EnergyPlus object behind each section, read from the exported document. `status` is `current`, `out_of_date` (an input changed after the run) or `not_simulated`. Save one with `thermal.runEnergyPlus(ctx, { hvacMode: \"auto\", writeback: true })`. The part type needs its sections (`parts.unitAirPath`). The same record fills the state point sheet.",
     topics: ["thermal", "energyplus", "state points", "air states", "rooftop unit", "packaged unit", "coil", "reheat", "economizer", "fan power", "out of date", "saved result", "simulation result"],
@@ -225,7 +234,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.ventilationResult",
-    summary: "Read the saved CO2 and outdoor airflow of a unit, or the CO2 of a room, from an EnergyPlus run with `ventilation` and `writeback: true`. Each design day has `values` and `hours`. A unit's `values` hold its least, most and mean outdoor airflow, the most its rooms need, hours short of that, hours set by the minimum, free cooling or exhaust, and its sensor against the most crowded room where they differ most. A room's hold its CO2 peak, the clock hour of it and the hours above the run's limit, and the same for the other contaminant. A null value is explained in `reasons`. `status` says when the model changed after the run. Ask for a run with `ventilation: { outdoorCo2Ppm, co2LimitPpm, contaminant, units }`. A unit's control comes from its type (`PartBuilder.ventilationControl`) or its sequence of operation settings, and `units` tries another by mark or id for one run. A CO2 control with no settings, a sensor nobody placed and a unit without an air loop are refused in words. The contaminant's source, outdoor level and limit are inputs. None is built in. Needs licensed review.",
+    summary: "Read the saved CO2 and outdoor airflow of a unit, or the CO2 of a room, from an EnergyPlus run with `ventilation` and `writeback: true`. Each design day has `values` and `hours`. A unit's `values` hold its least, most and mean outdoor airflow, the most its rooms need, hours short of that, hours set by the minimum, free cooling or exhaust, and its sensor against the most crowded room where they differ most. A room's hold its CO2 peak, the clock hour of it and the hours above the run's limit, and the same for the other contaminant. What the rooms need is for the people the run has in them at each step, at each room's Ez for the cool or warm air supplied then. A room that two units bring outdoor air to is split by the supply air each brings, or counted whole for both with a note when the model doesn't say. It uses no occupant diversity (D) and no system ventilation efficiency (Ev), so hours short are not a finding under the code: `mechanical.ventilationMultiZone` works out the code's outdoor air intake. A null value is explained in `reasons`. `status` says when the model changed after the run. Ask for a run with `ventilation: { outdoorCo2Ppm, co2LimitPpm, contaminant, units }`. A unit's control comes from its type (`PartBuilder.ventilationControl`) or its sequence of operation settings, and `units` tries another by mark or id for one run. A CO2 control with no settings, a sensor nobody placed and a unit without an air loop are refused in words. The contaminant's source, outdoor level and limit are inputs. None is built in.",
     topics: ["thermal", "energyplus", "CO2", "carbon dioxide", "ppm", "demand control ventilation", "DCV", "return air sensor", "room CO2 sensor", "outdoor air", "ventilation", "indoor air quality", "IAQ procedure", "contaminant", "formaldehyde", "hours above limit", "saved result", "runEnergyPlus"],
     searchPhrases: ["simulate demand controlled ventilation", "co2 level in a room over the day", "does the return sensor see the crowded room", "outdoor air reset on co2", "simulate a contaminant in energyplus", "energyplus iaq procedure"],
     signature: "ventilationResult(ctx: ScriptContext, unitOrRoom: string | { id: string }): SavedVentilation",
@@ -262,7 +271,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.envelopeCodeLimits",
-    summary: "The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: \"iecc_2021\"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `\"ashrae_90_1_2019\"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Values are for licensed review against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.",
+    summary: "The prescriptive envelope limits a code basis gives for a climate zone: `codeBasis: \"iecc_2021\"` reads IECC 2021 Table C402.1.4 (walls by mass / metal building / metal-framed / wood-framed and other, roofs, floors, slab F-factor, doors), Table C402.4 (fenestration U and SHGC) and C402.4.1 (30 % WWR, 40 % with daylight controls in zones 0 to 6), in the `group_r` or `all_other` column, with the C402.1.3 R-value words; `\"ashrae_90_1_2019\"` gives the 90.1 nonresidential row in the same shape. `clauses` names the tables. Check the values against the adopted edition and its amendments; the Florida Building Code, Energy Conservation is not encoded.",
     topics: ["thermal", "envelope", "iecc", "iecc 2021", "c402", "c402.1.4", "c402.1.3", "c402.4", "group r", "multifamily", "climate zone", "ashrae 90.1", "u-factor", "shgc", "wwr", "mass wall", "code limits", "energy code"],
     signature: "envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const iecc = thermal.envelopeCodeLimits({ codeBasis: "iecc_2021", climateZone: "1A", occupancy: "group_r" });\n    ctx.report("IECC 2021 CZ 1A Group R", { massWall: iecc.wallMaxUIp.mass, roof: iecc.roofMaxUIp.insulation_above_deck, windowU: iecc.windowMaxUIp, shgc: iecc.windowMaxShgc, wwr: iecc.maxWwrPct, clauses: iecc.clauses });\n  },\n});\n`,
@@ -952,6 +961,13 @@ function sharedTypes(): ReadonlyMap<string, PreludeType> {
   }
   preludeTypes = out;
   return out;
+}
+
+let kitTypeIndex: KitTypes | null = null;
+
+/** The same shared types as text, for an answer to carry. Read once, when something first asks. */
+export function kitTypes(): KitTypes {
+  return (kitTypeIndex ??= new KitTypes(KIT_PRELUDE));
 }
 
 /** Utility types whose fields are those of their first argument. */
@@ -1727,7 +1743,7 @@ export interface UnitAirStatesSummary {
 /** A unit's manufacturer ratings for the energy model; capacities are AHRI net. \`heating\` is required. */
 export interface HvacRatings {
   readonly heating: "heat_pump" | "electric_resistance" | "gas" | "hot_water" | "none";
-  readonly coolingBtuh?: number; readonly heatingBtuh?: number; readonly supplementalHeatKw?: number; readonly airflowCfm?: number; readonly outdoorAirCfm?: number;
+  readonly coolingBtuh?: number; readonly heatingBtuh?: number; readonly supplementalHeatKw?: number; readonly airflowCfm?: number; readonly outdoorAirCfm?: number; readonly heatingOutdoorAirCfm?: number;
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
   readonly economizer?: boolean; readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number;
 }
@@ -1773,8 +1789,14 @@ export interface CoolingCapacityRow {
   readonly totalBtuh: number; readonly sensibleBtuh: number; readonly compressorKw?: number;
 }
 /** A reheat mode's table: evaporator and reheat coil together. \`indoorFanW\` as on the stage, for a net table. */
-export interface CoolingModeTableSpec { readonly rows: readonly CoolingCapacityRow[]; readonly indoorFanW?: number | Readonly<Record<number, number>> }
-export interface CoolingCapacityStageSpec extends CoolingModeTableSpec {
+export interface CoolingModeTableSpec {
+  readonly rows: readonly CoolingCapacityRow[]; readonly indoorFanW?: number | Readonly<Record<number, number>>;
+  /** Work out blank cells that can exist, and keep them as estimates. */
+  readonly extrapolateMissing?: boolean;
+  /** For a table printed at one entering dry bulb: the maker's bypass factor at each airflow. */
+  readonly dryBulbCorrection?: { readonly tableDryBulbF: number; readonly bypassFactors: Readonly<Record<number, number>> };
+}
+export interface CoolingCapacityStageSpec extends Omit<CoolingModeTableSpec, "dryBulbCorrection"> {
   /** Supply airflow while this stage runs. */
   readonly airflowCfm: number;
   readonly subcooling?: CoolingModeTableSpec;
@@ -1787,6 +1809,16 @@ export interface CoolingCapacityTableSpec {
   /** Lowest stage first. */
   readonly stages: readonly CoolingCapacityStageSpec[];
 }
+type CoolingCell = { readonly airflowCfm: number; readonly ewbF: number; readonly edbF: number; readonly odbF: number };
+/** One table's cells by where they come from. \`extrapolated\` lists every estimate. */
+export interface CoolingTableCoverage {
+  readonly stage: number; readonly mode: "cooling" | "subcooling" | "hot_gas_reheat";
+  readonly published: number; readonly impossible: number; readonly corrected: number; readonly heldAtTotal: number;
+  readonly correction?: { readonly tableDryBulbF: number; readonly bypassFactors: readonly { readonly airflowCfm: number; readonly factor: number }[] };
+  readonly extrapolated: readonly CoolingCell[];
+  readonly repeatedAirflows: readonly (readonly [number, number])[];
+}
+export interface CoolingTableReport { readonly tables: readonly CoolingTableCoverage[]; readonly notes: readonly string[] }
 /** A part's air pressure drop on its type: inches of water at the airflow it is rated at, or a loss coefficient C. The manufacturer's or the engineer's value. */
 export interface AirPressureDrop { readonly inWc?: number; readonly atCfm?: number; readonly lossCoefficient?: number }
 export type TitleSignatureField = "engineer_name" | "checked_by" | "seal_statement";
@@ -1852,7 +1884,7 @@ export interface PlanVisibilityTag {
 }
 
 export interface PlanVisibilityFinding {
-  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "tags_on_hidden_elements";
+  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements";
   readonly severity: "setting" | "info";
   readonly message: string;
   /** The view setting that changes it. */
@@ -2618,6 +2650,52 @@ export interface ComponentRatingReview {
     readonly coverage: readonly (ComponentResultEvidence & { readonly match: "inside" | "outside"; readonly sample: ComponentSample })[];
   }[];
 }
+export type SpecReferenceCoverage = "complete" | "partial" | "stale";
+export type SpecReferenceStatus = "found" | "missing" | "not_assessed";
+export type SpecCensusOverallStatus = "complete" | "missing_sections" | "not_assessed";
+export interface SpecSheetSection {
+  readonly code?: string; readonly heading: string; readonly paragraphs: readonly string[];
+}
+export interface SpecSheetTableSpec {
+  readonly kind: "spec_sheet"; readonly title: string; readonly columns: 2 | 3 | 4;
+  readonly columnGapMm?: number; readonly maxHeightMm?: number; readonly widthMm?: number;
+  readonly sections: readonly SpecSheetSection[]; readonly graphics?: SheetTableGraphics;
+}
+export interface SpecSourceMeta { readonly id: string; readonly revision: string; readonly digest?: string }
+export interface SpecTocEntry { readonly code: string; readonly title: string; readonly anchor?: string }
+export interface SpecTableOfContents {
+  readonly id: string; readonly revision: string; readonly digest?: string;
+  readonly coverage: SpecReferenceCoverage; readonly coverageNote?: string;
+  readonly expectedRevision?: string; readonly expectedDigest?: string;
+  readonly entries: readonly SpecTocEntry[];
+}
+export interface SpecCitationOccurrence {
+  readonly raw: string; readonly normalizedCode: string; readonly anchor: string;
+  readonly source: "section_code" | "heading" | "paragraph"; readonly sectionIndex: number; readonly paragraphIndex?: number;
+}
+export interface SpecTocOccurrence {
+  readonly raw: string; readonly normalizedCode: string; readonly title: string; readonly anchor: string;
+}
+export interface SpecCensusRow {
+  readonly normalizedCode: string; readonly status: SpecReferenceStatus; readonly rawCodes: readonly string[];
+  readonly citations: readonly SpecCitationOccurrence[]; readonly matchedTocEntries: readonly SpecTocOccurrence[];
+  readonly duplicateVariants: boolean; readonly duplicateTocEntries: boolean; readonly reason: string;
+}
+export interface SpecReferenceCensusReport {
+  readonly status: SpecCensusOverallStatus;
+  readonly spec: { readonly title: string; readonly source: SpecSourceMeta | null; readonly sectionCount: number };
+  readonly reference: {
+    readonly id: string; readonly revision: string; readonly digest: string | null;
+    readonly declaredCoverage: SpecReferenceCoverage; readonly effectiveCoverage: SpecReferenceCoverage;
+    readonly staleReason: string | null; readonly coverageNote: string | null; readonly entryCount: number;
+  };
+  readonly summary: {
+    readonly uniqueCitedCount: number; readonly totalCitationOccurrences: number;
+    readonly foundCount: number; readonly missingCount: number; readonly notAssessedCount: number;
+    readonly duplicateVariantCount: number; readonly duplicateTocCount: number;
+  };
+  readonly rows: readonly SpecCensusRow[]; readonly reasons: readonly string[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface ZoneCeilingAssemblySpec { readonly zoneId: string; readonly expected?: { readonly modelId: string; readonly revision: number } }
 export interface ZoneAssemblySource { readonly id: string; readonly version: number; readonly kind: string }
@@ -3180,6 +3258,27 @@ export type PartParameterReview = { readonly mode: "preview_only"; readonly mode
 export type PartCategory = PartTypeDefinition["category"];
 export type Mechanism = Pick<Extract<NonNullable<PartTypeDefinition["model"]>, { schema: 3 }>, "bodies" | "joints" | "closures">;
 export type PartPosition = NonNullable<PartTypeDefinition["positions"]>[number];
+/** What an add-on's rule lets a part do (\`PartBuilder.behavior\`). \`kind\` is its \`<pack>.<name>\`. */
+export interface PartBehavior { readonly kind: string; readonly [field: string]: unknown }
+/** How a part moves when a person wears it while walking (\`PartBuilder.avatar\`). */
+export interface PartAvatarSpec {
+  /** The wearer's eyes above the part's base. Absent: 1650 mm. */
+  readonly eyeHeight?: Length;
+  /** An angle parameter that follows the wearer's look, up positive. */
+  readonly look?: string;
+  /** Colours of the hands the wearer sees in front of them, as materials: \`#ffd21f\` or one the model has. */
+  readonly hands?: { readonly hand: string; readonly sleeve?: string };
+  /** What it does, by when. Each is one pose held, or several gone through in order and round again. Absent: it glides. */
+  readonly motions?: readonly {
+    /** \`still\`: always, under the others. \`walk\`, \`crouch\`, \`air\` (a jump or a flight). \`use\`: over them all while the wearer reaches for something, so name only the arm. */
+    readonly when: "still" | "walk" | "crouch" | "air" | "use";
+    readonly poses: readonly { readonly name?: string; readonly values: Readonly<Record<string, number>> }[];
+    /** One time round, by the clock. */
+    readonly seconds?: number;
+    /** One time round, by the ground covered. */
+    readonly stride?: Length;
+  }[];
+}
 /** One value a calculation returns (by key: "size_in", "velocity_fpm"). */
 export interface CalcValue { readonly key: string; readonly label: string; readonly value: number | string | boolean | null; readonly unit: string | null }
 /** An issue reported by any calculation, with the basis for the finding. */
@@ -3671,6 +3770,7 @@ export interface RouteSelectionReview {
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly unassessed: readonly string[];
 }
+/** For a hot water return tee use routes.branch with the return system and the hot supply trunk. */
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   insulation?: Extract<EditCommand, { type: "route_run" }>["insulation"] | null;
@@ -3747,6 +3847,7 @@ export interface AlignElementsOptions {
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
 export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
+export interface RoofTypeSpec { readonly id?: string; readonly name: string; readonly thickness?: Measure; readonly values?: Readonly<Record<string, string | number | boolean>> }
 export interface ChainSpec { classId?: string; level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export interface WallSpec { classId?: string; level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export type LockableCategory = string;
@@ -3837,6 +3938,7 @@ export type DoorSwing = "inward" | "outward" | "INWARD" | "OUTWARD";
 export type DoorHanding = "LH" | "RH" | "LHR" | "RHR";
 export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOUBLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_VERTICAL" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single" | "double_vertical" | "double_hung" | "double_horizontal" | "triple_vertical" | "triple_horizontal" | "triple_bottom" | "triple_top" | "triple_left" | "triple_right";
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
+export type RoofOpeningSpec = Omit<FloorOpeningSpec, "floor"> & { roof: string };
 export interface SlabEdgeSpec { id?: string; edge?: number; edges?: number; width: Measure; depth: Measure; profile?: "rectangular" | "tapered"; bottomWidth?: Measure }
 export interface SlabEdgesRead { readonly slabId: string; readonly edges: readonly { readonly edge: number; readonly from: { readonly x: number; readonly y: number }; readonly to: { readonly x: number; readonly y: number }; readonly length: Measure }[]; readonly thickenings: readonly { readonly id: string; readonly profile: "rectangular" | "tapered"; readonly width: Measure; readonly depth: Measure; readonly bottomWidth?: Measure; readonly state: "bound" | "unresolved" | "invalid"; readonly reason?: string; readonly edges: readonly number[]; readonly volume: Measure }[]; readonly slabVolume: Measure; readonly thickeningVolume: Measure; readonly totalVolume: Measure }
 export interface PlanAreaRead { readonly elementId: string; readonly kind: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly holes: readonly (readonly { readonly x: number; readonly y: number }[])[]; readonly grossArea: Measure; readonly holesArea: Measure; readonly netArea: Measure }
@@ -3849,7 +3951,7 @@ export interface MullionSpec { readonly spacing?: Measure | null; readonly width
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
 export interface WideFlangeSpec { readonly name: string; readonly depth: Measure; readonly flangeWidth: Measure; readonly webThickness: Measure; readonly flangeThickness: Measure; readonly weight: Measure; readonly area?: Measure; readonly ix?: Measure; readonly sx?: Measure; readonly source: string }
 export interface BeamBlockout { readonly along: Measure; readonly side: "left" | "right"; readonly length: Measure; readonly depth: Measure }
-export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; pocket?: boolean; glazedLeaf?: boolean; glazingDividers?: GlazingDividers }
+export interface DoorSpec extends OpeningSpec { operation?: DoorOperation; hinge?: "left" | "right"; swing?: DoorSwing; handing?: DoorHanding; fireRating?: string; pocket?: boolean; glazedLeaf?: boolean; glazingDividers?: GlazingDividers; bottomRail?: Measure }
 export interface SectionalDoorSpec extends OpeningSpec { newTypeId?: string; trackRadiusIn: 12 | 15; liftType: "standard" | "high_lift"; highLift?: Measure; sections?: number; operator?: "trolley" | "jackshaft"; operatorSide?: "left" | "right" }
 export interface WindowSpec extends OpeningSpec { partitioning?: WindowPartitioning }
 export type PassageSection = { readonly kind: "space_section"; readonly space: string; readonly from: PlanPoint; readonly to: PlanPoint } | { readonly kind: "door_opening"; readonly opening: string };
@@ -3972,7 +4074,7 @@ export interface DetachViewTemplateOptions {
 }
 export interface ViewTemplateSpec {
   id?: string; name: string; description?: string;
-  viewTypes?: readonly ("floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "detail" | "schedule" | "profile")[];
+  viewTypes?: readonly ("floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "detail" | "schedule" | "profile" | "chart")[];
   locks: readonly ViewTemplateLockKey[];
   discipline?: string; browserGroup?: string; scale?: number; cutHeight?: Measure;
   viewTop?: Measure; viewTopRef?: "associated_level" | "level_above" | "unlimited";
@@ -4258,7 +4360,10 @@ export interface CircuitGraphicsSettingsSpec {
   /** Plan radius in paper mm where space allows. Pass null for automatic rounding. Use setWireChamferRadius to override one span. */
   readonly chamferRadiusMm?: number | null;
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
+  /** Use showCircuits: false, homeRuns: true to keep arrows without branch lines or numbers. */
   readonly showCircuits?: boolean; readonly homeRuns?: boolean; readonly switchLegs?: boolean;
+  /** Set true to draw solid branch lines to switched lights as well as switch legs. Defaults to false. */
+  readonly showSwitchedFixturePower?: boolean;
   readonly switchLegLabels?: boolean; readonly allCopies?: boolean;
   readonly hashMarks?: "off" | "hots_neutral" | "hots_neutral_ground";
   readonly hashMarksOn?: "home_runs" | "home_runs_and_switch_legs" | "all_runs";
@@ -4609,6 +4714,37 @@ export interface ExitWidthReport {
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 /** checks.blockingInputs: one missing input and the results it holds back (firstIds: at most 10, in run order). */
 export interface BlockingInput { readonly input: string; readonly blocks: number; readonly blocksAll: boolean; readonly firstIds: readonly string[]; }
+/** How a person drives a part while walking (\`PartBuilder.drive\`). */
+export interface PartDriveSpec {
+  /** What they get on, as the prompt names it: "Forklift". */
+  readonly name: string;
+  /** The top of the seat, in the part's own frame as drawn (every joint at 0). \`body\` is the moving body it is on, by id: the driver goes up with a platform and round with a cab. */
+  readonly seat: { readonly x?: Length; readonly y?: Length; readonly z: Length; readonly body?: string };
+  /** They stand to drive it, and \`seat\` is where their feet are. Default: they sit. */
+  readonly standing?: boolean;
+  /** Which way is forward, degrees counterclockwise from the part's x axis. Default 90, along its y axis. */
+  readonly forwardDeg?: number;
+  /** How far it goes in a second at full speed. */
+  readonly topSpeed: Length;
+  /** Speed gained each second, as a distance: 2.5 m is 2.5 m/s². */
+  readonly acceleration: Length;
+  /** Degrees it turns in a second at full lock. */
+  readonly turnDegPerSec: number;
+  /** It turns where it stands, as tracks do. Default: it steers only while it rolls. */
+  readonly turnsInPlace?: boolean;
+  /** False: it only goes forward. Default: it reverses, at half its top speed. */
+  readonly reverses?: boolean;
+  /** Joints that extra keys move, each between its parameter's own min and max. \`perSecond\` is a length, or a plain number of degrees for an angle. \`keys\` raise and lower it. Default: R and F, then T and G, Y and H. */
+  readonly controls?: readonly { readonly name: string; readonly param: string; readonly perSecond: Length; readonly keys?: readonly [DriveKey, DriveKey] }[];
+  /** A length parameter it sets to how far it has rolled, round and round between that parameter's min and max: make them whole turns apart, as min 0 and max 2 × π × the radius. A wheel's joint is then the formula rolled / radius * 57.2958. */
+  readonly rolled?: string;
+  /** An angle parameter it sets to how far it is steered: its max at full left, 0 straight ahead, its min at full right. */
+  readonly steered?: string;
+  /** What each of the driver's hands holds while they drive: the sides of a wheel, a pair of levers. Fixed sizes, in the part's own frame as drawn. They go with the body the seat is on. */
+  readonly grips?: { readonly left?: PartGripSpec; readonly right?: PartGripSpec };
+}
+/** Letters a walk leaves free, by the key's place on the keyboard. */
+export type DriveKey = "R" | "F" | "T" | "G" | "U" | "J" | "I" | "K" | "O" | "L" | "Z" | "X" | "V" | "B" | "Y" | "N";
 /** Per missing input, how many results it blocks (most first); top is the one to ask for, null when nothing is missing. */
 export interface BlockingInputsReport { readonly results: number; readonly blocked: number; readonly ready: number; readonly inputs: readonly BlockingInput[]; readonly top: BlockingInput | null; readonly tiedWithTop: readonly string[]; readonly ask: string; }
 /** A part limit PartBuilder.headroom reports on. */
@@ -4616,24 +4752,190 @@ export type PartLimit = "sketches" | "profiles" | "features" | "planes" | "polyg
 /** Each part limit's use, cap and room left; tightest has the smallest share left; summary is one line for a report. */
 /** Values a part moves to, by instance parameter name. \`action\` is what the prompt says will happen: "Open". */
 export interface PartInteractionState { readonly name: string; readonly action?: string; readonly values: Record<string, number | string | boolean> }
+/** Where a person's hand holds what they use, in the part's own frame as drawn. It moves with the interaction's body. \`hook\` needs \`free\`: toward the edge's free side. */
+export interface PartGripSpec {
+  readonly kind: "lever" | "bar" | "push" | "knob" | "press" | "flick" | "hook" | "carry" | (string & {});
+  /** The middle of what is held, or the point touched. On something to climb, one point of it: hands go anywhere along \`along\` from there. */
+  readonly at: readonly [Length, Length, Length];
+  /** Out of its face, toward the person: [0, 1, 0]. */
+  readonly out: readonly [number, number, number];
+  /** The way a bar or an edge runs, or the way a flick pushes. Absent: level. */
+  readonly along?: readonly [number, number, number];
+  /** Toward its free side, away from the hinge. The nearer hand takes it. */
+  readonly free?: readonly [number, number, number];
+  readonly thickness?: Length;
+}
+/** One colour, or an even change from one to another. 0 degrees runs left to right, 90 top to bottom. */
+export type PaintFill = string | { readonly from: string; readonly to: string; readonly angleDeg?: number };
+export interface PaintShapeStyle {
+  readonly fill?: PaintFill; readonly stroke?: string; readonly strokeWidth?: number; readonly opacity?: number;
+  /** Takes away what is under it, so the material's colour shows. */
+  readonly erase?: true;
+}
+/** A mark on a painting, in its pixels: x right, y down from the top left. */
+export type PaintSimpleMark =
+  | (PaintShapeStyle & { readonly kind: "rect"; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly radius?: number; readonly turnDeg?: number })
+  /** x, y is its centre. */
+  | (PaintShapeStyle & { readonly kind: "ellipse"; readonly x: number; readonly y: number; readonly rx: number; readonly ry: number; readonly turnDeg?: number })
+  /** points: x, y, x, y, … */
+  | (PaintShapeStyle & { readonly kind: "path"; readonly points: readonly number[]; readonly closed?: boolean; readonly smooth?: boolean })
+  /** x, y is the middle of the line of text. */
+  | { readonly kind: "text"; readonly text: string; readonly x: number; readonly y: number; readonly height: number; readonly fill: string; readonly bold?: boolean; readonly turnDeg?: number; readonly opacity?: number }
+  /** Dots thrown over a box, the same ones every time for the same seed. */
+  | { readonly kind: "speckle"; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly count: number; readonly seed: number; readonly minSize: number; readonly maxSize: number; readonly colors: readonly string[]; readonly opacity?: number }
+  /** A PNG, JPEG or WebP file this project keeps. contentHash is sha384:<hex> or sha512:<hex> of its bytes. */
+  | { readonly kind: "picture"; readonly picture: { readonly fileId: string; readonly contentHash: string }; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly turnDeg?: number; readonly opacity?: number };
+export type PaintMark = PaintSimpleMark
+  /** Its marks again in columns and rows, dx right and dy down each time. */
+  | { readonly kind: "repeat"; readonly marks: readonly PaintSimpleMark[]; readonly dx: number; readonly dy: number; readonly columns: number; readonly rows: number }
+  /** Its marks again count times, turned evenly round x, y. */
+  | { readonly kind: "ring"; readonly marks: readonly PaintSimpleMark[]; readonly x: number; readonly y: number; readonly count: number; readonly sweepDeg?: number };
+/** 8 to 2048 pixels a side. */
+export interface Painting { readonly width: number; readonly height: number; readonly marks: readonly PaintMark[] }
+/** What is drawn on a material. relief is height (#808080 is flat), roughness is black for polished and white for matt, glow is light on black. */
+export interface MaterialPaint { readonly color?: Painting; readonly relief?: Painting; readonly roughness?: Painting; readonly glow?: Painting }
+/** A finish a part type brings with it (\`PartBuilder.material\`, \`parts.paint\`). */
+export interface PartMaterialSpec extends Omit<RenderingProjectMaterialSpec, "id" | "name" | "provenance"> {
+  /** Lower case letters, digits or underscores: "seat". Solids name it as "part.seat". */
+  readonly id: string;
+  /** Its words from the id when left out. */
+  readonly name?: string;
+}
 /** What a person can do with a part while walking (\`PartBuilder.interaction\`). */
 export interface PartInteractionSpec {
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
-  /** \`use\`: they face it and press E. \`stand\`: their feet come down on it. \`signal\`: a part with the same link value was used. */
-  readonly trigger: "use" | "stand" | "signal" | (string & {});
+  /** \`use\`: they face it and press E. \`stand\`: their feet come down on it. \`signal\`: a part with the same link value was used. \`climb\`: they walk into it and climb it. \`run\`: it goes round its states while the part runs. \`follow\`: it stands in its last state while the part runs, and in its first while it doesn't. */
+  readonly trigger: "use" | "stand" | "signal" | "climb" | "run" | "follow" | (string & {});
   /** The one body this is about. Absent: any of the part. */
   readonly body?: string;
   /** Where the part goes, in order. Each use moves to the next. */
   readonly states?: PartInteractionState[];
+  /** A value a person turns up and down, in place of states. \`param\` is a parameter that moves its joints, or a new name, which moves nothing. */
+  readonly level?: { readonly param: string; readonly min: number; readonly max: number; readonly step: number; readonly start: number; readonly unit?: string };
   readonly seconds?: number;
   /** It goes back to the first state by itself, this long after arriving. */
   readonly returnAfterSeconds?: number;
+  /** It starts to move this long after it is used. */
+  readonly delaySeconds?: number;
+  /** It waits to go back to its first state while a person is this close. */
+  readonly clear?: Length;
+  /** What moves its drawing, by an add-on's id. Absent: the part's own bodies and joints. */
+  readonly mover?: string;
+  /** What that mover needs to know. */
+  readonly how?: Record<string, unknown>;
   /** Throws a person standing on it this high. */
   readonly bounce?: Length;
   /** The text parameter whose value links it to other parts. */
   readonly signal?: string;
+  /** It moves only while the part's circuit is on (a door with a motor). Absent: it moves by hand. */
+  readonly needsSupply?: boolean;
+  /**
+   * What it turns on and off in the model's own links: its switch leg, or on a panel the circuit at \`position\` (without
+   * one, the main). \`off\` names the state that is off. Without it, a breaker or a switch is on where it starts and off
+   * anywhere else, and a thermostat calls anywhere but where it starts.
+   */
+  readonly turns?: { readonly off?: string; readonly position?: number };
+  /** Where a hand takes hold. Absent: worked out from the shape of the body that moves. */
+  readonly grip?: PartGripSpec;
+}
+/** Where a person stands to use a part, for \`parts.grip\`. Points are in the part's own frame as drawn. */
+export interface PartGripQuery {
+  /** The interaction's id. */
+  readonly interaction: string;
+  readonly eye: readonly [Measure | number, Measure | number, Measure | number];
+  /** The point they face. Absent: the middle of what moves. */
+  readonly facing?: readonly [Measure | number, Measure | number, Measure | number];
+  /** Where it is: a state by name (absent: the first), or a level's value (absent: where the part stands). */
+  readonly from?: string | number;
+  /** Which way a level is turned. Absent: up. At its limit it is held as though it went on. */
+  readonly turn?: "up" | "down";
+}
+/** The body a hand moves with, and how it holds it: millimetres in the part's own frame as drawn. */
+export interface InteractionGrip {
+  readonly body: string;
+  readonly grip: { readonly kind: string; readonly at: readonly [Dim, Dim, Dim]; readonly out: readonly [number, number, number]; readonly along?: readonly [number, number, number]; readonly free?: readonly [number, number, number]; readonly thicknessMm?: Dim };
+}
+/** Something placed in the model, or its id. */
+export type UseTarget = string | { readonly id: string };
+
+/** One thing a person walking through the model can do. */
+export interface UseInfo {
+  readonly element: string;
+  readonly mark: string;
+  /** Which of its uses, by id. */
+  readonly use: string;
+  /** What the prompt calls it. */
+  readonly name: string;
+  /** \`use\`: they press E at it. \`stand\`: they step on it. \`signal\`: only a signal works it. \`run\`, \`follow\`: it moves while the element runs. */
+  readonly trigger: string;
+  /** The states each use goes round, in order. */
+  readonly states?: readonly string[];
+  /** The value each use turns, in place of states. */
+  readonly level?: { readonly min: number; readonly max: number; readonly step: number; readonly start: number; readonly unit?: string };
+  readonly seconds?: number;
+  readonly returnAfterSeconds?: number;
+  /** The signal it answers, when that was set on the element or its type. */
+  readonly hears?: string;
+  /** True: it moves only while its element has power. */
+  readonly needsSupply?: boolean;
+  /** What it turns on and off, by name: "P1-3". */
+  readonly turns?: string;
+}
+
+/** What a thing follows: something else in the model, and which of the things people use on it. */
+export interface FollowTarget {
+  readonly element: UseTarget;
+  /** One of its uses, by id. Needed only when it has several. */
+  readonly use?: string;
+  /** A numbered position on it, such as a circuit on a panel. */
+  readonly position?: number;
+}
+
+/** What using something does. A field left out stays as it is; null puts back what its type or add-on says. */
+export interface UseChange {
+  /** False: nobody can use it by hand, though a signal still can. */
+  readonly byHand?: boolean | null;
+  /** What the prompt calls it. */
+  readonly name?: string | null;
+  /** How long it takes to move, 0 to 60. */
+  readonly seconds?: number | null;
+  /** It goes back by itself this long after it is used, 0 to 600 seconds. */
+  readonly returnAfterSeconds?: number | null;
+  /** Using it also works everything that answers this signal. */
+  readonly sends?: string | null;
+  /** It moves when something that sends this signal is used. */
+  readonly hears?: string | null;
+}
+
+/** How a placed part goes along with something else that moves. null puts back what its type or its place says. */
+export interface RideChange {
+  /** What it moves with, in place of the thing it is put on. */
+  readonly on?: UseTarget | null;
+  /** The moving piece all of it goes with: "leaf", "leaf_2", "section_1" from the floor on a door, or a body's id on a part. */
+  readonly piece?: string | null;
+  /** True: it never goes along with anything. */
+  readonly stays?: boolean | null;
+}
+
+export interface UseStep {
+  readonly element: UseTarget;
+  /** Which of its uses. Needed only when it has several. */
+  readonly use?: string;
+  /** The state to go to by name, or the level to turn to. Absent: the next one. */
+  readonly to?: string | number;
+  /** Seconds to let pass after it. */
+  readonly wait?: number;
+}
+
+export interface UseOutcome {
+  /** Everything that was used, moved by a signal or went back by itself, in order. */
+  readonly events: readonly { readonly element: string; readonly use: string; readonly value: number; readonly state?: string; readonly cause: "used" | "peer" | "signal" | "returned" }[];
+  /** Steps that did nothing for want of power, and what is off above them. */
+  readonly stopped: readonly { readonly step: number; readonly element: string; readonly use: string; readonly why: string }[];
+  /** What no longer stands where the model has it. */
+  readonly changed: readonly { readonly element: string; readonly use: string; readonly value: number; readonly state?: string }[];
 }
 export interface PartHeadroom { readonly limits: readonly { readonly limit: PartLimit; readonly used: number; readonly cap: number; readonly left: number }[]; readonly tightest: PartLimit; readonly summary: string; }
 /** A measured verdict and its display focus have separate provenance. Coordinates are in model millimetres. */
@@ -4670,7 +4972,7 @@ export interface ClashCheckSpec {
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
-  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for ceiling air terminals. */
+  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for air terminals and devices made for a ceiling. */
   readonly onlyRules?: readonly string[];
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
@@ -4709,6 +5011,52 @@ export interface CompactClashFinding {
   readonly severityFrom?: "error" | "warning" | "info";
   readonly setBy?: readonly ("firm" | "project" | "session")[];
 }
+/** What a person turns on or off: a switch or a thermostat, a panel's main, or with \`position\` one of its circuits. */
+export interface EffectHandleRef {
+  /** The placed part, or its id. */
+  readonly part: string | PlacedPart;
+  /** A circuit number on a panel. Absent: the part's switch or main. */
+  readonly position?: number;
+  /** One of the things people use on it, by the id \`use.list\` gives, in place of a position. */
+  readonly use?: string;
+}
+
+export interface EffectStep extends EffectHandleRef {
+  readonly turn: "on" | "off";
+}
+
+export interface EffectHandleInfo {
+  readonly part: string;
+  readonly mark: string;
+  /** The circuit numbers it takes on a panel. */
+  readonly positions?: readonly number[];
+  /** "Circuit 3", "Main", "Switch a". */
+  readonly name: string;
+  /** What the circuit is for, as its description says. */
+  readonly note?: string;
+  /** The use that works it, for \`use.play\`. */
+  readonly use?: string;
+}
+
+export interface EffectPart {
+  readonly part: string;
+  readonly mark: string;
+}
+
+export interface EffectPartState extends EffectPart {
+  readonly running: boolean;
+  /** False without power. A part switched off at the wall still has its supply. */
+  readonly supplied: boolean;
+  /** What is off above it, by name. Empty while it runs. */
+  readonly because: readonly string[];
+}
+
+export interface EffectOutcome {
+  /** Parts that ended up different from how the model starts. */
+  readonly changed: readonly EffectPartState[];
+  /** Links the model leaves open, and what to add. */
+  readonly unstated: readonly string[];
+}
 export interface StraightSlider {
   format: "mutiny.straight-slider.v1";
   parent: { partId: string; frame: string };
@@ -4732,6 +5080,332 @@ export interface StraightSliderAttachment {
   from: StraightSlider["from"];
   to: StraightSlider["to"];
   parked: string;
+}
+/** A saved game as data, every part and place by the game's own name for it. */
+export interface WalkGame {
+  readonly version: 1;
+  readonly title: string;
+  /** What each name stands for in this model. Null: still to be filled in. The rest of the game says nothing about the model. */
+  readonly bindings: {
+    readonly levels?: Readonly<Record<string, string | null>>;
+    readonly parts?: Readonly<Record<string, string | null>>;
+    readonly places?: Readonly<Record<string, { readonly level?: string; readonly part?: string; readonly x: number; readonly y: number; readonly z?: number; readonly radiusMm?: number; readonly sizeMm?: { readonly x: number; readonly y: number }; readonly turnDeg?: number } | null>>;
+    readonly aisles?: readonly { readonly level?: string; readonly part?: string; readonly points: readonly { readonly x: number; readonly y: number; readonly z?: number }[] }[];
+  };
+  readonly roles: readonly { readonly id: string; readonly name: string; readonly start: string }[];
+}
+/** A name in the game's \`parts\`, a placed part, or a placed element's id. */
+export type GamePart = string | PlacedPart;
+/** How far sound carries to whoever stands there: voices in a meeting, when they fade with distance, and the game's own sounds. Voices never fade out altogether. */
+export interface GameHearing {
+  /** This close, it is at full volume. Default 3 m; 0.5 to 100 m. */
+  readonly fullWithin?: Measure;
+  /** From here on, voices are at their quietest and the game's sounds are gone. More than \`fullWithin\`. Default 30 m; 1 to 500 m. */
+  readonly faintFrom?: Measure;
+}
+/** A place on a floor, and how much of it counts as there. */
+export interface GamePlace {
+  readonly x: Measure;
+  readonly y: Measure;
+  /** Above the floor. */
+  readonly z?: Measure;
+  /** Default: the game's level. */
+  readonly level?: string;
+  /** Measure from this part instead, turning with it. */
+  readonly part?: GamePart;
+  /** How near counts as there. Default 800 mm. */
+  readonly radius?: Measure;
+  /** A rectangle about the point instead of a circle. */
+  readonly size?: { readonly x: Measure; readonly y: Measure };
+  /** The way a person put here faces and a rectangle turns, counterclockwise from east. */
+  readonly turnDeg?: number;
+  /** For whoever stands here, in place of the game's. Where two overlap, the smaller place's holds. */
+  readonly hearing?: GameHearing;
+}
+/** A name in the game's \`places\`, or a place. */
+export type GameAt = string | GamePlace;
+/** An add-on's own kind, \`<pack>.<name>\`, with its own fields. */
+export interface GameAddedWord {
+  readonly kind: \`\${string}.\${string}\`;
+  readonly [field: string]: unknown;
+}
+/** What sets a rule off. A role left out: anyone. */
+export type GameWhen =
+  | { readonly kind: "begin" }
+  /** Someone used a part by hand. \`state\`: only when that left it there. */
+  | { readonly kind: "used"; readonly part: GamePart; readonly interaction?: string; readonly state?: string; readonly role?: string }
+  /** A part went to a state, whatever sent it there. */
+  | { readonly kind: "state"; readonly part: GamePart; readonly interaction: string; readonly state: string }
+  /** A dial (a thermostat, a dimmer) was turned to a value in the range, whatever turned it. */
+  | { readonly kind: "reading"; readonly part: GamePart; readonly interaction: string; readonly atLeast?: number; readonly atMost?: number }
+  | { readonly kind: "enter"; readonly place: GameAt; readonly role?: string }
+  | { readonly kind: "leave"; readonly place: GameAt; readonly role?: string }
+  /** This long after the start. \`every\`: and again each time that long has passed. */
+  | { readonly kind: "timer"; readonly seconds: number; readonly every?: boolean }
+  /** A counter came into the range. \`score\` is one. */
+  | { readonly kind: "counter"; readonly counter: string; readonly atLeast?: number; readonly atMost?: number }
+  | { readonly kind: "pick"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "drop"; readonly part: GamePart; readonly role?: string; readonly place?: GameAt }
+  | { readonly kind: "done"; readonly objective: string }
+  | GameAddedWord;
+/** What must hold. \`not\` turns it round. A role left out: whoever set the rule off, or anyone when nobody did. */
+export type GameIf =
+  | { readonly kind: "counter"; readonly counter: string; readonly atLeast?: number; readonly atMost?: number; readonly not?: boolean }
+  | { readonly kind: "state"; readonly part: GamePart; readonly interaction: string; readonly state: string; readonly not?: boolean }
+  | { readonly kind: "reading"; readonly part: GamePart; readonly interaction: string; readonly atLeast?: number; readonly atMost?: number; readonly not?: boolean }
+  | { readonly kind: "holds"; readonly part: GamePart; readonly role?: string; readonly not?: boolean }
+  /** This role set the rule off. */
+  | { readonly kind: "role"; readonly role: string; readonly not?: boolean }
+  | { readonly kind: "inside"; readonly place: GameAt; readonly role?: string; readonly not?: boolean }
+  | { readonly kind: "done"; readonly objective: string; readonly not?: boolean }
+  | GameAddedWord;
+/** What happens. */
+export type GameDo =
+  /** Send a part to a state, or turn a dial \`to\` a value. Neither: on to its next. */
+  | { readonly kind: "set"; readonly part: GamePart; readonly interaction: string; readonly state?: string; readonly to?: number }
+  /** Add to a counter, or set it. \`score\` is one. */
+  | { readonly kind: "count"; readonly counter: string; readonly by?: number; readonly to?: number }
+  /** Words on the screen, or standing at a place. */
+  | { readonly kind: "say"; readonly text: string; readonly seconds?: number; readonly place?: GameAt }
+  /** chime, bell, click, buzzer, alarm, cheer, or the https address of a sound. */
+  | { readonly kind: "sound"; readonly sound: string; readonly place?: GameAt }
+  /** Put someone somewhere else at once. A role left out: whoever set the rule off. */
+  | { readonly kind: "move"; readonly place: GameAt; readonly role?: string }
+  /** End the game. Lost, unless \`won\`. */
+  | { readonly kind: "end"; readonly won?: boolean }
+  | GameAddedWord;
+/** What an NPC does with no objective to work on, one after another and then again: a way to move, or anything a rule can do. Not a part type's \`behaviors\` (PartBuilder.behavior): those say what the part itself is made for, in any walk. */
+export type GameActivity =
+  | { readonly kind: "patrol"; readonly places: readonly GameAt[] }
+  /** Without \`seconds\`, for good. \`near\`: default 1.5 m. */
+  | { readonly kind: "follow"; readonly role: string; readonly near?: Measure; readonly seconds?: number }
+  /** Walk ahead through someone's objectives, as far as the first they haven't done. */
+  | { readonly kind: "lead"; readonly role: string }
+  | { readonly kind: "wait"; readonly seconds: number }
+  /** Go to a part and use it by hand, as far as its locks allow. */
+  | { readonly kind: "use"; readonly part: GamePart; readonly interaction: string; readonly state?: string }
+  /** Go to an item and pick it up. */
+  | { readonly kind: "pick"; readonly part: GamePart }
+  /** Set down what they carry, here or at a place. */
+  | { readonly kind: "drop"; readonly place?: GameAt }
+  | GameDo;
+export interface GameRoleSpec {
+  /** What the rest of the game calls it: letters, digits, \`-\` and \`_\`. */
+  readonly id: string;
+  readonly name: string;
+  /** Where they begin. A person who takes the role is put there. */
+  readonly start: GameAt;
+  /** The part type they are drawn as: the id of one with an avatar, the model's own or a built-in. */
+  readonly avatar?: string;
+  /** How far its NPC walks in a second. Default 1.4 m. */
+  readonly speedPerSecond?: Measure;
+  /** Never played by a person. */
+  readonly npc?: boolean;
+  /** How many people can play it at once, up to 32. They share its objectives. Default 1. */
+  readonly many?: number;
+  readonly does?: readonly GameActivity[];
+}
+export interface GameItemSpec {
+  readonly part: GamePart;
+  /** What people read. Default: the part's mark. */
+  readonly name?: string;
+  /** Where people stand to pick it up. Default: at the part. */
+  readonly at?: GameAt;
+  /** While one person carries it, everyone counts as holding it. */
+  readonly team?: boolean;
+}
+export interface GameStepSpec {
+  readonly id: string;
+  /** What to do, as the player reads it. */
+  readonly label: string;
+  readonly role: string;
+  readonly points?: number;
+  /** Objectives, any role's, to finish first. Each must be earlier in the list. */
+  readonly after?: readonly string[];
+  /** Done later than this after it opened, it counts as late. */
+  readonly withinSeconds?: number;
+  /** What being late costs. */
+  readonly latePoints?: number;
+}
+export type GameObjectiveSpec =
+  | (GameStepSpec & { readonly kind: "reach"; readonly at: GameAt })
+  | (GameStepSpec & {
+      readonly kind: "use";
+      readonly part: GamePart;
+      /** One of the part's interactions, by id. */
+      readonly interaction: string;
+      /** The state to leave it in, by name. Default: any use counts. */
+      readonly state?: string;
+      /** Where a person stands to use it. Default: at the part. */
+      readonly at?: GameAt;
+    })
+  | (GameStepSpec & {
+      readonly kind: "bring";
+      /** One of the game's items. */
+      readonly part: GamePart;
+      readonly at: GameAt;
+      /** Set down this far above the floor there. */
+      readonly height?: Measure;
+    })
+  | (GameStepSpec & { readonly kind: "stay"; readonly at: GameAt; readonly seconds: number })
+  /** Done when one of these happens and all of \`if\` hold. Only a person can do it. */
+  | (GameStepSpec & { readonly kind: "event"; readonly when: GameWhen | readonly GameWhen[]; readonly if?: readonly GameIf[]; readonly at?: GameAt });
+/** Costs points each time it happens. What an NPC does never counts. */
+export interface GamePenaltySpec {
+  readonly id: string;
+  readonly label: string;
+  readonly points: number;
+  readonly role?: string;
+  readonly when: GameWhen | readonly GameWhen[];
+  readonly if?: readonly GameIf[];
+}
+/** A part that can be used by hand only while all of \`if\` hold. Rules still move it. */
+export interface GameLockSpec {
+  readonly part: GamePart;
+  /** Default: anything the part does. */
+  readonly interaction?: string;
+  readonly if: readonly GameIf[];
+  /** What someone it refuses reads. Default: Locked. */
+  readonly say?: string;
+}
+export interface GameCounterSpec {
+  readonly id: string;
+  /** Shown while playing. Default: kept quiet. */
+  readonly label?: string;
+  readonly start?: number;
+  /** Each person has their own. Default: one for everybody. */
+  readonly each?: boolean;
+}
+/** When any of \`when\` happens and all of \`if\` hold, do each of \`do\` in order. */
+export interface GameRuleSpec {
+  /** Default: rule-1, rule-2, … */
+  readonly id?: string;
+  readonly when: GameWhen | readonly GameWhen[];
+  readonly if?: readonly GameIf[];
+  readonly do: GameDo | readonly GameDo[];
+  /** Wait this long first. \`if\` is read when the wait is over. */
+  readonly afterSeconds?: number;
+  /** Only this many times in a play. */
+  readonly times?: number;
+}
+export interface GameSpec {
+  /** The 3D view that holds the game. Saving to a view that exists replaces its game and keeps its camera. */
+  readonly id?: string;
+  /** The view's name. */
+  readonly name: string;
+  /** What players read. Default: the view's name. */
+  readonly title?: string;
+  readonly intro?: string;
+  /** The level places are on when they don't say. */
+  readonly level: string;
+  /** Names for parts, to use anywhere the game says a part, and to fill in again in another project. */
+  readonly parts?: Readonly<Record<string, string | PlacedPart>>;
+  /** Names for places. */
+  readonly places?: Readonly<Record<string, GamePlace>>;
+  readonly timeLimitSeconds?: number;
+  /** Each role's objectives open one at a time, in list order. */
+  readonly ordered?: boolean;
+  /** Added for every whole second left on the clock when it is won. */
+  readonly pointsPerSecondLeft?: number;
+  /** How far voices and the game's sounds carry. Default: voices as people talking in a building, and sounds 40 m. */
+  readonly hearing?: GameHearing;
+  readonly counters?: readonly GameCounterSpec[];
+  /** Each person has a score of their own. Default: one score for everybody. */
+  readonly scoreEach?: boolean;
+  readonly roles: readonly GameRoleSpec[];
+  readonly items?: readonly GameItemSpec[];
+  /** When all are done the game is won. */
+  readonly objectives?: readonly GameObjectiveSpec[];
+  readonly penalties?: readonly GamePenaltySpec[];
+  readonly locks?: readonly GameLockSpec[];
+  readonly rules?: readonly GameRuleSpec[];
+  /** Lines NPCs walk along, joined where they meet or cross. Default: straight from place to place, through anything between. */
+  readonly aisles?: readonly (readonly GamePlace[])[];
+}
+/** \`games.reuse\`: a game from anywhere, with its names filled in for this model. */
+export interface GameReuseSpec {
+  readonly id?: string;
+  readonly name: string;
+  /** What \`games.data\` returned. */
+  readonly game: WalkGame;
+  /** A level for each of the game's level names. */
+  readonly levels?: Readonly<Record<string, string>>;
+  readonly parts?: Readonly<Record<string, string | PlacedPart>>;
+  readonly places?: Readonly<Record<string, GamePlace>>;
+}
+export interface GameInfo {
+  /** The 3D view's id. */
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly timeLimitSeconds?: number;
+  readonly roles: readonly { readonly id: string; readonly name: string }[];
+  readonly objectives: readonly { readonly id: string; readonly label: string; readonly role: string; readonly kind: string }[];
+  readonly rules: readonly string[];
+  /** The game's names with nothing behind them, in this model or in what the script reads. What needs them never happens. */
+  readonly missing: readonly string[];
+}
+export interface WalkGameObjectiveStatus {
+  readonly id: string;
+  readonly role: string;
+  readonly label: string;
+  /** waiting: something before it isn't done. */
+  readonly state: "waiting" | "open" | "done";
+  readonly late: boolean;
+  /** How much of a \`stay\` is done, 0 to 1. */
+  readonly progress: number;
+  readonly openedAtSeconds: number | null;
+  readonly doneAtSeconds: number | null;
+  /** Why it can't be done as things stand, in words: a door that has no such state, a lock, a name with nothing behind it. */
+  readonly stuck?: string;
+}
+export interface WalkGameRoleReport {
+  readonly id: string;
+  readonly name: string;
+  readonly npc: boolean;
+  readonly walkedMm: number;
+  readonly walkingSeconds: number;
+  /** Time spent in a \`stay\`. */
+  readonly workingSeconds: number;
+  /** Time with no objective open. */
+  readonly waitingSeconds: number;
+  readonly done: number;
+  readonly objectives: number;
+}
+export interface WalkGameStatus {
+  readonly title: string;
+  readonly phase: "playing" | "complete" | "lost" | "time_up";
+  readonly score: number;
+  readonly elapsedSeconds: number;
+  /** Null without a time limit. */
+  readonly secondsLeft: number | null;
+  readonly objectives: readonly WalkGameObjectiveStatus[];
+  readonly roles: readonly WalkGameRoleReport[];
+  readonly penalties: readonly { readonly id: string; readonly label: string; readonly points: number; readonly times: number }[];
+  /** What each person carries, by role. One of several in a role goes by the role and a number. */
+  readonly carrying: Readonly<Record<string, string>>;
+  /** Each person's own score and counters, for a game that keeps them apart. \`score\` and \`counters\` are then everyone's together. */
+  readonly each?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly counters: readonly { readonly id: string; readonly label?: string; readonly value: number }[];
+  /** stopped: it kept setting itself off, so it was switched off for the rest of the play. */
+  readonly rules: readonly { readonly id: string; readonly fired: number; readonly stopped: boolean }[];
+  /** The game's names with nothing behind them in this model. */
+  readonly missing: readonly string[];
+}
+interface WalkGamePoint { readonly x: number; readonly y: number; readonly z: number }
+export type WalkGameLogEntry = { readonly atSeconds: number } & (
+  | { readonly type: "state"; readonly partId: string; readonly interaction: string; readonly state: string }
+  | { readonly type: "pick"; readonly role: string; readonly partId: string }
+  | { readonly type: "drop"; readonly role: string; readonly partId: string; readonly at: WalkGamePoint }
+  | { readonly type: "done"; readonly role: string; readonly objectiveId: string; readonly points: number; readonly late: boolean }
+  | { readonly type: "penalty"; readonly role: string | null; readonly penaltyId: string; readonly points: number }
+  | { readonly type: "say"; readonly text: string; readonly seconds: number; readonly at?: WalkGamePoint; readonly role?: string }
+  | { readonly type: "sound"; readonly sound: string; readonly at?: WalkGamePoint }
+  | { readonly type: "move"; readonly role: string; readonly at: WalkGamePoint; readonly turnDeg?: number }
+  | { readonly type: "finished"; readonly phase: "complete" | "lost" | "time_up" });
+export interface WalkGameSimulation extends WalkGameStatus {
+  /** What happened, in order. The first 500. */
+  readonly log: readonly WalkGameLogEntry[];
 }
 export interface SliderPlacement { readonly position: { readonly x: number; readonly y: number }; readonly offsetMm: number; readonly rotationDeg: number; }
 export type SavedSliderProblem = SliderProblem | { readonly reason: "invalid-attachment" | "cyclic-relation" | "nested-relation" | "occupied-parent-frame"; readonly partId: string };
@@ -4773,6 +5447,8 @@ export interface ClashReport {
   /** With ids: "near" (default) or "involving", how many were given, and ids the model doesn't have. */
   readonly ids?: { readonly match: "near" | "involving"; readonly given: number; readonly notFound?: readonly string[] };
   readonly turned_off?: readonly { readonly rule: string; readonly title: string; readonly setBy: "firm" | "project"; readonly note?: string }[];
+  /** Rules named in onlyRules that did not run, with why (nothing for them in this model, or types leaves them out), so a 0 there is not a pass. */
+  readonly not_run?: readonly { readonly rule: string; readonly title: string; readonly reason: string }[];
   /** Check types that could not run on part of the scope (walls with no named junction), so a 0 there is not a pass. */
   readonly not_checked?: readonly { readonly type: string; readonly count: number; readonly message: string; readonly elementIds: readonly string[] }[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
@@ -4838,6 +5514,31 @@ export interface OpenEndsSpec {
   readonly domains?: readonly ("duct" | "pipe" | "electrical")[];
   readonly includeIntentional?: boolean;
 }
+export interface PartInventorySpec {
+  /** Restrict the comparison to an exact part category when trades share a mark. */
+  readonly category?: string;
+  readonly by: "mark" | "typeId";
+  /** One row per exact key. List one system kind per required connector, repeating it for multiple ports. */
+  readonly rows: readonly { readonly key: string; readonly quantity: number; readonly services: readonly string[] }[];
+}
+
+export interface PartInventoryReport {
+  readonly category?: string;
+  readonly phaseId: string;
+  readonly by: "mark" | "typeId";
+  readonly matches: boolean;
+  readonly rows: readonly {
+    readonly key: string;
+    readonly expected: number;
+    readonly placed: number;
+    readonly matches: boolean;
+    /** Number of placed parts missing at least one requested port. */
+    readonly deficient: number;
+    /** First five affected parts in this group, with the exact missing system kinds. */
+    readonly missing: readonly { readonly partId: string; readonly services: readonly string[] }[];
+  }[];
+}
+
 export interface OpenEndsReport {
   readonly scope: "touched" | "level" | "all";
   readonly total: number;
@@ -6076,11 +6777,17 @@ export interface SizeDuctsSpec {
   readonly system?: string; readonly segments?: readonly string[]; readonly cfm?: number; readonly shape?: "rect" | "round";
   readonly systemKind?: string; readonly holdHeight?: Measure | number;
   readonly frictionInPer100Ft?: number; readonly maxVelocityFpm?: number; readonly maxAspectRatio?: number;
-  readonly apply?: boolean; readonly strict?: boolean; readonly idPrefix?: string;
+  readonly apply?: boolean;
+  /** With apply: stop the run on the first resize the model refuses, instead of leaving that segment as it is and listing it in skipped (default false). */
+  readonly strict?: boolean;
+  readonly idPrefix?: string;
 }
 export interface SizeDuctsResult {
+  /** applied: at least one segment was resized. An apply can be partial: compare appliedCount with the changed segments, and read skipped. */
   readonly systemId: string | null; readonly applied: boolean; readonly appliedCount: number;
-  readonly segments: readonly { readonly segmentId: string | null; readonly cfm: number; readonly shape: "rect" | "round"; readonly current: RunSize | null; readonly suggested: RunSize; readonly changed: boolean; readonly applied: boolean; readonly velocityFpm: number | null; readonly frictionInPer100Ft: number | null }[];
+  /** holdHeight: the depth held, mm (null: none). heightHeld false: no width at that depth meets the criteria, so suggested is the least sheet metal at any depth; note says so. */
+  readonly segments: readonly { readonly segmentId: string | null; readonly cfm: number; readonly shape: "rect" | "round"; readonly current: RunSize | null; readonly suggested: RunSize; readonly changed: boolean; readonly applied: boolean; readonly velocityFpm: number | null; readonly frictionInPer100Ft: number | null; readonly holdHeight: number | null; readonly heightHeld: boolean | null; readonly note?: string }[];
+  /** Segments not sized or not resized, and why. With apply, the run's report lists them too. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
 }
 export interface AirBalanceSpec { readonly scope?: "model" | "level" | "zone"; readonly level?: string; readonly zoneId?: string; readonly system?: string }
@@ -6742,6 +7449,8 @@ export interface VentilationMultiZoneResult {
   readonly occupantDiversity: { readonly value: number; readonly stored: number; readonly reason: string; readonly used: boolean } | null;
   readonly supplyCases: { readonly cooling: VentilationSupplyCase; readonly heating: VentilationSupplyCase; readonly governing: "cooling" | "heating" } | null;
   readonly unitComparison: string;
+  readonly heatingOutdoorAir: { readonly outdoorAirCfm: number; readonly requiredCfm: number | null; readonly comparison: string; readonly marginCfm: number | null } | null;
+  readonly zoningNotes: readonly string[];
   readonly conflicts: readonly string[];
   readonly recirculation: VentilationRecirculationCheck | null;
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
@@ -6754,7 +7463,7 @@ export interface JustifiedValue { readonly value: number; readonly reason: strin
 /** Ez for cool and for warm supply air, 0.5 to 1.2. null clears one. */
 export interface AirDistributionSpec { readonly cooling?: JustifiedValue | null; readonly heating?: JustifiedValue | null }
 export interface VentilationRecirculationCheck {
-  readonly status: "not_applicable" | "within" | "over";
+  readonly status: "not_applicable" | "within" | "over" | "unknown";
   readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
 }
 export type ConcentrationUnit = "ug/m3" | "ppm" | "ppb";
@@ -6893,6 +7602,128 @@ export interface IndoorAirQualityReport {
   /** What every reader must see beside either result, the code official's acceptance first. */
   readonly notes: readonly string[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
+}
+/** A coefficient with its source, or \`assumed: true\` when nobody has confirmed it. The result and the schedule name assumed ones. */
+export type SourcedValue<T = number> = { readonly value: T; readonly source: string } | { readonly value: T; readonly assumed: true };
+
+export interface FabricDuctBodySpec {
+  readonly diameter: Measure;
+  /** From the inlet to the closed end. */
+  readonly length: Measure;
+  readonly cfm: number;
+  /** Absolute roughness of the cloth, as a length. */
+  readonly roughness: SourcedValue<Measure>;
+  /** Part of the lost velocity pressure that returns as static pressure, 0 to 1. Left out: 1, named as assumed. */
+  readonly staticRegain?: SourcedValue;
+  /** Cloth permeability, CFM per ft² at 0.5 in. w.g. Leave out for cloth that passes no air. */
+  readonly clothPermeability?: SourcedValue;
+  /** Of the site. Left out: sea level. */
+  readonly altitude?: Measure;
+  /** Air inside the duct. Left out: 68 °F. */
+  readonly airTemperature?: Measure;
+}
+
+export interface FabricDuctRowSpec {
+  readonly name?: string;
+  /** Clock position looking from the inlet to the closed end: 6 is straight down, 12 is up. */
+  readonly clock: number;
+  readonly outlet: "orifice" | "nozzle" | "micro_perforation";
+  readonly diameter: Measure;
+  readonly dischargeCoefficient: SourcedValue;
+  /** Give count or spacing. Outlets sit centered in equal bays from start to end. */
+  readonly count?: number;
+  readonly spacing?: Measure;
+  /** From the inlet. Left out: the whole length. */
+  readonly start?: Measure;
+  readonly end?: Measure;
+  /** For throw and air speed: the centerline velocity constant K, and the area it was published with (the open hole, or Cd times it). */
+  readonly jet?: { readonly constant: SourcedValue; readonly area: "free" | "effective"; readonly temperatureConstant?: SourcedValue };
+}
+
+export interface FabricDuctSpec extends FabricDuctBodySpec {
+  /** The placed fabric duct, an air terminal. It takes the airflow, the static pressure and the results. Leave out to calculate only. */
+  readonly part?: string | PlacedPart;
+  /** Its duct connector. Left out: the only one it has. */
+  readonly port?: string;
+  /** Static pressure available at the inlet, a measure or in. w.g. */
+  readonly staticPressure?: Measure | number;
+  readonly rows: readonly FabricDuctRowSpec[];
+  /** The speed throw is measured to. */
+  readonly terminalVelocity?: Measure;
+  /** Bottom of the duct above the floor. */
+  readonly bottomHeight?: Measure;
+  /** Height above the floor to report the air speed at. */
+  readonly speedAtHeight?: Measure;
+  /** Cool and warm air. Worked out for outlets pointing straight down or up. */
+  readonly conditions?: readonly { readonly name: string; readonly supply: Measure; readonly room: Measure }[];
+}
+
+export interface FabricDuctRowResult {
+  readonly name: string;
+  readonly clock: number;
+  readonly outlet: "orifice" | "nozzle" | "micro_perforation";
+  readonly diameterIn: number;
+  readonly count: number;
+  readonly spacingIn: number;
+  readonly cfm: number;
+  readonly minCfm: number;
+  readonly maxCfm: number;
+  /** Largest less smallest outlet, over the average. */
+  readonly unevennessPct: number;
+  readonly outlets: readonly { readonly atFt: number; readonly staticInWc: number; readonly cfm: number; readonly velocityFpm: number }[];
+  readonly oneOutletThrowFt: number | null;
+  /** With the row's neighbouring jets merged. */
+  readonly rowThrowFt: number | null;
+  readonly distanceToHeightFt: number | null;
+  readonly oneOutletSpeedAtHeightFpm: number | null;
+  readonly rowSpeedAtHeightFpm: number | null;
+  /** One outlet on its own. Null: no published equation, or no height given. */
+  readonly conditions: readonly { readonly name: string; readonly speedAtHeightFpm: number | null; readonly stopsAtFt: number | null }[];
+}
+
+export interface FabricDuctResult {
+  readonly inletStaticInWc: number;
+  readonly endStaticInWc: number;
+  readonly averageStaticInWc: number;
+  readonly inletVelocityFpm: number;
+  readonly inletVelocityPressureInWc: number;
+  readonly outletCfm: number;
+  readonly clothCfm: number;
+  readonly unevennessPct: number;
+  /** At \`staticPressure\`. */
+  readonly airflowAtStaticCfm: number | null;
+  readonly rows: readonly FabricDuctRowResult[];
+  readonly profile: readonly { readonly atFt: number; readonly staticInWc: number; readonly cfm: number }[];
+  readonly assumed: readonly string[];
+  /** What was written, and the duct run's airflow next to it. Null without \`part\`. */
+  readonly placed: { readonly partId: string; readonly port: string; readonly upstream: { readonly segmentId: string; readonly cfm: number } | null } | null;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly citations: readonly string[];
+}
+
+export interface FabricDuctOutletsSpec extends FabricDuctBodySpec {
+  readonly staticPressure: Measure | number;
+  /** One row of equal outlets at each clock position. */
+  readonly clocks: readonly number[];
+  readonly dischargeCoefficient: SourcedValue;
+  /** Give this to find how many outlets. */
+  readonly outletDiameter?: Measure;
+  /** Give this to find their size. */
+  readonly outletsPerRow?: number;
+  readonly start?: Measure;
+  readonly end?: Measure;
+}
+
+export interface FabricDuctOutletsResult {
+  readonly outletsPerRow: number;
+  readonly outletCount: number;
+  readonly outletDiameterIn: number;
+  readonly spacingIn: number;
+  readonly inletStaticInWc: number;
+  readonly unevennessPct: number;
+  readonly assumed: readonly string[];
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
+  readonly citations: readonly string[];
 }
 export type OctaveBandHz = 63 | 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000;
 /** Decibels by band. Leave a band out where the source gives none: it is withheld, never guessed. */
@@ -8056,9 +8887,13 @@ export interface HvacCoolingTableRow {
     readonly referenceGrossTotalBtuh: number; readonly referenceSensibleHeatRatio: number; readonly referenceCop: number | null;
     /** Published points where the unit heats the air; EnergyPlus holds them at zero sensible. */
     readonly pointsBelowZeroSensible: number;
+    /** The most heating EnergyPlus leaves out at one of those points, and where. */
+    readonly mostHeatingLeftOut?: { readonly btuh: number; readonly at: { readonly airflowCfm: number; readonly ewbF: number; readonly edbF: number; readonly odbF: number } };
     /** The fit's error over every published point. In a reheat mode the sensible error is a percent of the published total. */
     readonly residual: { readonly points: number; readonly totalMaxPct: number; readonly totalMeanPct: number; readonly sensibleMaxPct: number; readonly sensibleMeanPct: number; readonly worstAt: { readonly airflowCfm: number; readonly ewbF: number; readonly edbF: number; readonly odbF: number } };
   }[];
+  /** Present when some of a table isn't printed by the maker, or two airflows repeat. */
+  readonly coverage?: readonly CoolingTableCoverage[];
   /** \`limits\` says what EnergyPlus's reheat coil leaves out, or why the modes are not simulated. */
   readonly dehumidification?: { readonly modes: readonly ("subcooling" | "hot_gas_reheat")[]; readonly simulated: boolean; readonly setpointRhPct: number | null; readonly setpointFrom: string; readonly limits: readonly string[] };
 }
@@ -8070,6 +8905,15 @@ export interface HvacEquipmentRow {
   /** "AirLoopHVAC:UnitarySystem", "ZoneHVAC:PackagedTerminalAirConditioner", … */
   readonly systemObject?: string; readonly systemName?: string; readonly airLoopName?: string;
   readonly terminals?: readonly { readonly zoneName: string; readonly object: string; readonly name: string; readonly airflow: HvacSizingRow }[];
+  /** Supply airflow the model states for a zone on its air loop, m³/s, by zone name. */
+  readonly zoneSupplyM3PerS?: Readonly<Record<string, number>>;
+  /**
+   * The room that runs a unit serving several. In order: the thermostat or room temperature sensor linked to it
+   * (\`controls.link\`, directly or through a shared panel); the only unlinked thermostat in its rooms, or with no
+   * thermostat the only unlinked sensor; the largest design cooling load; the largest floor area. Linked sensors in
+   * several rooms: load, then area, choose among those rooms. A thermostat linked only to other equipment never counts.
+   * \`controlZoneDetail\` says what decided.
+   */
   readonly controlZone?: string; readonly controlZoneBasis?: "thermostat" | "largest_design_cooling_load" | "largest_floor_area" | "only_zone"; readonly controlZoneDetail?: string;
   readonly heating?: { readonly type: HvacRatings["heating"]; readonly from: string };
   readonly sizing?: { readonly coolingCapacity?: HvacSizingRow; readonly heatingCapacity?: HvacSizingRow; readonly airflow: HvacSizingRow; readonly coolingEfficiency?: HvacSizingRow; readonly heatingEfficiency?: HvacSizingRow };
@@ -8128,11 +8972,13 @@ export interface CompiledUnitVentilation {
   /** Where the control was read. */
   readonly from: string;
   readonly minimumM3PerS: number | null; readonly maximumM3PerS: number | null;
-  /** What the rooms' floor area needs. The control never asks for less. */
+  /** What the rooms' floor area needs with cool supply air. The control never asks for less. */
   readonly areaFloorM3PerS: number | null;
+  /** The same with warm supply air, when a room's Ez differs between the two. */
+  readonly areaFloorWarmM3PerS?: number;
   readonly lowPpm: number | null; readonly highPpm: number | null; readonly contaminantSetpointPpm: number | null;
   readonly sensorZoneNames: readonly string[];
-  readonly rooms: readonly { readonly spaceId: string; readonly zoneName: string; readonly label: string; readonly perPersonM3PerS: number; readonly areaM3PerS: number; readonly standardLabel: string }[];
+  readonly rooms: readonly { readonly spaceId: string; readonly zoneName: string; readonly label: string; readonly perPersonM3PerS: number; readonly areaM3PerS: number; /** How many times as much it needs with warm supply air. */ readonly warmSupplyFactor?: number; /** The part of its need counted for this unit. */ readonly share: number; readonly thermostatZoneName: string; readonly standardLabel: string }[];
   readonly notes: readonly string[];
 }
 export interface CompiledVentilation {
@@ -8142,6 +8988,39 @@ export interface CompiledVentilation {
   readonly units: readonly CompiledUnitVentilation[];
   /** False for a weather-file run: the control runs, but CO2 isn't reported. */
   readonly reported: boolean;
+}
+export type UnitValueSource = "unit" | "sequence" | "run" | "assumed";
+/** A value with where it came from. \`from\` is the parameter, control point or reason. Null: nobody states it. */
+export type UnitValue =
+  | { readonly value: Measure; readonly source: UnitValueSource; readonly from: string }
+  | { readonly value: null; readonly source: null; readonly from: string };
+export type UnitModeKind = "fan_only" | "cooling" | "subcooling" | "hot_gas_reheat" | "heating" | "supplemental_heating";
+export type UnitModeCapacity =
+  | { readonly kind: "table"; readonly source: string; readonly basis: "gross" | "net"; readonly curves: { readonly total: string; readonly sensible: string; readonly power: string | null; readonly fan: string | null }; readonly atRating: Measure | null }
+  | { readonly kind: "rating"; readonly total: Measure; readonly from: string }
+  | { readonly kind: "missing"; readonly reason: string };
+export interface UnitOperatingMode {
+  readonly id: string; readonly kind: UnitModeKind; readonly stage: number | null; readonly label: string;
+  readonly supplyAirflow: UnitValue;
+  /** The least outdoor air in the mode. */
+  readonly outdoorAirflow: UnitValue;
+  /** Null: the mode only moves air. */
+  readonly capacity: UnitModeCapacity | null;
+}
+/** The purpose code of the control point that holds the setting. */
+export type UnitControlId =
+  | "cooling.differential" | "heating.differential" | "cooling.minimum_on" | "cooling.minimum_off" | "space.humidity_setpoint" | "space.humidity_release"
+  | "economizer.high_limit" | "economizer.high_limit_enthalpy" | "economizer.compressor_delay" | "unit.unoccupied_heating_setpoint" | "unit.unoccupied_cooling_setpoint"
+  | \`\${"cooling" | "heating"}.stage_\${number}_\${"delay" | "differential"}\`;
+/** \`text\` is the value as it prints: "72 °F", "60% RH", "120 s". */
+export type UnitControlValue = UnitValue & { readonly id: UnitControlId; readonly label: string; readonly text: string | null; readonly recordIds: readonly string[] };
+export interface UnitOperatingGap { readonly id: string; readonly status: "missing" | "unusable"; readonly source: UnitValueSource | null; readonly message: string; readonly recordIds: readonly string[] }
+export interface UnitOperatingConflict { readonly id: UnitControlId; readonly unitValue: Measure | null; readonly sequenceValue: Measure; readonly message: string; readonly recordIds: readonly string[] }
+export interface UnitOperatingModel {
+  readonly unitId: string; readonly unitMark: string;
+  readonly economizer: { readonly present: boolean | null; readonly from: string };
+  readonly modes: readonly UnitOperatingMode[]; readonly controls: readonly UnitControlValue[];
+  readonly gaps: readonly UnitOperatingGap[]; readonly conflicts: readonly UnitOperatingConflict[];
 }
 export interface SavedVentilationDay {
   readonly designDay: string;
@@ -8645,6 +9524,11 @@ export interface RenderingProjectMaterialSpec {
   readonly displayColorOnly?: true;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number;
   readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
+  readonly paint?: MaterialPaint;
+  /** "repeat": the painting at its real size (tile), again and again. "once": fitted to each side of a body. */
+  readonly fit?: "repeat" | "once";
+  /** With fit "once", only these sides: "front" (+x), "back", "left" (+y), "right", "top", "bottom". */
+  readonly faces?: readonly ("front" | "back" | "left" | "right" | "top" | "bottom")[];
   readonly provenance?: RenderingAssetProvenance;
 }
 /** One layer, exterior (or top) first: an add-on's or a project material, a thickness, and a function. */
@@ -8662,6 +9546,98 @@ export interface RenderingProjectLayerSetSpec {
 export interface RenderingLibraryEntryOptions {
   /** "personal" (default) or "community" (a proposal a maintainer reviews; needs author and Apache-2.0). */
   readonly scope?: "personal" | "community"; readonly author?: string; readonly license?: string; readonly tags?: readonly string[];
+}
+export type ChartMark = "line" | "step" | "bar" | "area" | "band" | "scatter";
+export type ChartAggregate = "sum" | "mean" | "min" | "max" | "count";
+/** Ends and step are in \`unit\` (a unit code such as "MBH", "degF" or "ft2"); without one the axis reads in the model's own units. */
+export interface ChartAxisDefinition { readonly label?: string; readonly scale?: "linear" | "log" | "category" | "time"; readonly min?: number; readonly max?: number; readonly step?: number; readonly unit?: string }
+export interface ChartStyle { readonly pen?: "thin" | "medium" | "wide" | "heavy"; readonly dash?: "solid" | "dashed" | "dotted" | "dash_dot" | "long_dash"; readonly symbol?: "circle" | "square" | "diamond" | "triangle" | "cross" | "plus"; readonly grey?: number; readonly color?: string }
+/** Where a chart's rows come from: \`charts.schedule(...)\`, \`charts.table(...)\`, or an add-on's source by id (\`charts.sources\` lists them). */
+export interface ChartDataSpec {
+  readonly source: string;
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+export interface ChartTableSpec {
+  /** Numbers under a column with a \`unit\` are in that unit ("MBH", "degF", "h"). */
+  readonly columns: readonly { readonly id: string; readonly label: string; readonly unit?: string }[];
+  readonly rows: readonly (readonly (string | number | null)[])[];
+}
+
+export interface ChartLayerSpec {
+  readonly mark: ChartMark;
+  /** Channel to column id: \`x\`, \`y\`, \`yTo\` (a band's other edge), \`series\` (one line or bar per value), \`label\`, or what the space takes. */
+  readonly fields: Readonly<Record<string, string>>;
+  /** Which of \`sources\` it draws. Leave out with \`data\`. */
+  readonly source?: string;
+  /** How rows that share a place become one value. Without it they are refused. */
+  readonly aggregate?: ChartAggregate;
+  /** Print each bar's number at its end. Default: when there are few enough bars to read them. */
+  readonly values?: boolean;
+  readonly stacked?: boolean;
+  /** \`rows\` joins points as the source lists them; \`x\` from left to right. */
+  readonly order?: "x" | "rows";
+  readonly label?: string;
+  readonly style?: ChartStyle;
+}
+
+export interface ChartReferenceSpec {
+  readonly axis: "x" | "y";
+  /** A number in \`unit\`, or a value read from a source's column. */
+  readonly at: { readonly value: number; readonly unit?: string } | { readonly source?: string; readonly field: string; readonly aggregate: ChartAggregate };
+  readonly label?: string;
+  readonly style?: ChartStyle;
+}
+
+export interface ChartSpec {
+  readonly id?: string;
+  /** The view's name; it prints as the drawing title under the chart. */
+  readonly name: string;
+  /** One source for every layer. Give \`sources\` instead when layers read different ones. */
+  readonly data?: ChartDataSpec;
+  readonly sources?: Readonly<Record<string, ChartDataSpec>>;
+  readonly layers: readonly ChartLayerSpec[];
+  /** Ends and step are in the axis's \`unit\`. */
+  readonly x?: ChartAxisDefinition;
+  readonly y?: ChartAxisDefinition;
+  readonly references?: readonly ChartReferenceSpec[];
+  /** The axis system (default \`xy\`); \`charts.spaces\` lists the add-ons' own. */
+  readonly space?: string;
+  readonly spaceOptions?: Readonly<Record<string, unknown>>;
+  /** Heading printed inside the chart. */
+  readonly title?: string;
+  readonly note?: string;
+  readonly legend?: "auto" | "none";
+  /** Size on paper, default 200 mm by 130 mm. */
+  readonly width?: Measure;
+  readonly height?: Measure;
+}
+
+/** One axis as it prints. */
+export interface ChartAxisValues {
+  readonly label: string;
+  /** Unit code the values below are in; absent for text and plain numbers. */
+  readonly unit?: string;
+  readonly min: number;
+  readonly max: number;
+  readonly categories?: readonly string[];
+}
+
+export interface ChartValues {
+  readonly x: ChartAxisValues;
+  readonly y: ChartAxisValues;
+  /** Each series' points in the axes' units (a category is its place in \`categories\`). Null: the line breaks there. */
+  readonly series: readonly {
+    readonly layer: string;
+    readonly label: string;
+    readonly mark: ChartMark;
+    readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string } | null)[];
+  }[];
+  readonly references: readonly { readonly axis: "x" | "y"; readonly at: number; readonly label?: string }[];
+  /** What prints about the data ("TYPED VALUES", "OUT OF DATE: ..."). Empty: live from the model. */
+  readonly statuses: readonly string[];
+  /** Everything else printed under the chart, what was left off included. */
+  readonly notes: readonly string[];
 }
 /** A point in model mm (x east, y north, z above project zero). */
 export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
@@ -8785,6 +9761,14 @@ export interface ViewAtmosphere {
   readonly emitterDimmer?: number; readonly emitterColorTempK?: number | null;
   readonly interiorSpotShadows?: boolean;
   readonly siteContext?: ViewSiteContextVisibility;
+  /** How much daylight, sky and fill light is taken away, 0 to 1. Lamps and the flashlight stay. */
+  readonly darkness?: number;
+  /** How far you can see, mm (500 to 1,000,000). null: clear air. */
+  readonly fog?: { readonly visibilityMm: number; readonly color?: string } | null;
+  /** How far lamps dip as they flicker, 0 to 1. Never more than three flashes a second. */
+  readonly flicker?: number;
+  /** What a person may carry while walking (1 switches it). {} is an ordinary one, off. null: none. */
+  readonly flashlight?: { readonly on?: boolean; readonly beamDeg?: number; readonly reachMm?: number; readonly brightness?: number; readonly color?: string } | null;
 }
 export interface RenderingRealisticViewSpec {
   readonly id?: string; readonly name: string;
@@ -8794,18 +9778,45 @@ export interface RenderingRealisticViewSpec {
   readonly atmosphere?: ViewAtmosphere;
   readonly level?: string; readonly discipline?: string;
 }
+/** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
+export interface WalkerBodySpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
+  readonly bands?: readonly Measure[];
+  /** The highest riser or threshold it steps over. Default 450 mm. */
+  readonly maxStep?: Measure;
+  /** The highest ledge it pulls itself up onto. Default 2.2 m. */
+  readonly ledge?: Measure;
+  /** Half its width against walls. Default 320 mm. */
+  readonly radius?: Measure;
+  readonly crouchEyeHeight?: Measure;
+  /** Default 3.2 m. */
+  readonly walkSpeed?: Measure;
+  /** Default 9.6 m. */
+  readonly sprintSpeed?: Measure;
+  /** Default 1.7 m. */
+  readonly crouchSpeed?: Measure;
+  /** Default 1.4 m. */
+  readonly ladderSpeed?: Measure;
+  /** Leaving the floor. Default 3.6 m, a jump of 0.66 m. */
+  readonly jumpSpeed?: Measure;
+  /** Gained each second while falling. Default 9.81 m. The moon's is 1.62 m. */
+  readonly gravity?: Measure;
+  /** Set one to false to stop it. */
+  readonly abilities?: { readonly fly?: boolean; readonly sprint?: boolean; readonly jump?: boolean; readonly climb?: boolean; readonly changeSpeed?: boolean };
+}
 export interface RenderingWalkthroughPresetSpec {
   /** Reach checkpoints in order. Offsets are east and north from the same interior point as startOffset.
    * Check paths for obstructions. The optional guide moves in straight lines, independently of live participants. */
   readonly course?: {
     readonly checkpoints: readonly { readonly label: string; readonly offset: readonly [Measure, Measure] }[];
     readonly radius?: Measure;
-    readonly guide?: { readonly name: string; readonly speedMps?: number };
+    /** \`avatar\` is the id of a part type it wears (\`PartBuilder.avatar\`, or a built-in one). */
+    readonly guide?: { readonly name: string; readonly speedMps?: number; readonly avatar?: string };
   };
   /** Offset east and north from the interior point. Use opposite offsets for Walk together. */
   readonly startOffset?: readonly [Measure, Measure];
-  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
-  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
+  /** How people walk it: probe heights, speeds, gravity and what they may do. */
+  readonly walkProfile?: WalkerBodySpec;
   readonly id?: string; readonly roomId?: string; readonly roomName?: string; readonly name?: string;
   readonly eyeHeight?: Measure; readonly lookDirectionDeg?: number; readonly lightingPreset?: ViewLightingPreset;
   readonly localTimeHours?: number; readonly dayOfYear?: number; readonly exposureOffset?: number;
@@ -9156,6 +10167,8 @@ export function referenceMarkdown(): string {
     "Workflow: reference → write → check → run (preview) → Approve.",
     "",
     "A namespace function takes the script context first, as its signature below says: `rendering.setSiteContext(ctx, spec)`, `building.wall(ctx, spec)`. The bound form `rendering(ctx).setSiteContext(spec)` takes ctx once, up front. A call that leaves ctx out is flagged by the check and stopped in the run.",
+    "",
+    "To choose where guests with a link start walking, save an arrival camera with `rendering.walkthroughPreset(ctx, { id: 'guest-start', roomId })`. Only the owner can create or end links in the hosted editor.",
     "",
     "## Start here: whole example scripts",
     "",

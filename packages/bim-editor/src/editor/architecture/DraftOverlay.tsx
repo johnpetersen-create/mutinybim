@@ -41,6 +41,17 @@ function lengthLabel(a: Vec2, b: Vec2, toScreen: ToScreen): ReactNode {
   )
 }
 
+/** An opening's level width and depth, beside its middle. */
+function sizeLabel(a: Vec2, b: Vec2, toScreen: ToScreen): ReactNode {
+  const s = toScreen({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+  if (!s || (a.x === b.x && a.y === b.y)) return null
+  return (
+    <text x={s.x} y={s.y - 8} textAnchor="middle" className="fill-foreground stroke-background text-xs font-medium" paintOrder="stroke" strokeWidth={3} data-testid="architecture-draft-size">
+      {`${feetInches(Math.abs(b.x - a.x))} × ${feetInches(Math.abs(b.y - a.y))}`}
+    </text>
+  )
+}
+
 /**
  * What the armed Architecture tool will make, drawn over the canvas as the
  * pointer moves: the corners clicked, the next segment with its length and
@@ -57,7 +68,7 @@ export function DraftOverlay({ draft, pointer, snap, elements, toScreen }: Props
   const sketch =
     tool.mode === 'area' && corners.length >= 2 && pointer
       ? pathOf([...corners, pointer], toScreen, true)
-      : tool.mode === 'rectangle' && first && pointer
+      : (tool.mode === 'rectangle' || tool.mode === 'cut') && first && pointer
         ? pathOf(rectangleCorners(first, pointer), toScreen, true)
         : null
   const fill = face?.ok ? pathOf(face.outline, toScreen, true) : null
@@ -96,7 +107,7 @@ export function DraftOverlay({ draft, pointer, snap, elements, toScreen }: Props
       {guide && <path d={guide} className="stroke-info-500" strokeWidth={1} strokeDasharray="6 4" />}
       {drawn && <path d={drawn} className="fill-none stroke-primary" strokeWidth={3} data-testid="architecture-draft-drawn" />}
       {band && <path d={band} className="fill-none stroke-primary" strokeWidth={2} strokeDasharray="8 5" data-testid="architecture-draft-band" />}
-      {last && pointer ? lengthLabel(last, pointer, toScreen) : null}
+      {last && pointer ? (tool.mode === 'cut' ? sizeLabel(last, pointer, toScreen) : lengthLabel(last, pointer, toScreen)) : null}
       {ghost}
       {mark && (
         <g data-testid="architecture-snap-marker" data-kind={snap?.kind} data-target={snap?.targetId}>

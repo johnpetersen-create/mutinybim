@@ -63,6 +63,17 @@ const MIN_MAX_FAR_M = 25;
 const MAX_MAX_FAR_M = 400;
 const DEFAULT_SHADOW_BIAS = -0.00015;
 const DEFAULT_SHADOW_NORMAL_BIAS = 0.025;
+/**
+ * Each cascade covers this much more than the camera needs, on every side, as
+ * a share of its width. It is drawn again only once the camera has used that up
+ * (some metres of walking for the nearest one), not on every frame of a walk.
+ */
+const HOLD_MARGIN = 0.12;
+
+interface HeldCascade {
+  readonly position: THREE.Vector3;
+  readonly target: THREE.Vector3;
+}
 
 function clampCascades(value: number | undefined, maxTextures: number): number {
   const raw = value !== undefined && Number.isFinite(value) ? Math.round(value) : DEFAULT_CSM_CASCADES;
@@ -128,6 +139,8 @@ export class SunCsmController {
   private lastCamFov = Number.NaN;
   private lastCamNear = Number.NaN;
   private lastCamFar = Number.NaN;
+  /** Where each cascade was when it was last drawn, null before its first. */
+  private held: (HeldCascade | null)[] = [];
   private readonly scratchLightDir = new THREE.Vector3(-0.5, -0.75, -0.4).normalize();
   private replacedLights: readonly THREE.DirectionalLight[] = [];
   private failed = false;
@@ -173,7 +186,7 @@ export class SunCsmController {
 
   private snapshotCamera(camera: THREE.PerspectiveCamera): void {
     this.lastCamAspect = camera.aspect;
-    this.lastCamFov = camera.fov;
+    this.lastCamFov = camera.getEffectiveFOV();
     this.lastCamNear = camera.near;
     this.lastCamFar = camera.far;
   }
@@ -190,6 +203,7 @@ export class SunCsmController {
     this.lastCamFar = Number.NaN;
     this.patchedMaterials = new WeakSet<THREE.Material>();
     this.replacedLights = [];
+    this.held = [];
 
     if (!csm) return;
 
@@ -273,7 +287,7 @@ export class SunCsmController {
           lightMargin: Math.max(50, Math.min(200, maxFarM)),
         });
         csm.fade = true;
-        csm.updateFrustums();
+        this.fitCascades(csm);
         this.configureLights(csm, opts.sunColorHex, opts.sunIntensity);
 
         this.csm = csm;
@@ -285,7 +299,8 @@ export class SunCsmController {
         this.replacedLights = replacesLights;
         this.suppressReplacedLights();
         this.snapshotCamera(opts.camera);
-        csm.update();
+        this.placeCascades(csm);
+        this.invalidate();
         return true;
       } catch {
         this.teardownCsm();
@@ -316,9 +331,11 @@ export class SunCsmController {
 
       if (frustumsDirty) {
         this.snapshotCamera(opts.camera);
-        csm.updateFrustums();
+        this.fitCascades(csm);
       }
       this.update();
+      // The sun or its settings may have changed: the next frame draws every cascade again.
+      this.invalidate();
       return true;
     } catch {
       this.teardownCsm();
@@ -348,29 +365,74 @@ export class SunCsmController {
 
   /**
    * Advance cascade light frustums for the current frame. Recomputes cascade
-   * splits only when camera `aspect`, `fov`, `near`, or `far` actually changed;
-   * performs zero per-frame object allocations.
+   * splits only when camera `aspect`, field of view (zoom included), `near`, or `far` actually changed;
+   * allocates only when a cascade moves. True when one did, so the shadow
+   * maps need drawing: only the ones that moved are marked.
    */
-  update(): void {
+  update(): boolean {
     const csm = this.csm;
     const cam = this.camera;
-    if (this.disposed || !csm || !cam) return;
+    if (this.disposed || !csm || !cam) return false;
     this.suppressReplacedLights();
 
     try {
       if (
         cam.aspect !== this.lastCamAspect ||
-        cam.fov !== this.lastCamFov ||
+        cam.getEffectiveFOV() !== this.lastCamFov ||
         cam.near !== this.lastCamNear ||
         cam.far !== this.lastCamFar
       ) {
         this.snapshotCamera(cam);
-        csm.updateFrustums();
+        this.fitCascades(csm);
       }
-      csm.update();
+      return this.placeCascades(csm);
     } catch {
       // Never throw inside animation loop.
+      return false;
     }
+  }
+
+  /** Something that casts a shadow moved, came or went: draw every cascade again on the next frame. */
+  invalidate(): void {
+    this.held.fill(null);
+  }
+
+  private fitCascades(csm: CSM): void {
+    csm.updateFrustums();
+    for (const light of csm.lights) {
+      const box = light.shadow?.camera;
+      if (!box) continue;
+      const grow = 1 + 2 * HOLD_MARGIN;
+      box.left *= grow;
+      box.right *= grow;
+      box.top *= grow;
+      box.bottom *= grow;
+      box.updateProjectionMatrix();
+    }
+    this.invalidate();
+  }
+
+  /** O(cascades). Leaves a cascade where it was drawn while it still covers what the camera sees. */
+  private placeCascades(csm: CSM): boolean {
+    csm.update();
+    let outOfDate = false;
+    for (let i = 0; i < csm.lights.length; i++) {
+      const light = csm.lights[i];
+      if (!light?.shadow) continue;
+      light.shadow.autoUpdate = false;
+      const held = this.held[i];
+      const box = light.shadow.camera;
+      const spare = ((box.right - box.left) * HOLD_MARGIN) / (1 + 2 * HOLD_MARGIN);
+      if (held && light.position.distanceToSquared(held.position) <= spare * spare) {
+        light.position.copy(held.position);
+        light.target.position.copy(held.target);
+        continue;
+      }
+      this.held[i] = { position: light.position.clone(), target: light.target.position.clone() };
+      light.shadow.needsUpdate = true;
+      outOfDate = true;
+    }
+    return outOfDate;
   }
 
   /**

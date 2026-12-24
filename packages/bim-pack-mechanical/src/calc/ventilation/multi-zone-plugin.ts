@@ -88,11 +88,10 @@ function toCalcOutput(result: MultiZoneVentilationResult): {
     { key: "unit_oa_cfm", label: "Serving unit outdoor air", value: result.unitOutdoorAirCfm === null ? null : round(result.unitOutdoorAirCfm, 2), unit: "cfm", cite: [] },
     { key: "unit_comparison", label: "Unit outdoor air check", value: result.unitComparison, unit: null, cite: [] },
   ];
-  const steps: CalcStep[] = result.steps.map((s) => ({
-    label: s.label,
-    detail: s.detail,
-    cite: s.cite.map(asCitation),
-  }));
+  const steps: CalcStep[] = [
+    ...(result.zoningNotes ?? []).map((detail): CalcStep => ({ label: "Ventilation zones", detail, cite: cites })),
+    ...result.steps.map((s) => ({ label: s.label, detail: s.detail, cite: s.cite.map(asCitation) })),
+  ];
   const issues: CalcIssue[] = result.issues.map((i) => ({
     severity: i.severity,
     message: i.message,

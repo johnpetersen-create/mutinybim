@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { SourceAliasRequest, SourceCandidateStatus } from "@permitzip/bim-kernel";
+import { PlainError } from "./options";
 
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9._-]{1,80}$/;
@@ -34,7 +35,7 @@ export interface Manifest {
   readonly requests: readonly SourceAliasRequest[];
 }
 
-export class SourceIntakeError extends Error {}
+export class SourceIntakeError extends PlainError {}
 
 export class SourceReadBudgetError extends SourceIntakeError {
   constructor() {

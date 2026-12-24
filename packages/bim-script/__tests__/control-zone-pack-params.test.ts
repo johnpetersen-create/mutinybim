@@ -15,7 +15,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { PROTOCOL_FEATURES, queryElements } from "@permitzip/bim-sync";
-import { defineScript, equipment, runScript, sliceModel } from "@permitzip/bim-script";
+import { defineScript, equipment, runScript, searchReference, sliceModel } from "@permitzip/bim-script";
+import switchedLighting from "../examples/switched-lighting";
 
 installFirstPartyAddOns();
 
@@ -59,6 +60,25 @@ const CUSTOM_LUMINAIRE: PartTypeDefinition = {
   tagFields: [],
   source: { kind: "cut_sheet", fileName: "test.pdf" },
 };
+
+it("finds switched lighting and toggles only the extra fixture lines on the plan", async () => {
+  expect(searchReference("switched lighting", 3).map(hit => hit.name)).toContain("switched-lighting");
+  const viewId = "view-elec-ctrl";
+  const hints = { ckt: { homeRun: { memberId: "switch", tipOffset: { x: 450, y: 750 } } } };
+  let model = runCmds(emptyModel(), [
+    { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+    { type: "create_view", viewId, name: "Controls", viewType: "ceiling_plan", props: { level: "L1", discipline: "electrical", circuitGraphics: { style: "arcs", hints } } },
+  ]);
+  for (const [showCircuits, showSwitchedFixturePower] of [[true, true], [true, false], [false, false]] as const) {
+    const slice = sliceModel(model, switchedLighting.manifest.reads, [], Object.values(PROTOCOL_FEATURES));
+    const result = await runScript(switchedLighting, { slice, values: { showCircuits, showSwitchedFixturePower }, scriptHash: "switched-lighting" });
+    if (result.kind !== "edits") throw new Error("Expected a view edit");
+    model = runCmds(model, result.batches);
+    expect(model.elements[viewId]).toMatchObject({ props: { circuitGraphics: {
+      style: "arcs", hints, showCircuits, homeRuns: true, switchLegs: true, showSwitchedFixturePower,
+    } } });
+  }
+});
 
 describe("equipment.controlZone pack-parameter fallback and downstream electrical consumers", () => {
   it("stores switch_leg, control_type, and emergency_mode via electrical.* pack parameters on custom part types without instanceParams", async () => {

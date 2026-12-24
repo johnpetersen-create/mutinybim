@@ -6,7 +6,7 @@
  * saw the answer (it timed out while the server was busy) sends the same apply
  * again, from the same connection or a new one, and reads the saved result:
  * the script, the save and the check do not run twice. After a restart the
- * retry is refused and nothing lands twice.
+ * retry still says what was saved, and nothing lands twice.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -103,6 +103,11 @@ const renameLevel = `import { defineScript } from "@permitzip/bim-script";
     ctx.edit({ type: "update_level", levelId: ctx.model.levels()[0].id, name: "Synthetic level" });
   } });`;
 
+const useMetric = `import { defineScript } from "@permitzip/bim-script";
+  export default defineScript({ kind: "command", reads: { levels: true }, parameters: {}, run(ctx) {
+    ctx.edit({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+  } });`;
+
 let cookie = "";
 let token = "";
 let modelId = "";
@@ -160,6 +165,30 @@ test("the health probe is answered while a save is being checked", async () => {
   }
 }, 180_000);
 
+async function restart(): Promise<Client> {
+  await app.close();
+  await start();
+  // The first request can go out on a kept connection the old server closed.
+  await fetch(`${base}/healthz`).catch(() => fetch(`${base}/healthz`));
+  return connect(token);
+}
+
+test("a save that changed only the model's units says so, and again after a restart", async () => {
+  const client = await connect(token);
+  const args = await preview(client, useMetric);
+  const saved = await call(client, "bim_apply_output", args);
+  expect(saved).toMatchObject({ status: "saved", changedIds: [], changedSettings: ["unitSystem"], rebased: false });
+  expect(saved.message).toContain("Changed: model settings (unitSystem).");
+  await client.close();
+
+  const restarted = await restart();
+  const late = await call(restarted, "bim_apply_output", args);
+  expect(late).toMatchObject({ status: "saved", already_saved: true, revision: saved.revision, changedIds: [], changedSettings: ["unitSystem"], rebased: false, landed_on: saved.landed_on });
+  expect(late.message).toContain("Changed: model settings (unitSystem).");
+  expect((await app.models.head(modelId)).revision).toBe(saved.revision);
+  await restarted.close();
+}, 180_000);
+
 test("an apply sent again reads the saved result, and a restart never lands it twice", async () => {
   const client = await connect(token);
   const args = await preview(client, addLevel);
@@ -176,13 +205,10 @@ test("an apply sent again reads the saved result, and a restart never lands it t
   expect(build).not.toHaveBeenCalled();
   await again.close();
 
-  await app.close();
-  await start();
-  // The first request can go out on a kept connection the old server closed.
-  await fetch(`${base}/healthz`).catch(() => fetch(`${base}/healthz`));
-  const restarted = await connect(token);
+  const restarted = await restart();
   const late = await call(restarted, "bim_apply_output", args);
-  expect(late.status).not.toBe("saved");
+  expect(late).toMatchObject({ status: "saved", already_saved: true, revision: saved.revision, changedIds: ["level-once"], landed_on: saved.landed_on });
+  expect(late).not.toHaveProperty("nothing_changed");
   expect((await app.models.head(modelId)).revision).toBe(saved.revision);
   await restarted.close();
 }, 180_000);

@@ -1,20 +1,15 @@
 import path from "node:path";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
-import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
+import { diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { builtinRegistry, type Registry } from "@permitzip/bim-kernel";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
 import { savedDrawingsApart } from "@permitzip/bim-mcp";
 import type { SheetTitle } from "@permitzip/bim-editor/contracts/building-model/sheet-title";
 import type { FirmClassesSource, LinkedModelsForFit, SheetImagesFor, StoreSheetPdf, ViewToolsHost } from "./capabilities";
 import type { ResolveSheetTitle } from "./sheet-title";
+import { LOCAL_LINK_SECONDS, localFileLink } from "../support/local-file-link";
 
-/** A local file link does not expire; the tool still says how long it lasts, so a day is what it reports. */
-export const LOCAL_LINK_SECONDS = 24 * 60 * 60;
-
-/** Local downloads use file URLs and report a one-day lifetime. */
-export function localFileLink(dir: string) {
-  return (key: string) => ({ downloadUrl: valueOrThrow(diskFileUrl(dir, key)), expiresInSeconds: LOCAL_LINK_SECONDS });
-}
+export { LOCAL_LINK_SECONDS, localFileLink };
 
 /** A sheet print must use a new key, even when the bytes are identical. */
 export function localSheetPdfStore(dir: string): StoreSheetPdf {

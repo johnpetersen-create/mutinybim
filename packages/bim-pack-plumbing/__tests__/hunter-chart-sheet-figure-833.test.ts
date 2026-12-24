@@ -3,11 +3,10 @@
  *
  * #833: the Hunter curve placed on a sheet drew an empty frame. The plumbing
  * add-on never contributed its chart kinds to `kernel.chart_kind`; only the
- * editor registered them by hand (`registerChartKind`) on some paths, so a
- * host that installs the add-ons but never made that call (the model server,
- * scripts, exports) found no "plumbing.hunter_curve" and printed a frame with
- * no axes, no curve and no design point. This file never calls
- * `registerChartKind`: the add-on alone has to make the chart draw.
+ * editor registered them by hand on some paths, so a host that installs the
+ * add-ons but never made that call (the model server, scripts, exports) found
+ * no "plumbing.hunter_curve" and printed a frame with no axes, no curve and no
+ * design point. The add-on alone has to make the chart draw.
  */
 import { CHART_KIND_POINT, DEFAULT_SETTINGS, asRevision, buildSheetSceneFor, chartKind, figurePrimitives, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";

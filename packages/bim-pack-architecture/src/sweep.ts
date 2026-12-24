@@ -162,6 +162,7 @@ export const SWEEP_KIND_ROW: ElementKindItem = {
   kind: SWEEP_KIND,
   label: "Sweep",
   nature: "physical",
+  play: { fields: ["levelId", "start", "end", "points", "sectionOutline", "baseOffsetMm"] },
   newForOlderPeers: true,
   // A gutter, fascia, cornice or crown is overhead like the roof it trims; a base or chair rail lies below the cut and draws.
   hiddenAboveCut: true,

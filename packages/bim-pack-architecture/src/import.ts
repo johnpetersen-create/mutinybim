@@ -1,7 +1,7 @@
-import { IFC_IMPORT_RULE_POINT, rectangleAxis, roundPlan, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, IFC_IMPORT_RULE_POINT, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import { RAILING_KIND } from "./railing";
-import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
+import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
 
 /**
  * Roofs and stairs from a linked model (`kernel.ifc_import_rule`): an
@@ -9,7 +9,8 @@ import { ROOF_KIND, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTre
  * (its `ROOF` slab part is how it is made, not a second record). A roof with
  * no body of its own is read from the slabs it is made of: sloped plates with
  * plumb edges become one shed, gable or hip roof when together they are
- * exactly one, else a roof per plate; its slabs come in with it. An
+ * exactly one, else a roof per plate; its slabs come in with it. Holes cut
+ * plumb through the plates are the roof's openings, across a ridge too. An
  * `IfcStair` becomes one straight run from its steps (its flight's risers
  * and treads), rising to the level above. A stair written as its flights
  * (no shape of its own) becomes one stair from them: one flight a straight
@@ -58,7 +59,7 @@ const SLOPED_ROOF = "its roof isn't made of flat pieces (a sloped or curved surf
 
 /** Every block of the body, or why the body can't be read as flat blocks. */
 function blocksOf(p: ImportProduct, what: string): Block[] | string {
-  if (p.geometry.unread) return `its shape is ${p.geometry.unread}`;
+  if (p.geometry.unread && !(what === "roof" && p.geometry.unread === OUTLINE_WITH_HOLES)) return `its shape is ${p.geometry.unread}`;
   if (p.geometry.extrusions.length === 0) return `it has no ${what} body of its own to read`;
   const blocks: Block[] = [];
   for (const x of p.geometry.extrusions) {
@@ -96,6 +97,8 @@ const FLAT_RISE = 1e-4;
 /** A sloped plate: a plan outline pushed straight up (plumb edges) from an underside that is one plane. */
 interface Plate {
   readonly outline: readonly Vec2[];
+  /** Holes right through it, plan outlines. */
+  readonly holes: readonly (readonly Vec2[])[];
   /** The underside's corners, mm above project zero. */
   readonly corners: readonly { readonly at: Vec2; readonly z: number }[];
   /** How far the underside rises per unit run, along x and y. */
@@ -111,7 +114,8 @@ const NOT_PLUMB = "a sloped plate of it has edges that aren't plumb (cut square 
 /** A solid as a sloped plate, or why it isn't one. */
 function plateOf(x: ImportExtrusion): Plate | string {
   if (x.outerBound) return "the outline of a plate of it isn't read exactly";
-  if ((x.holes?.length ?? 0) > 0 || (x.topCuts?.length ?? 0) > 0) return "a plate of it has holes or cuts in it";
+  if (x.holesUnread) return "a plate of it has a hole that couldn't be read (curved, or not a closed line)";
+  if ((x.topCuts?.length ?? 0) > 0) return "a plate of it has cuts in it";
   if (Math.hypot(x.along.x, x.along.y) > PLUMB_MM || Math.abs(x.along.z) < FLAT_MM) return NOT_PLUMB;
   const under = x.along.z > 0 ? x.base : x.base.map((q) => ({ x: q.x + x.along.x, y: q.y + x.along.y, z: q.z + x.along.z }));
   // The underside's normal (Newell), and the plane it gives.
@@ -138,7 +142,13 @@ function plateOf(x: ImportExtrusion): Plate | string {
   if (first && end && corners.length > 1 && Math.hypot(first.at.x - end.at.x, first.at.y - end.at.y) <= 0.1) corners.pop();
   const outline = corners.map((c) => c.at);
   if (corners.length < 3 || planArea(outline) < 1) return "a plate of it has no area in plan";
-  return { outline, corners, rise, thickness: Math.abs(x.along.z) };
+  // The sides are plumb, so a hole's plan outline is the same at both faces. Some files repeat its first corner last.
+  const holes = (x.holes ?? []).map((hole) => {
+    const ring = hole.map((q) => ({ x: q.x, y: q.y }));
+    const [a, b] = [ring[0], ring.at(-1)];
+    return a && b && ring.length > 1 && Math.hypot(a.x - b.x, a.y - b.y) <= 0.1 ? ring.slice(0, -1) : ring;
+  });
+  return { outline, holes, corners, rise, thickness: Math.abs(x.along.z) };
 }
 
 /** An outline without the corners that lie on a straight edge (within a tenth of a millimetre). */
@@ -186,21 +196,30 @@ function within(poly: readonly Vec2[], p: Vec2, tol: number): boolean {
   return inside;
 }
 
-/** Whether a face of a roof is exactly this plate: the same plan outline, and the same underside at every corner. */
-function sameFace(face: RoofFacet, plate: Plate, baseMm: number): boolean {
-  if (Math.abs(planArea(face.outline) - planArea(plate.outline)) > perimeter(plate.outline) * MATCH_MM) return false;
+/** Openings that cross from one plate to the next (over a ridge): each plate only has a notch, and together they close round the hole. */
+function holesAcross(plates: readonly Plate[]): readonly (readonly Vec2[])[] {
+  if (plates.length < 2) return [];
+  const joined = joinPlanPieces(plates.map((p) => p.outline));
+  // A gap between plates that nearly meet is no opening.
+  return joined?.length === 1 ? (joined[0]?.holes ?? []).filter((h) => planArea(h) > perimeter(h) * MATCH_MM) : [];
+}
+
+/** Whether a face of a roof is exactly this plate: the same plan outline less the openings across it, and the same underside at every corner. */
+function sameFace(face: RoofFacet, plate: Plate, baseMm: number, across: readonly (readonly Vec2[])[]): boolean {
+  const area = across.length ? roofBlocks(face.outline, across).reduce((sum, piece) => sum + planArea(piece), 0) : planArea(face.outline);
+  if (Math.abs(area - planArea(plate.outline)) > perimeter(plate.outline) * MATCH_MM) return false;
   return plate.corners.every((c) => within(face.outline, c.at, MATCH_MM)
     && Math.abs(baseMm + face.rise.x * (c.at.x - face.low.x) + face.rise.y * (c.at.y - face.low.y) - c.z) <= MATCH_MM);
 }
 
 /** Whether the roof's body is exactly these plates, one face each. */
-function isExactly(roof: RoofRecord, plates: readonly Plate[], levelMm: number): boolean {
+function isExactly(roof: RoofRecord, plates: readonly Plate[], levelMm: number, across: readonly (readonly Vec2[])[]): boolean {
   if (plates.some((p) => Math.abs(p.thickness - roof.thicknessMm) > PLUMB_MM)) return false;
   const faces = roofFacets(roof);
   if (faces.length !== plates.length) return false;
   const used = new Set<number>();
   for (const plate of plates) {
-    const i = faces.findIndex((f, k) => !used.has(k) && sameFace(f, plate, levelMm + roof.baseOffsetMm));
+    const i = faces.findIndex((f, k) => !used.has(k) && sameFace(f, plate, levelMm + roof.baseOffsetMm, across));
     if (i < 0) return false;
     used.add(i);
   }
@@ -213,15 +232,18 @@ const directionOf = (rise: Vec2): number => {
 };
 const riseOf = (rise: Vec2): number => Math.round(Math.hypot(rise.x, rise.y) * 1e6) / 1e6;
 
-/** One roof that is exactly these plates (a shed, a gable or a hip), or null when none is. */
+/** One roof that is exactly these plates and their holes (flat, a shed, a gable or a hip), or null when none is. */
 function oneRoof(plates: readonly Plate[], level: Level, id: RoofRecord["id"]): RoofRecord | null {
   const first = plates[0];
   if (!first) return null;
   const thicknessMm = round(first.thickness);
   const corners = plates.flatMap((p) => p.corners);
   const eaves = Math.min(...corners.map((c) => c.z));
+  const across = holesAcross(plates);
+  // Clockwise, as every host keeps its holes.
+  const holes = [...plates.flatMap((p) => p.holes), ...across].map((h) => (signedPolygonArea(h) > 0 ? [...h].reverse() : [...h]).map(roundPlan));
   const made = (outline: readonly Vec2[], baseMm: number, form: RoofRecord["form"], rise: Vec2): RoofRecord => ({
-    id, kind: ROOF_KIND, levelId: level.id, outline: outline.map(roundPlan), thicknessMm, baseOffsetMm: round(baseMm - level.elevationMm), form,
+    id, kind: ROOF_KIND, levelId: level.id, outline: outline.map(roundPlan), ...(holes.length ? { holes } : {}), thicknessMm, baseOffsetMm: round(baseMm - level.elevationMm), form,
     ...(form === "flat" ? {} : { slope: { directionDeg: directionOf(rise), rise: riseOf(rise) } }),
   });
   const tries: RoofRecord[] = [];
@@ -233,7 +255,7 @@ function oneRoof(plates: readonly Plate[], level: Level, id: RoofRecord["id"]): 
     if (plates.length === 2) for (const p of plates) tries.push(made(all, eaves, "gable", p.rise));
     if (plates.length === 4) tries.push(made(all, eaves, "hip", first.rise));
   }
-  return tries.find((r) => isExactly(r, plates, level.elevationMm)) ?? null;
+  return tries.find((r) => isExactly(r, plates, level.elevationMm, across) && (!holes.length || areaRingsProblem(r.outline, holes) === null)) ?? null;
 }
 
 /** The sloped plates of a body, or why it isn't made of them. */
@@ -255,7 +277,7 @@ function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleCo
     if (!part) return fail("a part it is made of wasn't read from the file");
     if (part.entity !== "IfcSlab" && !part.generalEntities?.includes("IfcSlab")) return fail("a part it is made of isn't a slab");
     if (ctx.converted(id)) return fail("a part it is made of came in on its own");
-    if (part.geometry.unread) return fail(`the shape of a part it is made of is ${part.geometry.unread}`);
+    if (part.geometry.unread && part.geometry.unread !== OUTLINE_WITH_HOLES) return fail(`the shape of a part it is made of is ${part.geometry.unread}`);
     // A single ROOF slab can carry all facets of the aggregate. Do not
     // conflate material layers or a collection of flat floor slabs with it.
     if (part.geometry.extrusions.length === 0) return fail("a part it is made of has no body to read");
@@ -292,16 +314,17 @@ export const ROOF_IMPORT_RULE: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     if (p.geometry.extrusions.length === 0 && !p.geometry.unread && p.parts && p.parts.length > 0) return fromParts(p, p.parts, ctx, level);
     const blocks = blocksOf(p, "roof");
-    if (blocks === SLOPED_ROOF) {
-      if ((p.openings ?? 0) > 0) return fail(SLOPED_OPENING);
-      // A body of sloped plates: one roof when they are exactly one.
+    const sloped = blocks === SLOPED_ROOF;
+    if (typeof blocks === "string" && !sloped) return fail(blocks);
+    if (sloped && (p.openings ?? 0) > 0) return fail(SLOPED_OPENING);
+    if (typeof blocks === "string" || p.geometry.unread === OUTLINE_WITH_HOLES) {
+      // A body of sloped plates, or of plates with openings through them: one roof when they are exactly one.
       const plates = platesOf(p.geometry.extrusions);
       if (typeof plates === "string") return fail(plates);
       const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
-      if (!roof) return fail("its sloped plates aren't one shed, gable or hip roof here");
+      if (!roof) return fail(sloped ? "its sloped plates aren't one shed, gable or hip roof here" : "its plates have openings through them and aren't one roof here");
       return { ok: true, records: [{ ...base(ctx, p, level), ...roof } as unknown as BimElement] };
     }
-    if (typeof blocks === "string") return fail(blocks);
     const outline = hull(blocks.flatMap((b) => b.outline)).map(roundPlan);
     if (outline.length < 3) return fail("its footprint has no area");
     const bottom = Math.min(...blocks.map((b) => b.bottom));

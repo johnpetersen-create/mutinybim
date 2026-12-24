@@ -145,8 +145,8 @@ describe("laptop controls in grounded Walk", () => {
 });
 
 describe("visible cursor Walk", () => {
-  it.each([true, false])("steers with one canvas finger while walking (movement first: %s)", movementFirst => {
-    const walk = new GameWalkController({ cursorMode: "visible" });
+  it.each([[true, "visible"], [false, "visible"], [true, "capture"]] as const)("steers with one canvas finger while walking (movement first: %s, cursor: %s)", (movementFirst, cursorMode) => {
+    const walk = new GameWalkController({ cursorMode });
     const camera = new THREE.PerspectiveCamera();
     const canvas = document.createElement("canvas");
     const touch = (type: string, pointerId: number, x: number, y: number) => {

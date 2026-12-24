@@ -10,6 +10,8 @@ Start a fresh Showcase with `npm run demo`. Choose **Trades → Building Automat
 | BA-104 | Compare each proposed terminal, BACnet object and trend with the controls submittal. |
 | BA-105 | Read the air state at each numbered point, from a saved EnergyPlus run, and the EnergyPlus object behind each section. |
 | BA-201 to BA-205 | The same set for RTU-81: electric heat, hot gas reheat, a ceiling plenum return and the unit's own controller. |
+| BA-206 | RTU-81's operating modes and control settings, each with where it came from, and what is missing or disagrees. The EnergyPlus export reads the same model. |
+| M-317 | A rooftop unit's cooling capacity tables, with the cells that aren't the maker's own marked. Every number is made up. |
 
 Each 36 × 24 inch sheet has a live detail view. The seven working schedules expose the points, airflow, proof, sequence, BACnet map, alarms and commissioning records. Sheets and schedules use the same unit and controller links.
 
@@ -36,7 +38,7 @@ The example uses a steady-state air balance with no net transfer or infiltration
 | CO₂ boost | 2,000 | 700 | 300 | 400 | 1,300 |
 | Full economizer | 2,000 | 2,000 | 300 | 1,700 | 0 |
 
-The [operating values](../../../packages/bim-pack-mechanical/src/automation/policies.ts) are example assumptions requiring licensed review. Verify ventilation, pressure, transfer paths and relief capacity for the actual design. For a worked alarm check, run `oa-tracking` in the [offline scenarios](../../../packages/bim-pack-mechanical/src/automation/scenarios.ts). At 450 CFM the occupied minimum is met. With a 700 CFM boost target, the tracking alarm activates after 60 seconds outside the 20 CFM band. Recovery to 680 CFM clears it.
+The [operating values](../../../packages/bim-pack-mechanical/src/automation/policies.ts) are example assumptions. Verify ventilation, pressure, transfer paths and relief capacity for the actual design. For a worked alarm check, run `oa-tracking` in the [offline scenarios](../../../packages/bim-pack-mechanical/src/automation/scenarios.ts). At 450 CFM the occupied minimum is met. With a 700 CFM boost target, the tracking alarm activates after 60 seconds outside the 20 CFM band. Recovery to 680 CFM clears it.
 
 DDC-1 proposes requests to the unit. The factory controller retains final output and protection authority. The example assigns BACnet device 1001 on BAS-01 to the project controller. Reconcile the proposed objects, write priorities, contacts and stations with the approved submittals. No live devices are queried or commanded.
 

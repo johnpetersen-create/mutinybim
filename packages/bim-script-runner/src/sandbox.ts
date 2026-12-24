@@ -28,6 +28,7 @@
  * reaches a network, writes a file, sees a setting or runs as this app's
  * user, scripts are refused here rather than run unsealed.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -145,6 +146,8 @@ interface Run {
   readonly userId: string;
   readonly request: ScriptRunRequest | DiscoveryRequest;
   readonly resolve: (result: ScriptRunResult) => void;
+  /** Another person's run may start this one: it still runs as part of the call that queued it. */
+  readonly inCallersContext: <T>(run: () => T) => T;
 }
 
 export interface ScriptRunQueueOptions {
@@ -182,7 +185,7 @@ export class ScriptRunQueue {
       return Promise.resolve({ ok: false, code: "runner_error", message: "you already have scripts running and waiting here; wait for them to finish, then run this one", ms: 0 });
     }
     return new Promise((resolve) => {
-      this.queue.push({ userId, request, resolve });
+      this.queue.push({ userId, request, resolve, inCallersContext: AsyncLocalStorage.snapshot() });
       this.next();
     });
   }
@@ -197,7 +200,7 @@ export class ScriptRunQueue {
       this.busy.add(run.userId);
       let job: Promise<ScriptRunResult>;
       try {
-        job = this.options.runNow(run.request);
+        job = run.inCallersContext(() => this.options.runNow(run.request));
       } catch (err) {
         job = Promise.reject(err);
       }

@@ -44,7 +44,7 @@ const rect = (bay: number, x0: number, x1: number, half = HALF_FT) => [at(bay, x
 
 export function showcaseCeilingClearance(): readonly Command[] {
   const groupId = CEILING_CLEARANCE_GROUP, sheetId = CEILING_CLEARANCE_SHEET;
-  const sectionId = "view-m316-section", threeDId = "view-m316-3d";
+  const sectionId = "view-m316-section", threeDId = "view-m316-3d", ceilingPlanId = "view-m316-ceilings";
   /** Falls east from 11 ft to 9 ft. */
   const sloped = (bay: number, hole?: readonly [number, number]) => ({
     ceilingId: CEILINGS[bay] ?? "", levelId: "L1", form: "sloped" as const, heightMm: Math.round(HIGH_FT * FT), slope: { directionDeg: 180, pitch: PITCH },
@@ -80,6 +80,13 @@ export function showcaseCeilingClearance(): readonly Command[] {
       crop: { min: { x: 0, y: 5 * FT }, max: { x: (end + 4) * FT, y: 13 * FT } },
       props: { scale: 32, discipline: "mechanical", groupDisplay: { [groupId]: "show" }, section: { start: at(0, -2), end: at(0, end + 2), depthMm: Math.round(5 * FT), direction: 1 } },
     },
+    // The first two bays from above: a sloped ceiling prints its lowest and highest height, and the rise of its slope.
+    {
+      type: "create_view", viewId: ceilingPlanId, name: "Sloped Ceilings", viewType: "ceiling_plan", crop: { min: at(0, -1, -HALF_FT - 1), max: at(1, BAY_FT + 1, HALF_FT + 1) },
+      props: { level: "Level 1", scale: 48, discipline: "architecture", hiddenCategories: ["duct", "run_labels"], showReferenceDisciplines: ["architecture"], groupDisplay: { [groupId]: "show" } },
+    },
+    // At the low end. A tag stands in for the plan's own words, which the second bay keeps.
+    { type: "add_drawing_item", itemId: "tag-m316-ceiling-1", ownerId: ceilingPlanId, shape: "tag", points: [at(0, 12.5, -2.8)], tag: { elementId: CEILINGS[0], template: "mark", leader: false } },
     {
       type: "create_view", viewId: threeDId, name: "Ducts and Ceilings, 3D", viewType: "three_d", crop: { min: at(0, -3, -7), max: at(0, end + 3, 7) },
       props: { scale: 64, discipline: "mechanical", groupDisplay: { [groupId]: "show" } },
@@ -90,6 +97,7 @@ export function showcaseCeilingClearance(): readonly Command[] {
     })),
     { type: "create_sheet", sheetId, number: "M-316", name: "DUCTS UNDER SLOPED AND STEPPED CEILINGS", discipline: "mechanical", group: "Mechanical", sortOrder: 316 },
     { type: "place_viewport", viewportId: "vp-m316-section", sheetId, viewId: sectionId, center: { x: 400, y: 120 } },
+    { type: "place_viewport", viewportId: "vp-m316-ceilings", sheetId, viewId: ceilingPlanId, center: { x: 220, y: 470 } },
     { type: "place_viewport", viewportId: "vp-m316-3d", sheetId, viewId: threeDId, center: { x: 610, y: 340 } },
     {
       type: "create_text_note", itemId: "note-m316-ceilings", ownerId: sheetId, at: { x: 50, y: 270 }, width: 340, textSize: 3,
@@ -101,6 +109,8 @@ export function showcaseCeilingClearance(): readonly Command[] {
         line("SA-4   WARNING   1 IN. UNDER THE STEP IN A FLAT CEILING."),
         line("COORDINATION CHECK", true),
         line("A duct's top keeps 2 in. under a ceiling unless a design limit says otherwise. It is measured over the duct's whole length and width, wherever the ceiling is over it. Each ceiling is reported once, at the worst place."),
+        line("SLOPED CEILINGS", true),
+        line("A sloped ceiling prints its lowest and highest height above the level, on the ceiling plan and in a tag, so the words are true wherever they sit."),
         line("The BIMScript example duct-under-sloped-ceiling finds a duct like SA-1 and clears it two ways."),
       ],
     },

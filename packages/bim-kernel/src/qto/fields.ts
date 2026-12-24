@@ -9,7 +9,8 @@ import type { FieldProviderRow } from "../fields/providers";
 import { constructionStageIdOf, qtoGroupOf } from "./group";
 import { BUILTIN_MEASURE_RULES, measureElement } from "./measure";
 import { isConstructionStage } from "../construction/members";
-import { firstPartyBaseRevision } from "../packs/set";
+import { firstPartyBaseRevision, installedFirstPartyPacks } from "../packs/set";
+import { MEASURE_RULE_POINT, type MeasureRuleDef } from "./types";
 
 /**
  * `qto.*` derived parameters as fields, on every class the kernel measures:
@@ -21,8 +22,9 @@ import { firstPartyBaseRevision } from "../packs/set";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** Kinds a pack's rule may measure beyond the kernel's own (links a service draws between parts). */
-const PACK_MEASURED_KINDS: readonly string[] = ["service_link"];
+/** The kinds the installed add-ons' own rules measure (links a service draws between parts, roofs). */
+const packMeasuredKinds = (): readonly string[] =>
+  installedFirstPartyPacks().flatMap((pack) => pack.contributions.filter((c) => c.pointId === MEASURE_RULE_POINT.id).flatMap((c) => c.items as readonly MeasureRuleDef[])).flatMap((rule) => rule.kinds ?? []);
 
 let measuredClasses: { readonly revision: number; readonly ids: readonly ClassId[] } | undefined;
 
@@ -30,7 +32,7 @@ let measuredClasses: { readonly revision: number; readonly ids: readonly ClassId
 export function qtoMeasuredClasses(): readonly ClassId[] {
   const revision = firstPartyBaseRevision();
   if (measuredClasses?.revision === revision) return measuredClasses.ids;
-  const kinds = new Set<string>([...BUILTIN_MEASURE_RULES.flatMap((r) => r.kinds ?? []), ...PACK_MEASURED_KINDS]);
+  const kinds = new Set<string>([...BUILTIN_MEASURE_RULES.flatMap((r) => r.kinds ?? []), ...packMeasuredKinds()]);
   const ids = builtinRegistry()
     .listClasses()
     .filter((c) => (c.recognize?.elementKinds ?? []).some((k) => kinds.has(k)) || (c.recognize?.partCategories?.length ?? 0) > 0)

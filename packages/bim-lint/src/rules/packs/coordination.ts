@@ -1,12 +1,12 @@
-import { inspectPlanRings, portInfo, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { faceHoldsUp, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
-import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
+import { measureSlabPair, slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { boxGap, measureBodyPair } from "../../measure-bodies";
 import type { BodyRecord } from "../../index-state";
-import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, partApproximation, levelElevation, wallHeightsAt } from "../../shapes";
+import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, partApproximation, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
 import { FIT_SLACK_MM, fitInStudSpace, studOverrunWords, withinWallHeights, type StudOverrun } from "../../stud-space";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -30,6 +30,9 @@ import { framingThroughShell } from "./shell-crossings";
  * or segment) are never a clash, nor are elements whose phases never overlap
  * (one demolished before the other is built: `phasesCoexist`). Placement checks how a unit sits.
  * A body can also intersect a linked roof or slab away from its base.
+ * A part that comes up through one of our roofs (a connector, a sleeve, a
+ * support) is clash-hard unless it fits an opening there. One that stands on
+ * the roof is not (`comesThroughRoof`).
  * An analytical stand-in (`analytical.stand_in`, the kernel's
  * `isAnalyticalStandIn`) repeats a linked model's element so loads can read
  * it: it is in no pair, on either side. The linked element is the solid.
@@ -197,6 +200,35 @@ function measureNeighbor(ctx: RuleContext, body: BodyRecord, other: BodyRecord, 
   return measureBodyPair(ctx.model, body, other, far);
 }
 
+/** Whether a body stands in an opening of the slab or roof it is near, whatever clearance the opening leaves it. */
+function inHostOpening(ctx: RuleContext, body: BodyRecord, other: BodyRecord, host: BimElement): boolean {
+  return standsInOpening(body.pieces(), other.pieces(), () => (host.kind === "slab" ? slabOpeningPieces(host, other.box) : roofOpeningPieces(ctx.model.elements, host)));
+}
+
+/** Whether a plumb body's axis runs through an opening of its host. */
+function underOpening(ctx: RuleContext, body: BodyRecord, host: BimElement): boolean {
+  const { min, max } = body.box;
+  const axis = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+  return planHostHoles(ctx.model.elements, host).some((hole) => pointInOutline(axis, hole));
+}
+
+/**
+ * Whether a part comes up through this roof, read at the part's middle. One that stands on the roof, by the rule
+ * placement reads (`faceHoldsUp`: from the roof's underside up), doesn't. A curb or a sleeve that starts below the roof
+ * does, however high it goes. A solid part must reach the roof's top too: what stops short of it (a hanger, a joist, an
+ * attic unit) is fixed to the roof or under it, not through it.
+ */
+function comesThroughRoof(ctx: RuleContext, part: Extract<BimElement, { kind: "part" }>, body: BodyRecord, roofId: string): boolean {
+  const roof = ctx.model.elements[roofId];
+  const row = roof ? surfaceFaceRow(roof.kind) : null;
+  if (!roof || !row) return false;
+  const { min, max } = body.box;
+  const tolMm = ctx.config.tolerance_in * MM_PER_IN;
+  const face = row.faceAt(roof, ctx.model.elements, { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 });
+  if (face === null || faceHoldsUp(row.role, face, min.z, tolMm)) return false;
+  return max.z >= face.top - tolMm || isHollowPart(ctx.model.elements, part);
+}
+
 interface WallFootprint {
   /** Centre of the projected bounds and support relative to that centre. */
   readonly along: number;
@@ -215,8 +247,7 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
     if (v.profile.length < 3) continue;
     if (v.role !== "open") {
       if (accessoryStationMm === undefined) continue;
-      const { x0, x1 } = voidBox(v);
-      if (accessoryStationMm < x0 - OPENING_FIT_MM || accessoryStationMm > x1 + OPENING_FIT_MM) continue;
+      if (!mountedAtVoid(v, accessoryStationMm)) continue;
     }
     const cut = model.elements[v.elementId];
     if (!cut || !phaseCoversOverlap(organizationOf(model), cut, el, wall)) continue;
@@ -253,6 +284,30 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
 function wallMountStation(el: BimElement, wall: BimElement): number | undefined {
   return wall.kind === "wall" && el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id
     ? el.host.stationMm : undefined;
+}
+
+/** Where along `wall` a declared opening accessory (`isOpeningAccessory`) seated on its face is mounted; undefined for anything else. */
+function openingAccessoryStation(model: ModelState, part: BimElement, wall: BimElement): number | undefined {
+  const station = wallMountStation(part, wall);
+  if (part.kind !== "part" || station === undefined) return undefined;
+  const type = model.elements[part.typeId];
+  return type?.kind === "part_type" && isOpeningAccessory(type.definition) && hostState(model, part).status === "seated" ? station : undefined;
+}
+
+function mountedAtVoid(v: Pick<OpenVoid, "profile">, stationMm: number): boolean {
+  const { x0, x1 } = voidBox(v);
+  return stationMm >= x0 - OPENING_FIT_MM && stationMm <= x1 + OPENING_FIT_MM;
+}
+
+/**
+ * Whether the model states that this part belongs to this door or window: its type is declared an opening accessory
+ * and it is seated on a face of the opening's wall, at the opening. The hard clash check and the door clearance check
+ * both take the answer from here. It says whose the part is, never that it fits: each check still tests the solid.
+ */
+export function isAccessoryOfOpening(model: ModelState, part: BimElement, opening: Extract<BimElement, { kind: "opening" }>): boolean {
+  const wall = model.elements[opening.hostId];
+  const station = wall && openingAccessoryStation(model, part, wall);
+  return station !== undefined && hostVoidsOf(model.elements, opening.hostId).some((v) => v.elementId === opening.id && v.profile.length >= 3 && mountedAtVoid(v, station));
 }
 
 /** Copies for loads round the axis and thickness separately to whole mm.
@@ -401,14 +456,7 @@ export function solidInWallOpening(model: ModelState, pieces: readonly Convex[],
   // Wall mounting alone does not authorize a penetration through glass
   // or a door leaf. Only the opening's own accessories can share the cut.
   if (voids.length === 0) return null;
-  let accessoryStationMm: number | undefined;
-  const station = wallMountStation(part, wall);
-  if (part.kind === "part" && station !== undefined) {
-    const type = model.elements[part.typeId];
-    if (type?.kind === "part_type" && isOpeningAccessory(type.definition) && hostState(model, part).status === "seated") {
-      accessoryStationMm = station;
-    }
-  }
+  const accessoryStationMm = openingAccessoryStation(model, part, wall);
   if (accessoryStationMm === undefined && !voids.some((v) => v.role === "open")) return null;
   // Clip skewed pieces as well as ignoring flush flanges. A free end
   // outside the wall can extend beyond the jamb without touching it.
@@ -541,10 +589,11 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // Two elements whose heights are both assumed from different level names can't be compared in height.
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId) {
-      // Roof solids follow their actual slopes and openings. Test routed services against
-      // that material without treating equipment seated on the roof as a penetration.
+      // Roof solids follow their actual slopes and openings. Test routed services against that material, and a
+      // part (a curb, a connector, a support) that comes up through it, but not equipment or a curb seated on the roof.
       if (other.kind === "roof") {
-        if (el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "duct_segment") continue;
+        if (el.kind !== "run_segment" && el.kind !== "run_fitting" && el.kind !== "duct_segment" &&
+          !(el.kind === "part" && comesThroughRoof(ctx, el, body, other.elementId))) continue;
       } else if (!OUR_OBSTACLES.has(other.kind)) continue;
       if (isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
       if (ctx.joined(el.id, other.elementId)) continue;
@@ -601,21 +650,30 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     const studs = obstacle?.kind === "wall" && !inOpening && measure.kind === "overlap" && measure.depthMm > SERVICE_OVERLAP_EPS_MM
       ? fitInStudSpace(ctx.model, el, body.pieces(), obstacle, other.box, pocket !== null && "pastMm" in pocket) : null;
     if (studs && "fits" in studs) continue;
+    const opened = other.kind === "roof" && obstacle !== undefined && inHostOpening(ctx, body, other, obstacle);
+    if (other.kind === "roof" && (measure.kind === "gap" || measure.depthMm <= SERVICE_OVERLAP_EPS_MM)) {
+      // As through a slab: what fits its roof opening clears the roof, however snug the opening is. A riser in
+      // line with one can end at the roof's face (a joint, a capped stub) with no part of it in the opening.
+      if (opened || (obstacle && body.plumb && underOpening(ctx, body, obstacle))) continue;
+      // A solid part near a roof it goes past (a pole at the eave) is no clash. A curb still keeps its clearance.
+      if (isPart && !shell) continue;
+    }
     if (measure.kind === "gap") {
-      if (shell && obstacle?.kind === "slab" && intersectsSlabVoid(body.pieces(), other.pieces(), obstacle, other.box)) continue;
+      if (shell && obstacle?.kind === "slab" && inHostOpening(ctx, body, other, obstacle)) continue;
       if (shell && threadsShell(ctx.model, obstacle, body.pieces())) continue;
       if (el.kind === "run_segment" && obstacle?.kind === "part" && threadsShell(ctx.model, el, other.pieces())) continue;
     }
     // An ordinary uncut riser retains its penetration review. A riser
     // intersecting both void and solid is an undersized or misplaced cut.
-    if (floor?.kind === "slab" && (measure.kind !== "overlap" || !intersectsSlabVoid(body.pieces(), other.pieces(), floor, other.box))) continue;
+    if (floor?.kind === "slab" && (measure.kind !== "overlap" || !inHostOpening(ctx, body, other, floor))) continue;
     out.push({
       other, measure, clearanceMm, isStructure,
       ...(linkedFace !== undefined ? { linkedFace } : {}),
       ...(studs ? { studs: studs.over } : {}),
       ...(pocket ? { pocket } : {}),
       ...(inOpening ? ("missed" in inOpening ? inOpening : { crossing: inOpening }) : {}),
-      clipsHole: floor?.kind === "slab" || (shell && (obstacle?.kind === "wall" || obstacle?.kind === "slab")),
+      // A part through a roof with no opening for it goes through, however thin its own walls are.
+      clipsHole: floor?.kind === "slab" || (shell && (obstacle?.kind === "wall" || obstacle?.kind === "slab" || other.kind === "roof")) || (isPart && other.kind === "roof" && !opened),
     });
   }
   return out;
@@ -763,7 +821,7 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
         "Check the host face, saved part geometry and wall recess in section before changing the mounting", "bim_run_script");
       continue;
     }
-    const hint = wall?.kind === "wall" && el.kind === "run_segment" ? `if it is meant to pass, add a wall opening there (building.wallOpening); else move it at least ${by}` : `move or reroute ${a} by at least ${by}`;
+    const hint = p.other.kind === "roof" ? `if it is meant to pass, cut a roof opening there (building.roofOpening); else move it at least ${by}` : wall?.kind === "wall" && el.kind === "run_segment" ? `if it is meant to pass, add a wall opening there (building.wallOpening); else move it at least ${by}` : `move or reroute ${a} by at least ${by}`;
     emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
   }
 }
@@ -967,7 +1025,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 6,
+    version: 7,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -1027,7 +1085,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 5,
+    version: 6,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

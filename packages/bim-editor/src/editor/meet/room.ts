@@ -1,0 +1,398 @@
+import { voiceCertificate } from '@permitzip/bim-meetings/certificate'
+import { connections, type Mesh } from '@permitzip/bim-meetings/mesh'
+import { watchTalking } from '@permitzip/bim-meetings/talking'
+import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
+import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
+import type { MeetingAct, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
+
+/** Chat kept in the panel. Nothing is saved anywhere. */
+const CHAT_KEPT = 100
+/** Ask for new relay access this long before it runs out. */
+const RELAY_EARLY_MS = 5 * 60_000
+/** With none yet, ask again this soon. */
+const RELAY_AGAIN_MS = 60_000
+/** Several connections' worth of notes, for the second it takes the relay to answer. */
+const EARLY_NOTES = 200
+
+export interface Relay {
+  readonly iceServers: RTCIceServer[]
+  readonly expiresAt: number
+}
+
+export interface RoomPort {
+  /** False when the line is down. */
+  send(act: MeetingAct): boolean
+  relay?: (signal: AbortSignal) => Promise<Relay>
+  /** The relay answers only people who are already in, as it does guests. */
+  relayInside?: boolean
+  /** A fresh worker for the meeting's own encryption on voice. Absent: no voice here. */
+  voiceWorker?: () => Worker
+  /** How loud someone is from where this person stands, and from which side. Null when either isn't walking. */
+  hear(id: string): VoicePlace | null
+  /** The host asked everyone over. */
+  gather(to: string): void
+  /** Out of the meeting, with words to show when the person didn't do it. */
+  over(message: string | null): void
+}
+
+export interface ChatLine {
+  readonly id: number
+  readonly from: string
+  readonly name: string
+  readonly text: string
+}
+
+export interface RoomState {
+  readonly you: string
+  readonly host: string
+  readonly startedAt: number
+  readonly people: readonly MeetingPerson[]
+  readonly canEnd: boolean
+  readonly muted: boolean
+  /** Why nobody can be heard here, or null when voice works. The rest of the meeting works either way. */
+  readonly noVoice: string | null
+  /** A guest is in, and voice connects browsers directly because this server has no relay, so people should know before they speak. */
+  readonly direct: boolean
+  /** Voices fade with distance. Off until this person chooses it: nobody should miss a word without knowing why. */
+  readonly fading: boolean
+  readonly chat: readonly ChatLine[]
+  /** The browser wants a click before it plays sound. */
+  readonly soundBlocked: boolean
+  /** People whose voice couldn't connect, for the retry button. */
+  readonly failed: readonly string[]
+  readonly notice: string | null
+  /** Who just came or went. Gone after a few seconds. */
+  readonly passing: string | null
+}
+
+const PASSING_MS = 5000
+
+const OVER: Readonly<Record<string, string>> = {
+  ended: 'The meeting ended.',
+  removed: 'The host took you out of the meeting.',
+  moved: 'You joined this meeting from another tab.',
+  access: 'You no longer have access to this project.',
+}
+
+/** Nobody checked a guest's name, so it never stands alone. */
+export const shownName = (p: MeetingPerson): string => (p.guest ? `${p.name} (guest)` : p.name)
+
+/** One person's side of the meeting: voice and chat, driven by what the model server says. No React and no 3D. */
+export class MeetRoom {
+  private mesh: Mesh | null = null
+  private lock: VoiceLock | null = null
+  private state: RoomState | null = null
+  private relay: RTCIceServer[] = []
+  /** The server said it has no relay. Until it has answered, nothing with a guest in it may connect directly. */
+  private direct: boolean
+  /** Connection notes with a guest that came before this browser knew how it may reach them. */
+  private early: Extract<MeetingEvent, { kind: 'signal' }>[] = []
+  private certificate: RTCCertificate | null = null
+  private readonly listeners = new Set<() => void>()
+  private readonly stopped = new AbortController()
+  /** What was last said about a voice connection that failed. */
+  private warned: string | null = null
+  private relayTimer: ReturnType<typeof setTimeout> | undefined
+  private stopTalkingWatch: (() => void) | undefined
+  private watchedMic: MediaStreamTrack | null = null
+  private talking = false
+  private sentFlags = ''
+  private lines = 0
+  private passingTimer: ReturnType<typeof setTimeout> | undefined
+  /** The microphone was on when the line dropped. */
+  private speakAgain = false
+
+  constructor(private readonly port: RoomPort) {
+    this.direct = !port.relay
+  }
+
+  readonly subscribe = (listen: () => void): (() => void) => {
+    this.listeners.add(listen)
+    return () => { this.listeners.delete(listen) }
+  }
+
+  /** Null until the server lets this person in. */
+  readonly snapshot = (): RoomState | null => this.state
+
+  async join(start: boolean): Promise<void> {
+    if (this.port.voiceWorker && canLockVoice()) await this.readyVoice()
+    if (this.stopped.signal.aborted) return
+    if (!this.port.send({ kind: 'join', start })) this.finish("This project isn't connected yet. Try again in a moment.")
+  }
+
+  private async readyVoice(): Promise<void> {
+    // A meeting without a relay still works on most networks, so never wait long or give up for it.
+    const relay = this.port.relayInside ? undefined : Promise.race([this.renewRelay(), new Promise((resolve) => setTimeout(resolve, 3000))])
+    this.certificate = await voiceCertificate()
+    await relay
+  }
+
+  private async renewRelay(): Promise<void> {
+    if (!this.port.relay) return
+    clearTimeout(this.relayTimer)
+    try {
+      const { iceServers, expiresAt } = await this.port.relay(this.stopped.signal)
+      if (this.stopped.signal.aborted) return
+      this.relay = iceServers
+      this.direct = iceServers.length === 0
+      this.mesh?.setIceServers(iceServers)
+      if (this.state) this.setPeople(this.state.people)
+      for (const note of this.early.splice(0)) this.takeNote(note)
+      this.relayTimer = setTimeout(() => { void this.renewRelay() }, Math.max(60_000, expiresAt - Date.now() - RELAY_EARLY_MS))
+    } catch (err) {
+      if (this.stopped.signal.aborted) return
+      this.relayTimer = setTimeout(() => { void this.renewRelay() }, this.relay.length > 0 ? RELAY_EARLY_MS : RELAY_AGAIN_MS)
+      console.warn('[meeting] no relay, so voice only connects directly:', err instanceof Error ? err.message : err)
+    }
+  }
+
+  receive(event: MeetingEvent): void {
+    if (this.stopped.signal.aborted) return
+    const { state } = this
+    switch (event.kind) {
+      case 'state':
+        return this.enter(event)
+      case 'refused':
+        // Turned away at the door, or told something about the last thing they did.
+        if (event.act === 'join') return this.finish(event.message)
+        if (event.act === 'signal') return
+        return this.change({ notice: event.message })
+      case 'over':
+        return this.finish(event.reason === 'left' ? null : OVER[event.reason] ?? 'You left the meeting.')
+      default:
+    }
+    if (!state) return
+    switch (event.kind) {
+      case 'person': {
+        // Someone who moved to another tab takes their own place over: nobody came or went.
+        const place = state.people.findIndex((p) => p.id === event.person.id || p.id === event.was)
+        if (place < 0) this.pass(`${shownName(event.person)} joined.`)
+        return this.setPeople(place < 0 ? [...state.people, event.person] : state.people.with(place, event.person))
+      }
+      case 'gone': {
+        const gone = state.people.find((p) => p.id === event.id)
+        if (!gone) return
+        this.pass(`${shownName(gone)} left.`)
+        return this.setPeople(state.people.filter((p) => p !== gone))
+      }
+      case 'host':
+        return this.change({ host: event.id, notice: event.id === state.you ? 'You are the host now.' : null })
+      case 'key':
+        return this.lock?.setKey(event.voiceKey.epoch, event.voiceKey.key)
+      case 'signal':
+        if (this.waits(state.people.find((p) => p.id === event.from))) {
+          if (this.early.length < EARLY_NOTES) this.early.push(event)
+          return
+        }
+        return this.takeNote(event)
+      case 'chat': {
+        const from = state.people.find((p) => p.id === event.from)
+        const name = from ? shownName(from) : 'Someone who left'
+        return this.change({ chat: [...state.chat, { id: ++this.lines, from: event.from, name, text: event.text }].slice(-CHAT_KEPT) })
+      }
+      case 'muted':
+        if (this.mesh && !this.mesh.muted()) void this.mesh.toggleMic()
+        return this.change({ notice: 'The host muted you. You can turn your microphone back on.' })
+      case 'gather':
+        this.change({ notice: `${state.people.find((p) => p.id === event.to)?.name ?? 'The host'} brought everyone together.` })
+        return this.port.gather(event.to)
+    }
+  }
+
+  private enter(event: Extract<MeetingEvent, { kind: 'state' }>): void {
+    // Reconnecting can land in a new meeting on the same project, even with the same host.
+    // Only restore the microphone, chat and listening choice for the original meeting.
+    const previous = this.state?.startedAt === event.startedAt ? this.state : null
+    const resumeMic = previous !== null && this.speakAgain
+    this.speakAgain = false
+    this.closeMesh()
+    this.state = {
+      you: event.you, host: event.host, startedAt: event.startedAt, people: event.people, canEnd: event.canEnd,
+      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], soundBlocked: false, failed: [], notice: null, passing: null,
+    }
+    this.sentFlags = JSON.stringify([true, false])
+    const noVoice = this.startVoice(event)
+    if (noVoice) this.state = { ...this.state, noVoice }
+    this.setPeople(event.people)
+    if (this.port.relayInside && this.relay.length === 0 && !this.direct) void this.renewRelay()
+    if (resumeMic) void this.toggleMic()
+  }
+
+  /** Voice needs our own encryption on it and a strong certificate. Without either there is none, and this says why. */
+  private startVoice(event: Extract<MeetingEvent, { kind: 'state' }>): string | null {
+    const me = event.people.find((p) => p.id === event.you)
+    if (!event.voiceKey || !me || !this.port.voiceWorker) return 'Meetings on this server have no voice.'
+    if (!canLockVoice() || !this.certificate) return 'Voice needs a newer browser. Everything else in the meeting works.'
+    const worker = this.port.voiceWorker()
+    const lock = voiceLock(worker, me.voice)
+    // Without its worker nothing is sealed or opened, so there is only silence. Say so.
+    worker.addEventListener('error', () => {
+      if (this.lock !== lock) return
+      this.closeMesh()
+      this.change({ muted: true, noVoice: "Voice couldn't start. Reload the page to try again. Everything else in the meeting works." })
+    })
+    lock.setKey(event.voiceKey.epoch, event.voiceKey.key)
+    this.lock = lock
+    this.mesh = connections(event.you, {
+      signal: ({ to, data }) => { this.port.send({ kind: 'signal', to, data }) },
+      state: () => this.meshChanged(),
+      warn: (message) => {
+        this.warned = message
+        this.change({ notice: message })
+      },
+      blocked: () => this.change({ soundBlocked: true }),
+    }, this.certificate, lock, this.relay)
+    this.placeVoices()
+    return null
+  }
+
+  private takeNote({ from, data }: Extract<MeetingEvent, { kind: 'signal' }>): void {
+    this.mesh?.receive({ sender: from, payload: data }).catch((err: unknown) => {
+      // The connection times out and retries by itself.
+      console.warn('[meeting] a connection note could not be used:', err instanceof Error ? err.message : err)
+    })
+  }
+
+  private withGuest(p: MeetingPerson | undefined): boolean {
+    return p?.guest === true || this.state?.people.some((me) => me.id === this.state?.you && me.guest) === true
+  }
+
+  /** Nothing with a guest in it starts until the server has said whether it has a relay. */
+  private waits(p: MeetingPerson | undefined): boolean {
+    return !this.direct && this.relay.length === 0 && this.withGuest(p)
+  }
+
+  /** Everyone at full volume, or each voice from where that person stands while people walk. */
+  fadeVoices(on: boolean): void {
+    this.change({ fading: on })
+    this.placeVoices()
+  }
+
+  private placeVoices(): void {
+    this.mesh?.placeVoices(this.state?.fading ? (id) => this.port.hear(id) ?? IN_FULL : null)
+  }
+
+  private pass(passing: string): void {
+    clearTimeout(this.passingTimer)
+    this.passingTimer = setTimeout(() => this.change({ passing: null }), PASSING_MS)
+    this.change({ passing })
+  }
+
+  private setPeople(people: readonly MeetingPerson[]): void {
+    if (!this.state) return
+    const { you } = this.state
+    const others = people.filter((p) => p.id !== you)
+    // Muted means muted here too, whatever that person's browser still sends.
+    for (const p of others) this.mesh?.silence(p.id, p.muted)
+    // Both ends of a connection with a guest in it keep to the relay, or one of them would still give the other's address away.
+    this.mesh?.update(others.filter((p) => !this.waits(p)).map((p) => ({ ...p, relayOnly: !this.direct && this.withGuest(p) })))
+    this.change({ people, direct: this.direct && people.some((p) => p.guest) })
+  }
+
+  /** The connections or this person's own microphone changed. */
+  private meshChanged(): void {
+    const { mesh, state } = this
+    if (!mesh || !state) return
+    const mic = mesh.microphone()
+    if (mic !== this.watchedMic) {
+      this.stopTalkingWatch?.()
+      this.watchedMic = mic
+      this.talking = false
+      this.stopTalkingWatch = mic ? watchTalking(mic, (talking) => { this.talking = talking; this.sendFlags() }) : undefined
+    }
+    const failed = state.people.filter((p) => p.id !== state.you && mesh.state(p.id) === 'failed').map((p) => p.id)
+    // A page that was busy loading can answer after everyone gave up on it, and then all is well.
+    this.change({ muted: mesh.muted(), failed, ...(failed.length === 0 && state.notice === this.warned ? { notice: null } : {}) })
+    this.sendFlags()
+  }
+
+  private sendFlags(): void {
+    if (!this.mesh) return
+    const muted = this.mesh.muted()
+    const flags = { muted, talking: this.talking && !muted }
+    const next = JSON.stringify([flags.muted, flags.talking])
+    if (next === this.sentFlags) return
+    if (this.port.send({ kind: 'flags', ...flags })) this.sentFlags = next
+  }
+
+  /** Asks the browser for the microphone the first time it is turned on. */
+  async toggleMic(): Promise<void> {
+    if (!this.mesh) return
+    try {
+      await this.mesh.toggleMic()
+      this.change({ notice: null })
+    } catch (err) {
+      this.change({ notice: err instanceof DOMException && err.name === 'NotAllowedError'
+        ? "Your browser didn't allow the microphone. Allow it for this site, then try again."
+        : 'No microphone could be used. Check that one is connected.' })
+    }
+  }
+
+  say(text: string): boolean {
+    const line = text.trim()
+    return line !== '' && this.act({ kind: 'chat', text: line })
+  }
+
+  act(act: MeetingAct): boolean {
+    const sent = this.port.send(act)
+    if (!sent) this.change({ notice: 'The connection dropped. Coming back…' })
+    return sent
+  }
+
+  listen(): void {
+    this.change({ soundBlocked: false })
+    this.mesh?.listen()
+  }
+
+  retry(): void {
+    this.mesh?.retry()
+  }
+
+  /** The line to the model dropped. The server has let go of this person, so voice stops until they are back in. */
+  dropped(): void {
+    if (!this.state) return
+    this.speakAgain = this.mesh !== null && !this.mesh.muted()
+    this.closeMesh()
+    this.change({ muted: true, failed: [], notice: 'The connection dropped. Coming back…' })
+  }
+
+  /** Whether to start the meeting again after a dropped line: only when nobody else was in it to keep it going. */
+  alone(): boolean {
+    return this.state !== null && this.state.people.length <= 1
+  }
+
+  leave(): void {
+    if (this.stopped.signal.aborted) return
+    this.port.send({ kind: 'leave' })
+    this.finish(null)
+  }
+
+  private finish(message: string | null): void {
+    if (this.stopped.signal.aborted) return
+    this.stopped.abort()
+    clearTimeout(this.relayTimer)
+    clearTimeout(this.passingTimer)
+    this.closeMesh()
+    this.state = null
+    this.port.over(message)
+    for (const listen of this.listeners) listen()
+  }
+
+  private closeMesh(): void {
+    this.stopTalkingWatch?.()
+    this.stopTalkingWatch = undefined
+    this.watchedMic = null
+    this.talking = false
+    this.early = []
+    const { mesh } = this
+    this.mesh = null
+    this.lock = null
+    mesh?.close()
+  }
+
+  private change(next: Partial<RoomState>): void {
+    if (!this.state) return
+    this.state = { ...this.state, ...next }
+    for (const listen of this.listeners) listen()
+  }
+}

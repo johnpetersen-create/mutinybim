@@ -16,3 +16,11 @@ const server = meetingServer(config, assets);
 server.listen(port, config.origin ? "0.0.0.0" : "127.0.0.1", () => {
   console.log("Mutiny Meetings at " + (config.origin ?? "http://127.0.0.1:" + port));
 });
+
+function shutdown() {
+  // Stop accepting requests, drain active joins, then bound stalled uploads.
+  server.close();
+  setTimeout(() => server.closeAllConnections(), 5_000).unref();
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

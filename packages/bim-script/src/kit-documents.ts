@@ -3,7 +3,17 @@ import { componentFootprintsOf } from "@permitzip/bim-pack-architecture";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import { isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
-import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
+import {
+  censusSpecReferences,
+  componentCatalogDigest,
+  reviewComponentRatings,
+  type ComponentRatingQuery,
+  type PinnedComponentCatalog,
+  type SpecReferenceCensusReport,
+  type SpecSheetTableSpec,
+  type SpecSourceMeta,
+  type SpecTableOfContents,
+} from "@permitzip/bim-kernel";
 import {
   FULL_PDF_PAGE, pdfAspect, sheetPdfSchema,
   reviewTitleBlockFields,
@@ -769,8 +779,11 @@ export interface CircuitGraphicsSettingsSpec {
   /** Positive corner radius in paper mm for chamfered wires. Short runs limit the radius. Pass null to restore automatic rounding. */
   readonly chamferRadiusMm?: number | null;
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
-  /** Draw branch power circuits & home runs. Set `false` with `switchLegs: true` for a dedicated controls schematic plan. */
+  /** Draw branch power lines or numbers. Use `showCircuits: false, homeRuns: true` to keep arrows without branch lines. */
   readonly showCircuits?: boolean;
+  /** Set true to draw solid branch lines to switched lights as well as switch legs. Defaults to false. */
+  readonly showSwitchedFixturePower?: boolean;
+  /** Defaults to showCircuits if the plan has no explicit home run setting. */
   readonly homeRuns?: boolean;
   readonly switchLegs?: boolean;
   readonly switchLegLabels?: boolean;
@@ -1630,7 +1643,7 @@ export interface ViewChanges {
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
-  /** Replaces the individual element ids hidden in this view (`[]` shows all). */
+  /** Replaces the individual element ids hidden in this view (`[]` shows all). A level's id hides its line and head in a section or elevation. */
   readonly hideElements?: readonly string[];
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
   readonly showClearanceLabels?: boolean;
@@ -2437,13 +2450,13 @@ function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, 
  * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
  * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
  */
-export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined): string | null {
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
   if (!reads || slice.complete || slice.reads.all) return null;
   const why = `so its values could differ from what the sheet prints`;
-  if (reads.whole) return `Schedule "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
+  if (reads.whole) return `${what} "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
   const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
   if (missing.length === 0) return null;
-  return `Schedule "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
+  return `${what} "${name}" reads every ${reads.kinds.join(", ")} element, and this script's reads don't bring them all (missing ${missing.join(", ")}), ${why}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds, or set reads: { all: true }, and run the script again.`;
 }
 
 /** Options for placing a keynote (Plan Reference Note) tag on an element in a view. */
@@ -2890,7 +2903,24 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
   return onWorking(ctx, "documents.previewPublicationMetadata", (model) => preparePublicationReview(model, input));
 }
 
-export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+export type {
+  ComponentCatalog,
+  ComponentRatingQuery,
+  ComponentRatingReview,
+  PinnedComponentCatalog,
+  SpecCensusOverallStatus,
+  SpecCensusRow,
+  SpecCitationOccurrence,
+  SpecReferenceCensusReport,
+  SpecReferenceCoverage,
+  SpecReferenceStatus,
+  SpecSheetSection,
+  SpecSheetTableSpec,
+  SpecSourceMeta,
+  SpecTableOfContents,
+  SpecTocEntry,
+  SpecTocOccurrence,
+} from "@permitzip/bim-kernel";
 
 /** How a plan prints its grid heads, as `documents.gridHeads` takes it. */
 export interface GridHeadsSpec {
@@ -3076,6 +3106,18 @@ export const documents = {
   /** Report exact measured points and their declared tested extent without interpolation. */
   reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
     return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
+  /** Census section references in a `spec_sheet` against a TOC with explicit coverage and freshness. */
+  censusSpecReferences(spec: SpecSheetTableSpec, toc: SpecTableOfContents, specSource?: SpecSourceMeta): SpecReferenceCensusReport {
+    try {
+      return censusSpecReferences(
+        structuredClone(spec),
+        structuredClone(toc),
+        specSource === undefined ? undefined : structuredClone(specSource),
+      );
+    } catch (err) {
+      throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
   },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
@@ -5385,6 +5427,7 @@ export const documents = {
       ...cur,
       ...(settings.style !== undefined ? { style: settings.style } : {}),
       ...(settings.showCircuits !== undefined ? { showCircuits: settings.showCircuits } : {}),
+      ...(settings.showSwitchedFixturePower !== undefined ? { showSwitchedFixturePower: settings.showSwitchedFixturePower } : {}),
       ...(settings.homeRuns !== undefined ? { homeRuns: settings.homeRuns } : {}),
       ...(settings.switchLegs !== undefined ? { switchLegs: settings.switchLegs } : {}),
       ...(settings.switchLegLabels !== undefined ? { switchLegLabels: settings.switchLegLabels } : {}),

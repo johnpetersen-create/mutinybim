@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { announceCalls, IdlePace } from "../src/idle-pace";
 import { ModelViewer3D, READS } from "../src/viewer";
+import { WalkFlashlight } from "../src/walk-light";
 
 const FRAME = 1000 / 60;
 const noop = () => undefined;
@@ -102,4 +103,26 @@ test("a change that takes a while is drawn when it starts and again when it is d
   expect(changed).toHaveBeenCalledTimes(4);
   expect(slow.read()).toBe(1);
   expect(changed).toHaveBeenCalledTimes(4);
+});
+
+test("a walker's flashlight is in the reflections as well as the frame, so the number of lights never changes between passes", () => {
+  const { view, frame } = still();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const flashlight = new WalkFlashlight(scene);
+  flashlight.allow({ on: true });
+  const lights: number[] = [];
+  const pass = () => { lights.push(scene.children.filter((o) => o instanceof THREE.SpotLight && o.visible).length); };
+  Object.assign(view, {
+    scene, camera: () => camera, gameWalkOn: true, walkUse: undefined,
+    company: { step: noop }, gameWalk: { step: noop, pose: noop }, walkEffects: { reading: false }, walkPlay: { step: noop }, avatars: { step: noop, group: {} }, marks: { step: noop, group: {} },
+    walkLighting: { step: noop, show: (on: boolean, from?: THREE.Camera) => flashlight.show(on, from) },
+    planarReflectionController: { activePlaneCount: () => 1, render: pass }, renderer: { render: pass, info: { reset: noop } },
+  });
+  view.requestRedraw();
+  frame();
+  expect(lights).toEqual([1, 1]);
+  // And in no picture taken between frames.
+  pass();
+  expect(lights).toEqual([1, 1, 0]);
 });

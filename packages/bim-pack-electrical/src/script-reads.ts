@@ -57,7 +57,7 @@ const noPanel = (elements: Elements, key: string) => ({ refused: `No panel "${ke
 const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: model code_of_record.electrical, else jurisdiction adoption, else connected load only. Without a verified NEC basis, the default is connected loads. A reasoned panel profile is shown as an advisory comparison.");
 
 const occupancy = z.enum(NEC_LIGHTING_OCCUPANCIES as [LightingOccupancy, ...LightingOccupancy[]]).optional().describe("Occupancy for the general lighting demand table; absent: all other occupancies (100%).");
-const method = z.enum(NEC_DEMAND_METHODS).optional().describe("standard (default): Article 220 Part III by load class. dwelling_optional: the optional method for one dwelling unit (unverified until licensed review; every result says so).");
+const method = z.enum(NEC_DEMAND_METHODS).optional().describe("standard (default): Article 220 Part III by load class. dwelling_optional: the optional method for one dwelling unit (not compared with the code book; every result says so).");
 
 const profile = z.union([z.string().min(1).max(80), z.record(z.string(), z.unknown())]).optional().describe("A demand profile to calculate under instead of a registered method: the name of one saved in the model (a demand_profile catalog record), or the profile itself: a whole profile (schema 2: loadUnit VA, lines, citations), or one derived from a registered profile ({ id, label, version, base: \"nec-2023\", overrides: [{ line, rule, reason }] }). Checked before use; refused in words when it can't be evaluated. See bim_script_reference({ topic: \"demand profiles\" }).");
 const facts = z.record(z.string().regex(DEMAND_FACT_NAME).max(DEMAND_PROFILE_LIMITS.key), z.number().nonnegative()).optional().describe("Facts about the node that the profile declares, each in the profile's unit for it: { floor_area: 250, small_appliance_circuits: 3 }. Only with a profile, or with method dwelling_optional.");
@@ -490,7 +490,7 @@ function radianceExportRead(model: ModelState, input: unknown) {
 const round3 = (v: number | null): number | null => (v === null ? null : Math.round(v * 1000) / 1000);
 const CONDUIT_INPUT = z.object({ type: z.enum(CONDUIT_TYPES).optional() }).strict();
 
-/** Conduit types, their listed trade sizes, outside diameters and bend radii, as the routing bends use them (needs licensed review). */
+/** Conduit types, their listed trade sizes, outside diameters and bend radii, as the routing bends use them. */
 function conduitProductsRead(_model: ModelState, input: unknown) {
   const parsed = CONDUIT_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);

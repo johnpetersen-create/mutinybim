@@ -218,9 +218,10 @@ export function VentilationPanel(props: VentilationPanelProps) {
                   </div>
                   {z.problem && <p className="text-destructive">{z.problem}</p>}
                   <p className="text-muted-foreground">
-                    {z.unit ? `${z.unit} outdoor air: ${z.unitOa}` : 'No serving unit'}
+                    {z.unit ? `${z.unit} outdoor air: ${z.unitOa}${z.unitNeeds ? `, needs ${z.unitNeeds}` : ''}` : 'No serving unit'}
                     {z.verdict === 'meets' && <Badge variant="secondary" className="ml-1">enough</Badge>}
                     {z.verdict === 'short' && <Badge variant="destructive" className="ml-1">short</Badge>}
+                    {z.verdict === 'unknown' && z.unitNeeds && <Badge variant="outline" className="ml-1">not compared</Badge>}
                   </p>
                   <p className="text-muted-foreground">{z.note}</p>
                 </div>

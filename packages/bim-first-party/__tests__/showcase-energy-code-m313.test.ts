@@ -47,7 +47,7 @@ describe("Showcase M-313 HVAC energy code check", () => {
   });
 
   it("prints the results, the open items and the COMcheck values", () => {
-    for (const text of ["HVAC ENERGY CODE CHECK, IECC 2021 C403", "REQUIRED: NOT PROVIDED", "HVAC ENERGY CODE OPEN ITEMS", "HVAC VALUES TO TYPE INTO COMCHECK", "NOT STATED", "MutinyBIM does not send them", "licensed professional", "climate zone 4A"]) expect(sheet.toLowerCase()).toContain(text.toLowerCase());
+    for (const text of ["HVAC ENERGY CODE CHECK, IECC 2021 C403", "REQUIRED: NOT PROVIDED", "HVAC ENERGY CODE OPEN ITEMS", "HVAC VALUES TO TYPE INTO COMCHECK", "NOT STATED", "MutinyBIM does not send them", "locally adopted, amended energy code", "climate zone 4A"]) expect(sheet.toLowerCase()).toContain(text.toLowerCase());
   });
 
   it("follows the recorded code, and shows what a saved local code changes", () => {

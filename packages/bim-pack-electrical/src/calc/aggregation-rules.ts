@@ -17,7 +17,7 @@ let necRuleSetRows: readonly ElectricalRules[] | null = null;
  *
  * Each edition comes first under its plain id, then once per lighting
  * occupancy ("nec-2023-dwelling"), then the optional dwelling method
- * ("nec-2023-dwelling-optional", unverified until licensed review, #1098).
+ * ("nec-2023-dwelling-optional", unverified against the code book, #1098).
  */
 export function necRuleSets(): readonly ElectricalRules[] {
   necRuleSetRows ??= [

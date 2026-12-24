@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { timedWork, type ModelState, type Steps } from "@permitzip/bim-kernel";
 
-/** Long work written as a generator that yields where other work may come in between. Its answer is the same however it is run. */
-export type Steps<T> = Generator<void, T>;
+export { finishSteps as finish, type Steps } from "@permitzip/bim-kernel";
 
 /** Lets other work in after this long. */
 const PAUSE_AFTER_MS = 12;
@@ -12,14 +11,6 @@ const BURST_MS = 4;
 
 /** A script's sealed realm has no clock. Nothing waits on it there, so its steps run as one burst. */
 const now = typeof performance === "undefined" ? () => 0 : () => performance.now();
-
-/** Run the steps to the end in one piece. */
-export function finish<T>(steps: Steps<T>): T {
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-}
 
 /**
  * Run the steps for a host or page with other work to do. An aborted
@@ -30,7 +21,7 @@ export async function inTurns<T>(steps: Steps<T>, signal?: AbortSignal): Promise
   try {
     for (;;) {
       signal?.throwIfAborted();
-      const step = steps.next();
+      const step = timedWork("other steps of a check", undefined, () => steps.next());
       if (step.done) return step.value;
       if (now() - since < PAUSE_AFTER_MS) continue;
       await new Promise<void>((resume) => setTimeout(resume, 0));
@@ -40,6 +31,16 @@ export async function inTurns<T>(steps: Steps<T>, signal?: AbortSignal): Promise
     // Stopped early: the steps still close what they opened.
     steps.return(undefined as T);
   }
+}
+
+/** A queue: runs what it is given one at a time, in the order asked. Never wait for a second job from inside one. */
+export function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (work) => {
+    const mine = last.then(work);
+    last = mine.catch(() => undefined);
+    return mine;
+  };
 }
 
 /** The steps, run in short bursts inside `scope`. Outside work in the pauses never sees that scope. */

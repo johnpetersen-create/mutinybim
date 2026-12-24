@@ -1,5 +1,5 @@
 import type { ViewElement, Viewport } from '@permitzip/bim-kernel'
-import type { OpenItem } from '../views-sheets/types'
+import { isDrawingOnlyView, type OpenItem } from '../views-sheets/types'
 
 type Candidate = Pick<ViewElement, 'name' | 'viewType' | 'props' | 'deleted'> & { readonly id: string }
 type Frame = Pick<Viewport, 'size' | 'deleted'> & { readonly viewId: string }
@@ -34,7 +34,7 @@ export function catalogTarget(input: {
     if (open.kind === 'model') return { item: null, label: open.mode === 'plan' ? 'Top-down plan' : '3D model' }
     if (open.kind === 'sheet') return { item: null, label: active.label }
     const view = views.find(v => v.id === open.id)
-    if (view && !view.deleted && !view.props?.diagram && view.viewType !== 'profile' && view.viewType !== 'schedule' && view.viewType !== 'detail') {
+    if (view && !view.deleted && !view.props?.diagram && view.viewType !== 'profile' && view.viewType !== 'schedule' && !isDrawingOnlyView(view)) {
       return { item: null, label: view.name }
     }
   }

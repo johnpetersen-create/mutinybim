@@ -1,0 +1,148 @@
+import { avatarOf } from "../part-model/avatar";
+import { formulaNames, parseFormula } from "../part-model/formula";
+import type { AnyPartModel } from "../part-model/schema-3";
+import { PART_BEHAVIOR_POINT } from "../part-model/behavior-point";
+import type { PartBehavior } from "../part-model/behaviors";
+import type { PartPosition } from "../part-model/clearance";
+import { activePackSet } from "../packs/scope";
+import type { PackSet } from "../packs/set";
+import { OPENING_ACCESSORY_PARAM, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
+import { playMaterial } from "./material";
+import { namedOnly, sentOf, travels, type Decided } from "./named";
+import { playValueKept } from "./values";
+
+/** Parameters code looks up by name, whatever the part's drawing says. */
+const NAMED: readonly string[] = [OPENING_ACCESSORY_PARAM.name, WALL_RECESS_OFFSET.name, ...WALL_RECESS_PARAMS.map((p) => p.name), "material_id"];
+
+/** Its label is a note to whoever fills the part in, so the name stands in for it. */
+const PARAM: Decided<ParamDef> = {
+  name: true, label: false, kind: true, unit: true, min: true, max: true, maxLength: true, choices: true, required: true, default: true, showDefaultAsBlank: false, formula: true,
+};
+/** What it is joined by and how that is drawn. Loads, ratings and what it is called stay behind. */
+const CONNECTOR = ["id", "domain", "systemKind", "position", "direction", "shape", "width", "height", "diameter", "widthAxis", "intake"] as const satisfies readonly (keyof PartConnector)[];
+/** The space a position needs is for checks, not for walking. */
+const POSITION: Decided<PartPosition> = { id: true, name: true, role: true, envelopes: false, values: true, sweep: true };
+
+function connector(from: PartConnector): Record<string, unknown> {
+  const out: Record<string, unknown> = { label: from.id };
+  for (const key of CONNECTOR) if (from[key] !== undefined) out[key] = from[key];
+  return out;
+}
+
+/** Every text in some JSON: its words and its keys. */
+export function wordsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") out.add(value);
+  else if (Array.isArray(value)) for (const v of value) wordsIn(v, out);
+  else if (typeof value === "object" && value !== null) {
+    for (const [key, v] of Object.entries(value)) {
+      out.add(key);
+      wordsIn(v, out);
+    }
+  }
+  return out;
+}
+
+/** Sketches, features and bodies are named for the part editor. Their ids are what joins them. */
+function unnamed<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(unnamed) as T;
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) out[key] = key === "name" && "id" in value ? value.id : unnamed(v);
+  return out as T;
+}
+
+/**
+ * The part's drawing without its names, its table of sizes, its plan symbols
+ * or where an imported body's file is kept: the file's digest says which one
+ * it is. Its sketches and features are hundreds of fields deep and nearly all
+ * of them draw, so what is sent is what the drawing's schema names, less
+ * these. The play copy's test lists every text in that schema.
+ */
+function playedModel(model: AnyPartModel): AnyPartModel {
+  const { features } = model;
+  return {
+    ...unnamed(model),
+    types: [],
+    ...("symbols" in model ? { symbols: [] } : {}),
+    features: features.map((f) => (f.kind === "imported" ? { ...unnamed(f), body: { ...f.body, fileId: "guest" } } : unnamed(f))),
+  } as AnyPartModel;
+}
+
+/** What the part does besides stand there, as each kind's own schema names it. A kind whose add-on isn't on does nothing here either. */
+function playedBehaviors(stored: readonly PartBehavior[]): PartBehavior[] {
+  const rows = activePackSet().items(PART_BEHAVIOR_POINT);
+  return stored.flatMap(({ kind, ...behavior }) => {
+    const row = rows.find((r) => r.kind === kind);
+    const own = row && namedOnly(row.schema, behavior);
+    return own ? [{ ...own, kind }] : [];
+  });
+}
+
+/** A mesh drawn over the part that a guest can't fetch yet: only one that travels inside the definition is sent. */
+export function hasOutsideFile(def: PartTypeDefinition): boolean {
+  return (def.visualAsset !== undefined && !travels(def.visualAsset.uri)) || (def.model?.features.some((f) => f.kind === "imported") ?? false);
+}
+
+interface PlayedPartType {
+  readonly definition: PartTypeDefinition;
+  /** The instance values a placed part keeps. */
+  readonly values: ReadonlySet<string>;
+}
+
+const played = new WeakMap<PartTypeDefinition, { readonly words: ReadonlySet<string>; readonly packs: PackSet; readonly type: PlayedPartType }>();
+
+/**
+ * A part type as a guest gets it: its shape, how it moves, what a person can
+ * do with it and what that is called, with only the parameters those read. Its
+ * description, source, connections' loads, clearances, drawings' symbols and
+ * every other parameter stay behind.
+ */
+export function playPartType(def: PartTypeDefinition, words: ReadonlySet<string>): PlayedPartType {
+  const made = played.get(def);
+  const packs = activePackSet();
+  if (made?.words === words && made.packs === packs) return made.type;
+  const { hosting, datumFrames, visualAsset, model, positions, interactions, behaviors, materials } = def;
+  const does = behaviors && playedBehaviors(behaviors);
+  const drawn = namedOnly(storedPartTypeDefinitionSchema, {
+    // People pick who to walk as by name. Any other part shows what its interactions are called, never its product.
+    ...(avatarOf(def) ? { familyName: def.familyName, typeName: def.typeName } : { familyName: "Part", typeName: "Part" }),
+    category: def.category,
+    ...(hosting ? { hosting } : {}),
+    typeParams: [],
+    typeValues: {},
+    instanceParams: [],
+    connectors: def.connectors.map(connector),
+    geometry: def.geometry,
+    symbol: [],
+    tagFields: [],
+    source: { kind: "builtin", libraryVersion: "guest" },
+    ...(model ? { model: playedModel(model) } : {}),
+    ...(visualAsset && travels(visualAsset.uri) ? { visualAsset } : {}),
+    ...(datumFrames ? { datumFrames } : {}),
+    ...(positions ? { positions: positions.map((p) => ({ ...sentOf(p, POSITION), envelopes: [] })) } : {}),
+    ...(interactions ? { interactions } : {}),
+    ...(materials ? { materials: materials.map(playMaterial) } : {}),
+  }) as PartTypeDefinition;
+  const params = new Map([...def.typeParams, ...def.instanceParams].map((p) => [p.name, p]));
+  const kept = new Set<string>();
+  const queue = [...referencedParams(drawn), ...wordsIn({ positions: drawn.positions, interactions: drawn.interactions, does }), ...words, ...NAMED, ...[...params.keys()].filter(playValueKept)];
+  for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
+    const param = params.get(name);
+    if (!param || kept.has(name)) continue;
+    kept.add(name);
+    if (param.formula) queue.push(...formulaNames(parseFormula(param.formula)));
+  }
+  const keep = (list: readonly ParamDef[]) => list.filter((p) => kept.has(p.name)).map((p) => ({ ...sentOf(p, PARAM), label: p.name }));
+  const type: PlayedPartType = {
+    definition: {
+      ...drawn,
+      ...(does ? { behaviors: does } : {}),
+      typeParams: keep(def.typeParams),
+      instanceParams: keep(def.instanceParams),
+      typeValues: Object.fromEntries(Object.entries(def.typeValues).filter(([key]) => kept.has(key))),
+    },
+    values: kept,
+  };
+  played.set(def, { words, packs, type });
+  return type;
+}

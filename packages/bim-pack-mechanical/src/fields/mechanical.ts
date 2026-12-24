@@ -1,4 +1,5 @@
 import type { Kind, UnitCode } from "@permitzip/bim-units";
+import { HVAC_RATING_PARAMS } from "@permitzip/bim-pack-thermal";
 import { isSourceConnector, resolveConnectors, terminalFlowOf, EXHAUST_CFM_PARAMS, finite, locked, MAKEUP_AIR_CFM_PARAMS, OUTDOOR_AIR_CFM_PARAMS, resolvedNumber, resolveField, typeParam, type FieldProvider, type FieldReader, type ProviderField } from "@permitzip/bim-kernel";
 import { PRESSURIZATION_FIELDS } from "./pressurization";
 import { VENDOR_FIELDS } from "./vendor";
@@ -106,6 +107,7 @@ export const MECHANICAL_FIELD_PROVIDER: FieldProvider = {
     nameplate("own.exhaust_cfm", "Exhaust airflow", "flow_air", "cfm", EXHAUST_CFM_PARAMS),
     nameplate("own.makeup_air_cfm", "Makeup airflow", "flow_air", "cfm", MAKEUP_AIR_CFM_PARAMS),
     nameplate("own.outdoor_cfm", "Outdoor airflow", "flow_air", "cfm", OUTDOOR_AIR_CFM_PARAMS),
+    nameplate("own.heating_outdoor_cfm", "Outdoor airflow, heating", "flow_air", "cfm", [HVAC_RATING_PARAMS.heatingOutdoorAirCfm]),
     ...PRESSURIZATION_FIELDS,
     ...VENDOR_FIELDS,
   ],

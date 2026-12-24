@@ -75,7 +75,13 @@ it("swings the lever with the leaf, leaves the frame, and adds no handle over th
     sweeps: [{ hinge: { x: 2500, y: 0 }, r: 1000, toward: { x: 1, y: 0 }, out: { x: 0, y: 1 } }] };
   const body = [solid([3, 2.08, 0], [1, 0.04, 0.1]), solid([3, 1.02, 0], [0.98, 2.03, 0.045])];
   const plain = new WalkDoor(scene, spec, body, () => metal);
-  const fitted = new WalkDoor(scene, spec, body, () => metal, [hardware()]);
+  const collisions = new THREE.Group();
+  const fitted = new WalkDoor(scene, spec, body, () => metal, [{ mesh: hardware(), putOn: false, ride: null }], { root: collisions, id: "fitted-door" });
+  // At the lever, the first contact is 110 mm from the wall axis, ahead of the 22.5 mm leaf face.
+  const contact = (x: number) => new THREE.Raycaster(new THREE.Vector3(x, 1, 1), new THREE.Vector3(0, 0, -1), 0, 1.2)
+    .intersectObjects(collisions.children, false)[0];
+  expect(contact(3.4)?.distance).toBeCloseTo(.89, 5);
+  expect(contact(3.4)?.object.userData.walkDoorId).toBe("fitted-door");
   const count = (door: WalkDoor) => { let n = 0; door.group.traverse((o) => { if (o instanceof THREE.Mesh) n++; }); return n; };
   // Two grips of a bar and one post each on the plain door; four drawn bodies instead on the other.
   expect(count(plain)).toBe(2 + 4);
@@ -86,6 +92,9 @@ it("swings the lever with the leaf, leaves the frame, and adds no handle over th
   };
   expect(hit(3.4, 1)).toBe(true);
   fitted.step(1);
+  expect(contact(3.4)).toBeUndefined();
+  expect(contact(3.53)?.distance).toBeCloseTo(.9, 5);
+  expect(contact(3.53)?.object.userData.walkDoorId).toBe("fitted-door");
   expect(hit(3.4, 1)).toBe(false);
   expect(hit(3.53, 1)).toBe(true);
   expect(hit(3, 2.13)).toBe(true);
@@ -105,7 +114,7 @@ it("carries hardware set out for a full-width leaf, whose door is drawn with a f
   const parts = [box([0, 1, latch], [0.2, 0.08, 0.08]), box([0, 1.07, -2.485], [0.2, 2.14, 0.05]), box([0, 1.07, -1.515], [0.2, 2.14, 0.05])].map(({ center, size }) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial());
     mesh.position.set(...center);
-    return mesh;
+    return { mesh, putOn: false, ride: null };
   });
   const scene = new THREE.Scene();
   const walk = new WalkDoor(scene, { operation: "SINGLE_SWING_LEFT", along: { x: 0, y: 1 }, sweeps }, elementSolids(door, undefined, m.head), () => new THREE.MeshBasicMaterial(), parts);

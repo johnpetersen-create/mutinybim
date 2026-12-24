@@ -34,6 +34,12 @@ describe("Showcase M-316: ducts under sloped and stepped ceilings", () => {
     expect(about("m316-duct-4-s1")).toMatch(/^The run's top is 0'-1" under the ceiling at 10'-1"/);
   });
 
+  it("prints both ends of a sloped ceiling's height, in a tag at its low end and in the plan's own words", () => {
+    const words = buildSheetSceneFor(model, CEILING_CLEARANCE_SHEET, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text.replace(/\u00a0/g, " ")] : []));
+    expect(words.filter((w) => /" TO |± TO /.test(w))).toEqual(["7'-4 3/16\"± TO 11'-8 3/8\"", "9'-0\" TO 11'-0\""]);
+    for (const rise of ["UP 1.5 IN 12", "UP 5 IN 12"]) expect(words).toContain(rise);
+  });
+
   it("stays out of the building's schedules", () => {
     expect(isShowcaseStudyGroup(CEILING_CLEARANCE_GROUP)).toBe(true);
   });

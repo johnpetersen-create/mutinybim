@@ -40,6 +40,33 @@ function fixture() {
   }
 }
 
+test('hiding branch lines keeps home runs on until turned off separately', () => {
+  const { view, defaults } = fixture()
+  const { rerender } = render(defaults())
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Branch power lines' }))
+  rerender(defaults())
+  expect(screen.getByRole('checkbox', { name: 'Home runs' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'Power lines to switched lights' })).toBeDisabled()
+  expect(view().props?.circuitGraphics).toEqual({ ...initial, showCircuits: false, homeRuns: true })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Home runs' }))
+  expect(view().props?.circuitGraphics).toEqual({ ...initial, showCircuits: false, homeRuns: false })
+})
+
+test('Power lines to switched lights opt in without losing manual wire edits', () => {
+  const { view, defaults } = fixture()
+  const { rerender } = render(defaults())
+  const extra = () => screen.getByRole('checkbox', { name: 'Power lines to switched lights' })
+  expect(extra()).not.toBeChecked()
+  fireEvent.click(extra())
+  expect(view().props?.circuitGraphics).toEqual({ ...initial, showSwitchedFixturePower: true })
+  rerender(defaults())
+  expect(extra()).toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Switch legs & controls' }))
+  rerender(defaults())
+  expect(extra()).toBeDisabled()
+  expect(view().props?.circuitGraphics).toEqual({ ...initial, showSwitchedFixturePower: true, switchLegs: false })
+})
+
 test('Properties edits one wire, preserves adjacent and pinned paths, and resets to the latest default', () => {
   const { panel, view, defaults, bridge } = fixture()
   const { rerender } = render(panel())

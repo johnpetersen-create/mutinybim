@@ -4,6 +4,8 @@ import {
   solarClockLabel,
   type SiteFrame,
   type SolarPosition,
+  type ViewFlashlight,
+  type ViewFog,
 } from "@permitzip/bim-kernel";
 import type { SceneLightingPreset, ScenePresetConfig } from "./scene-lighting";
 
@@ -65,6 +67,13 @@ export interface AtmosphereState {
   readonly interiorSpotShadows?: boolean;
   /** Visibility state for georeferenced site imagery, surrounding massing, and scatter. */
   readonly siteContext: SiteContextVisibility;
+  /** Daylight, sky and fill light taken away, 0 to 1. */
+  readonly darkness: number;
+  readonly fog: ViewFog | null;
+  /** How far lamps dip as they flicker, 0 to 1. */
+  readonly flicker: number;
+  /** What a person may carry while walking. */
+  readonly flashlight: ViewFlashlight | null;
 }
 
 const defaultLight = resolveViewLighting();
@@ -83,6 +92,10 @@ export const DEFAULT_ATMOSPHERE_STATE: AtmosphereState = {
   emitterColorTempK: null,
   interiorSpotShadows: true,
   siteContext: DEFAULT_SITE_CONTEXT_VISIBILITY,
+  darkness: 0,
+  fog: null,
+  flicker: 0,
+  flashlight: null,
 };
 
 export interface SolarSceneConfigOptions {

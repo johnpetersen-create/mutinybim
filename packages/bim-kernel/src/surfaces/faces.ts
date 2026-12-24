@@ -42,11 +42,13 @@ export interface SurfaceFaceRow {
   footprint(el: BimElement, elements: Elements): readonly Vec2[] | null;
   /**
    * Plan polygons on which both elevations returned by `faceAt` are affine.
-   * Together they cover the authored outer footprint without interior overlap.
-   * Polygons may extend beyond the footprint and are clipped to it by callers.
+   * Together they cover the authored outer footprint, less the openings drawn
+   * in it, without interior overlap. With `whole` they carry on over those
+   * openings too, for a reader that needs the planes an opening cuts through.
+   * Polygons may extend beyond the footprint or over an opening and are clipped by callers.
    * Omit this capability or return null when the planar regions are unknown.
    */
-  planarFacets?(el: BimElement, elements: Elements): readonly (readonly Vec2[])[] | null;
+  planarFacets?(el: BimElement, elements: Elements, whole?: boolean): readonly (readonly Vec2[])[] | null;
   /**
    * Its top and underside at a plan point, mm above project zero. Faces are
    * planes, so a point outside the footprint reads the plane carried on (a

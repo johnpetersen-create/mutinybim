@@ -53,7 +53,7 @@ export const ventilationOutdoorAirCalc = defineCalc({
       { key: "governing", label: "Governing standard", value: VENTILATION_STANDARDS[governing.standard].label, unit: null, cite: [] },
       ...VENTILATION_STANDARD_IDS.map((id): CalcValue => {
         const t = table.totals[id];
-        return { key: `${id}_oa_cfm`, label: `Outdoor air, ${VENTILATION_STANDARDS[id].label} (Σ Voz)`, value: t.voz === null ? null : Math.round(to(t.voz, "cfm") * 100) / 100, unit: "cfm", cite: cites };
+        return { key: `${id}_oa_cfm`, label: `Outdoor air, ${VENTILATION_STANDARDS[id].label} (total Voz)`, value: t.voz === null ? null : Math.round(to(t.voz, "cfm") * 100) / 100, unit: "cfm", cite: cites };
       }),
       { key: "exhaust_cfm", label: "Area exhaust", value: exhaust === null ? null : Math.round(to(exhaust, "cfm") * 100) / 100, unit: "cfm", cite: cites },
       { key: "spaces", label: "Spaces", value: table.spaces.length, unit: null, cite: [] },
@@ -72,7 +72,7 @@ export const ventilationOutdoorAirCalc = defineCalc({
         const g = s.standards[governing.standard];
         return g.status === "missing" ? [{ severity: "warning", message: `${s.label}: ${g.reasons.join(" ")}`, cite: [] }] : [];
       }),
-      ...table.zones.flatMap((z): CalcIssue[] => (z.servedBy?.comparison === "short" ? [{ severity: "warning", message: `${z.name}: ${z.servedBy.mark}'s outdoor air is less than the zone needs.`, cite: [] }] : [])),
+      ...table.zones.flatMap((z): CalcIssue[] => (z.servedBy?.comparison === "short" ? [{ severity: "warning", message: `${z.name}: ${z.servedBy.mark}'s outdoor air is less than its system needs.`, cite: [] }] : [])),
     ];
     return { values, steps, issues, detail: table };
   },

@@ -5,7 +5,8 @@ import { api } from "./api.js";
 import { readPose } from "../pose.ts";
 
 import { inspectBuilding, LIMIT, publishFile, receiveFile } from "./building.js";
-import { connections } from "./peers.js";
+import { connections } from "@permitzip/bim-meetings/mesh";
+import { voiceCertificate } from "@permitzip/bim-meetings/certificate";
 const $ = (q) => document.querySelector(q);
 let room = location.hash.slice(1);
 
@@ -452,6 +453,7 @@ $("#join").onsubmit = async (e) => {
         /* Keep the key in memory only. */
       }
     }
+    const certificate = await voiceCertificate();
     me = await api("join", { room, name, host });
     banner.show(me.banner);
     rtc = connections(
@@ -467,6 +469,8 @@ $("#join").onsubmit = async (e) => {
         blocked: () => ($("#listen").hidden = false),
         state: micUI,
       },
+      certificate,
+      "open",
       me.iceServers,
     );
     live = true;

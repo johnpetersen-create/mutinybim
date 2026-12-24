@@ -94,3 +94,4 @@ export * from "./circuiting/connect";
 export * from "./circuiting/continue";
 export * from "./photometrics";
 export { ELECTRICAL_MATERIAL, ELECTRICAL_MATERIALS } from "./materials";
+export { ELECTRICAL_EFFECTS } from "./connections/effects";

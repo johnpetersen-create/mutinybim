@@ -1656,7 +1656,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         );
       }
     }
-    warnings.push(...hvacCompiled.warnings);
+    warnings.push(...hvacCompiled.warnings.filter((w) => !hvacCompiled.estimateWarnings.includes(w)));
+    warnings.unshift(...hvacCompiled.estimateWarnings);
     for (const unit of hvacCompiled.summary.airLoops) {
       if (unit.scheduleName === "AlwaysOn") continue;
       const full = unit.servedZoneNames.filter((z) => { const id = zoneNameToSpaceId.get(z); return id !== undefined && [roomGains.people, roomGains.lighting, roomGains.equipment].some((g) => !g.bySpace.has(id) && !g.stated.has(id)); });

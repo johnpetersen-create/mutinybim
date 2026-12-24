@@ -10,6 +10,7 @@ import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
+import { partOwnMaterial } from "../materials/part-materials";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
 import type { PhaseStanding } from "../organization/standing";
 import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
@@ -39,6 +40,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import { levelOf } from "../fields/providers/level-room";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
@@ -655,8 +657,10 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     return;
   }
   if (shape.form === "prisms") {
-    for (const block of shape.blocks) {
-      appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
+    // A body divided round its openings (a roof) exports as its whole plates, with no walls inside it.
+    const plates: readonly (UprightBlock & { readonly holes?: readonly (readonly Vec2[])[] })[] = shape.divided ? wholePlates(shape.blocks) : shape.blocks;
+    for (const block of plates) {
+      appendPrism(builder, block.outline, block.holes ?? [], block.z0, block.z1, block.tilt0, block.tilt1);
     }
     return;
   }
@@ -801,6 +805,12 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
     default:
       return { hex: "#cfd5dc", name: "Default surface", roughness: 0.78, metallic: 0 };
   }
+}
+
+/** A material the element's part type brings with it (`part.<word>`). */
+function partBodyMaterial(model: ModelState, el: BimElement, ref: string): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  return type?.kind === "part_type" ? partOwnMaterial(type.definition, ref) : null;
 }
 
 function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
@@ -1174,7 +1184,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materials: ExportMaterial[] = [];
 
   const getMaterialIndex = (el: BimElement, ref?: string): number => {
-    const own = (ref ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+    const own = (ref ? (partBodyMaterial(model, el, ref) ?? materialIn(model.elements, ref)) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
     const pane = ref === GLAZING_SURFACE && clamp01(own?.opacity ?? 1, 1) >= 0.99;
     const mat = pane ? null : own;
     const fallback = mat ? undefined : pane ? GLAZING_MATERIAL : fallbackMaterial(model, el);

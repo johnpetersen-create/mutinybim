@@ -12,7 +12,7 @@ import {
   buildViewScene,
   builtinPartType,
   drawPartSymbol,
-  evaluateDiagram,
+  elementsOfKind, evaluateDiagram,
   evaluateFormSchedule,
   executeCommand,
   isPartModel2,
@@ -949,6 +949,10 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     const diagEval = evaluateDiagram(after.elements, diagView, "imperial");
     expect(diagEval?.items.length).toBeGreaterThan(10);
     expect(diagEval?.boxes.length).toBeGreaterThanOrEqual(2);
+    // Devices and loads named in excludeEquipmentIds stay off the diagram, and so do the zone and panel only they need.
+    const zoneIds = elementsOfKind(after.elements, "part").filter((p) => p.id === "sw-free" || p.mark === "F2-1").map((p) => p.id);
+    const without = runCmds(after, [{ type: "set_view_properties", viewId: "v-ctrl-diag", props: { diagram: { kind: "controls_diagram", hints: { excludeEquipmentIds: zoneIds } } } }]);
+    expect(evaluateDiagram(without.elements, without.elements["v-ctrl-diag"] as ViewElement, "imperial")?.boxes ?? []).toEqual([]);
     expect(buildViewScene(after, "v-ctrl-diag").scene.primitives.length).toBeGreaterThan(0);
     expect(buildViewScene(after, "v-ctrl-sch").scene.primitives.length).toBeGreaterThan(0);
   });

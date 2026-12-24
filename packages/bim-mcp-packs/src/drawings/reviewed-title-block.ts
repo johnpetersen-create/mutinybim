@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalBytes, payloadDigest, reviewedTitleProfileSchema, reviewTitleBlockFields, titleReviewFields, type TitleFieldObservation } from "@permitzip/bim-kernel";
+import { canonicalBytes, payloadDigest, reviewedTitleProfileSchema, reviewTitleBlockFields, titleReviewFields, type TitleFieldObservation } from "@permitzip/bim-kernel/received-files";
 import { z } from "zod";
 import { loadPdfjs, type PdfTextItemLike } from "../support/cut-sheet/pdfjs";
 

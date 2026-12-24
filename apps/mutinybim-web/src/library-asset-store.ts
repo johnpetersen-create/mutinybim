@@ -18,6 +18,7 @@ import path from "node:path";
 import {
   MATERIAL_PATTERNS,
   MATERIAL_RIPPLES,
+  libraryRowWithoutPictures,
   materialRowProblems,
   visualAssetRowProblems,
   type MaterialCutHatch,
@@ -1232,7 +1233,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError(problems[0]!);
     }
 
-    return opts.repo.saveVisualAsset(record, existing);
+    return opts.repo.saveVisualAsset(libraryRowWithoutPictures(record), existing);
   }
 
   async function recordVisualAssetDownload(id: string): Promise<number | null> {
@@ -1296,7 +1297,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError(problems[0]!);
     }
 
-    return opts.repo.saveMaterial(record, existing);
+    return opts.repo.saveMaterial(libraryRowWithoutPictures(record), existing);
   }
 
   async function recordMaterialDownload(id: string): Promise<number | null> {

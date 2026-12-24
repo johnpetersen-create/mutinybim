@@ -999,7 +999,9 @@ export function computeThermalPanelSnapshot(
       for (const z of zonesServedBy(model.elements, unitId)) {
         let sumCfm = 0
         for (const sp of spacesOfZone(model.elements, z.id)) {
-          sumCfm += spaceSupplyById.get(sp.id) ?? 0
+          const roomCfm = spaceSupplyById.get(sp.id) ?? 0
+          sumCfm += roomCfm
+          if (roomCfm > 0) zoneAirflows[sp.id] = roomCfm
         }
         if (sumCfm > 0) zoneAirflows[z.id] = sumCfm
       }

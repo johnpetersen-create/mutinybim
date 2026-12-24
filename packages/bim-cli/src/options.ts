@@ -3,6 +3,9 @@ import type { ElementKind } from "@permitzip/bim-kernel";
 /** The command was not understood: the usage follows. */
 export class UsageError extends Error {}
 
+/** The message is the whole answer: it is shown as it stands, with nothing logged. */
+export class PlainError extends Error {}
+
 const list = (v: string | undefined) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : undefined);
 
 export function positiveInt(v: string | undefined, name: string, fallback: number): number {

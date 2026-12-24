@@ -9,6 +9,7 @@ import {
   type BlockTableModel, type Command, type ModelState, type PartConnector, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { buildCoolingCapacityTables, coolingStageAirflowParam, COOLING_TABLE_SOURCE_PARAM } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { renderLoadAssumptionsTable } from "../src/blocks/envelope-assumptions-tables";
 import { renderLoadReportTable } from "../src/blocks/load-report-table";
@@ -354,4 +355,31 @@ it("says in the report and the assumptions table who is counted where no design 
   expect(items.map((i) => [i.where, nobody.test(i.message), assumed.test(i.message)])).toEqual([[["101 Room 1"], true, false], [["102 Room 2"], false, true]]);
   const table = renderLoadAssumptionsTable(model as unknown as BlockTableModel, { kind: "model" }).text.split("\n");
   expect(table.filter((l) => l.startsWith("People in")).map((l) => l.replace(/:.*/, ""))).toEqual(["People in 101", "People in 102, 103"]);
+});
+
+it("names the estimated cells in a unit's capacity table, in either unit system", () => {
+  const model = building({ tons: 10 });
+  const rows = [1600, 2000].flatMap((airflowCfm) => [62, 67].flatMap((ewbF) => [75, 80].flatMap((edbF) => [85, 95, 105].map((odbF) => (
+    { airflowCfm, ewbF, edbF, odbF, totalBtuh: 50_000 + 400 * (ewbF - 67) - 200 * (odbF - 95), sensibleBtuh: 30_000 + 900 * (edbF - 80) }
+  )))));
+  const withTable = (missing: boolean): ModelState => {
+    const built = buildCoolingCapacityTables({ basis: "gross", source: "Made-up table", stages: [{ airflowCfm: 2000, rows: missing ? rows.slice(0, -1) : rows, extrapolateMissing: missing }] });
+    expect(built.issues).toEqual([]);
+    const type = model.elements["test:rtu@1"];
+    if (type?.kind !== "part_type") throw new Error("the unit's type");
+    const { definition } = type;
+    const extra = { [COOLING_TABLE_SOURCE_PARAM]: "Made-up table", [coolingStageAirflowParam(1)]: 2000 };
+    return { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...definition, curves: built.curves, typeParams: [...definition.typeParams, ...Object.entries(extra).map(([name, v]) => ({ name, label: name, kind: typeof v === "number" ? "number" as const : "text" as const }))], typeValues: { ...definition.typeValues, ...extra } } } } };
+  };
+  const estimates = (m: ModelState) => topics(report(m), "equipment").filter((i) => i.message.includes("estimate"));
+  expect(estimates(withTable(false))).toEqual([]);
+  const estimated = withTable(true);
+  expect(estimates(estimated)).toEqual([{
+    topic: "equipment", where: ["RTU-1"],
+    message: "Capacity table, cooling stage 1: 1 cell of 24 is an estimate, extrapolated from the published ones and not the maker's: 2000 cfm, 67 °F wb, 80 °F db, 105 °F outdoors. Get these values from the maker before you select the unit on them.",
+  }]);
+  expect(renderLoadReportTable(estimated, { section: "assumptions" }).text).toContain("1 cell of 24 is an estimate");
+  const metric = renderLoadReportTable({ ...estimated, settings: { ...estimated.settings, unitSystem: "metric" } }, { section: "assumptions" }).text;
+  expect(metric).toContain("944 L/s, 19.4 °C wb, 26.7 °C db, 40.6 °C outdoors");
+  expect(metric).not.toMatch(/°F|cfm/);
 });

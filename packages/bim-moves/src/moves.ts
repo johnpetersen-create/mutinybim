@@ -1,12 +1,12 @@
-import { slideContactInterval } from "./slide-contact";
+import { slideContactInterval, slideRoundoff } from "./slide-contact";
 import type { MoveLink } from "./linked-bounds";
 import {
-  copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelBoxes, type TypicalCopy, type TypicalSpec,
-  memberSectionOutline, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
-  partBaseMm, partToWorld, runOuterSize, sha256HexOf, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
+  copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelPrisms, type TypicalCopy, type TypicalSpec,
+  memberSectionOutline, readSlabEdgeThickenings, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
+  partBaseMm, partToWorld, runOuterSize, sha256HexOf, slabEdgeBodies, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
 } from "@permitzip/bim-kernel";
-import { aabbOfPoints, aabbOverlap, boxConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
-import { moveCeilingEnvelope, moveClassEnvelope, moveStairOuter, moveWallBinding, moveWallEnvelope } from "./move-building-envelope";
+import { aabbOfPoints, aabbOverlap, boxConvex, growAabb, loftConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
+import { moveCeilingEnvelope, moveClassEnvelope, movePassageLining, moveStairOuter, moveWallAroundOpenings, moveWallBinding, moveWallEnvelope } from "./move-building-envelope";
 import { moveParkedModeledPart } from "./move-parked-part";
 import { moveFittingEnvelope, moveRouteGeometry, moveRunEnvelope, moveSlopedDuctOuter } from "./move-run-envelope";
 import { classSolidConvexes, elementShape, partPieces, partPrimitives, placedFloor } from "@permitzip/bim-lint";
@@ -87,6 +87,11 @@ function outerCylinder(p: Convex): Convex {
   }
   return {...p,points};
 }
+/** A prism with every side's direction kept: two nearly parallel sides of a taper can each be the one that clears. */
+function everySide(p: Convex): Convex {
+  const n = p.points.length/2;
+  return loftConvex(p.points.slice(0,n),p.points.slice(n),{preserveDirections:true});
+}
 /** A beam or column the kernel draws itself. A plain rectangle of a stated size is exactly the drawn solid, so it may
  * witness contact. An outlined section, a hosted cut or a top the viewer trims under a slab only rules contact out. */
 function kernelDrawnMember(els: ModelState["elements"], e: Extract<BimElement, {kind:"beam"|"column"}>, byName: (name:string)=>number|null, trimmed=false): Body {
@@ -96,6 +101,13 @@ function kernelDrawnMember(els: ModelState["elements"], e: Extract<BimElement, {
   if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
   const exact=!trimmed && !memberSectionOutline(e) && hostedIds(els,e.id).length===0;
   return parts(s.pieces(),exact?"exact":"outer",exact?"plain-rectangular-"+e.kind:"own-section-or-trimmed-"+e.kind);
+}
+/** A flat slab's turned-down edges as the mesh export draws them: one convex band per slab edge, rectangular or tapered.
+ * Keep near-parallel sides: a long shallow taper's inner face may be all that separates it from the moving part. */
+function slabEdgePieces(slab: Extract<BimElement, {kind:"slab"}>, floorMm: number): Convex[] {
+  const ring = (points: readonly { x: number; y: number }[], z: number) => points.map(q => p3(q.x,q.y,z));
+  return slabEdgeBodies(slab,floorMm).flatMap(b => b.segments.map(s => loftConvex(
+    ring([s.outerA,s.outerB,s.innerBotB,s.innerBotA],b.bottomZ), ring([s.outerA,s.outerB,s.innerTopB,s.innerTopA],b.underZ), { preserveDirections: true })));
 }
 function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, obstacle:boolean, levels: readonly Extract<BimElement, {kind:"level"}>[]): Body {
   const els=m.elements;
@@ -117,8 +129,8 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     if (e.curbMm !== undefined && e.curbMm !== 0) return unknown("part-curb-not-bounded");
     if (e.mount !== undefined && !PART_MOUNTS.includes(e.mount)) return unknown("unknown-part-mount");
     const intake = e.intakes || def.connectors?.some(c=>c.intake);
-    const boxes = def.model && !intake ? resolvedModelBoxes(def, e.values) : null;
-    if ((def.model && !boxes) || intake) {
+    const prisms = def.model && !intake ? resolvedModelPrisms(def, e.values) : null;
+    if ((def.model && !prisms) || intake) {
       const imports = def.model?.features.filter(f=>f.kind==="imported").map(f=>{
         return [f.body.contentHash, importedBodyGeometryKey(f.body,"fine")];
       });
@@ -128,7 +140,7 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       }
       return unknown(imports?.some(x=>!x[1]) ? "unloaded-imported-body" : "unsupported-modeled-or-intake-body", imports);
     }
-    const r=boxes ? { prims: mountedGeometry(boxes,e.mount) } : partPrimitives(t,e);
+    const r=prisms ? { prims: mountedGeometry(prisms,e.mount) } : partPrimitives(t,e);
     if ("error" in r || !r.prims.length) return unknown("unresolved-primitives");
     let exact=true;
     const pieces:Convex[]=[];
@@ -137,10 +149,11 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       // The clash resolver splits notched extrusions. Every piece can limit the slide.
       const resolved=partPieces(e,[prim],base);
       if(!resolved.length) return unknown("invalid-native-primitive");
-      if(prim.kind!=="box") exact=false;
-      for(const piece of resolved) pieces.push(prim.kind==="cylinder" ? outerCylinder(piece) : piece);
+      const upright=prisms!==null && prim.kind==="extrusion";
+      if(prim.kind!=="box" && !upright) exact=false;
+      for(const piece of resolved) pieces.push(prim.kind==="cylinder" ? outerCylinder(piece) : upright ? everySide(piece) : piece);
     }
-    return parts(pieces,exact?"exact":"outer",exact?"placed-boxes":"circumscribed-or-hulled-primitive");
+    return parts(pieces,exact?"exact":"outer",!exact?"circumscribed-or-hulled-primitive":r.prims.every(p=>p.kind==="box")?"placed-boxes":"placed-convex-prisms");
   }
   if (e.kind==="beam") {
     const z=placedFloor(els,e,byName); if(z.layer!==null) return unknown("beam-level-missing");
@@ -203,8 +216,11 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     const profiled=wallBodyProfile(e) || e.endAttachments;
     const curtain=elementTypeValue(els,e,"architecture.wall_function")==="CURTAIN";
     const hosted=hostedIds(els, e.id).length > 0;
-    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || joins && !joinsChangeNothing(joins))
-      return outerBox(moveWallEnvelope(m,e),binding==="resolved"?"verified-bound-wall-envelope":"joined-or-profiled-wall-envelope","wall-body-not-bounded");
+    if(binding==="resolved" || e.height<300 || profiled || curtain || hosted || joins && !joinsChangeNothing(joins)) {
+      const uncut=moveWallEnvelope(m,e), open=uncut && hosted ? moveWallAroundOpenings(m,e) : null;
+      if(open) return parts(open,"outer","wall-in-pieces-around-its-openings");
+      return outerBox(uncut,binding==="resolved"?"verified-bound-wall-envelope":"joined-or-profiled-wall-envelope","wall-body-not-bounded");
+    }
     if(e.placement && (e.placement.kind!=="line" || e.placement.lateral!=="center") ||
       !(e.height>0 && e.thickness>0)) return unknown("unsupported-wall-placement");
   }
@@ -219,11 +235,24 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       : e.material==="concrete";
     if (drawn) return kernelDrawnMember(els,e,byName,Boolean(span.topLevelId));
   }
+  if (e.kind === "opening") {
+    const lining = movePassageLining(m, e);
+    if (lining) return lining.length ? parts(lining, "outer", "passage-lining") :
+      {pieces: [], grade: "reference", reason: "opening-with-nothing-in-it", residency: e};
+  }
   if (e.kind!=="wall" && e.kind!=="slab")
     return outerBox(moveClassEnvelope(m,e),"registered-whole-solid-envelope","unsupported-physical-record:"+e.kind);
   const s=elementShape(els,e,byName);
   if(!s || s.layer !== undefined) return unknown("world-geometry-not-resolved");
   const cut=hostedIds(els, e.id).length > 0;
+  // The shared clash shape is the slab's own prism. Its turned-down edges hang below that, so add them here.
+  if (e.kind === "slab" && e.edgeThickenings?.length) {
+    // An edge the kernel keeps but cannot place is concrete at an unknown spot, never proof of a clear path.
+    if (readSlabEdgeThickenings(e).dormant.length) return unknown("slab-edge-not-resolved");
+    const edges = slabEdgePieces(e, placedFloor(els, e, byName).floorMm);
+    if (edges.length) return parts([...s.pieces(), ...edges], cut ? "outer" : "exact",
+      cut ? "uncut-host-envelope" : "flat-slab-with-holes-and-turned-down-edges");
+  }
   return parts(s.pieces(),cut?"outer":"exact",cut?"uncut-host-envelope":e.kind==="slab"?"flat-slab-with-authored-holes":"plain-wall");
 }
 
@@ -302,6 +331,7 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
   // A swept AABB only excludes distant convex pairs. It cannot suppress
   // unknown records or turn an enclosing box into a contact.
   const swept = aabbOfPoints(start.flatMap(c => [...c.points, ...translate(c, delta, length).points]));
+  const slack = slideRoundoff(start, length);
   const contacts:MoveAnswer["contacts"]=[], unresolved:string[]=[];
   const unresolvedEvidence:MoveUncertainty[]=[];
   for(const [id,o] of obstacleBodies) {
@@ -315,7 +345,7 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
     const spans:[number,number][]=[];
     for (const b of o.pieces) {
       const box = aabbOfPoints(b.points);
-      if (!aabbOverlap(box, swept)) continue;
+      if (!aabbOverlap(growAabb(box, Math.max(slack, slideRoundoff([b], length))), swept)) continue;
       for (const a of start) {
         const span = slideContactInterval(a, b, delta, length);
         if (span) spans.push(span);

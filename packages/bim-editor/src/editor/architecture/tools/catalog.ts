@@ -4,10 +4,10 @@
  * fold under More.
  */
 
-export type ArchitectureToolId = 'level' | 'grid' | 'reference_plane' | 'wall' | 'wall_rectangle' | 'door' | 'window' | 'floor' | 'room' | 'opening' | 'ceiling' | 'roof' | 'column' | 'stair' | 'railing'
+export type ArchitectureToolId = 'level' | 'grid' | 'reference_plane' | 'wall' | 'wall_rectangle' | 'door' | 'window' | 'floor' | 'room' | 'opening' | 'ceiling' | 'roof' | 'roof_opening' | 'column' | 'stair' | 'railing'
 
-/** `room`: click inside closed walls (a space bounded by them). `rectangle`: two opposite corners make a closed chain of four. */
-export type ToolMode = 'chain' | 'rectangle' | 'line' | 'area' | 'point' | 'hosted' | 'room' | 'dialog'
+/** `room`: click inside closed walls (a space bounded by them). `rectangle`: two opposite corners make a closed chain of four. `cut`: two opposite corners cut the roof under them. */
+export type ToolMode = 'chain' | 'rectangle' | 'line' | 'area' | 'point' | 'hosted' | 'room' | 'cut' | 'dialog'
 
 export interface ArchitectureTool {
   readonly id: ArchitectureToolId
@@ -37,6 +37,7 @@ export const BUILD_TOOLS: readonly ArchitectureTool[] = [
   { id: 'opening', label: 'Opening', description: 'Cut a plain opening in a wall', mode: 'hosted', kind: 'opening', noun: 'opening' },
   { id: 'ceiling', label: 'Ceiling', description: 'Draw a ceiling by its corners', mode: 'area', kind: 'ceiling', noun: 'ceiling' },
   { id: 'roof', label: 'Roof', description: 'Draw a roof by its footprint', mode: 'area', kind: 'architecture.roof', noun: 'roof' },
+  { id: 'roof_opening', label: 'Roof opening', description: 'Cut a roof of any slope for a curb, duct, hatch or skylight', mode: 'cut', kind: 'architecture.roof', noun: 'roof opening' },
   { id: 'column', label: 'Column', description: 'Place a column', mode: 'point', kind: 'column', noun: 'column' },
   { id: 'stair', label: 'Stair', description: 'Draw a straight stair from its foot to its top', mode: 'line', kind: 'architecture.stair', noun: 'stair' },
   { id: 'railing', label: 'Railing', description: 'Draw a guardrail or handrail along a balcony, mezzanine, or stairwell edge', mode: 'line', kind: 'architecture.railing', noun: 'railing' },

@@ -91,7 +91,8 @@ export function zoneVentilationBasis(r: ZoneVentilation): string {
 }
 
 const DEPS: DependencySignature = { elementKinds: ["space", "room", "zone"] };
-const ZONE_DEPS: DependencySignature = { elementKinds: ["space", "room", "zone", "part", "part_type"] };
+/** A zone's unit is a part or an older `equipment` record, and the air it brings a room is read along its ducts and supply links. */
+const ZONE_DEPS: DependencySignature = { elementKinds: ["space", "room", "zone", "part", "part_type", "equipment", "run_segment", "run_fitting", "mep_system", "service_link"] };
 
 const flow = (path: string, label: string, classes: readonly string[], read: FieldReader, reason: string, deps: DependencySignature): ProviderField => ({
   path,
@@ -190,9 +191,9 @@ const spaceFields: ProviderField[] = [
 ];
 
 const zoneFields: ProviderField[] = [
-  flow("ventilation.oa_required_cfm", "Outdoor air required (Σ Voz)", ZONE, zoneNumber((r) => cfm(zgov(r).voz)), ZONE_CALCULATED, ZONE_DEPS),
-  flow("ventilation.imc_oa_cfm", "Outdoor air, IMC (Σ Voz)", ZONE, zoneNumber((r) => cfm(r.standards.imc.voz)), ZONE_CALCULATED, ZONE_DEPS),
-  flow("ventilation.ashrae_oa_cfm", "Outdoor air, ASHRAE 62.1 (Σ Voz)", ZONE, zoneNumber((r) => cfm(r.standards.ashrae_62_1.voz)), ZONE_CALCULATED, ZONE_DEPS),
+  flow("ventilation.oa_required_cfm", "Outdoor air required (total Voz)", ZONE, zoneNumber((r) => cfm(zgov(r).voz)), ZONE_CALCULATED, ZONE_DEPS),
+  flow("ventilation.imc_oa_cfm", "Outdoor air, IMC (total Voz)", ZONE, zoneNumber((r) => cfm(r.standards.imc.voz)), ZONE_CALCULATED, ZONE_DEPS),
+  flow("ventilation.ashrae_oa_cfm", "Outdoor air, ASHRAE 62.1 (total Voz)", ZONE, zoneNumber((r) => cfm(r.standards.ashrae_62_1.voz)), ZONE_CALCULATED, ZONE_DEPS),
   flow("ventilation.exhaust_cfm", "Exhaust required", ZONE, zoneNumber((r) => cfm(zgov(r).exhaust)), ZONE_CALCULATED, ZONE_DEPS),
   flow("ventilation.unit_oa_cfm", "Serving unit's outdoor air", ZONE, zoneNumber((r) => cfm(r.servedBy?.outdoorAir)), "The serving unit's outdoor air (its outdoor_cfm). Type it on the unit.", ZONE_DEPS),
   {
@@ -210,7 +211,7 @@ const zoneFields: ProviderField[] = [
     classes: ZONE,
     valueType: "text",
     writer: locked(ZONE_CALCULATED),
-    deps: { elementKinds: ["space", "room", "zone", "part"] },
+    deps: ZONE_DEPS,
     group: "Ventilation",
     read: (el, ctx) => {
       if (el.kind !== "zone") return null;

@@ -481,6 +481,7 @@ export const RAILING_KIND_ROW: ElementKindItem = {
   kind: RAILING_KIND,
   label: "Railing",
   nature: "physical",
+  play: { fields: ["levelId", "start", "end", "points", "heightMm", "style", "baseOffsetMm", "postSpacingMm", "balusterSpacingMm", "handrail"] },
   newForOlderPeers: true,
   shape: {
     fields: [

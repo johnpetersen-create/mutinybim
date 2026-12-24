@@ -74,6 +74,8 @@ export interface ApplyAccess {
 }
 
 interface Running {
+  /** The whole key: the same call has it in every process. */
+  readonly saveKey: string;
   access: ApplyAccess | undefined;
   readonly id: string;
   readonly callerId: string;
@@ -99,6 +101,11 @@ const current = new AsyncLocalStorage<Running>();
 export function pinApplyAccess(access: ApplyAccess): void {
   const running = current.getStore();
   if (running) running.access ??= access;
+}
+
+/** Inside an apply: what its edit is saved under, so the same call can find that save after a restart. */
+export function applySaveKey(): string | undefined {
+  return current.getStore()?.saveKey;
 }
 
 /** Inside a run: aborted once nobody waits for its answer any more. */
@@ -239,7 +246,7 @@ function onlyARetry(result: ToolResult, call: ApplyCall): boolean {
   return status === "saved" && (kind !== "branch_action" || (call.distinctCreation === true && action === "create"));
 }
 
-const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script, unless it answers stale_preview: then the model changed while it waited and only a new preview can be approved. After a restart, sign-in change or long delay, check the model before retrying.";
+const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script, unless it answers stale_preview: then the model changed while it waited and only a new preview can be approved. After a sign-in change or long delay, check the model before retrying.";
 const READ_RUN_AGAIN = "Call bim_run_script again with exactly the same arguments to read this run's answer. The render or print goes on on the server and runs once: while it runs the answer is pending again; once it ends you get the run's whole answer with its exported_files, once. Changing the script, values or model starts a new render.";
 
 interface ToolWords {
@@ -445,6 +452,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
       const pendable = Promise.withResolvers<void>();
       if (words.pendingAtOnce) pendable.resolve();
       const entry: Running = {
+        saveKey: call.key,
         access: undefined,
         id: `${words.idPrefix}${call.key.slice(0, 24)}`,
         callerId: call.callerId,

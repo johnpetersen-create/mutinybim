@@ -5,12 +5,17 @@
  * draw them, a walker meets them there, and leaving puts everything back.
  */
 import * as THREE from "three";
-import { asElementId, DEFAULT_SETTINGS, elementsOfKind, exampleFoldingLeaves, executeCommand, setPartMeshProvider, withUpgradePolicy, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, EffectGraph, EffectRun, elementsOfKind, exampleFoldingLeaves, executeCommand, partBodyPoses, setPartMeshProvider, withUpgradePolicy, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
+import { parts, units } from "@permitzip/bim-script";
+import playableParts from "../../bim-script/examples/playable-parts";
+import { madeBy } from "../../bim-script/__tests__/support/record-part";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { GameWalkController } from "../src/game-walk";
-import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, type Solid } from "../src/native-geometry";
-import { WalkPlay } from "../src/walk-play";
+import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, partPlace, type Solid } from "../src/native-geometry";
+import { ClimbingHands } from "../src/walk-climbing";
+import type { HandHold } from "../src/walk-grip";
+import { WalkPlay, type WalkPlayHost } from "../src/walk-play";
 
 beforeAll(async () => setPartMeshProvider(new MeshCache(await nodeManifoldEngine())));
 afterAll(() => setPartMeshProvider(null));
@@ -25,7 +30,7 @@ const pad: PartTypeDefinition = {
   interactions: [{ id: "bounce", name: "Pad", trigger: "stand", bounceMm: 2000 }],
 };
 
-type Place = { readonly partType: PartTypeDefinition; readonly rotationDeg?: number; readonly mount?: "on_side" | "upside_down"; readonly offsetMm?: number };
+type Place = { readonly partType: PartTypeDefinition; readonly position?: { readonly x: number; readonly y: number }; readonly rotationDeg?: number; readonly mount?: "on_side" | "upside_down"; readonly offsetMm?: number };
 
 function modelWith(places: Record<string, Place>): ModelState {
   let state: ModelState = { modelId: "walk-play", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -51,6 +56,12 @@ function meshOf(solid: Solid): THREE.Mesh {
   return mesh;
 }
 
+/** Where a hand holds something, in the scene. */
+function spotOf({ grip, frame }: HandHold): THREE.Vector3 {
+  frame.updateWorldMatrix(true, false);
+  return grip.at.clone().applyMatrix4(frame.matrixWorld);
+}
+
 function boxOf(meshes: readonly THREE.Object3D[]): THREE.Box3 {
   const box = new THREE.Box3();
   for (const mesh of meshes) box.expandByObject(mesh, true);
@@ -61,7 +72,7 @@ function expectBox(got: THREE.Box3, want: THREE.Box3): void {
   for (const end of ["min", "max"] as const) for (const axis of ["x", "y", "z"] as const) expect(got[end][axis]).toBeCloseTo(want[end][axis], 4);
 }
 
-function walkIn(model: ModelState, eye: readonly [number, number, number], lookAt: readonly [number, number, number]) {
+function walkIn(model: ModelState, eye: readonly [number, number, number], lookAt: readonly [number, number, number], links: Pick<WalkPlayHost, "without" | "followers"> = {}) {
   const still = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.BoxGeometry(40, 0.1, 40), new THREE.MeshBasicMaterial());
   floor.position.y = -0.05;
@@ -78,8 +89,13 @@ function walkIn(model: ModelState, eye: readonly [number, number, number], lookA
     partIdOf: (hit) => { const id: unknown = hit.object.userData.elementId; return typeof id === "string" ? id : null; },
     solids: (part) => partBodySolids(part, DEFAULT_ELEVATIONS, model),
     mesh: ({ solid }) => meshOf(solid),
+    placed: (part) => {
+      const { center, yaw } = partPlace(part, DEFAULT_ELEVATIONS, model);
+      return new THREE.Matrix4().makeRotationY(yaw).setPosition(...center);
+    },
     hide: (id) => still.children.filter((o) => o.visible && o.userData.elementId === id).map((o) => { o.visible = false; return () => { o.visible = true; }; }),
     settled,
+    ...links,
   });
   const camera = new THREE.PerspectiveCamera();
   camera.position.set(...eye);
@@ -92,6 +108,18 @@ function walkIn(model: ModelState, eye: readonly [number, number, number], lookA
     if (held) (walk as unknown as { heldKeys: Set<string> }).heldKeys.clear();
   };
   return { play, walk, camera, still, settled, tick, redrawWith: (next: ModelState) => { model = next; still.clear(); draw(); walk.invalidateColliders(); play.redraw(walk); } };
+}
+
+/** What the model's links say of one element, switched by hand. */
+function linkOf(id: string) {
+  let hear: (ids: ReadonlySet<string>) => void = () => undefined;
+  const link = {
+    on: true,
+    isSupplied: () => link.on, without: () => (link.on ? null : "No power"), isRunning: (of: string) => (of === id ? link.on : null), put: () => undefined,
+    onChange: (listener: typeof hear) => { hear = listener; return () => undefined; },
+    turn: (on: boolean) => { link.on = on; hear(new Set([id])); },
+  };
+  return link;
 }
 
 describe("a part used while walking", () => {
@@ -137,6 +165,147 @@ describe("a part used while walking", () => {
     walk.stop();
   });
 
+  it("leaves a motorized door where it stands without power, says so, and works again when power is back", () => {
+    const powered: PartTypeDefinition = { ...leaves, interactions: leaves.interactions?.map((i) => ({ ...i, needsSupply: true })) };
+    const link = linkOf("door");
+    const { play, walk, camera, tick } = walkIn(modelWith({ door: { partType: powered } }), [1.9, 1.65, 1.5], [1.9, 1.65, 0], { without: () => (link.on ? null : "No power") });
+    play.play.connect(link);
+    link.turn(false);
+    tick(0.02);
+    expect(play.current()).toMatchObject({ partId: "door", action: "No power", idle: true });
+    expect(play.use(walk, camera)).toBeNull();
+    link.turn(true);
+    play.linksChanged();
+    tick(0.02);
+    expect(play.current()).toMatchObject({ action: "Open" });
+    expect(play.current()).not.toHaveProperty("idle");
+    expect(play.use(walk, camera)).toMatchObject({ state: 1 });
+    walk.stop();
+  });
+
+  it("puts back what people turned off when a game starts over, and still follows the links after that", () => {
+    const powered: PartTypeDefinition = { ...leaves, interactions: leaves.interactions?.map((i) => ({ ...i, needsSupply: true })) };
+    const { play, walk } = walkIn(modelWith({ door: { partType: powered } }), [1.9, 1.65, 1.5], [1.9, 1.65, 0]);
+    const run = new EffectRun(new EffectGraph([{ nodes: [{ id: "way", name: "Way 1" }], uses: [{ elementId: asElementId("door"), node: "way", as: "supply", without: "No power" }] }]));
+    const works = () => play.play.use("door", "leaves");
+    play.connect(run);
+    run.put("way", false);
+    expect([run.isSupplied("door"), works()]).toEqual([false, false]);
+    play.restart(walk);
+    expect([run.isSupplied("door"), works()]).toEqual([true, true]);
+    run.put("way", false);
+    expect(works()).toBe(false);
+    walk.stop();
+  });
+
+  it("has what runs near the walker already going, stops it with its link, and leaves what is far away", () => {
+    const fan: PartTypeDefinition = { ...leaves, interactions: leaves.interactions?.map((i) => ({ ...i, trigger: "run" as const })) };
+    const model = modelWith({ fan: { partType: fan } });
+    const at = (play: WalkPlay) => { const box = boxOf(play.root.children); return [...box.min.toArray(), ...box.max.toArray()].map((n) => Number(n.toFixed(4))); };
+    const link = linkOf("fan");
+    const { play, walk, tick } = walkIn(model, [1.9, 1.65, 4], [1.9, 1.65, 0], { followers: () => ["fan"] });
+    play.play.connect(link);
+    tick(0.4);
+    const turning = at(play);
+    tick(0.14);
+    expect(at(play)).not.toEqual(turning);
+    link.turn(false);
+    tick(0.2);
+    const stopped = at(play);
+    tick(0.4);
+    expect(at(play)).toEqual(stopped);
+    walk.stop();
+
+    const far = walkIn(model, [1.9, 1.65, 60], [1.9, 1.65, 0], { followers: () => ["fan"] });
+    far.play.play.connect(linkOf("fan"));
+    far.tick(0.6);
+    expect(far.play.root.children).toHaveLength(0);
+    far.walk.stop();
+  });
+
+  it("holds a level the way a script was told it would, up to its limit and against it", () => {
+    const b = parts.part("Lever", { type: "Post", category: "generic" });
+    b.instanceParam("lean", { label: "Lean", kind: "angle", min: -28, max: 28, default: -28 });
+    b.box({ length: units.mm(220), width: units.mm(180), height: units.mm(820) });
+    b.cylinder({ diameter: units.mm(26), height: units.mm(370) }, { base: units.mm(830), id: "arm" });
+    b.mechanism({
+      bodies: [{ id: "lever", name: "Lever", features: ["arm"] }],
+      joints: [{ kind: "revolute", id: "pivot", name: "Pivot", parent: "ground", child: "lever", axis: { at: { x: 0, y: 0, z: 780 }, along: "x" }, value: { param: "lean" } }],
+      closures: [],
+    });
+    b.interaction({ id: "throw", name: "Lever", trigger: "use", seconds: 0.2, level: { param: "lean", min: -28, max: 28, step: 56, start: -28 } });
+    const lever = b.build();
+    const { play, walk, camera, tick } = walkIn(modelWith({ lever: { partType: lever } }), [0, 1.65, 0.6], [0, 0.7, 0]);
+    const { rig } = play as unknown as { rig(id: string): { bodies: Map<string, THREE.Object3D[]> } };
+    const rest = parts.grip(lever, { interaction: "throw", eye: [0, -600, 1650] });
+    expect(rest).toMatchObject({ body: "lever", grip: { kind: "lever" } });
+    for (const [from, delta, turn] of [[-28, 0, "up"], [28, 1, "up"], [28, -1, "down"], [-28, -1, "down"]] as const) {
+      tick(0.02);
+      const facing = play.current()?.at.toArray();
+      if (!facing) throw new Error("the lever is faced");
+      const told = parts.grip(lever, { interaction: "throw", from, turn, eye: [0, -600, 1650], facing: [facing[0] * 1000, -facing[2] * 1000, facing[1] * 1000] });
+      const used = play.use(walk, camera, delta);
+      expect(told).toMatchObject({ body: "lever", grip: { kind: "lever", thicknessMm: 26 } });
+      expect(used?.hold?.grip.kind).toBe(told?.grip.kind);
+      expect(used?.hold?.frame).toBe(rig.call(play, "lever").bodies.get("lever")?.[0]);
+      expect(used?.state).toBe(turn === "up" ? 28 : -28);
+      tick(1);
+    }
+    expect(parts.grip(lever, { interaction: "throw", eye: [0, -600, 1650] })).toEqual(rest);
+    walk.stop();
+  });
+
+  it("turns a level to a limit no step lands on and back, the hand turning only when it does", () => {
+    const b = parts.part("Tap", { type: "Post", category: "generic" });
+    b.instanceParam("turned", { label: "Turned", kind: "angle", min: 0, max: 10, default: 0 });
+    b.box({ length: units.mm(220), width: units.mm(180), height: units.mm(820) });
+    b.cylinder({ diameter: units.mm(26), height: units.mm(370) }, { base: units.mm(830), id: "arm" });
+    b.mechanism({
+      bodies: [{ id: "lever", name: "Lever", features: ["arm"] }],
+      joints: [{ kind: "revolute", id: "pivot", name: "Pivot", parent: "ground", child: "lever", axis: { at: { x: 0, y: 0, z: 780 }, along: "x" }, value: { param: "turned" } }],
+      closures: [],
+    });
+    b.interaction({ id: "turn", name: "Tap", trigger: "use", seconds: 0.2, level: { param: "turned", min: 0, max: 10, step: 8, start: 0 } });
+    const { play, walk, camera, tick } = walkIn(modelWith({ tap: { partType: b.build() } }), [0, 1.65, 0.6], [0, 0.7, 0]);
+    const reached = [1, 1, 1, -1, -1, -1].map((delta) => {
+      tick(1);
+      return play.use(walk, camera, delta)?.state;
+    });
+    expect(reached).toEqual([8, 10, 10, 8, 0, 0]);
+    walk.stop();
+  });
+
+  it("gives a hand the body that moves, where its grip says, and the hand stays on it", () => {
+    const [leaf] = leaves.interactions ?? [];
+    if (!leaf) throw new Error("the leaves can be used");
+    const definition = leaves.model && "bodies" in leaves.model ? leaves.model : null;
+    const body = definition?.bodies.at(-1)?.id;
+    const grip = { kind: "bar", at: [300, 40, 1000] as [number, number, number], out: [0, 1, 0] as [number, number, number], along: [0, 0, 1] as [number, number, number], thicknessMm: 24 };
+    const held: PartTypeDefinition = { ...leaves, interactions: [{ ...leaf, body, grip }] };
+    const model = modelWith({ door: { partType: held, rotationDeg: 180 } });
+    const { play, walk, camera, tick } = walkIn(model, [-1.9, 1.65, 1.5], [-1.9, 1.65, 0]);
+    tick(0.02);
+    const hold = play.use(walk, camera)?.hold;
+    if (!hold) throw new Error("the door is used by hand");
+    expect(hold.grip).toMatchObject({ kind: "bar", radius: 0.012 });
+    const at = () => { hold.frame.updateWorldMatrix(true, false); return hold.grip.at.clone().applyMatrix4(hold.frame.matrixWorld); };
+    const where = (fold: number) => {
+      const pose = partBodyPoses(held, { fold_q: fold }).find((p) => p.id === body);
+      if (!pose) throw new Error("the leaf has a pose");
+      const p = new THREE.Vector3(...grip.at).applyMatrix4(new THREE.Matrix4().fromArray(pose.transform)).divideScalar(1000);
+      // Millimetres, Z up and turned half round, to metres, Y up.
+      return new THREE.Vector3(-p.x, p.z, p.y);
+    };
+    expect(at().distanceTo(where(0))).toBeLessThan(1e-3);
+    // Nothing moves before the hand is there.
+    tick(0.1);
+    expect(at().distanceTo(where(0))).toBeLessThan(1e-3);
+    tick(1);
+    expect(at().distanceTo(where(1))).toBeLessThan(1e-3);
+    expect(where(1).distanceTo(where(0))).toBeGreaterThan(0.05);
+    walk.stop();
+  });
+
   it("follows another walker who is within reach, and ignores one who isn't", () => {
     const model = modelWith({ door: { partType: leaves } });
     const { play, walk, still, tick } = walkIn(model, [1.9, 1.65, 8], [1.9, 1.65, 0]);
@@ -160,6 +329,45 @@ describe("a part used while walking", () => {
     expect(still.children.some((o) => o.visible)).toBe(false);
     redrawWith({ ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => id !== "door")) });
     expect(play.root.children).toHaveLength(0);
+    walk.stop();
+  });
+
+  it("is climbed hand over hand when it is one piece, such as the pole a script makes", async () => {
+    const [pole] = await madeBy(playableParts, ["example.climbing-pole"]);
+    if (!pole) throw new Error("the example makes a pole");
+    // Away from the origin, turned round and raised, and met 50 mm to one side of the middle.
+    const model = modelWith({ pole: { partType: pole, position: { x: 3000, y: 2000 }, rotationDeg: 180, offsetMm: 100 } });
+    const { play, walk, tick } = walkIn(model, [3.05, 1.65, -1.2], [3.05, 1.65, -2]);
+    walk.setClimbable((hit, ray) => play.climbable(hit, ray));
+    const hands = new ClimbingHands();
+    const held = [new Set<number>(), new Set<number>()];
+    for (let i = 0; i < 90; i++) {
+      tick(0.02, "forward");
+      hands.holding(walk)?.forEach((hold, side) => {
+        if (!hold) return;
+        const { x, y, z } = spotOf(hold);
+        expect(hold.grip.kind).toBe("bar");
+        expect(hold.grip.radius).toBeCloseTo(0.022);
+        expect(Math.hypot(x - 3, z + 2)).toBeLessThan(0.023);
+        expect(y).toBeGreaterThan(0.1);
+        expect(y).toBeLessThan(3.7);
+        held[side]?.add(Math.round(y * 100));
+      });
+    }
+    expect(walk.pose()?.y).toBeGreaterThan(1);
+    for (const heights of held) expect(heights.size).toBeGreaterThan(1);
+    walk.stop();
+  });
+
+  it("answers someone else within reach when it is one piece, such as a plate that sends a signal", () => {
+    const { mm } = units;
+    const plate = parts.part("Plate", { type: "One piece", category: "generic" });
+    plate.instanceParam("link", { label: "Works with", kind: "text", default: "gate" });
+    plate.box({ length: mm(100), width: mm(40), height: mm(100) }, { base: mm(1100), id: "plate" });
+    plate.interaction({ id: "press", name: "Plate", trigger: "use", signal: "link" });
+    const { play, walk } = walkIn(modelWith({ plate: { partType: plate.build() } }), [0, 1.65, 0.7], [0, 1.15, 0]);
+    expect(play.receive("plate", "press", 0, new THREE.Vector3(0, 1.65, 8))).toBe(false);
+    expect(play.receive("plate", "press", 0, new THREE.Vector3(0, 1.65, 1))).toBe(true);
     walk.stop();
   });
 

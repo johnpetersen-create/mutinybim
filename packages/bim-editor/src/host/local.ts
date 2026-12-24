@@ -57,6 +57,8 @@ export interface LocalEditorHostOptions {
   readonly drawingSets?: EditorDrawingSetsPort
   /** Export IFC, when the app offers it: `createBrowserIfcExport()` writes the file in this browser from the saved model. */
   readonly ifcExport?: EditorIfcExportPort
+  /** Encrypts meeting voice. Absent: meetings have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
   readonly underlays?: EditorUnderlaysPort
   /** Which build of the page the server has now, so a tab open across a deploy can offer to reload. */
   readonly pageBuild?: EditorPageBuildPort
@@ -190,7 +192,7 @@ export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHo
         return result
       },
     } : {}),
-    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.ifcExport ? { ifcExport: options.ifcExport } : {}), ...(options.pageBuild ? { pageBuild: options.pageBuild } : {}),
+    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.ifcExport ? { ifcExport: options.ifcExport } : {}), ...(options.meetingVoiceWorker ? { meetingVoiceWorker: options.meetingVoiceWorker } : {}), ...(options.pageBuild ? { pageBuild: options.pageBuild } : {}),
       ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),

@@ -52,6 +52,7 @@ export async function api(action, data, keepalive = false) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
     cache: "no-store",
+    credentials: "omit",
     redirect: "error",
     keepalive,
     signal: AbortSignal.timeout(9500),

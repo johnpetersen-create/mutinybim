@@ -1,0 +1,191 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
+import { TooltipProvider } from '../src/ui/tooltip'
+import { useWalk, type Walk, type WalkInput, type WalkView } from '../src/editor/walk/use-walk'
+import { WalkLine } from '../src/editor/walk/walk-line'
+import { WalkShell } from '../src/editor/walk/WalkShell'
+
+// Radix watches sizes; jsdom has no way to.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+type Hint = (text: string, usable: boolean) => void
+
+function viewerWith() {
+  const listeners = new Set<(on: boolean) => void>()
+  let on = false
+  let hint: Hint = () => undefined
+  let reached: (n: number) => void = () => undefined
+  const set = (next: boolean) => {
+    if (on === next) return
+    on = next
+    for (const listen of listeners) listen(next)
+  }
+  const viewer = {
+    gameWalking: () => on,
+    onGameWalkChange: (listen: (on: boolean) => void) => { listeners.add(listen); return () => listeners.delete(listen) },
+    onGameFlightChange: () => () => undefined,
+    walking: () => false,
+    setWalk: jest.fn(),
+    setGameWalk: jest.fn(set),
+    enterWalk: jest.fn(() => set(true)),
+    setGameWalkProfile: jest.fn(),
+    startWalkUse: jest.fn((report: Hint) => { hint = report; return () => undefined }),
+    startWalkCourse: jest.fn((_course: unknown, report: (n: number) => void) => { reached = report; return () => undefined }),
+    pointInWalk: jest.fn(() => true),
+    walkSpeed: () => 1,
+    setWalkSpeed: jest.fn(),
+    onWalkSpeedChange: () => () => undefined,
+    avatarChoices: () => [],
+    wearAvatar: jest.fn(),
+  }
+  return { viewer, as3d: viewer as unknown as ModelViewer3D, set, say: (text: string) => hint(text, true), reach: (n: number) => reached(n) }
+}
+
+const VIEW = { id: 'v1', viewType: 'three_d', props: { walkProfile: { eyeHeightMm: 1200 }, walkCourse: { checkpoints: [{ x: 0, y: 0, z: 0, label: 'Lobby' }] } } } as unknown as WalkView
+const me = { id: 'ana', name: 'Ana' }
+const nothing = () => undefined
+
+function Page({ viewer, shown = true, alone, ...rest }: { viewer: ModelViewer3D; shown?: boolean; alone?: boolean } & Partial<WalkInput>) {
+  const walk = useWalk({ viewer, me, view: VIEW, ready: true, showModel: nothing, session: null, branch: null, online: true, denied: false, joinOnOpen: false, onJoined: nothing, ...rest })
+  return <TooltipProvider><WalkShell walk={walk} shown={shown} units="imperial" link={() => ''} {...(alone ? { alone } : {})} /></TooltipProvider>
+}
+
+test('a walk shows what you can use, the course and the keys, and Esc ends it', () => {
+  const { viewer, as3d, set, say, reach } = viewerWith()
+  render(<Page viewer={as3d} />)
+  expect(viewer.setGameWalkProfile).toHaveBeenCalledWith(VIEW.props?.walkProfile)
+  expect(screen.queryByTestId('walk-controls-hud')).toBeNull()
+  act(() => set(true))
+  expect(viewer.startWalkUse).toHaveBeenCalledWith(expect.any(Function), 'ana')
+  act(() => say('Open door'))
+  expect(screen.getByTestId('walk-use-hint')).toHaveTextContent('Open door')
+  expect(screen.getByTestId('walk-course-progress')).toHaveTextContent('0 / 1Lobby')
+  act(() => reach(1))
+  expect(screen.getByTestId('walk-course-progress')).toHaveTextContent('Course complete')
+  const editor = jest.fn()
+  window.addEventListener('keydown', editor)
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  window.removeEventListener('keydown', editor)
+  expect(viewer.setGameWalk).toHaveBeenLastCalledWith(false)
+  expect(editor).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('walk-controls-hud')).toBeNull()
+})
+
+test('the game saved on the view is played from the shell, so a guest plays it too', () => {
+  const { viewer, as3d } = viewerWith()
+  const begin = jest.fn()
+  const startWalkGame = jest.fn(() => ({ missing: [], begin, end: nothing, dispose: nothing }))
+  Object.assign(viewer, { startWalkGame })
+  const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
+  render(<Page viewer={as3d} alone view={{ ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView} />)
+  expect(screen.queryByTestId('walk-game-roles')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Walk' }))
+  expect(startWalkGame).toHaveBeenCalledWith(walkGame, expect.any(Function), 'v1')
+  fireEvent.click(screen.getByRole('button', { name: 'Play Guard' }))
+  expect(begin).toHaveBeenCalledWith('guard')
+})
+
+test('the game and the meeting share one column, the game first, so neither lies over the other', async () => {
+  const { viewer, as3d, set } = viewerWith()
+  Object.assign(viewer, { startWalkGame: () => ({ missing: [], begin: nothing, end: nothing, dispose: nothing }) })
+  const walkGame = { version: 1, title: 'Lights out', bindings: {}, roles: [{ id: 'guard', name: 'Guard', start: 'hall' }] }
+  const view = { ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as WalkView
+  let now: object | null = {
+    you: 'ana', host: 'ana', startedAt: 1, people: [{ id: 'ana', actorId: 'ana', name: 'Ana', muted: true, talking: false, voice: 'v' }], canEnd: false, muted: true, noVoice: null, direct: false,
+    fading: false, chat: [], soundBlocked: false, failed: [], notice: null, passing: null,
+  }
+  const listeners = new Set<() => void>()
+  const room = { subscribe: (listen: () => void) => { listeners.add(listen); return () => listeners.delete(listen) }, snapshot: () => now } as unknown as NonNullable<Walk['meet']['room']>
+  const Together = () => {
+    const walk = useWalk({ viewer: as3d, me, view, ready: true, showModel: nothing, session: null, branch: null, online: true, denied: false, joinOnOpen: false, onJoined: nothing })
+    return <TooltipProvider><WalkShell walk={{ ...walk, meet: { ...walk.meet, room } }} shown units="imperial" /></TooltipProvider>
+  }
+  render(<Together />)
+  act(() => set(true))
+  const meeting = await screen.findByTestId('meet-panel')
+  const column = screen.getByTestId('walk-panels')
+  const [first, second] = [...column.children]
+  expect(column.children).toHaveLength(2)
+  expect(first).toContainElement(screen.getByTestId('walk-game-roles'))
+  expect(second).toBe(meeting)
+  // Only the column says where they go.
+  for (const el of [first, second]) expect(el?.className).not.toMatch(/\b(absolute|fixed)\b/)
+  // A meeting that draws nothing (over, or put away) takes no room.
+  now = null
+  act(() => { for (const listen of listeners) listen() })
+  expect([...column.children]).toEqual([first])
+})
+
+test("the 3D view is told who came in by a guest link, this page's own person too", () => {
+  const updateWalker = jest.fn()
+  const shareWalk = jest.fn(() => nothing)
+  const line = { publishPresence: nothing, meet: () => true, servesMeetings: () => true }
+  const port = { viewer: () => ({ updateWalker, shareWalk }) as unknown as ModelViewer3D, line: () => line, me: () => 'ana' }
+  const walk = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, eyeHeight: 1.6 }
+  const sam = { actor: { id: 'sam', name: 'Sam', kind: 'human' as const }, activity: { kind: 'idle' as const, walk } }
+  new WalkLine(port).heard('c1', sam, true)
+  expect(updateWalker).toHaveBeenLastCalledWith('c1', { id: 'sam', name: 'Sam (guest)', kind: 'human', pose: walk, guest: true })
+  new WalkLine(port).shareWalk(nothing)
+  new WalkLine({ ...port, guest: true }).shareWalk(nothing)
+  expect(shareWalk.mock.calls.map((call: unknown[]) => call[2])).toEqual([undefined, true])
+})
+
+test('nothing is drawn while a drawing covers the model', () => {
+  const { as3d, set, viewer } = viewerWith()
+  render(<Page viewer={as3d} shown={false} />)
+  act(() => set(true))
+  expect(screen.queryByTestId('walk-controls-hud')).toBeNull()
+  expect(viewer.startWalkUse).not.toHaveBeenCalled()
+})
+
+test('a page that is only a walk brings its own tools and way back in', () => {
+  const { as3d, viewer } = viewerWith()
+  render(<Page viewer={as3d} alone />)
+  expect(screen.queryByTestId('orientation-walk-speed')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Walk' }))
+  expect(viewer.enterWalk).toHaveBeenCalledTimes(1)
+  expect(screen.getByTestId('orientation-walk-speed')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Avatar' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Walk' })).toBeNull()
+})
+
+test('on a touch screen each button is a walk key, held for as long as the finger is on it', () => {
+  const { viewer, as3d, set } = viewerWith()
+  render(<Page viewer={as3d} />)
+  act(() => set(true))
+  const keys: string[] = []
+  const hear = (e: KeyboardEvent) => { keys.push(`${e.type} ${e.code}`) }
+  window.addEventListener('keydown', hear)
+  window.addEventListener('keyup', hear)
+  const forward = screen.getByRole('button', { name: 'Forward' })
+  fireEvent.pointerDown(forward)
+  fireEvent.lostPointerCapture(forward)
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Use' }))
+  window.removeEventListener('keydown', hear)
+  window.removeEventListener('keyup', hear)
+  expect(keys).toEqual(['keydown KeyW', 'keyup KeyW', 'keydown KeyE'])
+  expect(viewer.setGameWalk).not.toHaveBeenCalled()
+})
+
+test('a view that lets walkers carry a flashlight shows it to a guest, with a button on a phone', () => {
+  const { viewer, as3d } = viewerWith()
+  let light: (state: 'none' | 'off' | 'on') => void = nothing
+  Object.assign(viewer, { walkLight: () => 'off', onWalkLightChange: (listen: typeof light) => { light = listen; return nothing } })
+  render(<Page viewer={as3d} alone />)
+  fireEvent.click(screen.getByRole('button', { name: 'Walk' }))
+  expect(screen.getByTestId('walk-controls-hud')).toHaveTextContent('Flashlight off')
+  const pressed = jest.fn()
+  window.addEventListener('keydown', pressed)
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Light', hidden: true }))
+  window.removeEventListener('keydown', pressed)
+  expect(pressed).toHaveBeenCalledWith(expect.objectContaining({ code: 'Digit1' }))
+  act(() => light('on'))
+  expect(screen.getByTestId('walk-controls-hud')).toHaveTextContent('Flashlight on')
+  act(() => light('none'))
+  expect(screen.getByTestId('walk-controls-hud')).not.toHaveTextContent('Flashlight')
+  expect(screen.queryByRole('button', { name: 'Light', hidden: true })).toBeNull()
+})

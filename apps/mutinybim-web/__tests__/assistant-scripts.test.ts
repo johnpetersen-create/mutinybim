@@ -2467,6 +2467,42 @@ test("hosted consent for a nested copy respects a parent's read grant withdrawn 
   } finally { main.close(); await Promise.all([guest.close(), control.close()]); }
 }, 120_000);
 
+test("a branch a person can't see, or no longer sees, reads like a name no branch has", async () => {
+  const ownerEmail = "names-owner@example.test";
+  const editorEmail = "names-editor@example.test";
+  const owner = await signUp(ownerEmail, "Names owner");
+  const editor = await signUp(editorEmail, "Names editor");
+  const stranger = await signUp("names-stranger@example.test", "Names stranger");
+  const modelId = await makeModel(owner, "Workshop");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: editorEmail, role: "edit" });
+  const editorRow = (await app!.db.userByEmail(editorEmail))!;
+  const main = await openMain(owner, modelId, (await app!.db.userByEmail(ownerEmail))!);
+  const made = await main.lineageRequest({ type: "lineage_create", name: "Private study", role: "private_option" }).finally(() => main.close());
+  if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
+  const { id } = made.lineage;
+  const share = (data: Record<string, string>) => post(`/models/${modelId}/copy-access/${id}`, data, owner);
+  const [ownerClient, editorClient, strangerClient] = await Promise.all([owner, editor, stranger].map(async (cookie) => connect(await signInAssistant(cookie))));
+  if (!ownerClient || !editorClient || !strangerClient) throw new Error("not signed in");
+  const named = (client: Client, branch: string) => call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: modelId, branch });
+  const unknown = (branch: string) => ({ message: `No hosted branch "${branch}" found. No open hosted branches exist on this model yet. Pass "main" to target Main.` });
+  try {
+    expect(await named(ownerClient, "Private study")).toMatchObject({ current_branch: { id } });
+    for (const name of ["Private study", id, "No such branch"]) expect(await named(editorClient, name)).toEqual(unknown(name));
+
+    expect((await share({ email: editorEmail, copy_access: "read" })).status).toBe(303);
+    expect(await named(editorClient, "Private study")).toMatchObject({ current_branch: { id } });
+    expect((await share({ recipient: editorRow.id, copy_access: "remove" })).status).toBe(303);
+    expect(await named(editorClient, "Private study")).toEqual(unknown("Private study"));
+
+    // Without the model, the branch isn't looked for at all. The same once access to it ends mid-session.
+    const refused = await named(strangerClient, "Private study");
+    expect(refused).toEqual({ message: expect.stringContaining("The model server refused access") });
+    expect(await named(strangerClient, "No such branch")).toEqual(refused);
+    expect((await post(`/models/${modelId}/share/${editorRow.id}/delete`, {}, owner)).ok).toBe(true);
+    expect(await named(editorClient, "Private study")).toEqual(refused);
+  } finally { await Promise.all([ownerClient.close(), editorClient.close(), strangerClient.close()]); }
+}, 120_000);
+
 test("CLI saves only to the approved copy or explicitly authorized Main", async () => {
   const email = "cli@example.test";
   const author = await signUp(email, "CLI owner");
@@ -2485,7 +2521,19 @@ test("CLI saves only to the approved copy or explicitly authorized Main", async 
     await writeFile(file, LEVEL_SCRIPT(id, id, onMain ? 5000 : 4000));
     const flags = onMain ? ["--main"] : ["--branch", branch];
     const run = () => cli(access, "run", file, "--model", baseId, ...flags, "--apply");
-    await expect(run()).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining("not_approved") });
+    // execFile also rejects on startup and transport failures. Distinguish those from a refusal
+    // without printing stderr, which can contain the server address or private data.
+    const failure = await run().then(() => null, (error: unknown) => error);
+    if (failure && typeof failure === "object" && "stdout" in failure && failure.stdout === "") {
+      const stderr = "stderr" in failure && typeof failure.stderr === "string" ? failure.stderr : "";
+      const step = stderr.includes("Review the proposed change at") ? "after preview" : "before the approval prompt";
+      const reason = stderr.includes("timed out") ? "timeout"
+        : stderr.includes("Cannot read the CLI account") ? "account request failed"
+        : stderr.includes("Unexpected response") ? "unexpected response"
+        : stderr.includes("Remote command failed") ? "remote command failed" : "no JSON output";
+      throw new Error(`CLI on ${onMain ? "Main" : "the copy"} failed ${step}: ${reason}`);
+    }
+    expect(failure).toMatchObject({ code: 1, stdout: expect.stringContaining("not_approved") });
     expect((await app.models.headFor(baseId, target))?.elements[id]).toBeUndefined();
     await approveOnPage(author, await waitingApproval(author));
     expect(await run()).toMatchObject({ status: "saved" });

@@ -4,6 +4,21 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Make something people can play with
+
+Task: games and characters
+
+Turn what a person says while walking in the model (a character here, a trampoline there, a door that opens by itself) into one script. The building, what people can use, who walks around in it and the sheets that show it are edits of the same model, so they go in the same script and are kept or dropped together.
+
+1. Place it where they mean: a request from a meeting carries where they stand and the ids of what they look at. Read those ids and that level, and nothing else.
+2. Something to use: PartBuilder.interaction on a part of your own, or use.set on a door or part already there. trigger "use" is a key press; a trampoline throws whoever steps on it. Joints (PartBuilder.mechanism) make it move.
+3. A character: any part can be one. Give it a value that moves it and PartBuilder.avatar with a still and a walk motion. People wear it, and a role in a game can look like it. The built-in ones work without making any.
+4. What everyone does: games.save with a role that has npc: true and does (patrol, follow, say, use, pick). Rules make parts react: when someone enters a place, set a part, make a sound, say something. No objectives are needed. It is data on a 3D view, so no script runs while people play.
+5. Drawings: a plan and its sheet are views of the model and show the change by themselves. Add documents.planView, documents.sheet and documents.place only for something that isn't on a sheet yet.
+6. Try it before they do: games.simulate plays it through and its log says what happened. Nobody is stopped by walls there, so give characters aisles that go through the doors.
+
+Uses: `PartBuilder.interaction`, `PartBuilder.mechanism`, `PartBuilder.avatar`, `use.set`, `games.save`, `games.simulate`, `equipment.place`, `documents.planView`, `documents.sheet`
+
 ## Verify a saved edit
 
 Task: verification
@@ -474,6 +489,7 @@ A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the s
 2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
+5. A pipe's or a part's pipe connector's number is written in the unit its system counts it in: a port's `VolumetricFlowRate` only where the system counts gallons per minute, a gas input (MBH) as `MutinyBIM_Run.GasLoad` in watts, fixture units in `MutinyBIM_FixtureUnits`. A system that names no unit leaves the number out and says so in the warnings. See the `ifc-connector-flow-units` example.
 
 Uses: `documents.exportModel`, `ctx.export`
 
@@ -509,7 +525,7 @@ Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 w
 1. struct.spread_footing: plan size (width_x_ft, width_y_ft), thickness_in, column size and column_type (concrete, masonry, steel_base_plate), service dead_kip and live_kip (or pu_kip), allowable_bearing_psf from the geotechnical report, bottom bars_x (and bars_y). Checks soil bearing, punching and one-way shear, flexure and minimum steel, spacing, development and column bearing.
 2. struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.
 3. struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).
-4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
+4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says it is a design aid). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
 5. Footing loads from the model: read gravity_dead, gravity_live and gravity_equipment from the Footing and Pile Cap Schedule (documents.scheduleRows). Use the schedule view id so a rename keeps working. Check that the row belongs to a pad footing before applying a spread footing calculation. A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
 
 Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
@@ -518,7 +534,7 @@ Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
 
 Task: prestressed member
 
-Check a simply supported pretensioned precast member (double tee, inverted tee, rectangular or L beam, with or without a composite topping) to ACI 318-19 with `struct.prestressed_member`: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Inputs are plain numbers with the unit in the name (section properties, strands, eccentricity at the end and midspan, a lump-sum loss, topping, loads, load factors). Needs licensed review.
+Check a simply supported pretensioned precast member (double tee, inverted tee, rectangular or L beam, with or without a composite topping) to ACI 318-19 with `struct.prestressed_member`: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Inputs are plain numbers with the unit in the name (section properties, strands, eccentricity at the end and midspan, a lump-sum loss, topping, loads, load factors). A design aid.
 
 1. ctx.calc({ calc: "struct.prestressed_member", inputs }) with the section (area_in2, inertia_in4, yb_in, h_in, top_width_in, top_flange_in, web_width_in), concrete (fci_psi, fc_psi), strands (strand_count, e_end_in, e_mid_in, loss_percent), topping (topping_in, topping_fc_psi) and loads (superimposed_dead_plf, live_plf; dead_factor / live_factor default 1.2 / 1.6).
 2. Read run.values by key: phi_mn_kip_ft, mu_kip_ft, flexure_ratio, service_class, phi_vc_kip, vu_kip, camber_final_in, live_deflection_in, checks_failed; each error or warning issue names its ACI 318-19 clause.
@@ -530,7 +546,7 @@ Uses: `ctx.calc`, `building.beam`, `documents.sheet`, `documents.placeCalcBlock`
 
 Task: wood beam
 
-Check a simply supported wood header, joist, beam or girder with `struct.wood_beam`: sawn lumber (one or more plies) or structural composite lumber (LVL, PSL, LSL), by allowable stress design to the 2018 NDS. Bending with beam stability, shear, bearing, live and total deflection. There are no built-in species, grade or product values: state Fb, Fv, Fc-perp, E and Emin and their source. An aid for a licensed engineer, not a code compliance finding.
+Check a simply supported wood header, joist, beam or girder with `struct.wood_beam`: sawn lumber (one or more plies) or structural composite lumber (LVL, PSL, LSL), by allowable stress design to the 2018 NDS. Bending with beam stability, shear, bearing, live and total deflection. There are no built-in species, grade or product values: state Fb, Fv, Fc-perp, E and Emin and their source. A design aid, not a code compliance finding.
 
 1. ctx.calc({ calc: "struct.wood_beam", inputs }) with the actual (dressed) size of one ply (thickness_in, depth_in), plies, span_ft, dead_plf (own weight included), live_plf, point_loads [{ dead_lbf, live_lbf, at_ft }], the design values (fb_psi, fv_psi, fc_perp_psi, e_psi, emin_psi, design_value_source), compression_edge (continuously_braced or unbraced), bearing_length_in, live_deflection_limit and total_deflection_limit (360 for L/360).
 2. Factors: size_factor (CF, lumber under 5 in. nominal) or volume_factor (CV, composite lumber) is needed; load_duration_factor (default 1.0; dead load alone is always checked too, at 0.9), repetitive_member, incised, wet_service with its cm_ values, and sustained_temperature_f when they apply. Several plies buckle one at a time unless plies_buckle_as_one is true.
@@ -897,6 +913,19 @@ Route every seat, room or point on a level to the nearest exit door for a body o
 4. Read each route's status, length, narrowest width and between, and draw the routes on a plan with drafting.chain if wanted.
 
 Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `drafting.chain`, `documents.sheet`, `documents.place`
+
+## A chart on a sheet
+
+Task: chart
+
+A graph drawn from the model that redraws when its rows change.
+
+1. Make or find the schedule that lists the numbers (documents.schedule).
+2. charts.create with data: charts.schedule(id), and a layer naming the columns for x, y and series. Rows that share a place need an aggregate.
+3. documents.place it on a sheet, then read what it prints with charts.values.
+4. Numbers the model doesn't hold go in charts.table; the chart then prints TYPED VALUES.
+
+Uses: `documents.schedule`, `charts.create`, `charts.schedule`, `charts.table`, `charts.values`, `documents.sheet`, `documents.place`
 
 ## Line-of-sight study
 

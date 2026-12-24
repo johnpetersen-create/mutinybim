@@ -17,7 +17,7 @@
  *
  * Climate-zone columns of the IECC tables: 0 and 1, 2, 3, 4 except marine,
  * 5 and marine 4, 6, 7, 8. Values transcribed from the published 2021 IECC
- * tables; a licensed reviewer confirms them against the edition the authority
+ * tables; check them against the edition the authority
  * having jurisdiction adopted, with its local amendments. The Florida Building
  * Code, Energy Conservation is a separate edition and is not encoded here.
  */

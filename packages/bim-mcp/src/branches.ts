@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict } from "@permitzip/bim-kernel";
 import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
+import { NO_AREA } from "./area";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
 
@@ -393,6 +394,18 @@ export async function listSessionBranches(session: AgentSession): Promise<readon
   if (!session.branchesAvailable()) return [];
   const reply = await session.request({ type: "branch_list" });
   return reply.type === "branches" ? reply.branches : [];
+}
+
+/**
+ * The branch a caller names, by id or by name, on the model a session is open on: null for Main. The server lists only
+ * the branches this caller may see, so one they can't see reads like one that doesn't exist. Every host asks here.
+ * Open the session with `NO_AREA`: this reads no element.
+ */
+export async function branchIdNamed(session: AgentSession, name: string): Promise<string | null> {
+  if (!session.branchesAvailable()) throw new Error(`This model server does not support hosted branches; cannot target branch "${name}".`);
+  const resolved = resolveBranchTarget(await listSessionBranches(session), name);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.branchId;
 }
 
 /**
@@ -911,7 +924,7 @@ function toolResultErrorText(result: ToolResult): string {
 function makeProbeOpener(host: BranchRoutableHost): ProbeOpener | null {
   if (host.withModel) {
     const open = host.withModel.bind(host);
-    return (extra, args, work) => open(extra, args, work);
+    return (extra, args, work) => open(extra, { ...args, level: NO_AREA }, work);
   }
   if (host.withArea) {
     const openArea = host.withArea.bind(host);
@@ -955,15 +968,7 @@ async function resolveRoutedModelArgs<T extends ModelArgs>(
     const resolvedBranchId = await openProbe(
       extra,
       { project_id: validated.project_id, model_id: baseModelId, branch: "main" },
-      async (probe) => {
-        if (!probe.branchesAvailable()) {
-          throw new Error(`This model server does not support hosted branches; cannot target branch "${targetBranch}".`);
-        }
-        const known = await listSessionBranches(probe);
-        const resolved = resolveBranchTarget(known, targetBranch);
-        if (!resolved.ok) throw new Error(resolved.message);
-        return resolved.branchId;
-      },
+      (probe) => branchIdNamed(probe, targetBranch),
     );
     const next = {
       ...validated,

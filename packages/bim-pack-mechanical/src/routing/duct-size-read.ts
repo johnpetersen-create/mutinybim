@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SYSTEM_KINDS, inheritedDuctDesign, segmentsKeepingStoredFlow, type ModelState } from "@permitzip/bim-kernel";
+import { SYSTEM_KINDS, inchSizeText, inheritedDuctDesign, segmentsKeepingStoredFlow, sizeLabel, type ModelState } from "@permitzip/bim-kernel";
 import { sizingCriteriaFor, suggestDuctSize } from "./duct-sizing";
 import type { MechanicalPackRead } from "../agent-tools";
 
@@ -9,6 +9,11 @@ import type { MechanicalPackRead } from "../agent-tools";
  * depth) or from airflow given here. The same search bim_suggest_duct_size
  * runs; sizes come back in mm. Nothing changes: a script resizes with
  * `ctx.edit` when it likes the answer.
+ *
+ * A rectangular read holds a depth (`height_mm`, else the segment's own).
+ * When no width at that depth meets the criteria within the aspect limit,
+ * `suggested` is the least sheet metal at any depth; the answer then says
+ * so: `heightHeld: false` and a `note`. `holdHeightMm` is the depth asked for.
  */
 
 const INPUT = z.object({
@@ -46,7 +51,14 @@ function ductSizeRead(model: ModelState, input: unknown) {
   const s = suggestDuctSize({ cfm, shape, criteria, ...(insulation ? { insulation } : {}), ...(design ? { design } : {}), ...(holdHeightMm !== undefined ? { holdHeightMm } : {}) });
   if (!s.ok) return { refused: s.reason };
   const pick = s.atHeight ?? s.best;
-  return { cfm, shape, criteria, suggested: pick, leastSheetMetal: s.best, ...(seg ? { current: seg.size } : {}) };
+  const holds = shape === "rect" && holdHeightMm !== undefined;
+  const heightHeld = s.atHeight !== null;
+  const held = holds ? { holdHeightMm, heightHeld } : {};
+  const note =
+    holds && !heightHeld
+      ? `No width at the ${inchSizeText(holdHeightMm)} depth asked for carries ${Math.round(cfm)} CFM within the sizing criteria and ${criteria.maxAspectRatio}:1; suggested is ${sizeLabel(pick.size)}, the least sheet metal at any depth. Allow more depth, or split the air into more than one run.`
+      : undefined;
+  return { cfm, shape, criteria, suggested: pick, leastSheetMetal: s.best, ...held, ...(note ? { note } : {}), ...(seg ? { current: seg.size } : {}) };
 }
 
 export const DUCT_SIZE_READ_ROW: MechanicalPackRead = { id: "mechanical.duct_size", label: "The duct size a system's criteria call for", run: ductSizeRead };

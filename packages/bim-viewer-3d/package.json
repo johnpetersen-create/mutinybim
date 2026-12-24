@@ -24,7 +24,8 @@
     "./realistic-pipeline": "./src/realistic-pipeline.ts",
     "./visual-assets": "./src/visual-assets.ts",
     "./game-runtime": "./src/game-runtime.ts",
-    "./render-style-point": "./src/render-style-point.ts"
+    "./render-style-point": "./src/render-style-point.ts",
+    "./walk-mover-point": "./src/walk-mover-point.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

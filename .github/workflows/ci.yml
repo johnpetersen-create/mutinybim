@@ -60,6 +60,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       # Before the install: npm ci accepts most of what this catches.
       - name: Check that the lockfiles match package.json
         run: $REPORT --kind lines --name "Lockfiles" -- node scripts/check-lockfiles.mjs
@@ -117,6 +118,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Install the model server's own dependencies (the typecheck covers it too)
@@ -142,7 +144,7 @@ jobs:
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubuntu-26.04-arm' }}
     timeout-minutes: 30
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
         # refresh it with `node tools/jest/durations.cjs --from-ci`).
@@ -158,7 +160,7 @@ jobs:
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
     services:
       rustfs:
-        image: quay.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+        image: ${{ matrix.shard == 1 && 'quay.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c' || '' }}
         ports: ["127.0.0.1:19000:9000"]
         env:
           RUSTFS_ACCESS_KEY: *s3key
@@ -174,6 +176,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
           # No npm cache: the install takes about 10 seconds with or without one.
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
@@ -274,6 +277,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install" -- bash -c "$INSTALL"
@@ -310,6 +314,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: "Docker build: download the base image"
@@ -351,6 +356,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install EnergyPlus 26.1.0
         run: |
           $REPORT --kind lines --name "Install EnergyPlus" -- bash -c '
@@ -395,12 +401,21 @@ jobs:
           persist-credentials: false
       # The gitleaks binary from its container image: no license key and no token needed.
       # --redact keeps every secret out of the log, the report and the summary.
+      # Pull requests and the merge queue scan only the commits they would merge, so
+      # a finding on someone else's branch can't block them. In the queue, base_sha is
+      # the entry ahead (or main), and that entry has its own scan. Pushes to main and
+      # manual runs scan every branch.
       - name: gitleaks
+        env:
+          LOG_RANGE: >-
+            ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+            || github.event_name == 'merge_group' && format('{0}..{1}', github.event.merge_group.base_sha, github.event.merge_group.head_sha)
+            || '--all' }}
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifacts/gitleaks" && chmod 777 "$RUNNER_TEMP/ci-artifacts/gitleaks"
           $REPORT --kind gitleaks --name "gitleaks" --json "$RUNNER_TEMP/ci-artifacts/gitleaks/report.json" -- \
             docker run --rm -v "$PWD:/repo" -v "$RUNNER_TEMP/ci-artifacts/gitleaks:/out" ghcr.io/gitleaks/gitleaks:v8.24.2 \
-              git /repo --no-banner --redact --exit-code 1 --report-format json --report-path /out/report.json
+              git /repo --log-opts="--full-history $LOG_RANGE" --no-banner --redact --exit-code 1 --report-format json --report-path /out/report.json
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
@@ -437,6 +452,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: bash -c "$INSTALL" && mkdir -p "$OUT"
 

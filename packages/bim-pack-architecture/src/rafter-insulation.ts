@@ -154,7 +154,7 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
 }
 
 export const RAFTER_INSULATION_ROW: ElementKindItem = {
-  kind: RAFTER_INSULATION_KIND, label: "Rafter insulation", nature: "physical", newForOlderPeers: true,
+  kind: RAFTER_INSULATION_KIND, label: "Rafter insulation", nature: "physical", play: { fields: ["levelId", "outline", "baseOffsetMm", "rise"] }, newForOlderPeers: true,
   shape: {
     fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "baseOffsetMm", form: "number" }, { name: "rise", form: "point" }],
     points: el => read(el)?.outline ?? [],

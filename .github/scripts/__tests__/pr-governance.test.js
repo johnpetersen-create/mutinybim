@@ -15,6 +15,15 @@ describe("pr-governance config and rules", () => {
     expect(config.limits.maxReadyOpenPrs).toBe(3);
     expect(config.limits.maxDraftOpenPrs).toBe(3);
     expect(config.limits.maxTotalOpenPrs).toBe(5);
+    expect(config.limits.extended.logins).not.toContain("ReverseZoom2151");
+    expect(config.limits.extended.logins).not.toContain("5hyycjb77y");
+    expect(config.limits.extended.logins).not.toContain("sc-frederick");
+    expect(config.limits.mutinymaxx).toEqual({
+      logins: ["5hyycjb77y", "ReverseZoom2151", "sc-frederick"],
+      maxReadyOpenPrs: 50,
+      maxDraftOpenPrs: 50,
+      maxTotalOpenPrs: 50,
+    });
     expect(config.limits.grandfatherDraftsBefore).toBe("2026-12-07T00:00:00Z");
     expect(config.stale.draftNudgeDays).toBe(7);
     expect(config.stale.draftCloseGraceDays).toBe(7);
@@ -193,48 +202,133 @@ describe("pr-governance config and rules", () => {
         return;
       }
       expect(gov.isMaintainer(author, config)).toBe(false);
-      expect(queue(author, 11, 8, false)).toMatchObject({ exempt: false, overLimit: false });
+      expect(gov.resolveLimitTier(author, config)).toMatchObject({ tier: "extended" });
+      expect(queue(author, 11, 8, false)).toMatchObject({ exempt: false, overLimit: false, tier: "extended" });
       expect(queue(author, 8, 11, true)).toMatchObject({ exempt: false, overLimit: false });
       expect(queue(author, 12, 0, false).reasons).toEqual(["ready-for-review PRs: 13 open (limit 12)"]);
       expect(queue(author, 0, 12, true).reasons).toEqual(["draft PRs: 13 open (limit 12)"]);
       const overflow = queue(author.toUpperCase(), 10, 10, true);
       expect(overflow.reasons).toEqual(["total open PRs: 21 open (limit 20)"]);
       expect(gov.buildWipLimitComment({ author, evaluation: overflow, closed: true }))
-        .toContain("max **12** ready, **12** draft, **20** total");
+        .toContain("**Per-contributor limits** (Founding Contributor): max **12** ready, **12** draft, **20** total");
+    });
+
+    it.each(config.limits.mutinymaxx.logins)("respects the mutinymaxx queue limits of %s", (author) => {
+      expect(gov.isMutinyMaxxContributor(author, config)).toBe(true);
+      expect(gov.isFoundingContributor(author, config)).toBe(false);
+      expect(gov.resolveLimitTier(author, config)).toMatchObject({
+        tier: "mutinymaxx",
+        limits: config.limits.mutinymaxx,
+      });
+      expect(queue(author, 49, 0, false)).toMatchObject({
+        exempt: false,
+        overLimit: false,
+        tier: "mutinymaxx",
+        counts: { ready: 50, draft: 0, total: 50 },
+      });
+      expect(queue(author, 0, 49, true)).toMatchObject({
+        overLimit: false,
+        counts: { ready: 0, draft: 50, total: 50 },
+      });
+      // Ready, draft, and total caps are all 50, so one extra ready/draft also trips total.
+      expect(queue(author, 50, 0, false).reasons).toEqual([
+        "ready-for-review PRs: 51 open (limit 50)",
+        "total open PRs: 51 open (limit 50)",
+      ]);
+      expect(queue(author, 0, 50, true).reasons).toEqual([
+        "draft PRs: 51 open (limit 50)",
+        "total open PRs: 51 open (limit 50)",
+      ]);
+      const overflow = queue(author.toUpperCase(), 25, 25, true);
+      expect(overflow).toMatchObject({
+        tier: "mutinymaxx",
+        overLimit: true,
+        reasons: ["total open PRs: 51 open (limit 50)"],
+      });
+      expect(gov.buildWipLimitComment({ author, evaluation: overflow, closed: true }))
+        .toContain("**Per-contributor limits** (mutinymaxx): max **50** ready, **50** draft, **50** total");
+    });
+
+    it("gives mutinymaxx precedence when a login is also listed under extended", () => {
+      const both = {
+        ...config,
+        limits: {
+          ...config.limits,
+          extended: {
+            ...config.limits.extended,
+            logins: [...config.limits.extended.logins, "ReverseZoom2151"],
+          },
+        },
+      };
+      expect(gov.isFoundingContributor("ReverseZoom2151", both)).toBe(true);
+      expect(gov.isMutinyMaxxContributor("ReverseZoom2151", both)).toBe(true);
+      expect(gov.resolveLimitTier("REVERSEZOOM2151", both).tier).toBe("mutinymaxx");
+      expect(queue("ReverseZoom2151", 49, 0, false, both)).toMatchObject({
+        tier: "mutinymaxx",
+        overLimit: false,
+      });
+      expect(queue("ReverseZoom2151", 12, 0, false, both).overLimit).toBe(false);
+      expect(queue("ReverseZoom2151", 50, 0, false, both).reasons).toEqual([
+        "ready-for-review PRs: 51 open (limit 50)",
+        "total open PRs: 51 open (limit 50)",
+      ]);
     });
 
     it("does not grant larger queues through reviewer status or a partial login match", () => {
       const other = { ...config, reviewers: { ...config.reviewers, trusted: ["another-reviewer"] } };
       for (const author of ["another-reviewer", "ReverseZoom21510"]) {
         expect(queue(author, 0, 3, true, other).overLimit).toBe(true);
+        expect(gov.resolveLimitTier(author, other).tier).toBe("default");
       }
     });
 
-    it("validates the optional extended queue independently of the defaults", () => {
-      const { extended, ...defaults } = config.limits;
+    it("validates the optional extended and mutinymaxx queues independently of the defaults", () => {
+      const { extended, mutinymaxx, ...defaults } = config.limits;
       const legacy = gov.validateConfig({ ...config, limits: defaults });
       expect(queue("ReverseZoom2151", 3, 0, false, legacy).overLimit).toBe(true);
+      expect(queue("5hyycjb77y", 3, 0, false, legacy).overLimit).toBe(true);
+      expect(queue("Ah-chill", 3, 0, false, legacy).overLimit).toBe(true);
       for (const invalid of [
         { logins: [""] },
         { maxReadyOpenPrs: 0 },
         { maxDraftOpenPrs: 1.5 },
         { maxTotalOpenPrs: "10" },
       ]) {
-        const limits = { ...defaults, extended: { ...extended, ...invalid } };
-        expect(() => gov.validateConfig({ ...config, limits })).toThrow(/limits.extended/);
+        const withExtended = { ...defaults, extended: { ...extended, ...invalid } };
+        expect(() => gov.validateConfig({ ...config, limits: withExtended })).toThrow(/limits.extended/);
+        const withMutinymaxx = { ...defaults, mutinymaxx: { ...mutinymaxx, ...invalid } };
+        expect(() => gov.validateConfig({ ...config, limits: withMutinymaxx })).toThrow(/limits.mutinymaxx/);
       }
     });
 
     it("excludes the current legacy draft on a push but counts it when marked ready", () => {
       const old = { number: 42, draft: true, created_at: "2026-12-06T12:00:00Z" };
-      const ready = Array.from({ length: 12 }, (_, number) => ({ number, draft: false }));
+      const ready = Array.from({ length: 50 }, (_, i) => ({ number: i + 100, draft: false }));
       const args = { author: "ReverseZoom2151", openPrsByAuthor: [...ready, old], config };
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: true }))
-        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 12, draft: 0 }, overLimit: false });
+        .toMatchObject({
+          tier: "mutinymaxx",
+          grandfatheredDrafts: 1,
+          counts: { ready: 50, draft: 0 },
+          overLimit: false,
+        });
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 43, isDraft: true }))
-        .toMatchObject({ grandfatheredDrafts: 1, counts: { ready: 12, draft: 1 }, overLimit: false });
+        .toMatchObject({
+          grandfatheredDrafts: 1,
+          counts: { ready: 50, draft: 1 },
+          overLimit: true,
+          reasons: ["total open PRs: 51 open (limit 50)"],
+        });
       expect(gov.evaluateWipLimits({ ...args, currentPrNumber: 42, isDraft: false }))
-        .toMatchObject({ grandfatheredDrafts: 0, counts: { ready: 13, draft: 0 }, overLimit: true });
+        .toMatchObject({
+          grandfatheredDrafts: 0,
+          counts: { ready: 51, draft: 0 },
+          overLimit: true,
+          reasons: [
+            "ready-for-review PRs: 51 open (limit 50)",
+            "total open PRs: 51 open (limit 50)",
+          ],
+        });
     });
 
     it("exempts maintainers and bots", () => {
@@ -615,7 +709,10 @@ describe("pr-governance config and rules", () => {
   });
 
   describe("classifyOpenPrsForDigest and formatting", () => {
-    it.each(config.limits.extended.logins)("puts %s ahead of an older ordinary review", (login) => {
+    it.each([
+      ...config.limits.extended.logins,
+      ...config.limits.mutinymaxx.logins,
+    ])("puts %s ahead of an older ordinary review", (login) => {
       const prs = [
         { number: 1, user: { login: "regular" } },
         { number: 2, user: { login: login.toUpperCase() } },
@@ -628,29 +725,32 @@ describe("pr-governance config and rules", () => {
     it("prioritizes the current roster before truncation, without moving holds or granting reviews", () => {
       const policy = { ...config, limits: { ...config.limits,
         extended: { ...config.limits.extended, logins: ["new-founder"] },
+        mutinymaxx: { ...config.limits.mutinymaxx, logins: ["new-maxx"] },
       } };
       const row = (number, login, patch = {}) => ({
         number, user: { login }, title: "Proposal", html_url: "https://example.org/" + number, ...patch,
       });
       const prs = [
         row(23, "NEW-founder"), row(21, "new-founder"), row(16, "new-founder-extra"),
-        row(20, "ReverseZoom2151"), row(25, "new-founder", { draft: true }),
+        row(20, "ReverseZoom2151"), row(19, "new-maxx"), row(25, "new-founder", { draft: true }),
         row(26, "new-founder", { labels: ["wip-limit"] }),
         row(27, "new-founder", { reviewState: "CHANGES_REQUESTED" }),
         row(28, "new-founder", { ciState: "failure" }),
         ...Array.from({ length: 10 }, (_, i) => row(i + 1, "regular")),
       ];
       const digest = gov.classifyOpenPrsForDigest({ prs, config: policy });
-      expect(digest.needsReview.map((p) => p.number)).toEqual([21, 23, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 20]);
+      expect(digest.needsReview.map((p) => p.number)).toEqual([19, 21, 23, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 20]);
       expect(digest.waitingOnAuthor.map((p) => p.number)).toEqual([26, 27, 28]);
       expect(digest.readyToMerge).toEqual([]);
       expect(digest.drafts.total).toBe(1);
       for (const render of [gov.formatDigestMarkdown, gov.formatDigestDiscord]) {
         const text = render(digest);
-        expect(text.match(/Priority review/g)).toHaveLength(2);
+        expect(text.match(/Priority review/g)).toHaveLength(3);
         expect(text.indexOf("[#21]")).toBeLessThan(text.indexOf("[#1]"));
+        expect(text.indexOf("[#19]")).toBeLessThan(text.indexOf("[#1]"));
       }
       expect(gov.isEligibleReviewer({ login: "new-founder", author_association: "NONE" }, policy)).toBe(false);
+      expect(gov.isEligibleReviewer({ login: "new-maxx", author_association: "NONE" }, policy)).toBe(false);
     });
 
     it("fits complete priority rows, omission counts and queue links into the Discord preview", () => {

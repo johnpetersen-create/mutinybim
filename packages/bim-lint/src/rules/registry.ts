@@ -1,4 +1,4 @@
-import type { BimElement, Component, ElementKind, ModelState, Vec2 } from "@permitzip/bim-kernel";
+import { recordsOfKinds, type BimElement, type Component, type ElementKind, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
@@ -170,6 +170,15 @@ export interface RuleDef {
    * follow ("plumbing.getCodeRules(ctx).venting"). Listed with the rule.
    */
   readonly limits?: string;
+  /**
+   * Elements of its kinds the rule can't judge, because the model doesn't say enough about them. They are counted
+   * beside the findings (`ruleNotChecked`), so finding nothing on them isn't read as a pass.
+   */
+  readonly notChecked?: {
+    skips(model: ModelState, el: BimElement): boolean;
+    /** Plain words: how many it skipped, why, and what to set. */
+    words(count: number): string;
+  };
   /** Null when it can run on this model; else why it can't yet (shown as "not available"). */
   available?(ctx: AvailabilityContext): string | null;
   /** The slow reads `run` makes, in small steps that keep their answers for it. A run in turns pauses between them. */
@@ -188,6 +197,24 @@ export function elementTypeReadIssue(rule: string, kind: LintElementKind): NonNu
     }
     return null;
   };
+}
+
+/** What a rule skipped because the model doesn't say enough. */
+export interface RuleNotChecked {
+  readonly rule: string;
+  readonly count: number;
+  readonly message: string;
+  /** Up to 20 of them. */
+  readonly elementIds: readonly string[];
+}
+
+/** What `rule` can't judge on this model (of the elements `within` accepts), or null when it skips nothing. */
+export function ruleNotChecked(rule: RuleDef, model: ModelState, within: (el: BimElement) => boolean = () => true): RuleNotChecked | null {
+  const { notChecked } = rule;
+  if (!notChecked) return null;
+  const ids: string[] = [];
+  for (const el of recordsOfKinds(model.elements, rule.kinds ?? [])) if (within(el) && notChecked.skips(model, el)) ids.push(el.id);
+  return ids.length === 0 ? null : { rule: rule.id, count: ids.length, message: notChecked.words(ids.length), elementIds: ids.slice(0, 20) };
 }
 
 /** Which packs each ruleset runs. */

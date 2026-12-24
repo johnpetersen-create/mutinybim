@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { exportProjectReference, instantiateProjectTemplate, sealProjectTemplate } from "@permitzip/bim-kernel";
+import { exportProjectReference, instantiateProjectTemplate, sealProjectTemplate } from "@permitzip/bim-kernel/received-files";
 import type { MutinyIo } from "./cli";
 
 const help = `mutiny template

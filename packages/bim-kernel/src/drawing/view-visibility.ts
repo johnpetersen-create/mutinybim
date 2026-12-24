@@ -193,7 +193,7 @@ function framingLeftOut(props: NonNullable<ViewElement["props"]>): ReadonlySet<s
   if (!discipline) return new Set();
   const asked = props.showReferenceDisciplines ?? [];
   const kept = (own: string) => disciplineCovers(own, discipline) || disciplineCovers(discipline, own) || disciplineListCovers(asked, own);
-  return new Set([...classesHiddenAboveCut()].filter(([, own]) => !kept(own)).map(([id]) => id));
+  return new Set([...classesHiddenAboveCut().framing].filter(([, own]) => !kept(own)).map(([id]) => id));
 }
 
 /**
@@ -204,7 +204,8 @@ function framingLeftOut(props: NonNullable<ViewElement["props"]>): ReadonlySet<s
  * framing's own discipline and its sub-disciplines keep it, as does a plan with no discipline or one that lists the
  * framing's discipline in `showReferenceDisciplines`. Ceiling plans keep it.
  *
- * Covers (`ElementKindItem.hiddenAboveCut`: a roof, a gutter or other trim) are left off every plan. A ceiling plan shows
+ * Covers (`ElementKindItem.hiddenAboveCut`: a roof, a gutter or other trim; or a class that says `"every_plan"`: the same
+ * things drawn as placed parts) are left off every plan. A ceiling plan shows
  * the ceilings under the cover, so there the plane is never higher than an ordinary floor plan's cut: a roof its own
  * 9 ft cut passes through is still overhead. A floor plan of a roof level looks down on every roof filed there, a higher
  * one included. Null when nothing loaded asks, or the plan has no level to cut above.
@@ -212,19 +213,32 @@ function framingLeftOut(props: NonNullable<ViewElement["props"]>): ReadonlySet<s
 export function planCutLeavesOut(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">): ((el: BimElement) => boolean) | null {
   const ceiling = rawView.viewType === "ceiling_plan";
   if (rawView.viewType !== "floor_plan" && !ceiling) return null;
-  const covers = new Set(elementKindTable().kinds.filter((k) => kindRowOf(k)?.hiddenAboveCut));
+  const kinds = new Set(elementKindTable().kinds.filter((k) => kindRowOf(k)?.hiddenAboveCut));
+  const { covers } = classesHiddenAboveCut();
   const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
   if (!view.props?.level) return null;
   const framing = ceiling ? new Set<string>() : framingLeftOut(view.props);
-  if (covers.size === 0 && framing.size === 0) return null;
-  const level = viewModelLevel(model, view.props.level, view.props.levelElevationMm);
+  if (kinds.size === 0 && covers.size === 0 && framing.size === 0) return null;
+  const overhead = standsAboveCut(model, view);
+  if (!overhead) return null;
+  const categories = activeCategoryRegistry();
+  const byClass = covers.size > 0 || framing.size > 0;
+  const asks = (el: BimElement) => {
+    if (kinds.has(el.kind)) return true;
+    const cls = byClass ? elementClass(model.elements, el, categories) : null;
+    return cls !== null && (covers.has(cls) || framing.has(cls));
+  };
+  return (el) => asks(el) && overhead(el);
+}
+
+/** Whether an element's whole body stands above the plane a plan leaves overhead work out from (`planCutLeavesOut`). Null for a floor plan of a roof level, which looks down on everything. */
+export function standsAboveCut(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): ((el: BimElement) => boolean) | null {
+  const ceiling = view.viewType === "ceiling_plan";
+  const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!ceiling && level && isRoofDatumLevel(level)) return null;
   const cut = planCutHeightMm(view);
   const planeMm = viewFloor(model, view) + (ceiling ? Math.min(cut, DEFAULT_CUT_HEIGHT_MM) : cut);
-  const categories = activeCategoryRegistry();
-  const asks = (el: BimElement) => covers.has(el.kind) || (framing.size > 0 && framing.has(elementClass(model.elements, el, categories) ?? ""));
   return (el) => {
-    if (!asks(el)) return false;
     const z = cachedHeightRange(model, el, ownFloor(model, el, 0)) ?? cachedMemberHeightRange(model, el);
     return z !== null && z[0] > planeMm + REACH_EPS_MM;
   };

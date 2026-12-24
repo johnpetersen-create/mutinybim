@@ -1,3 +1,4 @@
+import { elevationText, type UnitSystem } from "../display-units";
 import { isRegistryIdShape, rawRegistryWords } from "../ids";
 import { activePackSet } from "../packs/scope";
 import { areaConvexPieces, type PlanPoint } from "../placement/area-pieces";
@@ -178,6 +179,20 @@ export function ceilingRole(c: Ceiling): SurfaceRoleDef {
   const known = surfaceRoles().find((r) => r.id === id);
   if (known) return known;
   return { id, label: isRegistryIdShape(id) ? rawRegistryWords(id) : id, hostsDevices: true };
+}
+
+/**
+ * What a drawing prints for a ceiling, on the ceiling plan and in a tag alike:
+ * its role unless it is a plain ceiling, and its height above the level. A
+ * sloped ceiling prints its lowest and highest, `9'-0" TO 11'-0"`: one height
+ * would be true along one line only, and a tag can sit anywhere.
+ */
+export function ceilingHeightText(c: Ceiling, units: UnitSystem): string {
+  if (isOpenToStructure(c)) return "OPEN TO STRUCTURE";
+  const role = ceilingRole(c);
+  const { lowMm, highMm } = ceilingHeightRange(c);
+  const [low, high] = [elevationText(lowMm, units), elevationText(highMm, units)];
+  return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${low === high ? low : `${low} TO ${high}`}`;
 }
 
 /** How a ceiling is named in answers and refusals: "Ceiling C-3", "Cloud c-12". */

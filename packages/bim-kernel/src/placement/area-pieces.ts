@@ -65,11 +65,11 @@ export function clipConvexHalfPlane(ring: readonly PlanPoint[], side: (p: PlanPo
   return out;
 }
 
-/** Area shared by two convex polygons (Sutherland-Hodgman clip of one by the other). */
-export function convexIntersectionArea(subject: readonly PlanPoint[], clip: readonly PlanPoint[]): number {
-  if (subject.length < 3 || clip.length < 3) return 0;
+/** The ring two convex polygons share (Sutherland-Hodgman clip of one by the other). Empty when they share none. */
+export function convexIntersection(subject: readonly PlanPoint[], clip: readonly PlanPoint[]): readonly PlanPoint[] {
+  if (subject.length < 3 || clip.length < 3) return [];
   const sign = Math.sign(signedPolygonArea(clip));
-  if (!sign) return 0;
+  if (!sign) return [];
   let out: readonly PlanPoint[] = subject;
   for (let i = 0; i < clip.length && out.length > 0; i++) {
     const a = clip[i];
@@ -78,7 +78,12 @@ export function convexIntersectionArea(subject: readonly PlanPoint[], clip: read
     const side = (p: PlanPoint) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
     out = clipConvexHalfPlane(out, side);
   }
-  return Math.abs(signedPolygonArea(out));
+  return out;
+}
+
+/** Area shared by two convex polygons. */
+export function convexIntersectionArea(subject: readonly PlanPoint[], clip: readonly PlanPoint[]): number {
+  return Math.abs(signedPolygonArea(convexIntersection(subject, clip)));
 }
 
 /** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */

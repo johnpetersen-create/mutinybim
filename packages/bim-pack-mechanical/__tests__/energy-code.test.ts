@@ -3,8 +3,7 @@
  * @jest-environment node
  *
  * HVAC equipment against IECC 2021 C403: both sides of each threshold, missing
- * data, and one worked four-unit building. All units are synthetic. Needs
- * licensed review: a licensed engineer has not reviewed this method.
+ * data, and one worked four-unit building. All units are synthetic.
  */
 import { CalcRegistry, evaluateProvisions, loadProvisionSet, parseProvisionSet, PROVISION_SET_POINT, type ProvisionSetInput, type ProvisionSetRow } from "@permitzip/bim-calc";
 import { asElementId, asRevision, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";

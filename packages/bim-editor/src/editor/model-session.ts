@@ -9,6 +9,7 @@
 import { isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
+import { WalkLine } from './walk/walk-line'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
 import type { CategoryView, LoadedReference, ModelViewer3D, Pick, ReferenceItemProperties, ViewerColors, ViewerStats, VisualAssetDecoderConfig } from '@permitzip/bim-viewer-3d'
 import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bim-editor-host'
@@ -581,6 +582,8 @@ export class ModelSession {
   private view: ModelState | null = null
   private preview: ModelState | null = null
   private readonly people = new Map<string, Presence>()
+  /** The people walking and meeting in this model. Kept through a dropped line and a change of branch. */
+  readonly walks = new WalkLine({ viewer: () => this.viewer, line: () => this.client, me: () => this.actor.id })
   private disposed = false
   private kernel: KernelModule | null = null
   /** The add-on that says which parts a power pick can land on; loaded with the kernel. */
@@ -761,6 +764,8 @@ export class ModelSession {
     /** Where the host says a missing service can be connected, for that plain message. */
     private readonly capabilities?: EditorHostCapabilities | null,
     private readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig,
+    /** Reads a picture file of the project, for what is painted on its parts. */
+    private readonly readPicture?: (fileId: string, signal: AbortSignal) => Promise<Uint8Array>,
   ) {}
 
   /** Why linked models can't be shown here, in words a person can act on. */
@@ -882,11 +887,17 @@ export class ModelSession {
   }
 
   private createViewer(viewerModule: ViewerModule): ModelViewer3D {
+    const { readPicture } = this
     const viewer = new viewerModule.ModelViewer3D(this.container, {
       workerUrl: '/api/building-model/fragments-worker',
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
+      ...(readPicture ? { pictures: ({ fileId }, signal) => readPicture(fileId, signal) } : {}),
+      onPictureProblem: ({ fileId }, why) => {
+        console.error('[model-session] a painted picture failed to load', { fileId, why })
+        this.events.onActivity(`A picture painted in this model can't be shown (${why}), so the color under it shows instead.`)
+      },
     })
     if (this.waitingForContent || this.canvasCovered) viewer.setPaused(true)
     return viewer
@@ -1294,6 +1305,7 @@ export class ModelSession {
     this.emitUndoState()
     this.people.clear()
     this.events.onPresence(new Map())
+    this.walks.dropped()
     this.status = 'connecting'
     this.events.onStatus('connecting')
     this.events.onProblem(null)
@@ -1375,6 +1387,7 @@ export class ModelSession {
             // Presence is keyed by server connection ID. A fresh socket receives a fresh roster.
             this.people.clear()
             this.events.onPresence(new Map())
+            this.walks.dropped()
           }
           if (status === 'live') {
             this.deviceOffline = false
@@ -1385,21 +1398,18 @@ export class ModelSession {
           this.events.onStatus(status)
         },
         onSaveState: (state) => this.events.onSaveState(state),
-        onPresence: (connectionId, presence) => {
+        onPresence: (connectionId, presence, guest) => {
           // Motion goes straight to the animation loop. The hub sends a separate
           // ordinary roster update on entry, so no React redraw per footstep.
           // A late packet from a branch we left must not operate anything in the new view.
           if (client !== this.client) return
-          if (presence?.activity.kind === 'idle' && presence.activity.walk) {
-            if (presence.actor.id !== this.actor.id && presence.actor.kind === 'human') {
-              this.viewer?.updateWalker(connectionId, { ...presence.actor, pose: presence.activity.walk })
-            }
-            return
-          }
-          this.viewer?.updateWalker(connectionId, null)
+          if (this.walks.heard(connectionId, presence, guest)) return
           if (presence) this.people.set(connectionId, presence)
           else this.people.delete(connectionId)
           this.events.onPresence(new Map(this.people))
+        },
+        onMeeting: (message) => {
+          if (client === this.client) this.walks.heardMeeting(message)
         },
         onRemoteChange: (revision, actor) => this.events.onActivity(`${actor.name} saved revision ${revision}`),
         onOutcome: (request, outcome, recovered) => this.settleOutcome(request, outcome, recovered),
@@ -2979,14 +2989,6 @@ export class ModelSession {
     const limited = limit.binding !== null
     this.client?.publishPresence({ kind: 'dragging_tap', tapId: drag.tapId, s: limit.accepted, limited, binding: limit.binding?.message ?? null })
     return { s: limit.accepted, limited, reason: limit.binding ? (limit.binding.code === 'locked' ? limit.binding.message : operatorMessage(limit.binding.code)) : null }
-  }
-
-  shareWalk(count: (n: number) => void) {
-    const client = this.client
-    if (!client) return
-    return this.viewer?.shareWalk((walk) => {
-      if (client === this.client) client.publishPresence(walk ? { kind: 'idle', walk } : { kind: 'idle' })
-    }, count)
   }
 
   /** Tell everyone what you're doing (e.g. editing a note, which others then can't open). Never a model edit. */

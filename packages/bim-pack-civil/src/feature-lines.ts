@@ -918,6 +918,7 @@ export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
   kind: FEATURE_LINE_KIND,
   label: "Feature line",
   nature: "physical",
+  play: false,
   classId: FEATURE_LINE_KIND,
   upgrade: { newForOlderPeers: true },
   shape: {

@@ -29,6 +29,9 @@ export interface EditorFileAnswer {
   readonly ok: boolean
   readonly status: number
   arrayBuffer(): Promise<ArrayBuffer>
+  /** With `body`, lets the editor turn a file away for its size before it has all come. A host that gives neither has the whole file read first. */
+  readonly headers?: { get(name: string): string | null }
+  readonly body?: ReadableStream<Uint8Array> | null
 }
 
 /** A JSON object the editor sends as a request body. */
@@ -203,9 +206,9 @@ export interface EditorDrawingSetsPort {
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
 export interface EditorSheetImagesPort {
   /** Body: `{ download_url, download_error?, error? }`; 404 when the file is gone. */
-  link(input: { readonly projectId: string; readonly fileId: string }): Promise<EditorDataAnswer>
-  /** The bytes behind a link `link` gave. */
-  bytes(input: { readonly url: string }): Promise<EditorFileAnswer>
+  link(input: { readonly projectId: string; readonly fileId: string; readonly signal?: AbortSignal }): Promise<EditorDataAnswer>
+  /** The bytes behind a link `link` gave. A host that passes `signal` to its request stops a download nobody waits for any more. */
+  bytes(input: { readonly url: string; readonly signal?: AbortSignal }): Promise<EditorFileAnswer>
   /** Body: `{ results: [{ ok, id?, error? }], error? }`; 403 when the person can't add files. */
   upload(input: { readonly projectId: string; readonly file: Blob }): Promise<EditorDataAnswer>
 }
@@ -480,6 +483,30 @@ export interface EditorPageBuildPort {
   read(options: EditorRequestOptions): Promise<EditorDataAnswer>
 }
 
+/** The owner's link that lets people without an account walk, play and talk in one model or branch. */
+export interface EditorGuestLink {
+  /** When it ends, in ms. */
+  readonly expires: number
+  /** False: it lets nobody else in. Whoever is in stays. */
+  readonly open: boolean
+  readonly guests: number
+  /** What guests can't see of the building: how many of each kind nobody has said how to share, the parts and pictures that come from a file, and the game's sounds that come from an address. */
+  readonly leftOut: { readonly kinds: Readonly<Record<string, number>>; readonly fileParts: number; readonly pictures: number; readonly sounds: number }
+  readonly linkedModels?: number
+  /** This server has no relay, so people who talk can see each other's internet address. */
+  readonly direct?: boolean
+}
+
+export interface EditorGuestLinkPort {
+  /** Null: no link is on. */
+  status(branch: string | null): Promise<EditorGuestLink | null>
+  /** The link that is on, or a new one. Guests start in this view. */
+  copy(branch: string | null, startViewId: string | null): Promise<EditorGuestLink & { readonly url: string }>
+  /** The same link and everyone on it, for two more hours. */
+  keep(branch: string | null): Promise<EditorGuestLink | null>
+  end(branch: string | null): Promise<void>
+}
+
 /** Everything the editor asks of a host's server. Every port is optional. */
 export interface EditorDataHost {
   /** Explicit showcase fixture switch. Absent on real projects, including external models. */
@@ -499,6 +526,12 @@ export interface EditorDataHost {
   readonly drawingSets?: EditorDrawingSetsPort
   /** Save an explicitly selected render to the current model's shared files. */
   readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
+  /** Short-lived relay access for voice in a meeting on this model. Absent: browsers connect directly where they can. */
+  readonly meetingRelay?: (signal: AbortSignal) => Promise<{ readonly iceServers: RTCIceServer[]; readonly expiresAt: number }>
+  /** A fresh worker running `@permitzip/bim-meetings/voice-worker`, which encrypts meeting voice. Absent: meetings here have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
+  /** Only for someone who may let guests into this project. */
+  readonly guestLink?: EditorGuestLinkPort
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort

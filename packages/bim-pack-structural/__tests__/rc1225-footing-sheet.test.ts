@@ -40,7 +40,7 @@ describe("rc1225 spread footing calculation block", () => {
       expect(r.text).toMatch(/Two-way \(punching\) shear \| Vu [\d.]+ kip vs phi Vc [\d.,]+ kip \| [\d.]+ \| INCOMPLETE \| 22\.6\.5\.2, 22\.6\.4\.1/);
       expect(r.text).not.toMatch(/ \| OK \| /);
       expect(r.text).not.toContain("φ");
-      expect(r.text).toMatch(/Reference: Not checked, .*A licensed engineer must review this check\./);
+      expect(r.text).toMatch(/Reference: Not checked, .*anchor rods, pedestals\./);
       // The whole frame: the beam that delivers the load, and the RTU on another beam.
       for (const id of ["F2A", "C2A", "B2", "B1", "DECK-1", "RTU-1"]) expect(r.dependsOn).toContain(id);
     });

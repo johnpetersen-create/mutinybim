@@ -158,6 +158,10 @@ export const SHOWCASE_RTU: { readonly id: string; readonly definition: PartTypeD
         diameter: 0.5 * IN,
         endType: "plumbing_gas.threaded",
         flowDirection: "in",
+        // The gas input, in MBH as natural gas counts it: the type's editable input_mbh, so a change to it reaches gas
+        // sizing and the port. The IFC export writes it on the port as MutinyBIM_Run.GasLoad in watts, never as a flow
+        // rate (#1315).
+        flow: { param: "input_mbh" },
       },
       {
         id: "power",

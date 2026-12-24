@@ -29,6 +29,7 @@ import {
   SPACE_GAIN_PARAM,
   SPACE_THERMAL_PARAM,
   UNIT_AIR_ANALYSIS,
+  unitOperatingModel,
   UNIT_VENTILATION_CHART_ID,
   VentilationControlRefusal,
   buildApplyScenarioCommands,
@@ -72,10 +73,11 @@ import {
   type ThermalMassMode,
   type CompiledVentilation,
   type SavedVentilation,
+  type UnitOperatingModel,
   type VentilationChartShows,
   type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measureIn, qty, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { building, type PlanPoint } from "./kit-building";
@@ -90,6 +92,16 @@ export type {
   RoomContaminantInput,
   SavedVentilation,
   SavedVentilationDay,
+  UnitControlId,
+  UnitControlValue,
+  UnitModeCapacity,
+  UnitModeKind,
+  UnitOperatingConflict,
+  UnitOperatingGap,
+  UnitOperatingMode,
+  UnitOperatingModel,
+  UnitValue,
+  UnitValueSource,
   UnitVentilationControlInput,
   VentilationChartShows,
   VentilationControl,
@@ -865,6 +877,28 @@ export const thermal = {
     };
     ctx.analyze(req);
     return req;
+  },
+
+  /**
+   * How a packaged unit runs: each mode with its supply airflow, outdoor
+   * airflow and capacity, and the settings that move it between them, each
+   * with where it came from (`unit`, `sequence`, `run` or `assumed`). A value
+   * nobody states is null and listed in `gaps` with how to set it. `conflicts`
+   * lists settings the unit's data and its sequence of operation disagree on;
+   * the unit's data is used. `compileEpJson` and `runEnergyPlus` read the same
+   * model, and add the heating a unit gets only through its connections, such
+   * as an outdoor unit or hot water piping. Read all elements (`reads: { all: true }`).
+   */
+  unitOperatingModel(ctx: ScriptContext, unit: string | { readonly id: string }, run: { readonly indoorRelativeHumidity?: number } = {}): UnitOperatingModel {
+    const what = "thermal.unitOperatingModel";
+    const { indoorRelativeHumidity: rh } = run;
+    if (rh !== undefined && !(Number.isFinite(rh) && rh > 0 && rh < 1)) throw new ScriptRunError(`${what}: indoorRelativeHumidity is a fraction between 0 and 1, such as 0.55.`);
+    return onCompleteWorking(ctx, what, (model): UnitOperatingModel => {
+      const id = (typeof unit === "string" ? unit : unit.id).trim();
+      const found = unitOperatingModel(model.elements, id, rh === undefined ? {} : { indoorRelativeHumidity: qty("ratio", rh, "1") });
+      if (!found) throw new ScriptRunError(`${what}: there is no placed unit ${id} in the model.`);
+      return found;
+    });
   },
 
   /**

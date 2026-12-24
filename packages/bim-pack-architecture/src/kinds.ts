@@ -1,4 +1,4 @@
-import { areaConvexPieces, elementsOfKind, isConvexRing, nextStoryLevel, planHostHoles, planRings, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, elementsOfKind, isConvexRing, nextStoryLevel, planHostHoles, planRings, pointInOutline, segmentSpansInOutline, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
 import { SLOPE_ZONE_KEY_PREFIX, isSlopeZoneKey, parseSlopeZones, slopeZoneValues, storedZones, translatedZones, zoneBlocks, zonedRiseAt, zonePlane, type RoofSlopeZone } from "./roof-zones";
 
@@ -45,6 +45,8 @@ export interface RoofRecord {
   readonly levelId: string;
   readonly outline: readonly Vec2[];
   readonly holes?: readonly (readonly Vec2[])[];
+  /** The shared roof type (`element_type` for `architecture.roof`) it takes its thickness and assembly values from. */
+  readonly typeId?: string;
   readonly thicknessMm: number;
   /** Bottom above the level, mm. */
   readonly baseOffsetMm: number;
@@ -148,7 +150,7 @@ export function asRoof(el: BimElement): RoofRecord | null {
   const rawForm = typeof r.form === "string" ? r.form.toLowerCase() : undefined;
   const form = rawForm && ROOF_FORM_SET.has(rawForm) ? (rawForm as RoofForm) : undefined;
   const zones = storedZones(r.zones);
-  return { id: el.id, kind: ROOF_KIND, levelId: r.levelId, outline: rings.outline, ...(rings.holes.length ? { holes: rings.holes } : {}), thicknessMm: num(r.thicknessMm) ?? 0, baseOffsetMm: num(r.baseOffsetMm) ?? 0, ...(form ? { form } : {}), ...(okSlope ? { slope: slope as RoofSlope } : {}), ...(zones ? { zones } : {}) };
+  return { id: el.id, kind: ROOF_KIND, levelId: r.levelId, outline: rings.outline, ...(rings.holes.length ? { holes: rings.holes } : {}), ...(typeof r.typeId === "string" ? { typeId: r.typeId } : {}), thicknessMm: num(r.thicknessMm) ?? 0, baseOffsetMm: num(r.baseOffsetMm) ?? 0, ...(form ? { form } : {}), ...(okSlope ? { slope: slope as RoofSlope } : {}), ...(zones ? { zones } : {}) };
 }
 
 /** A stored record as a stair, or null. */
@@ -501,6 +503,11 @@ interface Box {
 
 const boxOf = (pts: readonly Vec2[]): Box => ({ x0: Math.min(...pts.map((p) => p.x)), x1: Math.max(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), y1: Math.max(...pts.map((p) => p.y)) });
 
+/** The edit that leaves a roof with these openings and nothing else about it changed: its place, slopes and type stay. */
+export function roofHolesCommand(roof: RoofRecord, holes: readonly (readonly Vec2[])[]): { readonly type: "set_element_placement"; readonly elementId: string; readonly placement: { readonly kind: "area"; readonly levelId: string; readonly outline: Vec2[]; readonly holes: Vec2[][]; readonly offsetMm: 0; readonly vertical: "bottom" } } {
+  return { type: "set_element_placement", elementId: roof.id, placement: { kind: "area", levelId: roof.levelId, outline: [...roof.outline], holes: holes.map((hole) => [...hole]), offsetMm: 0, vertical: "bottom" } };
+}
+
 /** Split the actual footprint round all profiles, without filling re-entrant corners. */
 export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): Vec2[][] {
   if (!holes.length && outline.length >= 3 && isConvexRing(outline)) {
@@ -509,7 +516,35 @@ export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly V
   return areaConvexPieces(outline, holes);
 }
 
+/** The stretches of a line that no ring covers. Rings that overlap leave one gap. */
+function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const covered = rings.flatMap((ring) => segmentSpansInOutline(ring, a, b)).sort((p, q) => p[0] - q[0]);
+  if (!covered.length) return [[a, b]];
+  const at = (d: number): Vec2 => ({ x: a.x + ((b.x - a.x) * d) / len, y: a.y + ((b.y - a.y) * d) / len });
+  const out: (readonly [Vec2, Vec2])[] = [];
+  let from = 0;
+  for (const [s0, s1] of [...covered, [len, len] as const]) {
+    if (s0 - from > 1e-6) out.push([at(from), at(s0)]);
+    from = Math.max(from, s1);
+  }
+  return out;
+}
+
 const centroid = (pts: readonly Vec2[]): Vec2 => ({ x: pts.reduce((s, p) => s + p.x, 0) / Math.max(1, pts.length), y: pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length) });
+
+/** Where a roof's pitch is written: its middle, or the middle of the largest piece of roof left when that is over an opening. */
+function calloutPoint(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): Vec2 {
+  const middle = centroid(outline);
+  if (!holes.some((hole) => pointInOutline(middle, hole))) return middle;
+  const pieces = roofBlocks(outline, holes);
+  return pieces.length ? centroid(pieces.reduce((largest, piece) => (area(piece) > area(largest) ? piece : largest))) : middle;
+}
+
+/** Where a gable or hip roof's pitch is written: on its largest slope, clear of the ridge and hip lines and of the openings. */
+function pitchPoint(r: RoofRecord, holes: readonly (readonly Vec2[])[]): Vec2 {
+  return calloutPoint(roofFacets(r).reduce<readonly Vec2[]>((largest, { outline }) => (area(outline) > area(largest) ? outline : largest), []), holes);
+}
 
 /** A slope arrow from `c` pointing up the slope, with its pitch callout offset behind it (never on the shaft). */
 function slopeArrow(c: Vec2, directionDeg: number, text: string, length = 1200): PlanGraphic[] {
@@ -532,10 +567,16 @@ function slopeArrow(c: Vec2, directionDeg: number, text: string, length = 1200):
 export const ROOF_KIND_ROW: ElementKindItem = {
   kind: ROOF_KIND,
   label: "Roof",
+  // A roof takes a shared roof type (set_element_type): the type's thickness comes with it.
+  applyTypeSize(el, size) {
+    if (size.thicknessMm === undefined || size.thicknessMm === asRoof(el)?.thicknessMm) return el;
+    return { ...el, thicknessMm: size.thicknessMm } as BimElement;
+  },
   nature: "physical",
+  play: { fields: ["levelId", "outline", "holes", "thicknessMm", "baseOffsetMm", "form", "slope", "zones"] },
   newForOlderPeers: true,
   hiddenAboveCut: true,
-  shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "typeId", form: "id", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
   validateValues(el, incoming) {
     const zoneKey = Object.keys(incoming).find((k) => isSlopeZoneKey(k) && incoming[k] !== null);
     if (zoneKey) return `${zoneKey} is read only when a roof is made, so setting it now would store a value the roof never uses. To change the slope zones, delete the roof and make it again with them`;
@@ -555,7 +596,6 @@ export const ROOF_KIND_ROW: ElementKindItem = {
       const baseOffsetMm = num(input.values?.["architecture.base_offset_mm"]) ?? 0;
       const rawForm = typeof input.values?.["architecture.roof_form"] === "string" ? input.values["architecture.roof_form"].toLowerCase() : undefined;
       const form = rawForm && ROOF_FORM_SET.has(rawForm) ? (rawForm as RoofForm) : undefined;
-      if (input.placement.holes.length && (form === "gable" || form === "hip")) return { refused: "A gable or hip roof placement cannot cut holes. Use a hosted opening" };
       const zoneValues = slopeZoneValues(input.values);
       let zones: readonly RoofSlopeZone[] | undefined;
       if (zoneValues) {
@@ -597,7 +637,6 @@ export const ROOF_KIND_ROW: ElementKindItem = {
       const roof = asRoof(saved);
       if (!roof) return { refused: "This roof's record is missing its outline or thickness, so it can't be moved; draw it again" };
       if (placement.outline.length < 3) return { refused: "A roof needs at least 3 corners" };
-      if (placement.holes.length && (roof.form === "gable" || roof.form === "hip")) return { refused: "A gable or hip roof move cannot cut holes. Use a hosted opening" };
       // Slope zones follow a roof that slides; a reshaped outline no longer matches them.
       const zones = roof.zones ? translatedZones(roof.outline, placement.outline, roof.zones) : undefined;
       if (zones === null) return { refused: "This roof falls to its drains in slope zones, which only follow a move that keeps its shape. Slide it without reshaping it, or delete it and make it again with new zones" };
@@ -608,12 +647,15 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     const r = asRoof(el);
     if (!r || r.levelId !== ctx.levelId) return null;
     const out: PlanGraphic[] = [{ form: "polyline", points: r.outline, closed: true, pen: "medium" }];
-    for (const points of planHostHoles(ctx.elements, el, ctx.standing)) out.push({ form: "polyline", points, closed: true, pen: "thin" });
+    const holes = planHostHoles(ctx.elements, el, ctx.standing);
+    for (const points of holes) out.push({ form: "polyline", points, closed: true, pen: "thin" });
+    // A line between two planes stops at an opening and carries on past it: there is no roof in between.
+    const seam = (a: Vec2, b: Vec2, pen: "medium" | "thin"): PlanGraphic[] => outsideRings(a, b, holes).map(([from, to]) => ({ form: "line", a: from, b: to, pen }));
     if (r.zones) {
       for (const zone of r.zones) {
-        out.push({ form: "polyline", points: zone.outline, closed: true, pen: "thin" });
+        out.push(...(holes.length ? zone.outline.flatMap((p, i) => seam(p, zone.outline[(i + 1) % zone.outline.length] ?? p, "thin")) : [{ form: "polyline", points: zone.outline, closed: true, pen: "thin" } as const]));
         if (zone.rise === 0) continue;
-        const c = centroid(zone.outline);
+        const c = calloutPoint(zone.outline, holes);
         const box = boxOf(zone.outline);
         const width = box.x1 - box.x0;
         const depth = box.y1 - box.y0;
@@ -628,18 +670,17 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     if (form === "gable" && r.slope) {
       const g = gableSpec(r);
       if (g) {
-        out.push({ form: "line", a: g.ridgeA, b: g.ridgeB, pen: "medium" });
-        const c = centroid(r.outline);
-        out.push({ form: "text", at: c, text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
+        out.push(...seam(g.ridgeA, g.ridgeB, "medium"));
+        out.push({ form: "text", at: pitchPoint(r, holes), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
       }
     } else if (form === "hip" && r.slope) {
       const hp = hipPlanes(r);
       if (hp) {
-        for (const edge of hp.ridges) out.push({ form: "line", a: edge[0], b: edge[1], pen: "medium" });
-        out.push({ form: "text", at: centroid(r.outline), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
+        for (const edge of hp.ridges) out.push(...seam(edge[0], edge[1], "medium"));
+        out.push({ form: "text", at: pitchPoint(r, holes), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
       }
     } else if (r.slope) {
-      out.push(...slopeArrow(centroid(r.outline), r.slope.directionDeg, `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`));
+      out.push(...slopeArrow(calloutPoint(r.outline, holes), r.slope.directionDeg, `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`));
     }
     return out;
   },
@@ -647,16 +688,15 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     const r = asRoof(el);
     if (!r) return null;
     const z0 = (elevationOf(ctx.elements, r.levelId) ?? ctx.floorMm) + r.baseOffsetMm;
+    const holes = planHostHoles(ctx.elements, el, ctx.standing);
     if (r.zones) {
-      const voids = planHostHoles(ctx.elements, el, ctx.standing);
       const blocks = zoneBlocks(r.zones).flatMap((piece) => {
         const tilt = piece.rise.x === 0 && piece.rise.y === 0 ? undefined : { at: piece.low, rise: piece.rise };
-        return roofBlocks(piece.outline, voids).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
+        return roofBlocks(piece.outline, holes).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
       });
-      return { form: "prisms", blocks, category: "structure", role: "architecture" };
+      return { form: "prisms", ...(blocks.length > r.zones.length ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
     }
     const form = roofFormOf(r);
-    const holes = planHostHoles(ctx.elements, el, ctx.standing);
     if (form === "gable" && r.slope) {
       const g = gableSpec(r);
       if (g) {
@@ -666,7 +706,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
           const tilt = { at: half.low, rise: half.rise };
           for (const outline of roofBlocks(half.poly, holes)) blocks.push({ outline, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt });
         }
-        if (blocks.length > 0) return { form: "prisms", blocks, category: "structure", role: "architecture" };
+        if (blocks.length > 0) return { form: "prisms", ...(blocks.length > 2 ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
       }
     }
     if (form === "hip" && r.slope) {
@@ -678,14 +718,14 @@ export const ROOF_KIND_ROW: ElementKindItem = {
             const tilt = { at: f.low, rise: f.rise };
             return roofBlocks(f.poly, holes).map(outline => ({ outline, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt }));
           });
-        if (blocks.length > 0) return { form: "prisms", blocks, category: "structure", role: "architecture" };
+        if (blocks.length > 0) return { form: "prisms", ...(blocks.length > hp.faces.length ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
       }
     }
     // Single-slope shed or flat roof.
     const plane = roofPlane(r);
     const tilt = plane ? { at: plane.low, rise: plane.rise } : undefined;
     const blocks = roofBlocks(r.outline, holes).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
-    const shape: KindSolidShape = { form: "prisms", blocks, category: "structure", role: "architecture" };
+    const shape: KindSolidShape = { form: "prisms", ...(blocks.length > 1 ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
     return shape;
   },
 };
@@ -880,6 +920,8 @@ export function roofFaceAt(r: RoofRecord, elements: Elements, p: Vec2): FacePair
 interface StoredRoofSurface {
   readonly roof: RoofRecord;
   readonly geometry: RoofFaceGeometry;
+  /** The facets with the roof's own openings cut out of them. */
+  readonly openFacets: readonly (readonly Vec2[])[];
 }
 
 // Revisions reuse untouched immutable records. Levels remain a separate lookup in the caller's elements.
@@ -890,9 +932,14 @@ function storedRoofSurface(el: BimElement): StoredRoofSurface | null {
   if (cached !== undefined) return cached;
   const roof = asRoof(el);
   let geometry: RoofFaceGeometry | undefined;
+  let openFacets: RoofFaceGeometry["facets"] | undefined;
   const surface: StoredRoofSurface | null = roof && {
     roof,
     get geometry() { return geometry ??= roofFaceGeometry(roof); },
+    get openFacets() {
+      const holes = roof.holes;
+      return openFacets ??= holes?.length ? this.geometry.facets.flatMap((facet) => roofBlocks(facet, holes)) : this.geometry.facets;
+    },
   };
   storedRoofSurfaces.set(el, surface);
   return surface;
@@ -907,9 +954,10 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
     const r = storedRoofSurface(el)?.roof;
     return r && r.outline.length >= 3 ? r.outline : null;
   },
-  planarFacets(el) {
+  planarFacets(el, _elements, whole) {
     const surface = storedRoofSurface(el);
-    return surface && surface.roof.outline.length >= 3 ? surface.geometry.facets : null;
+    if (!surface || surface.roof.outline.length < 3) return null;
+    return whole ? surface.geometry.facets : surface.openFacets;
   },
   faceAt(el, elements, p) {
     const surface = storedRoofSurface(el);
@@ -953,6 +1001,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
   kind: STAIR_KIND,
   label: "Stair",
   nature: "physical",
+  play: { fields: ["levelId", "topLevelId", "arrivalSlabId", "start", "end", "widthMm", "risers", "flight1Risers", "form", "turn", "landingDepthMm", "wellGapMm"] },
   newForOlderPeers: true,
   spansLevels: true,
   ifcPredefinedType(el, cls) {

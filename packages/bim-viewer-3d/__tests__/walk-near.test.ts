@@ -28,28 +28,40 @@ test("looks only at what is nearby, however much the model holds", () => {
   expect(read(100_000)).toBe(read(5_000));
 });
 
-test("dots come up as the walker gets close, and the one in reach shows its key instead", () => {
+test("dots come up as the walker gets close, and the one in reach gets a ring instead", () => {
   const scene = new THREE.Scene();
   const marks = new WalkMarkers(scene);
-  const [dots, key] = marks.root.children;
-  if (!(dots instanceof THREE.Points) || !(key instanceof THREE.Sprite)) throw new Error("Expected the dots and the key");
+  const [dots, ring] = marks.root.children;
+  if (!(dots instanceof THREE.Points) || !(ring instanceof THREE.Sprite)) throw new Error("Expected the dots and the ring");
   const alpha = (i: number) => dots.geometry.getAttribute("color").getW(i);
   const items = [thing("far", 0.5, -6.2), thing("near", 0.5, -2.5)];
   marks.notice(items, eye);
   marks.step(eye, undefined);
   expect(dots.geometry.drawRange.count).toBe(2);
   expect(alpha(0)).toBeLessThan(alpha(1));
-  expect(key.visible).toBe(false);
+  expect(ring.visible).toBe(false);
   // Each stands off its middle toward the walker, so a door's own leaf can't hide it.
   expect(dots.geometry.getAttribute("position").getZ(1)).toBeCloseTo(-2.5 + 0.25, 1);
   marks.step(eye, "near");
   expect(dots.geometry.drawRange.count).toBe(1);
-  expect(key.visible).toBe(true);
+  expect(ring.visible).toBe(true);
   marks.notice([], eye);
   marks.step(eye, "near");
-  expect(key.visible || dots.visible).toBe(false);
+  expect(ring.visible || dots.visible).toBe(false);
   marks.dispose();
   expect(scene.children).toHaveLength(0);
+});
+
+test("asks for a drawing only while a marker moves, fades, comes or goes", () => {
+  const marks = new WalkMarkers(new THREE.Scene());
+  marks.notice([thing("far", 0.5, -5.2), thing("near", 0.5, -2.5)], eye);
+  const step = (at = eye, ready?: string) => marks.step(at, ready);
+  expect([step(), step()]).toEqual([true, false]);
+  const closer = eye.clone().setZ(-0.8);
+  expect([step(closer), step(closer)]).toEqual([true, false]);
+  expect([step(closer, "near"), step(closer, "near")]).toEqual([true, false]);
+  marks.notice([], eye);
+  expect([step(closer, "near"), step(closer, "near")]).toEqual([true, false]);
 });
 
 test("finds a rotated opening past its center cell and places one marker at the reachable end", () => {

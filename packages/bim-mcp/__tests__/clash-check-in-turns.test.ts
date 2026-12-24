@@ -10,10 +10,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { ALL_RULES, type RuleDef } from "@permitzip/bim-lint";
-import { evaluateClashReport } from "@permitzip/bim-script";
+import { evaluateClashReport, LANDED_FINDINGS_MS } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer, type ToolResult } from "../src";
 import { createLocalHost, startInMemoryModelServer, type LocalModelServer } from "../src/local";
 import { ABANDONED_AFTER_MS, abandonedRunSignal, createApplyLedger, reportLongCallProgress } from "../src/scripts/apply-ledger";
+import { oneClashCheckAtATime, oneLandedCheckAtATime } from "../src/scripts/tools";
 import { GRID_DUCTS, GRID_PIPES, crossingGridModel } from "../testing/crossing-grid";
 import { withSuiteRunner } from "../testing/local-runner";
 
@@ -122,6 +123,21 @@ it("two people's reports run one after the other, never two models' worth at onc
   expect(new Set(checks.slice(0, MEMBERS)).size).toBe(1);
   expect(new Set(checks.slice(MEMBERS)).size).toBe(1);
 }, 60_000);
+
+it("a save waits for a preview's index, keeps its deadline and still checks if the preview stops", async () => {
+  jest.useFakeTimers();
+  const held = Promise.withResolvers<void>();
+  const running = oneClashCheckAtATime(() => held.promise);
+  const deadline = performance.now() + LANDED_FINDINGS_MS;
+  const verify = jest.fn((endsAt: number) => Promise.resolve(endsAt));
+  const saved = oneLandedCheckAtATime(verify);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(verify).not.toHaveBeenCalled();
+  held.reject(new Error("preview stopped"));
+  await expect(running).rejects.toThrow("preview stopped");
+  await expect(saved).resolves.toBe(deadline);
+  expect(verify).toHaveBeenCalledTimes(1);
+});
 
 describe("a run nobody waits for any more", () => {
   const ended: ToolResult = { content: [{ type: "text", text: JSON.stringify({ status: "reported" }) }] };

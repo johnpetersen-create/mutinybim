@@ -117,7 +117,8 @@ it("keeps divided glazing and its opaque bars on one hosted swing door through n
   const { file, text: output } = exported(m.head);
   expect(ofType(file, "IFCRELFILLSELEMENT")).toHaveLength(1);
   // The clear opening is 780 × 1870 mm. The 30 mm bars meet at 273 × 748 mm.
-  const body = doorBody(file, "SINGLE_SWING_RIGHT");
+  // Opening to the wall's right, the door is turned to face that way, so its right hinge is on the file's left.
+  const body = doorBody(file, "SINGLE_SWING_LEFT");
   expect(body).toHaveLength(7 + 3 + 4); // frame and rails, bars, panes
   expect(body).toEqual(expect.arrayContaining([
     [30, 45, 1870, 0], [258, 45, 30, 0], [492, 45, 30, 0],
@@ -220,6 +221,22 @@ describe("a door drawn with glass, whatever its operation", () => {
     expect(back.door.values?.[KEY]).toBeUndefined();
     expect(heights(back.parts)).toEqual(heights(parts));
   });
+});
+
+it("sends a door type's bottom rail height out in the body and as a property, and reads it back", () => {
+  const RAIL = "architecture.door_bottom_rail_mm";
+  const m = twoLevels("bottom-rail");
+  m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_element_type", typeId: "type", name: "Tall rail", forKinds: ["opening"], values: { [KEY]: true, [RAIL]: 255, "architecture.door_operation": "SINGLE_SWING_LEFT" } });
+  m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "wall", typeId: "type", s: 1900, side: 1, size: { widthMm: 1000, heightMm: 2100 } });
+  const { file, text: output } = exported(m.head);
+  // The 780 mm clear width: the bottom rail, the 60 mm top rail, and the pane between them.
+  expect(doorBody(file, "SINGLE_SWING_LEFT").filter(([width]) => width === 780)).toEqual([[780, 45, 255, 0], [780, 45, 60, 0], [780, 6, 1735, 0.72]]);
+  expect(output).toMatch(/'BottomRailHeight',\$,IFC\w+\(255\.?\)/);
+  const again = convert(output);
+  const { elements } = m.head;
+  expect(again.parts).toEqual(classSolidsOf(elements.door!, { elements, floorMm: 0 }, activeClassRegistry()));
 });
 
 it("leaves other operations to their own geometry", () => {

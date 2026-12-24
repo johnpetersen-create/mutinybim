@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { issueVariantSnapshotPin, type IssueVariantSelection } from "@permitzip/bim-kernel";
-import { prepareIssueVariants } from "@permitzip/bim-sheets";
+import type { IssueVariantSelection } from "@permitzip/bim-kernel";
 import type { MutinyIo } from "./cli";
-import { parseModelFile } from "./model-file";
 
 export const ISSUE_VARIANTS_USAGE = `mutiny variants pin <model.json>
 mutiny variants prepare <model.json> --spec <variants.json> --snapshot <digest> --out <new-directory>
@@ -24,6 +22,10 @@ export async function runIssueVariantsCommand(args: readonly string[], io: Pick<
     if (action !== "prepare" || !["--snapshot", "--spec", "--out"].includes(flag) || values.has(flag) || !value || value.startsWith("--")) throw new Error(ISSUE_VARIANTS_USAGE);
     values.set(flag, value);
   }
+  // Loaded after the usage checks, so help and a mistyped command answer at once.
+  (await import("@permitzip/bim-first-party")).installFirstPartyAddOns();
+  const { issueVariantSnapshotPin } = await import("@permitzip/bim-kernel");
+  const { parseModelFile } = await import("./model-file");
   const model = parseModelFile(decode.decode(await io.readFile(sourcePath)), sourcePath);
   const pin = issueVariantSnapshotPin(model);
   if (action === "pin") {
@@ -37,6 +39,7 @@ export async function runIssueVariantsCommand(args: readonly string[], io: Pick<
   if (pin !== expected) throw new Error("The saved model no longer matches the retained snapshot. Review both variants again.");
   const selections: unknown = JSON.parse(decode.decode(await io.readFile(spec)));
   if (!Array.isArray(selections) || selections.length !== 2) throw new Error("Give two variant selection objects in one JSON array.");
+  const { prepareIssueVariants } = await import("@permitzip/bim-sheets");
   const prepared = await prepareIssueVariants(model, expected, selections as readonly IssueVariantSelection[]);
   await mkdir(output, { mode: 0o700 });
   for (const artifact of prepared) {

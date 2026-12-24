@@ -122,12 +122,23 @@ function changedWords(ids: readonly string[], total: number): string {
   return `${ids.slice(0, MESSAGE_CHANGED_IDS).join(", ")} … and ${total - MESSAGE_CHANGED_IDS} more (${total} in all)`;
 }
 
+/** Everything a save changed: elements, then settings and connections, which have no element id of their own. */
+function allChangedWords(result: Saved, changed: ReturnType<typeof sampleIds>): string {
+  const { changedSettings, changedConnections } = result;
+  const more = [
+    changedSettings && `model settings${changedSettings.length ? ` (${changedSettings.join(", ")})` : ""}`,
+    changedConnections?.made ? `${changedConnections.made} connection${changedConnections.made === 1 ? "" : "s"} made` : undefined,
+    changedConnections?.cut ? `${changedConnections.cut} connection${changedConnections.cut === 1 ? "" : "s"} cut` : undefined,
+  ].filter(Boolean);
+  return changed.total === 0 && more.length ? more.join("; ") : [changedWords(changed.ids, changed.total), ...more].join("; ");
+}
+
 function savedLine(result: Saved, changed = sampleIds(result.changedIds), info = summaryFacts(result.summary ?? [])): string {
   const n = info.summaryLineCount;
   const said = n !== undefined
     ? ` See summary (${n} original line${n === 1 ? "" : "s"}${info.summaryTruncated ? ", truncated" : ""}).`
     : info.summary.length ? ` ${info.summary.join(". ")}.` : "";
-  return `Saved as Rev ${result.revision}${result.rebased ? " (applied on top of newer changes that did not overlap)" : ""}. Changed: ${changedWords(changed.ids, changed.total)}.${said}${openIssuesLine(result.openIssues)}`;
+  return `Saved as Rev ${result.revision}${result.rebased ? " (applied on top of newer changes that did not overlap)" : ""}. ${result.changesUnread ? "What it changed couldn't be read back. Read the model before sending this again." : `Changed: ${allChangedWords(result, changed)}.`}${said}${openIssuesLine(result.openIssues)}`;
 }
 
 /** Plain-language line an agent (and the tool card) can repeat verbatim. */

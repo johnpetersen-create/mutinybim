@@ -1,38 +1,19 @@
 import { createServer, type IncomingMessage } from "node:http";
-import { z } from "zod";
+import { httpsOrigin, iceProvider } from "@permitzip/bim-meetings/ice";
+import { clientIp, matchesSecret, rateLimit, securityHeaders } from "./security.ts";
 import { createRooms, MeetingError } from "./room.ts";
 
 const limit = 24 * 1024;
-const iceUrl = z
-  .string()
-  .max(512)
-  .regex(/^(stun|stuns|turn|turns):[^\s@]+$/);
-const servers = z
-  .array(
-    z.object({
-      urls: z.union([iceUrl, z.array(iceUrl).min(1).max(8)]),
-      username: z.string().max(256).optional(),
-      credential: z.string().max(1024).optional(),
-    }),
-  )
-  .max(8);
 
 export function options(env: NodeJS.ProcessEnv) {
   const hostCode = env.MEETINGS_HOST_CODE ?? "";
-  const origin = env.MEETINGS_ORIGIN;
-  if (origin && (new URL(origin).origin !== origin || !origin.startsWith("https://"))) {
-    throw new Error("MEETINGS_ORIGIN must be the exact public HTTPS origin, without a trailing slash.");
-  }
+  const origin = env.MEETINGS_ORIGIN || undefined;
+  if (origin) httpsOrigin(origin, "MEETINGS_ORIGIN");
   if ((origin || hostCode) && (hostCode.trim().length < 16 || hostCode.length > 256)) {
     throw new Error("Set MEETINGS_HOST_CODE to a strong private code between 16 and 256 characters.");
   }
-  let iceServers;
-  try {
-    iceServers = servers.parse(JSON.parse(env.MEETINGS_ICE_SERVERS ?? "[]"));
-  } catch {
-    throw new Error("MEETINGS_ICE_SERVERS must be a JSON list of STUN or TURN server settings.");
-  }
-  return { origin, hostCode, iceServers };
+  const trustProxy = Boolean(origin) && env.MEETINGS_TRUST_PROXY === "true";
+  return { origin, hostCode, trustProxy, iceServers: iceProvider(env, { prefix: "MEETINGS", publicOrigin: origin }) };
 }
 
 async function body(request: IncomingMessage) {
@@ -55,33 +36,28 @@ async function body(request: IncomingMessage) {
 
 export function meetingServer(config: ReturnType<typeof options>, assets: Map<string, [string, Buffer]>) {
   const handle = createRooms();
+  const allow = rateLimit();
   return createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     const path = req.url ?? "";
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Robots-Tag", "noindex, nofollow");
-    res.setHeader(
-      "Permissions-Policy",
-      "camera=(), microphone=(self), display-capture=(self), geolocation=()",
-    );
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:",
-    );
+    for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
     function json(status: number, data: unknown) {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     }
     try {
-      if (path === "/healthz" && req.method === "GET") return json(200, { ok: true });
-      const host = req.headers.host ?? "";
+      const host = req.headersDistinct.host?.length === 1 ? req.headers.host : undefined;
       const expected = config.origin ?? "http://" + host;
       if (
-        config.origin ? config.origin !== "https://" + host : !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+        !host ||
+        (config.origin
+          ? config.origin !== "https://" + host
+          : !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host))
       ) {
         throw new MeetingError(403, "Unknown meeting host.");
       }
+      if (req.headers.origin !== undefined && req.headers.origin !== expected)
+        throw new MeetingError(403, "Use the original meeting tab.");
+      if (path === "/healthz" && req.method === "GET") return json(200, { ok: true });
       const asset = assets.get(path);
       if (asset && (req.method === "GET" || req.method === "HEAD")) {
         res.writeHead(200, { "Content-Type": asset[0] });
@@ -89,21 +65,30 @@ export function meetingServer(config: ReturnType<typeof options>, assets: Map<st
       }
       if (req.method !== "POST" || !path.startsWith("/api/")) return json(404, { error: "Not found." });
       if (
-        req.headers.origin !== expected ||
+        !req.headers.origin ||
         (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
       )
         throw new MeetingError(403, "Use the original meeting tab.");
       const action = path.slice(5);
+      if (!allow(action, clientIp(req, config.trustProxy)))
+        throw new MeetingError(429, "Too many meeting requests. Try again later.");
       const input = await body(req);
       if (action === "config") return json(200, { requireCode: Boolean(config.hostCode) });
       if (
         action === "create" &&
         config.hostCode &&
-        (!input || typeof input !== "object" || Reflect.get(input, "code") !== config.hostCode)
+        (!input || typeof input !== "object" || !matchesSecret(config.hostCode, Reflect.get(input, "code")))
       )
         throw new MeetingError(403, "Check the host code.");
       const result = handle(action, input);
-      json(200, action === "join" ? { ...result, iceServers: config.iceServers } : result);
+      // Only successful create and join carry an authoritative room expiry.
+      if (
+        (action === "create" || action === "join") &&
+        "expires" in result &&
+        typeof result.expires === "number"
+      )
+        return json(200, { ...result, iceServers: await config.iceServers(result.expires) });
+      json(200, result);
     } catch (err) {
       if (err instanceof MeetingError) return json(err.status, { error: err.message });
       json(500, { error: "Could not complete the meeting request." });

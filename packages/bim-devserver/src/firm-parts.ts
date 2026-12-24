@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { DatabaseSync } from 'node:sqlite'
-import { canonicalJson, partTypeDefinitionSchema, partTypeIssues, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
+import { canonicalJson, partTypeDefinitionSchema, partTypeIssues, partWithoutPictures, storedPartTypeDefinitionSchema, type StoredPartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorPartPublishReceipt } from '@permitzip/bim-editor-host'
 import { drawnPartItemId, sizeHashes, type LibraryPartTypeEntry } from '@permitzip/bim-editor/contracts/bim/firm-part-versions'
 
@@ -126,7 +126,7 @@ export class LocalFirmParts {
         db.exec('ROLLBACK')
         return { status: 400, body: { error: 'A firm part must have a valid drawn definition and family ID.' } }
       }
-      const definition = parsed.data
+      const { definition } = partWithoutPictures(parsed.data)
       const issue = partTypeIssues(definition)[0]
       if (issue) {
         db.exec('ROLLBACK')

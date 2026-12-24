@@ -9,6 +9,7 @@ import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing, signedPolygonArea } from "../placement/area-pieces";
 import { featureMaterials, inFrame, resolvePartModel, type ResolvedBody } from "./resolve";
 import { apply } from "./resolve-2";
+import { posePreparedPartModel3, preparePartModel3 } from "./resolve-3";
 import type { DetailLevel } from "./schema";
 import { GROUND_BODY, isPartModel3, type AnyPartModel, type PartModel3 } from "./schema-3";
 
@@ -109,6 +110,12 @@ export function partMesh(def: PartTypeDefinition, values: Readonly<Record<string
 export interface PartMaterialMesh {
   readonly material?: string;
   readonly mesh: TriangleMesh;
+  /**
+   * The bodies `mesh` joins, in order, each as drawn (every joint at 0) with
+   * its triangles in the same order. What is laid on a body, such as a
+   * picture, is laid here, so it stays put on the body however its joints move.
+   */
+  readonly drawn: readonly TriangleMesh[];
 }
 
 /**
@@ -122,26 +129,33 @@ export interface PartMaterialMesh {
 export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
   const model = def.model;
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  const { finishes } = featureMaterials(model);
   const file = meshFileMesh(def, detail);
-  if (file) return [{ mesh: file }];
+  if (file) {
+    const own = finishes.values().next().value;
+    return [{ ...(own ? { material: own } : {}), mesh: file, drawn: [file] }];
+  }
   if (!provider) throw new PartGeometryUnavailableError();
 
-  const { finishes } = featureMaterials(model);
   // An unpainted solid uses the type finish. It must not inherit a named
   // finish from a different feature (especially an emissive lens).
   if (finishes.size <= 1) {
     const singleMat = finishes.values().next().value;
-    return [{ ...(singleMat ? { material: singleMat } : {}), mesh: partMesh(def, values, detail) }];
+    const mesh = partMesh(def, values, detail);
+    const drawn = isPartModel3(model) ? finishMeshes(def, model, provider, values, detail).map((body) => body.mesh) : [mesh];
+    return [{ ...(singleMat ? { material: singleMat } : {}), mesh, drawn }];
   }
 
-  const byFinish = new Map<string | undefined, TriangleMesh[]>();
+  const byFinish = new Map<string | undefined, { posed: TriangleMesh[]; drawn: TriangleMesh[] }>();
   for (const { material, mesh, transform } of finishMeshes(def, model, provider, values, detail)) {
     const posed = movedMesh(mesh, transform);
     const group = byFinish.get(material);
-    if (group) group.push(posed);
-    else byFinish.set(material, [posed]);
+    if (group) {
+      group.posed.push(posed);
+      group.drawn.push(mesh);
+    } else byFinish.set(material, { posed: [posed], drawn: [mesh] });
   }
-  return Array.from(byFinish, ([material, meshes]) => ({ ...(material ? { material } : {}), mesh: joinedMesh(meshes) }));
+  return Array.from(byFinish, ([material, { posed, drawn }]) => ({ ...(material ? { material } : {}), mesh: joinedMesh(posed), drawn }));
 }
 
 /** One body of a part in one finish, as triangles where it was drawn (every joint at 0), in the part's local frame (millimetres). */
@@ -160,7 +174,7 @@ export function partDrawnMeshes(def: PartTypeDefinition, values: Readonly<Record
   if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
   if (!isPartModel3(model) || meshFileMesh(def, detail)) return [];
   if (!provider) throw new PartGeometryUnavailableError();
-  return finishMeshes(def, model, provider, values, detail).map(({ bodyId, material, mesh }) => ({ bodyId, ...(material ? { material } : {}), mesh }));
+  return finishMeshes(def, model, provider, values, detail).map(({ bodyId, material, mesh }) => ({ bodyId, ...(material ? { material } : {}), mesh, drawn: [mesh] }));
 }
 
 /** Every body's triangles by finish, as drawn, and where the body now is. */
@@ -192,6 +206,39 @@ function finishMeshes(def: PartTypeDefinition, model: AnyPartModel, from: PartMe
         : from.get(`${bodyKey}|mat:${material ?? ""}`, () => ({ steps, circularSegments: program.circularSegments }));
       if (mesh.triangleCount) out.push({ bodyId: id, material, mesh, transform });
     }
+  }
+  return out;
+}
+
+/** One drawn feature of a part by itself, where the part's joints now put it (the part's local frame, millimetres). */
+export interface PartFeatureMesh extends PartDrawnMesh {
+  readonly feature: string;
+}
+
+/**
+ * A modeled part feature by feature, with the cuts made in it. Solids that
+ * touch are one solid everywhere else; here each can be told from the next
+ * and moved by itself. It builds a solid for every feature, so ask for one
+ * part when it is needed and never for a whole model. A part drawn by a mesh
+ * file has none.
+ */
+export function partFeatureMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartFeatureMesh[] {
+  const model = def.model;
+  if (!model) throw new PartModelError(`${def.typeName} has no model`, "model");
+  if (meshFileMesh(def, detail)) return [];
+  if (!provider) throw new PartGeometryUnavailableError();
+  const { forId } = featureMaterials(model);
+  const key = isPartModel3(model) ? bodiesKey(def, model, values, detail) : partMeshKey(def, values, detail);
+  const bodies = isPartModel3(model) ? posedBodies(def, model, values, detail) : [{ id: GROUND_BODY, program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
+  const out: PartFeatureMesh[] = [];
+  for (const { id, program, transform } of bodies) {
+    program.steps.forEach((step, i) => {
+      if (step.operation !== "join") return;
+      const mesh = provider?.get(`${key}|body:${id}|step:${i}`, () => ({ steps: [step, ...program.steps.slice(i + 1).filter((s) => s.operation !== "join")], circularSegments: program.circularSegments }));
+      if (!mesh?.triangleCount) return;
+      const material = forId(step.id);
+      out.push({ bodyId: id, feature: step.id, ...(material ? { material } : {}), mesh: movedMesh(mesh, transform), drawn: [mesh] });
+    });
   }
   return out;
 }
@@ -324,6 +371,39 @@ export function partBodyPoses(def: PartTypeDefinition, values: Readonly<Record<s
   const model = def.model;
   if (!model || !isPartModel3(model)) return [];
   return posedBodies(def, model, values, detail);
+}
+
+/** A rigid piece of a part: where it is now, and the boxes of its solid features as drawn. */
+export type PartPiece = Pick<ResolvedBody, "id" | "transform" | "drawnBounds">;
+const stillPieces = new Map<string, readonly PartPiece[]>();
+
+/** Every rigid piece of a part: its bodies, or for one that doesn't move the whole of it as its fixed piece. No solid is built for it. */
+export function partPieces(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): readonly PartPiece[] {
+  const { model } = def;
+  if (!model) return [];
+  if (isPartModel3(model)) return posedBodies(def, model, values, detail);
+  const key = partMeshKey(def, values, detail);
+  return recent(stillPieces, key)
+    ?? remember(stillPieces, key, [{ id: GROUND_BODY, transform: IDENTITY_MOVE, drawnBounds: resolvePartModel(model, (d) => resolveDim(def, values, d), { detail }).featureBounds }]);
+}
+
+/**
+ * `partBodyPoses` for a part posed again and again: its solids and joints are
+ * read once, so each pose costs its bodies and no sketch or solid. The values
+ * may differ only in what moves joints (`modelShapeParams` names the rest):
+ * `fixed` is a placed part's own values, for a type whose shape they change.
+ * Null for a part with no bodies and joints; a pose is null where the part
+ * can't stand.
+ */
+export function partPoser(def: PartTypeDefinition, detail: DetailLevel = "fine", fixed: Readonly<Record<string, ParamValue>> = {}): ((values: Readonly<Record<string, ParamValue>>) => readonly ResolvedBody[] | null) | null {
+  const model = def.model;
+  if (!model || !isPartModel3(model)) return null;
+  const options = { detail };
+  const prepared = preparePartModel3(model, (d) => resolveDim(def, fixed, d), options);
+  return (values) => {
+    const posed = posePreparedPartModel3(prepared, (d) => resolveDim(def, values, d), options, false);
+    return posed.issues.length > 0 ? null : (posed.bodies ?? null);
+  };
 }
 
 /** The model's bodies where its joints now put them. Throws like `programOf` when the model has an issue (a joint past its limit, an open closure). */

@@ -1,5 +1,6 @@
 import { loadPointPosition } from "../load-points/model";
 import { registerRevisionCarry } from "../revision-carry";
+import { readingKinds } from "../elements/reads";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
@@ -235,7 +236,8 @@ function rebind(state: SpaceIndexState, elements: Elements): void {
   latest = state;
 }
 
-function indexFor(elements: Elements): SpaceIndexState {
+function indexFor(model: Elements): SpaceIndexState {
+  const elements = readingKinds(model, ["space", "zone", "drawing_underlay", "room"]);
   const hit = byElements.get(elements);
   if (hit && hit.bound === elements) return hit;
   const stepped = previewIndex(elements);
@@ -424,7 +426,7 @@ export function openBoundedSpaces(elements: Elements): Space[] {
  * dwelling block drawn over its rooms) the smallest one wins: it is the more
  * specific answer.
  */
-export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Space | null {
+export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space | null {
   const state = indexFor(elements);
   const g = state.grids.get(levelId);
   if (!g) return null;
@@ -433,6 +435,7 @@ export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Sp
   for (const id of [...(cell ?? []), ...g.wide]) {
     const e = state.spaces.get(id);
     if (!e?.box || !inBox(point, e.box)) continue;
+    if (accept && !accept(e.space)) continue;
     if (!e.outlines.some((o) => containsPoint(o, point))) continue;
     if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
   }

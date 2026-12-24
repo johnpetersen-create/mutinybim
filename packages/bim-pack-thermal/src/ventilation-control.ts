@@ -16,6 +16,8 @@ import { activePackSet, defineExtensionPoint } from "@permitzip/bim-pack/runtime
 import { convert, to } from "@permitzip/bim-units";
 import { ENERGY_CODE_PARAMS } from "./energy-code-data";
 import { CFM_TO_M3S, HVAC_RATING_PARAMS } from "./epjson/hvac-product-data";
+import { isRoomSensorType, sensorReads } from "./room-sensors";
+import type { SequenceControlSetting } from "./unit-controls";
 
 /**
  * How a unit sets its outdoor airflow, for the energy model: read from the
@@ -101,6 +103,8 @@ export interface SequenceVentilationSettings {
   readonly airflowM3PerS: number | null;
   /** Names of the settings that hold no number. */
   readonly blank: readonly string[];
+  /** Settings with text that can't be read as a number, with why: `is "5,,5", which can't be read as a number`. */
+  readonly unreadable?: readonly { readonly name: string; readonly problem: string }[];
   /** The records read. */
   readonly recordIds: readonly ElementId[];
 }
@@ -109,23 +113,52 @@ export interface SequenceVentilationReader {
   readonly id: string;
   /** Null: the unit's sequence says nothing about CO2 control. */
   read(elements: Elements, unitId: ElementId): SequenceVentilationSettings | null;
+  /**
+   * The unit control settings its sequence states: thermostat differentials,
+   * stage delays, compressor times, humidity, economizer and night setpoints.
+   * Null: the unit has no such settings. A reader from before this was added
+   * leaves it out, and its CO2 settings are read as before.
+   */
+  controls?(elements: Elements, unitId: ElementId): readonly SequenceControlSetting[] | null;
 }
 
-/** Who reads a unit's CO2 settings from its sequence of operation: the Mechanical pack. The last row is in force. */
+/** Who reads a unit's settings from its sequence of operation: the Mechanical pack. The last row is in force. */
 export const SEQUENCE_VENTILATION_POINT = defineExtensionPoint<SequenceVentilationReader>({
   id: "thermal.sequence_ventilation",
   version: 1,
-  label: "Sequence CO2 settings",
+  label: "Unit settings from a sequence of operation",
+  idOf: (r) => r.id,
+});
+
+/** The control settings a unit's sequence of operation states, from the last reader that answers them. Empty when none does. */
+export function sequenceControlSettings(elements: Elements, unitId: ElementId): readonly SequenceControlSetting[] {
+  return activePackSet().items(SEQUENCE_VENTILATION_POINT).filter((r) => r.controls !== undefined).at(-1)?.controls?.(elements, unitId) ?? [];
+}
+
+/** A unit's stated occupant diversity: the most people it serves at once over the sum of its rooms' people. */
+export interface OccupantDiversityReader {
+  readonly id: string;
+  /** Null: none is stored on the unit. */
+  read(elements: Elements, unitId: ElementId): { readonly value: number; readonly reason: string } | null;
+}
+
+/** Who reads the occupant diversity (D) stored on a unit: the Mechanical pack. The last row is in force. */
+export const OCCUPANT_DIVERSITY_POINT = defineExtensionPoint<OccupantDiversityReader>({
+  id: "thermal.occupant_diversity",
+  version: 1,
+  label: "Occupant diversity",
   idOf: (r) => r.id,
 });
 
 export interface RoomOutdoorAirRates {
   readonly spaceId: ElementId;
   readonly label: string;
-  /** Rp / Ez, m³/s for each person. */
+  /** Rp / Ez, m³/s for each person, with the Ez for cool supply air. */
   readonly perPersonM3PerS: number;
-  /** Ra · Az / Ez, m³/s: what the room needs with nobody in it. */
+  /** Ra · Az / Ez, m³/s: what the room needs with nobody in it, with the Ez for cool supply air. */
   readonly areaM3PerS: number;
+  /** Ez with cool supply air over Ez with warm: how many times as much the room needs with warm supply air. Absent: the same. */
+  readonly warmSupplyFactor?: number;
   /** "IMC 2021". */
   readonly standardLabel: string;
 }
@@ -140,7 +173,9 @@ export function roomOutdoorAirRates(elements: Elements, spaceId: ElementId): Roo
   const governing = result?.standards[result.governing.standard];
   if (!result || !governing) return { problem: `${label} has no outdoor air result.` };
   if (governing.status === "not_required") return { spaceId, label, perPersonM3PerS: 0, areaM3PerS: 0, standardLabel: governing.label };
-  const ez = to(governing.ez.value, "1");
+  // `governing.ez` is the worse of the two supply cases, for a whole year. A run has one kind of supply air at a time.
+  const ez = governing.ezCases?.cooling.ez ?? to(governing.ez.value, "1");
+  const warmSupplyFactor = governing.ezCases ? ez / governing.ezCases.heating.ez : 1;
   // `ok` means every rate the use has was read. A corridor or a storage room has one by floor area and none for people: that rate is zero.
   if (governing.status !== "ok" || result.areaM2 === null || !(ez > 0)) {
     return { problem: `${label} has no outdoor air rates: ${governing.reasons.join("; ") || "its use, area or people are missing"}.` };
@@ -150,8 +185,36 @@ export function roomOutdoorAirRates(elements: Elements, spaceId: ElementId): Roo
     label,
     perPersonM3PerS: governing.rp ? convert(to(governing.rp.value, "cfm/occ"), "cfm", "m3/s") / ez : 0,
     areaM3PerS: governing.ra ? (convert(to(governing.ra.value, "cfm/ft2"), "cfm", "m3/s") * convert(result.areaM2, "m2", "ft2")) / ez : 0,
+    ...(warmSupplyFactor === 1 ? {} : { warmSupplyFactor }),
     standardLabel: governing.label,
   };
+}
+
+/** The outdoor air one unit owes a room, m³/s: the room's need for the people in it and the air supplied, times the unit's share of the room. */
+export function roomOutdoorAirNeed(room: Pick<RoomOutdoorAirRates, "perPersonM3PerS" | "areaM3PerS" | "warmSupplyFactor"> & { readonly share: number }, people: number, warmSupply: boolean): number {
+  return room.share * (room.perPersonM3PerS * people + room.areaM3PerS) * (warmSupply ? (room.warmSupplyFactor ?? 1) : 1);
+}
+
+export interface FloorAreaBounds {
+  /** What the rooms need with nobody in them, m³/s, with cool supply air in every one. */
+  readonly cool: number;
+  /** The same with warm supply air in every room. */
+  readonly warm: number;
+  /** The most they can need at any one time. Each thermostat calls for heat by itself, so this is the larger case of each thermostat's rooms, added up. */
+  readonly most: number;
+  /** The thermostats whose rooms need more with warm supply air than with cool. */
+  readonly warmLarger: ReadonlySet<string>;
+}
+
+/** The outdoor air a unit owes its rooms' floor area, bounded over every mix of heating and cooling calls its thermostats can make. */
+export function floorAreaBounds(rooms: readonly (Parameters<typeof roomOutdoorAirNeed>[0] & { readonly thermostatZoneName: string })[]): FloorAreaBounds {
+  const cases = new Map<string, { cool: number; warm: number }>();
+  for (const r of rooms) {
+    const at = cases.get(r.thermostatZoneName) ?? { cool: 0, warm: 0 };
+    cases.set(r.thermostatZoneName, { cool: at.cool + roomOutdoorAirNeed(r, 0, false), warm: at.warm + roomOutdoorAirNeed(r, 0, true) });
+  }
+  const sum = (of: (c: { readonly cool: number; readonly warm: number }) => number): number => [...cases.values()].reduce((a, c) => a + of(c), 0);
+  return { cool: sum((c) => c.cool), warm: sum((c) => c.warm), most: sum((c) => Math.max(c.cool, c.warm)), warmLarger: new Set([...cases].flatMap(([zone, c]) => (c.warm > c.cool ? [zone] : []))) };
 }
 
 /** A unit's stated control, before the energy model checks it against the unit's air loop. */
@@ -165,7 +228,7 @@ export interface StatedVentilationControl extends UnitVentilationControlInput {
 
 export type VentilationControlReading = { readonly stated: StatedVentilationControl } | { readonly problems: readonly string[] };
 
-const isCo2Sensor = (s: PartSection): boolean => s.role === "sensor" && (s.params?.sensor_kind === "co2" || s.params?.zone_co2 === true);
+const isCo2Sensor = (s: PartSection): boolean => sensorReads(s, "co2");
 const sectionsOf = (elements: Elements, part: PartInstance): readonly PartSection[] => {
   const type = elements[part.typeId];
   return type?.kind === "part_type" ? orderedPartSections(type.definition.sections) : [];
@@ -178,9 +241,8 @@ const HOW_TO_SET = `Set the unit's ${P.control} (PartBuilder.ventilationControl 
 export function roomsWithCo2Sensor(elements: Elements, roomIds: readonly ElementId[]): readonly { readonly spaceId: ElementId; readonly partId: ElementId }[] {
   const wanted = new Set<string>(roomIds);
   const found = elementsOfKind(elements, "part").flatMap((part) => {
-    const sections = sectionsOf(elements, part);
-    // A room device is all sensor and controls. A unit's own return sensor is not in the room the unit stands in.
-    if (!sections.some(isCo2Sensor) || !sections.every((s) => s.role === "sensor" || s.role === "controls")) return [];
+    const type = elements[part.typeId];
+    if (type?.kind !== "part_type" || !isRoomSensorType(type.definition, "co2")) return [];
     const room = spaceOf(elements, part.id);
     return room && wanted.has(room.id) ? [{ spaceId: room.id, partId: part.id }] : [];
   });
@@ -241,6 +303,7 @@ export function readVentilationControl(elements: Elements, unitId: ElementId, ro
     const base = flow(HVAC_RATING_PARAMS.outdoorAirCfm);
     const missing = [
       ...sequence.blank.map((b) => `the setting "${b}" has no number`),
+      ...(sequence.unreadable ?? []).map((u) => `the setting "${u.name}" ${u.problem}`),
       ...(sequence.place === null ? ["no CO2 sensor is placed for it"] : []),
       ...(base === undefined ? [`the unit states no outdoor airflow (${HVAC_RATING_PARAMS.outdoorAirCfm})`] : []),
     ];

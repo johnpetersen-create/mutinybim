@@ -1,3 +1,4 @@
+import { readingKinds } from "../elements/reads";
 import { resolveElementMaterial } from "../materials";
 import { withFlatLine } from "../placement/line-face";
 import { elementsOfKind } from "../store";
@@ -21,10 +22,11 @@ export function lineLevelId(el: Wall, elements: Elements): ElementId | "" {
   if (el.placement && "levelId" in el.placement) return el.placement.levelId;
   const name = el.partition?.level;
   if (name === undefined) return "";
-  let byName = levelsByName.get(elements);
+  const model = readingKinds(elements, ["level"]);
+  let byName = levelsByName.get(model);
   if (!byName) {
-    byName = new Map(elementsOfKind(elements, "level").map((l) => [l.name, l.id] as const));
-    levelsByName.set(elements, byName);
+    byName = new Map(elementsOfKind(model, "level").map((l) => [l.name, l.id] as const));
+    levelsByName.set(model, byName);
   }
   return byName.get(name) ?? "";
 }

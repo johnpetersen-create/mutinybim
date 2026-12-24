@@ -1,7 +1,8 @@
 import { utf8Bytes } from "../authorship/canonical";
 import { contentDigestOfSync } from "../authorship/content-digest";
 import { activePackSet } from "../packs/scope";
-import { PIPE_BODY_MATCH_MM, pipeProductTable, reviewPipeBody } from "../routing/pipe/specs";
+import { PIPE_BODY_MATCH_MM, pipeProductTable } from "../routing/pipe/specs";
+import { importedPipeBody } from "./pipe-designation";
 import { pipeMaterialRow } from "../routing/pipe/material-rows";
 import { runSizeSchema, type RunSize } from "../routing/types";
 import type { ImportProduct } from "./types";
@@ -99,10 +100,11 @@ export function pipeMaterialOffers(p: ImportProduct, outsideMm: number): readonl
     });
     if (!parsed.success || parsed.data.shape !== "pipe") continue;
     // The product's listed size, drawn within `PIPE_BODY_MATCH_MM` of its real outside diameter.
-    const body = reviewPipeBody(parsed.data, outsideMm);
-    if (body?.status !== "matches") continue;
+    const body = importedPipeBody(parsed.data, outsideMm, stated !== undefined);
+    if (body === "outside" || body?.status !== "matches") continue;
     const changesBody = Math.abs(body.outsideMm - outsideMm) > 1e-9;
-    offers.push({ productId: product.id, product: product.name, size: parsed.data, changesBody });
+    const size = { ...parsed.data, nominalMm: body.nominalMm };
+    offers.push({ productId: product.id, product: product.name, size, changesBody });
   }
   return offers.sort((a, b) => a.product.localeCompare(b.product) || a.productId.localeCompare(b.productId));
 }

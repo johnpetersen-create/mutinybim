@@ -8,17 +8,18 @@
 import { resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel, SHOWCASE_CO2_RUN } from "@permitzip/bim-first-party/seed";
-import { asElementId, evaluateFigure, occupancyOf, type ModelState, type PartTypeElement, type Space } from "@permitzip/bim-kernel";
+import { asElementId, builtinPartType, elementsOfKind, evaluateFigure, occupancyOf, type BimElement, type ModelState, type PartTypeElement, type Space } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
-  AnalyticalDesignDaySolver, compileModelToEpJson, savedVentilation, UNIT_VENTILATION_CHART_ID, readVentilationResult, validateEpJsonDocument, VentilationControlRefusal, ventilationCommands,
+  AnalyticalDesignDaySolver, compileModelToEpJson, savedVentilation, UNIT_VENTILATION_CHART_ID, readVentilationResult, validateEpJsonDocument, VENTILATION_NEED_NOTE, VentilationControlRefusal, ventilationCommands,
   type UnitVentilationControlInput, type VentilationRunOptions,
 } from "@permitzip/bim-pack-thermal";
-import { EZ_COOLING_KEY, EZ_COOLING_REASON_KEY, EZ_HEATING_KEY, EZ_HEATING_REASON_KEY } from "@permitzip/bim-pack-mechanical";
+import { EZ_COOLING_KEY, EZ_COOLING_REASON_KEY, EZ_HEATING_KEY, EZ_HEATING_REASON_KEY, OCCUPANT_DIVERSITY_KEY, OCCUPANT_DIVERSITY_REASON_KEY } from "@permitzip/bim-pack-mechanical";
 import { KIT_EXAMPLE_SOURCES, parts, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
 import { createEnergyPlusAnalysisHandler } from "../src/scripts/analysis-runner";
+import { withBothEz, withSecondUnit } from "./co2-control-models";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 type Doc = Record<string, Record<string, Record<string, unknown>>>;
@@ -173,13 +174,186 @@ describe("CO2 and outdoor airflow control", () => {
     return { spaceId, from, run };
   };
 
-  it("takes a room's stored Ez, for the case that needs more outdoor air", () => {
+  /** An output file of four one-hour steps for what a run was asked to report. A null value leaves the series out. */
+  const esoOf = (run: ReturnType<typeof compile>, value: (key: string, variable: string, step: number) => string | null): string => {
+    const asked = Object.values((run.epJson as Doc)["Output:Variable"] ?? {}).map((o) => [String(o.key_value), String(o.variable_name)] as const);
+    const series = asked.filter(([key, name]) => value(key, name, 0) !== null);
+    return [
+      ...series.map(([key, name], n) => `${n + 7},1,${key},${name} [] !TimeStep`), "End of Data Dictionary", "1,SUMMER-0.4-DB,40.00,-75.00,-5.00,10.00",
+      ...[1, 2, 3, 4].flatMap((h) => [`2,1,7,21,0,${h},0.00,60.00,SummerDesignDay`, ...series.map(([key, name], n) => `${n + 7},${value(key, name, h) ?? ""}`)]),
+      "End of Data", "",
+    ].join("\n");
+  };
+  /** A run with 10 people in each room and one steady outdoor airflow, cfm. `call`: what the thermostats ask for, W, above zero for heat. */
+  const steady = (from: ModelState, outdoorCfm: number, call: number | null = -1000) => {
+    const run = compile({}, from);
+    const result = readVentilationResult(run.ventilation, esoOf(run, (_key, name) => (/Occupant/.test(name) ? "10" : /CO2/.test(name) ? "700" : /Limiting/.test(name) ? "1" : /Predicted/.test(name) ? (call === null ? null : String(call)) : String(outdoorCfm * CFM))));
+    if (!result) throw new Error("no result");
+    const unit = (mark: string) => {
+      const found = result.units.find((u) => u.equipmentMark === mark);
+      if (!found) throw new Error(`no result for ${mark}`);
+      return found;
+    };
+    return { run, result, unit };
+  };
+  const needCfm = (unit: { readonly required: { readonly mostM3PerS: number } | null }): number => Math.round((unit.required?.mostM3PerS ?? Number.NaN) / CFM);
+
+  it("holds a room to the Ez of the air it is supplied then, not to the worse of the two", () => {
+    // 10 people in each room: gym 20 × 10 + 308, office 5 × 10 + 36, together 594 cfm at Ez 1.0. At Ez 0.8 that is 594.2 / 0.8 = 743 cfm.
+    expect(needCfm(steady(model, 650).unit(UNIT))).toBe(594);
+    const both = withBothEz(model, 1, 0.8);
+    // Cool air, or no call at all: 650 cfm is enough. It was reported short for all four hours, against 743.
+    for (const call of [-1000, 0]) {
+      const cooling = steady(both, 650, call).unit(UNIT);
+      expect(needCfm(cooling)).toBe(594);
+      expect(cooling.required).toMatchObject({ hoursShort: 0, worst: null });
+    }
+    const heating = steady(both, 650, 1000).unit(UNIT);
+    expect(needCfm(heating)).toBe(743);
+    expect(heating.required?.hoursShort).toBe(4);
+    // The other way round the cooling case is the larger one, and it is not used for warm air.
+    expect([-1000, 1000].map((call) => needCfm(steady(withBothEz(model, 0.8, 1), 650, call).unit(UNIT)))).toEqual([743, 594]);
+    // A thermostat that isn't reported leaves the need unknown.
+    const unknown = steady(both, 650, null).unit(UNIT);
+    expect(unknown).toMatchObject({ required: null, reason: expect.stringMatching(/Predicted Sensible Load/) });
+    expect(steady(both, 650).result.notes.join(" ")).toMatch(/one Ez for cool supply air and another for warm/);
+  });
+
+  it("checks the least airflow against the floor area at the Ez of the air supplied then", () => {
+    const run = compile({}, withBothEz(model, 1, 0.8));
+    const [unit] = run.ventilation!.units;
+    // 344 cfm with cool air, 344 / 0.8 = 430 with warm. The stated least, 380 cfm, stands with cool air.
+    expect([unit!.areaFloorM3PerS, unit!.areaFloorWarmM3PerS, unit!.minimumM3PerS].map((v) => Math.round((v ?? 0) / CFM))).toEqual([344, 430, 380]);
+    const lines = JSON.stringify((run.epJson as Doc)["EnergyManagementSystem:Program"]);
+    expect(lines).toMatch(/IF OA1_Call1 > 0/);
+    expect(lines).toMatch(/SET OA1_Least = @Max OA1_Least OA1_Floor/);
+    expect(validateEpJsonDocument(run.epJson).errors).toEqual([]);
+    // Nothing is added for rooms with one Ez.
+    expect(JSON.stringify(compile({}).epJson)).not.toMatch(/OA1_Call1|Predicted Sensible Load/);
+    expect(refusal({ units: { [UNIT]: { control: "return_co2", lowDifferencePpm: 100, highDifferencePpm: 600, minimumM3PerS: 0.17, maximumM3PerS: 0.19 } } }, withBothEz(model, 1, 0.8))).toMatch(/most outdoor airflow \(403 cfm\) is under what the rooms' floor area needs with warm supply air \(430 cfm\)/);
+  });
+
+  describe("rooms with opposite Ez on one air loop", () => {
+    // By floor area the gym needs 308.16 cfm and the office 36, before Ez. Cool/warm Ez: gym 1 / 0.8, office 0.8 / 1.
+    // All cool: 308.16 + 45 = 353.16. All warm: 385.20 + 36 = 421.20. Gym warm and office cool: 385.20 + 45 = 430.20.
+    const opposite = (from: ModelState): ModelState => {
+      const [gym, office] = [withBothEz(from, 1, 0.8), withBothEz(from, 0.8, 1)];
+      return { ...from, elements: Object.fromEntries(Object.entries(from.elements).map(([id, e]) => [id, e.kind === "space" ? ((e.number === "G101" ? gym : office).elements[id] ?? e) : e])) };
+    };
+    // A VAV unit's rooms each have a terminal and a thermostat of their own.
+    const separate = (): ModelState => opposite(retyped((t) => ({ ...t.definition, typeName: "VAV air handler (synthetic)" })));
+    const reset = (cfm: number, extra: Partial<UnitVentilationControlInput> = {}): Partial<VentilationRunOptions> => ({ units: { [UNIT]: { control: "return_co2", lowDifferencePpm: 100, highDifferencePpm: 600, minimumM3PerS: 0.17, maximumM3PerS: cfm * CFM, ...extra } } });
+    const unitOf = (ventilation: Partial<VentilationRunOptions>, from: ModelState) => {
+      const run = compile(ventilation, from);
+      expect(validateEpJsonDocument(run.epJson).errors).toEqual([]);
+      const [unit] = run.ventilation!.units;
+      return { unit: unit!, doc: run.epJson as Doc };
+    };
+
+    it("takes 425 cfm when one thermostat decides for both, and refuses it when each has its own", () => {
+      const shared = unitOf(reset(425), opposite(model)).unit;
+      expect(new Set(shared.rooms.map((r) => r.thermostatZoneName)).size).toBe(1);
+      expect([shared.areaFloorM3PerS, shared.areaFloorWarmM3PerS].map((v) => Math.round((v ?? 0) / CFM))).toEqual([353, 421]);
+      const own = unitOf(reset(431), separate()).unit;
+      expect(new Set(own.rooms.map((r) => r.thermostatZoneName)).size).toBe(2);
+      expect([own.areaFloorM3PerS, own.areaFloorWarmM3PerS]).toEqual([shared.areaFloorM3PerS, shared.areaFloorWarmM3PerS]);
+      expect(refusal(reset(425), separate())).toMatch(/most outdoor airflow \(425 cfm\) is under what the rooms' floor area can need when some thermostats call for heat and others don't \(430 cfm\)/);
+      expect(refusal({ units: { [UNIT]: { control: "occupancy_schedule", maximumM3PerS: 425 * CFM } } }, separate())).toMatch(/can need .*\(430 cfm\)/);
+      expect(refusal(reset(420), opposite(model))).toMatch(/needs with warm supply air \(421 cfm\)/);
+    });
+
+    it("gives the indoor air quality procedure one least airflow that covers every mix of calls", () => {
+      const iaq: Partial<VentilationRunOptions> = { units: { [UNIT]: { control: "iaq_co2", setpointPpm: 1000 } } };
+      expect((unitOf(iaq, opposite(model)).unit.minimumM3PerS ?? 0) / CFM).toBeCloseTo(421.2, 0);
+      expect((unitOf(iaq, separate()).unit.minimumM3PerS ?? 0) / CFM).toBeCloseTo(430.2, 0);
+    });
+
+    it("doesn't take a unit that heats for warm air in every room, and starts each occupancy rate in its thermostat's larger case", () => {
+      const heating = { heatingMinimumM3PerS: 0.17 };
+      expect(unitOf(reset(431, heating), opposite(model)).unit.notes.join(" ")).toMatch(/The heating minimum \(360 cfm\) is under .* 421 cfm/);
+      expect(unitOf(reset(431, heating), separate()).unit.notes.join(" ")).not.toMatch(/The heating minimum/);
+      // Rate × schedule, by floor area: one thermostat starts all warm, 385 + 36. Two start at each one's larger case, 385 + 45.
+      const start = (from: ModelState): number => {
+        const { doc } = unitOf({ units: { [UNIT]: { control: "occupancy_schedule" } } }, from);
+        return Object.entries(doc["DesignSpecification:OutdoorAir"] ?? {}).filter(([n]) => n.startsWith("Ventilation_DSOA")).reduce((a, [, d]) => a + Number(d.outdoor_air_flow_per_zone) * Number(doc["Schedule:Constant"]?.[String(d.outdoor_air_schedule_name)]?.hourly_value ?? 1), 0) / CFM;
+      };
+      expect(start(opposite(model))).toBeCloseTo(421.2, 0);
+      expect(start(separate())).toBeCloseTo(430.2, 0);
+    });
+  });
+
+  it("counts a room two units supply once, by the supply air each brings", () => {
+    // RTU-G1's gym diffusers are 3 × 550 = 1,650 cfm. RTU-G2 brings 550 more: 75% and 25% of the gym's 20 × 10 + 308 = 508 cfm.
+    const shared = steady(withSecondUnit(model, 550), 480);
+    const [first, second] = [shared.unit(UNIT), shared.unit("RTU-G2")];
+    // 0.75 × 508 + the office's 86 = 467, and 0.25 × 508 = 127: together the same 594 cfm. Each unit was held to the whole 508.
+    expect([needCfm(first), needCfm(second)]).toEqual([467, 127]);
+    expect(first.required?.hoursShort).toBe(0);
+    const compiled = shared.run.ventilation!.units.map((u) => [u.equipmentMark, Math.round((u.areaFloorM3PerS ?? 0) / CFM)] as const);
+    // The least airflow by floor area is split too: 0.75 × 308 + 36 = 267 and 0.25 × 308 = 77.
+    expect(Object.fromEntries(compiled)).toEqual({ [UNIT]: 267, "RTU-G2": 77 });
+    expect(shared.result.notes.join(" ")).toMatch(/RTU-G1: G101 Gym is shared with RTU-G2\. This unit supplies 1,650 cfm of its 2,200 cfm, so 75% of the room's outdoor air is counted for it/);
+    // Both units' occupancy controls take their own part.
+    const scheduled = compile({ units: { [UNIT]: { control: "occupancy_schedule" }, "RTU-G2": { control: "occupancy_schedule" } } }, withSecondUnit(model, 550));
+    expect(validateEpJsonDocument(scheduled.epJson).errors).toEqual([]);
+    const gymRates = Object.entries((scheduled.epJson as Doc)["DesignSpecification:OutdoorAir"] ?? {}).filter(([name]) => name.startsWith("Ventilation_DSOA") && name.includes("G101")).map(([, d]) => Math.round(Number(d.outdoor_air_flow_per_zone) / CFM));
+    expect(gymRates.sort((a, b) => a - b)).toEqual([77, 231]);
+  });
+
+  it("a ceiling return linked from a unit's supply port leaves the shares and the energy model as they were", () => {
+    const shared = withSecondUnit(model, 550);
+    const type = builtinPartType("builtin:return-grille-24@1");
+    const units = elementsOfKind(shared.elements, "part").filter((p) => p.mark === UNIT || p.mark === "RTU-G2");
+    const gymDiffuser = elementsOfKind(shared.elements, "part").find((p) => p.mark === "SG-1");
+    if (!type || !gymDiffuser || units.length !== 2) throw new Error("the shared gym isn't there");
+    const typeId = asElementId("t-return-type");
+    const base = { version: 1, authoredRev: {} } as const;
+    const returns = units.flatMap((unit): BimElement[] => {
+      const id = asElementId(`t-rg-${unit.mark}`);
+      return [
+        { ...base, id, kind: "part", typeId, levelId: gymDiffuser.levelId, position: { x: gymDiffuser.position.x, y: gymDiffuser.position.y + 1500 }, offsetMm: gymDiffuser.offsetMm, rotationDeg: 0, mark: `RG ${unit.mark}`, values: {} },
+        { ...base, id: asElementId(`t-ret-${unit.mark}`), kind: "service_link", trade: "mechanical", role: "branch", source: { elementId: unit.id, port: "sa", positions: [] }, members: [{ elementId: id, connector: "neck" }], description: "" },
+      ];
+    });
+    const linked: ModelState = { ...shared, elements: { ...shared.elements, [typeId]: { ...base, id: typeId, kind: "part_type", definition: type.definition }, ...Object.fromEntries(returns.map((el) => [el.id, el])) } };
+    const options: Partial<VentilationRunOptions> = { units: { [UNIT]: { control: "occupancy_schedule" }, "RTU-G2": { control: "occupancy_schedule" } } };
+    const [before, after] = [compile(options, shared), compile(options, linked)];
+    expect(after.ventilation?.units.map((u) => u.areaFloorM3PerS)).toEqual(before.ventilation?.units.map((u) => u.areaFloorM3PerS));
+    expect(after.epJson).toEqual(before.epJson);
+  });
+
+  it("keeps a shared room's whole need, and says so, when the units' shares aren't known", () => {
+    // One network of ducts from both units: a diffuser on it is neither one's alone.
+    const { unit, result } = steady(withSecondUnit(model, 550, { onFirstUnitsDuct: true }), 480);
+    expect([UNIT, "RTU-G2"].map((mark) => needCfm(unit(mark)))).toEqual([594, 594]);
+    expect(result.notes.join(" ")).toMatch(/RTU-G1: G101 Gym gets outdoor air from another unit too\. Its whole need is counted for this unit, because the model doesn't say how much of the supply air there each one brings/);
+    // A unit whose one room has no stated diffuser airflow brings its whole rating there: 1,650 of 1,650 + 2,000 cfm is 45.2%.
+    expect(steady(withSecondUnit(model, null), 480).result.notes.join(" ")).toMatch(/RTU-G1: G101 Gym is shared with RTU-G2\. This unit supplies 1,650 cfm of its 3,650 cfm, so 45\.2%/);
+  });
+
+  it("counts the people in the run without the unit's occupant diversity, and says which", () => {
+    const [unit] = elementsOfKind(model.elements, "part").filter((p) => p.mark === UNIT);
+    const diverse: ModelState = { ...model, elements: { ...model.elements, [unit!.id]: { ...unit!, values: { ...unit!.values, [OCCUPANT_DIVERSITY_KEY]: 0.8, [OCCUPANT_DIVERSITY_REASON_KEY]: "The gym classes come from the office" } } } };
+    // The code's Vou would be 0.8 × (200 + 50) + 344 = 544 cfm. The run holds all 20 people at once, who need 594.
+    const { result, unit: at } = steady(diverse, 560);
+    expect(needCfm(at(UNIT))).toBe(594);
+    expect(at(UNIT).required?.hoursShort).toBe(4);
+    expect(result.notes.join(" ")).toMatch(/RTU-G1: An occupant diversity of 0\.8 is stored on this unit \(The gym classes come from the office\)\. The outdoor air its rooms need in this run doesn't use it/);
+    expect(result.notes).toContain(VENTILATION_NEED_NOTE);
+    expect(VENTILATION_NEED_NOTE).toMatch(/no occupant diversity.*no system ventilation efficiency.*are not a finding under the code/);
+    // The words reach the saved record of the unit.
+    const saved = ventilationCommands(diverse, { status: "succeeded", engineVersion: "26.1.0", watchedElementIds: [], ventilation: result }, { ranAt: "2026-01-01T00:00:00.000Z" }).flatMap((c) => (c.type === "save_analysis_result" && c.subjectId === unit!.id ? c.notes : []));
+    expect(saved).toContain(VENTILATION_NEED_NOTE);
+    expect(saved.join(" ")).toMatch(/occupant diversity of 0\.8 is stored/);
+  });
+
+  it("reads each of a room's stored Ez, and refuses one without its reason", () => {
     const { room: plain } = withRoom({}).run();
     const stored = { [EZ_COOLING_KEY]: 1, [EZ_COOLING_REASON_KEY]: "Ceiling supply of cool air", [EZ_HEATING_KEY]: 0.8 };
     const { room } = withRoom({ values: { ...stored, [EZ_HEATING_REASON_KEY]: "Ceiling supply of warm air, ceiling return" } }).run();
-    // Heating governs: both of the room's rates are over 0.8, not over 1.
-    expect(room.perPersonM3PerS).toBeCloseTo(plain.perPersonM3PerS / 0.8, 9);
-    expect(room.areaM3PerS).toBeCloseTo(plain.areaM3PerS / 0.8, 9);
+    // The rates are with cool air, over 1. Warm air takes 1 / 0.8 = 1.25 times as much.
+    expect(room).toMatchObject({ perPersonM3PerS: plain.perPersonM3PerS, areaM3PerS: plain.areaM3PerS, warmSupplyFactor: 1.25 });
+    expect(plain).not.toHaveProperty("warmSupplyFactor");
     // An Ez with no reason is a missing input, so the least airflow can't be checked.
     expect(refusal({}, withRoom({ values: stored }).from)).toMatch(/least outdoor airflow can't be checked .*has no reason/);
   });
@@ -191,22 +365,14 @@ describe("CO2 and outdoor airflow control", () => {
   });
 
   it("doesn't count hours short of a need it can't know", () => {
-    const { ventilation: compiled, epJson } = compile({ co2LimitPpm: 1000 });
+    const run = compile({ co2LimitPpm: 1000 });
+    const compiled = run.ventilation;
     if (!compiled) throw new Error("no ventilation");
-    const asked = Object.values((epJson as Doc)["Output:Variable"] ?? {}).map((o) => [String(o.key_value), String(o.variable_name)] as const);
     const peopled = compiled.rooms.filter((r) => r.hasPeople);
     const [first] = peopled;
     if (!first) throw new Error("no room has people");
-    /** An output file of four one-hour steps. Each room has 10 people and the unit brings in almost nothing. */
-    const eso = (people: (zone: string, step: number) => string | null): string => {
-      const series = asked.filter(([key, name]) => name !== "Zone People Occupant Count" || people(key, 0) !== null);
-      const value = (key: string, name: string, step: number): string => (/Occupant/.test(name) ? (people(key, step) ?? "") : /CO2/.test(name) ? "700" : /Limiting/.test(name) ? "1" : "0.001");
-      return [
-        ...series.map(([key, name], n) => `${n + 7},1,${key},${name} [] !TimeStep`), "End of Data Dictionary", "1,SUMMER-0.4-DB,40.00,-75.00,-5.00,10.00",
-        ...[1, 2, 3, 4].flatMap((h) => [`2,1,7,21,0,${h},0.00,60.00,SummerDesignDay`, ...series.map(([key, name], n) => `${n + 7},${value(key, name, h)}`)]),
-        "End of Data", "",
-      ].join("\n");
-    };
+    /** Each room has 10 people and the unit brings in almost nothing. */
+    const eso = (people: (zone: string, step: number) => string | null): string => esoOf(run, (key, name, step) => (/Occupant/.test(name) ? people(key, step) : /CO2/.test(name) ? "700" : /Limiting/.test(name) ? "1" : "0.001"));
     const read = (people: Parameters<typeof eso>[0]) => {
       const result = readVentilationResult(compiled, eso(people));
       if (!result) throw new Error("no result");

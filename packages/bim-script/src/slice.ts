@@ -50,6 +50,8 @@ import {
   type PartTypeDefinition,
   type Revision,
   meshFileIdsOf,
+  elementCount,
+  timedWork,
 } from "@permitzip/bim-kernel";
 import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
@@ -469,6 +471,17 @@ export function sliceModel(
   features: readonly string[] = [],
   library: Readonly<Record<string, PartTypeDefinition>> = {},
   options: SliceModelOptions = {},
+): ModelSlice {
+  return timedWork("pick a script's records", elementCount(model.elements), () => sliceNow(model, reads, selection, features, library, options));
+}
+
+function sliceNow(
+  model: ModelState,
+  reads: ScriptReads,
+  selection: readonly string[],
+  features: readonly string[],
+  library: Readonly<Record<string, PartTypeDefinition>>,
+  options: SliceModelOptions,
 ): ModelSlice {
   const includePrivateNotes = options.includePrivateNotes === true;
   const ids = new Set<string>(reads.ids === "selection" ? selection : (reads.ids ?? []));

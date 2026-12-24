@@ -9,9 +9,9 @@
  * pen and dash, the curve the model uses heavier, each water system's
  * design point marked. A chart that can't draw says why inside its frame.
  */
-import { DEFAULT_SETTINGS, chartKinds, chartPrimitives, evaluateFigure, figurePrimitives, planCommit, registerChartKind, type Command, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, chartKinds, chartPrimitives, evaluateFigure, figurePrimitives, planCommit, type Command, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
-import { BIM_CALC_CHART_KINDS, HUNTER_CHART_KIND } from "../src";
+import { HUNTER_CHART_KIND } from "../src";
 
 function commit(head: ModelState, command: Command): ModelState {
   const d = planCommit(head, [], { idempotencyKey: `k-${head.revision}-${command.type}`, baseRevision: head.revision, actor: { id: "avery", name: "Avery", kind: "human" }, command }, () => "2026-10-25T06:00:00.000Z", []);
@@ -32,13 +32,13 @@ const MAX: Vec2 = { x: 700, y: 440 };
 const pointsOf = (p: Primitive): Vec2[] => (p.kind === "line" ? [p.a, p.b] : p.kind === "rect" ? [p.at, { x: p.at.x + p.size.x, y: p.at.y + p.size.y }] : p.kind === "fill" || p.kind === "stroke" ? [...p.points] : [p.at]);
 const texts = (prims: readonly Primitive[]) => prims.flatMap((p) => (p.kind === "text" ? [p.text] : []));
 
-beforeAll(() => {
-  for (const kind of BIM_CALC_CHART_KINDS) registerChartKind(kind);
-});
-
 describe("chart figures on sheets", () => {
-  it("offers the Hunter curve as a chart kind a host registers", () => {
+  it("offers the Hunter curve as a chart kind", () => {
     expect(chartKinds().map((k) => k.id)).toContain("plumbing.hunter_curve");
+  });
+
+  it("stays drawable: a model can't turn the plumbing add-on off", () => {
+    expect(() => commit(sampleMarketModel(), { type: "set_model_addon", packId: "plumbing_gas", version: "1.0.0", on: false })).toThrow(/is built in: every model has it/);
   });
 
   it("reads the Hunter chart live from the model: the restaurant's 43.25 WSFU at 48 gpm on Curve A", () => {
@@ -99,7 +99,7 @@ describe("chart figures on sheets", () => {
   });
 
   it("says why inside the frame when it can't draw, never a blank box", () => {
-    expect(texts(figurePrimitives(sampleMarketModel(), { kind: "chart", chart: "nope" }, MIN, MAX))).toEqual(['This MutinyBIM has no "nope" chart']);
+    expect(texts(figurePrimitives(sampleMarketModel(), { kind: "chart", chart: "nope" }, MIN, MAX))).toEqual(['No add-on installed here has the "nope" chart']);
     expect(texts(figurePrimitives(sampleMarketModel(), { kind: "chart", chart: HUNTER_CHART_KIND.id, params: { curves: "zz" } }, MIN, MAX))[0]).toMatch(/^No demand curve zz/);
   });
 });

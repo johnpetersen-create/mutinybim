@@ -53,6 +53,32 @@ describe("a door in a storefront", () => {
     expect(new Set(solid.map((p) => p.materialId))).toEqual(new Set([mullions]));
   });
 
+  it.each(["SINGLE_SWING_LEFT", "DOUBLE_DOOR_SINGLE_SWING", "SWING_FIXED_RIGHT", "SLIDING_TO_LEFT"])("%s draws its bottom rail at the door's height, else its type's, else 120 mm", (operation) => {
+    const RAIL = "architecture.door_bottom_rail_mm";
+    const m = model(CURTAIN, op(operation));
+    // The leaves' glass starts on top of the rail. A fixed side's glass, on its own 80 mm base, isn't a leaf's.
+    const glassFrom = () => new Set(panes(m).map((p) => (p.shape.form === "prism" ? p.shape.z0 : NaN)).filter((z) => z !== 80));
+    const usual = JSON.stringify(parts(m));
+    expect(glassFrom()).toEqual(new Set([120]));
+    m.ok({ type: "create_element_type", typeId: "dt", name: "Tall rail", forKinds: ["opening"], values: { [RAIL]: 200 } });
+    m.ok({ type: "set_element_type", elementIds: ["d"], typeId: "dt" });
+    expect(glassFrom()).toEqual(new Set([200]));
+    m.ok({ type: "set_element_values", elementIds: ["d"], values: { [RAIL]: 255 } });
+    expect(glassFrom()).toEqual(new Set([255]));
+    // The head, stiles and glass top stay where they were, and a height the door can't hold leaves the usual rail.
+    for (const bad of [2010, 5, -20]) {
+      m.ok({ type: "set_element_values", elementIds: ["d"], values: { [RAIL]: bad } });
+      expect(JSON.stringify(parts(m))).toBe(usual);
+    }
+  });
+
+  it("measures glazing dividers in the glass a taller bottom rail leaves", () => {
+    const m = model(CURTAIN, op("SINGLE_SWING_LEFT", { "architecture.glazed_leaf": true, "architecture.glazing_dividers": '{"horizontal":[0.5]}', "architecture.door_bottom_rail_mm": 255 }));
+    const heights = panes(m).map((p) => (p.shape.form === "prism" ? Math.round((p.shape.z1 - p.shape.z0) * 10) / 10 : NaN));
+    // 2134 less the 50 mm head, 60 mm top rail and 255 mm bottom rail is 1769 mm, halved either side of a 30 mm bar.
+    expect(heights).toEqual([869.5, 869.5]);
+  });
+
   it("follows the storefront's own mullion finish, and keeps a finish the door names", () => {
     const wall = { ...CURTAIN, "architecture.mullion_material": "architecture.charcoal_metal" };
     expect(parts(model(wall, op("SINGLE_SWING_LEFT")))[0]?.materialId).toBe("architecture.charcoal_metal");

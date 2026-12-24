@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Pencil } from 'lucide-react'
-import { drawingToPaper, levelHeightLabel, modelLevels, unitSystemOf, paperDeltaToModel, type Level, type ModelState, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
+import { drawingToPaper, elementLook, levelHeightLabel, modelLevels, unitSystemOf, paperDeltaToModel, type Level, type ModelState, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
@@ -26,12 +26,12 @@ export interface LevelLineOnPaper {
   readonly to: Vec2
 }
 
-/** Each level a section shows, as its datum line on paper (the drawing draws the line and head; this is where to grab it). */
+/** Each level a section shows, as its datum line on paper (the drawing draws the line and head; this is where to grab it). A level the view hides has no line to grab. */
 export function levelLinesOnPaper(model: ModelState, view: ViewOnPaper): LevelLineOnPaper[] {
   if (view.mapping.kind !== 'section') return []
   const w = view.window
   return modelLevels(model)
-    .filter((l) => l.elevationMm >= w.min.y && l.elevationMm <= w.max.y)
+    .filter((l) => l.elevationMm >= w.min.y && l.elevationMm <= w.max.y && elementLook(model, view.view, l).visible)
     .map((level) => ({
       level,
       from: drawingToPaper(view, { x: w.min.x, y: level.elevationMm }),

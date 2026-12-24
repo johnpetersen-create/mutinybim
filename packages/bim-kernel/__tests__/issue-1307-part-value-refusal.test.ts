@@ -41,6 +41,6 @@ describe("#1307 set_element_values on a part names where each key is set", () =>
 
   it("a key the type doesn't define is neither", () => {
     const r = tryCommit(m, { type: "set_element_values", elementIds: ["mh3"], values: { sewer_invert: 1 } });
-    expect(r.ok ? "" : r.message).toBe("sewer_invert isn't a parameter of Part MH-3's type (60 in.), and isn't a pack parameter (<pack>.<name>); add it to the type, or name the pack parameter");
+    expect(r.ok ? "" : r.message).toBe("sewer_invert isn't a parameter of Part MH-3's type (60 in.), and isn't a pack parameter (<pack>.<name>); add it to the type as an instance parameter, save the type again and set it with set_parameters, or name the pack parameter");
   });
 });
