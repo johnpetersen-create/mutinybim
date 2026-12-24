@@ -96,6 +96,51 @@ describe("the file", () => {
     expect(textFrom(back(bare(model), again))).toBe(again);
   });
 
+  const sameOneElse = text.replace("ISO-10303-21;", "ISO-10303-21;\n");
+  it.each<[string, object]>([
+    ["no schema", { file: { digest: sha384(text) } }],
+    ["a phase that isn't text", { phase: 3 }],
+    ["copies that aren't a list", { met: "x" }],
+    ["a tolerance that isn't a number", { toleranceMm: "5" }],
+    ["no label", { label: undefined }],
+    ["another version of the link", { provenance: { ifcReferenceId: "ref", source: "ver-v2" } }],
+  ])("a damaged record still knows its file (%s): another one stops, the right one goes on without the rest", (_what, fields) => {
+    const { model, stored } = importInto(hostModel(), text);
+    const m = patched(model, stored.id, fields);
+    for (const keep of [false, true]) {
+      const words = refusal(m, sameOneElse, { keep });
+      expect(words).toContain("This isn't the file that was imported.");
+      expect(words).toContain(sha384(text));
+      expect(words).toContain("The import's record is otherwise damaged, so nothing else in it was used.");
+    }
+    const r = back(m, text);
+    expect(textFrom(r)).toBe(text);
+    expect(r.report.sameFile).toBe(true);
+    expect(said(r)).toContain("it is damaged, or it is of another version of the linked model. Only its digest was used, and it is this file's.");
+  });
+
+  it("a record without a digest that can be one says nothing about the file", () => {
+    const { model, stored } = importInto(hostModel(), text);
+    for (const digest of [undefined, 3, `sha256:${"0".repeat(64)}`, "sha384:0", sha384(text).toUpperCase()]) {
+      const r = back(patched(model, stored.id, { file: { digest, schema: "IFC4" } }), sameOneElse);
+      expect(textFrom(r)).toBe(sameOneElse);
+      expect(r.report.sameFile).toBeUndefined();
+      expect(said(r)).not.toContain("Only its digest was used");
+    }
+    expect(textFrom(back(patched(model, stored.id, { deleted: true }), sameOneElse))).toBe(sameOneElse);
+  });
+
+  it("a whole record of another file and a damaged one of this file: it is this file", () => {
+    const { model, stored } = importInto(hostModel(), text);
+    const other = as({ ...rec(stored), id: "imp.v1.import.0000000000000000", file: { ...(rec(stored).file as object), digest: sha384("another file") } });
+    const m = patched(model, stored.id, { phase: 3 });
+    const both = { ...m, elements: { ...m.elements, [other.id]: other } };
+    expect(textFrom(back(both, text))).toBe(text);
+    expect(said(back(both, text))).toContain("it is damaged, or it is of another version of the linked model. Only its digest was used");
+    expect(refusal(both, sameOneElse)).toContain(sha384("another file"));
+    expect(refusal(both, sameOneElse)).not.toContain("otherwise damaged");
+  });
+
   it("the right one goes through, whatever the import kept of itself", () => {
     const { model } = importInto(hostModel(), text);
     const r = back(model, text);
@@ -120,6 +165,19 @@ describe("the link's place", () => {
     for (const other of [{ ...LINK, dx: LINK.dx + 2 }, { ...LINK, rotationDeg: 30.01 }, { ...LINK, dz: 100 }]) expect(refusal(model, text, { placement: other })).toContain("where the link sat: 12.3456,-7.0123,0,30");
     const flat = importInto(hostModel(), text).model;
     expect(refusal(flat, text, { placement: LINK })).toContain("where the link sat: 0,0,0,0");
+  });
+
+  it("another one given: says that untouched objects read back at the kept one only when one does", () => {
+    const words = (m: ModelState) => refusal(m, text, { placement: { ...LINK, dx: LINK.dx + 2000 } });
+    expect(words(model)).toContain("0,30 (x, y, z in metres, then degrees), and what nobody touched reads back there. --base-placement says");
+    const ids = Object.values(model.elements).filter((el) => el.id.startsWith("imp.") && rec(el).provenance?.ifcGlobalId).map((el) => el.id);
+    const only = (name: string): ModelState => run(model, cmd({ type: "delete_elements", ids: ids.filter((id) => id !== byName(model, text, name).id) }));
+    expect(words(only("Table"))).toContain("what nobody touched reads back there");
+    const none = [run(model, cmd({ type: "delete_elements", ids })), move(only("Table"), byName(model, text, "Table"), 500, 0)];
+    for (const m of none) {
+      expect(words(m)).toContain("The import kept where the link sat: 12.3456,-7.0123,0,30 (x, y, z in metres, then degrees). --base-placement says");
+      expect(words(m)).not.toContain("nobody touched");
+    }
   });
 
   it("every object moved by one shift isn't taken for a moved link", () => {
@@ -191,6 +249,26 @@ describe("levels changed since", () => {
     const { model } = importInto(hostModel(), text);
     const m = run(model, cmd({ type: "update_level", levelId: own || madeLevel(model), elevationMm: own ? 120 : 3620 }));
     for (const keep of [false, true]) expect(refusal(m, text, { keep })).toMatch(own ? /level "Level 1": raised since the import, from 0 to 120 mm/ : /level "Level 2": raised since the import, from 3500 to 3620 mm/);
+  });
+
+  it.each<[string, object]>([["the record fits", {}], ["it doesn't", { leftOut: ["grids"] }]])("one nobody raised that this version reads at another height isn't called raised, and stops (%s)", (_what, fields) => {
+    const its = importInto(hostModel(), text, "v1", undefined, {}, reading((e) => (e.kind === "level" && e.id !== "L1" ? { ...e, elevationMm: 3520 } : e)));
+    const m = patched(its.model, its.stored.id, fields);
+    const line = 'not raised or lowered since the import, but this version of MutinyBIM reads it at 3500 mm, and the import had it at 3520 mm, with imported objects on it';
+    for (const keep of [false, true]) {
+      const lines = refusal(m, text, { keep }).split("\n");
+      expect(lines[1]).toBe(`level "Level 2": ${line}`);
+      expect(lines.join("\n")).not.toMatch(/: (raised|lowered) since|that was raised or lowered/);
+      expect(lines.filter((l) => l.startsWith('level "Level 2"'))).toHaveLength(1);
+    }
+    // Beside another change it isn't called raised either, also when a level that took its name keeps it from being made again.
+    const moreOff = patched(m, byName(m, text, "Table").id, { width: 1 });
+    expect(refusal(moreOff, text)).not.toContain("that was raised or lowered");
+    expect(refusal(patched(m, "L1", { name: "Level 2" }), text)).toContain(`level "Level 2": ${line}`);
+    if ("leftOut" in fields) expect(refusal(moreOff, text)).toContain("The level at another height comes first in the list");
+    // A new name is no other height, and one raised as well is.
+    expect(refusal(run(m, rename(madeLevel(m), "Upper")), text)).toContain(`level "Upper": ${line}`);
+    expect(refusal(run(m, cmd({ type: "update_level", levelId: madeLevel(m), elevationMm: 3600 })), text)).toContain('level "Level 2": raised since the import, from 3500 to 3600 mm');
   });
 
   it("one the import had nothing on may be raised", () => {
@@ -414,6 +492,21 @@ describe("grid lines, phases and true north", () => {
     expect(r.report.notIncluded).toMatchObject({ service_catalog: 1 });
   });
 
+  it.each<[string, object]>([
+    ["location", { type: "set_site_location", location: { latitudeDeg: 40, longitudeDeg: -74 } }],
+    ["coordinate system", { type: "set_site_crs", crsCode: "EPSG:2263" }],
+    ["working angle", { type: "set_working_angle", angleDeg: 20 }],
+    ["survey point", { type: "set_survey_point", mode: "move_point", position: { x: 5000, y: 0, z: 0 } }],
+  ])("the site's %s, set since: goes through, and the report says it wasn't compared", (_what, command) => {
+    const note = "Of the site, only the true north and shared coordinates were compared with the import.";
+    const m = run(model, cmd(command));
+    expect(m.elements.site).not.toEqual(model.elements.site);
+    const r = back(m, text);
+    expect(textFrom(r)).toBe(text);
+    expect(said(r)).toContain(`${note} Its other settings, such as its location, coordinate system, survey point and working angle, weren't, and they aren't in the file.`);
+    expect(said(back(importInto(hostModel(), text).model, text))).not.toContain(note);
+  });
+
   it("a true north set since, in a model that had none: added", () => {
     expect(refusal(adding(importInto(hostModel(), text).model, site), text)).toMatch(/: added since the import/);
   });
@@ -479,6 +572,17 @@ describe("a record that can't be relied on", () => {
     expect(textFrom(r)).toBe(text);
     expect(said(r)).toContain("the model has 2 records of this import.");
     expect(said(r)).not.toContain("the link's place and later edits");
+    // The digest shows it is the file, so nothing may say it might not be.
+    const both = (m: ModelState) => ({ ...m, elements: { ...m.elements, [twin.id]: twin } });
+    const given = back(both(model), text, { placement: FLAT });
+    expect(textFrom(given)).toBe(text);
+    expect(said(given)).toContain("Compared with the link placed at 0,0,0,0 (--base-placement: x, y, z in metres, then degrees), because the import's records disagree on where it sat.");
+    expect(said(given)).not.toMatch(/isn't the file|edited since\./);
+    const table = byName(model, text, "Table");
+    const others = Object.values(model.elements).filter((el) => el.id.startsWith("imp.") && rec(el).provenance?.ifcGlobalId && el.id !== table.id).map((el) => el.id);
+    const words = refusal(both(patched(run(model, cmd({ type: "delete_elements", ids: others })), table.id, { provenance: { ...rec(table).provenance, ifcSetsOf: undefined }, typeName: "Bench", rotationDeg: 45, position: { x: 1, y: 1 }, placement: { ...(rec(table).placement as object), position: { x: 1, y: 1 }, rotationDeg: 45 } })), text);
+    expect(words).toContain("Not one object is where the file has it. It is the file that was imported, so the link was placed elsewhere (--base-placement), or every object was moved.");
+    expect(words).not.toContain("Check the file");
   });
 
   it("two records of one import", () => {
@@ -656,6 +760,47 @@ describe("what a record that doesn't fit still shows to be edited", () => {
     // One of another file says nothing about this one.
     const other = { file: { ...(rec(stored).file as object), digest: sha384("another file") } };
     expect(refusal(second(edited, entryNamed(edited, "Brick"), other), text)).toContain('material "Brick": edited since the import');
+  });
+
+  /** The same import again, with the model's level at `mm` then. */
+  const heights = (m: ModelState, ...mm: number[]) => mm.reduce((x, h, i) => (i === 0 ? patched(x, stored.id, { met: (rec(stored).met as Rec[]).map((was) => (was.id === "L1" ? { ...was, elevationMm: h } : was)) }) : second(x, { id: "L1", kind: "level", name: "Level 1", elevationMm: h } as Rec)), m);
+  it.each([[30, "raised or lowered"], [60, "raised"], [-10, "lowered"]])("two records that disagree on a level's height, now at %s mm: both heights are given", (mm, how) => {
+    const m = run(model, cmd({ type: "update_level", levelId: "L1", elevationMm: mm }));
+    for (const [a, b] of [[0, 40], [40, 0]] as const) {
+      expect(refusal(heights(m, a, b), text).split("\n")[1]).toBe(`level "Level 1": ${how} since the import, to ${mm} mm (the import's records disagree on where it was: ${a} and ${b} mm), with imported objects on it`);
+    }
+  });
+
+  it("two records that disagree on a level's height, now at one of the two: named when the export stops", () => {
+    const m = run(model, cmd({ type: "update_level", levelId: "L1", elevationMm: 40 }));
+    const words = refusal(heights(m, 0, 40), text);
+    expect(words).toContain(`The import's records disagree on a level's height: level "Level 1" at 0 and 40 mm, and it is at 40 mm now.`);
+    expect(words).not.toMatch(/(raised|lowered) since/);
+    // One that nothing of the file stands on can't be the reason.
+    const roof = as({ id: "R", kind: "level", version: 0, authoredRev: {}, name: "Roof", elevationMm: 9000 });
+    const withRoof = { ...m, elements: { ...m.elements, R: roof } };
+    const knows = (x: ModelState, id: string, mm: number) => patched(x, id, { met: [...(rec(x.elements[id]).met as Rec[]), { id: "R", kind: "level", name: "Roof", elevationMm: mm }] });
+    const roofs = refusal(knows(knows(heights(withRoof, 0, 40), stored.id, 9000), "imp.v1.import.ffffffffffffffff", 9500), text);
+    expect(roofs).toContain('level "Level 1" at 0 and 40 mm');
+    expect(roofs).not.toContain("Roof");
+  });
+
+  it("a level only one of two records knows: no height is taken for the one it had", () => {
+    const m = heights(run(model, cmd({ type: "update_level", levelId: "L1", elevationMm: 60 })), 0, 40);
+    const without = patched(m, "imp.v1.import.ffffffffffffffff", { met: (rec(m.elements["imp.v1.import.ffffffffffffffff"]).met as Rec[]).filter((el) => el.id !== "L1") });
+    expect(refusal(without, text)).not.toMatch(/(raised|lowered) since/);
+  });
+
+  it("a level moved by a tenth of a millimetre or less: named beside another version of MutinyBIM", () => {
+    const floor = scene("mm", (t) => t.pset("Pset_Slab", [t.product("Level 1", "IFCSLAB", "Floor", [0, 20_000, -250], t.body([t.extrude(t.polygon([[0, 0], [6000, 0], [6000, 5000], [0, 5000]]), 250)]), ".FLOOR.")], { FireRating: "1 HR" }));
+    const own = importInto(TWO(), floor);
+    const m = (mm: number) => patched(run(own.model, rename("L1", "Attic", { elevationMm: mm })), own.stored.id, { leftOut: ["grids"] });
+    for (const mm of [0.05, 0.08, 0.1]) {
+      const words = refusal(m(mm), floor);
+      expect(words).toContain(`so another version of MutinyBIM read it, or a level was raised or lowered a little since: level "Attic", from 0 to ${mm} mm.`);
+    }
+    // Without the heights of then there is no level to name.
+    expect(refusal(patched(m(0.1), own.stored.id, { leftOut: ["met"], met: undefined }), floor)).toContain("or a level was raised or lowered a little since. No file");
   });
 
   it("each edit is listed once, also when the file gives a material of that id, or reading it again doesn't lead to it", () => {

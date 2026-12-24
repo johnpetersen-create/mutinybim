@@ -267,7 +267,7 @@ describe("a damaged record", () => {
   it.each<[string, object]>([
     ["no file", { file: undefined }],
     ["a digest that isn't one", { file: { digest: "sha384:zz", schema: "IFC4" } }],
-    ["a place that isn't numbers", { file: { digest: `sha384:${"0".repeat(96)}`, schema: "IFC4", placement: { dx: "far" } } }],
+    ["a place that isn't numbers", { file: { digest: sha384(scene()), schema: "IFC4", placement: { dx: "far" } } }],
     ["lists that aren't lists", { met: "all of it" }],
     ["fingerprints that aren't text", { made: { a: 1 } }],
     ["deleted", { deleted: true }],

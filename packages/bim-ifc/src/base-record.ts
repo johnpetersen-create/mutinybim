@@ -50,12 +50,15 @@ export const placeText = (p: BasePlacement | undefined): string =>
  */
 export function rememberedImport(elements: Elements, imported: string, source: string, base: Uint8Array): Remembered | null {
   const records = ifcImportsOf(elements).filter((r) => importIdPrefix(r.id) === imported && r.provenance.source === source);
+  // The digest is read on its own: a record that is damaged elsewhere still says which file it was.
+  const digests = new Set(elementValues(elements).flatMap((el) => (isRecordOf(el, imported) ? digestOf(el) ?? [] : [])));
   const [record] = records;
-  if (!record) return null;
+  if (digests.size === 0) return null;
   const digest = sha384Digest(base);
-  if (!records.some((r) => r.file.digest === digest)) {
-    throw new IfcBaseRefusal(`This isn't the file that was imported. The model remembers a file with the digest ${[...new Set(records.map((r) => r.file.digest))].join(" or ")}, and this one has ${digest}. A file that was only saved again is another file too. Give the file that was imported; --keep-original doesn't change this. No file was written.`);
+  if (!digests.has(digest)) {
+    throw new IfcBaseRefusal(`This isn't the file that was imported. The model remembers a file with the digest ${[...digests].join(" or ")}, and this one has ${digest}. A file that was only saved again is another file too. Give the file that was imported; --keep-original doesn't change this.${record ? "" : " The import's record is otherwise damaged, so nothing else in it was used."} No file was written.`);
   }
+  if (!record || !records.some((r) => r.file.digest === digest)) return { facts: [], place: null, then: UNREADABLE };
   const places = records.map((r) => r.file.placement);
   const facts = records.filter((r) => r.file.digest === digest).map((r) => new ImportThen(r, metBy(r) ?? [], elements));
   return {
@@ -65,9 +68,19 @@ export function rememberedImport(elements: Elements, imported: string, source: s
   };
 }
 
-/** Whether the model has a record of this import that can't be read, or that names another version of the linked model. */
-export const hasOtherRecord = (elements: Elements, imported: string): boolean =>
-  elementValues(elements).some((el) => String(el.kind) === IFC_IMPORT_KIND && !gone(el) && importIdPrefix(el.id) === imported);
+/** Why a record can't be gone by at all. A version's id is random, so one of another version is as good as damaged. */
+export const UNREADABLE = "it is damaged, or it is of another version of the linked model";
+
+const isRecordOf = (el: BimElement, imported: string): boolean => String(el.kind) === IFC_IMPORT_KIND && !gone(el) && importIdPrefix(el.id) === imported;
+
+/** The file's digest as a record has it, whatever else is wrong with the record. */
+function digestOf(record: BimElement): string | null {
+  const digest: unknown = Reflect.get(Object(Reflect.get(record, "file")), "digest");
+  return typeof digest === "string" && /^sha384:[0-9a-f]{96}$/.test(digest) ? digest : null;
+}
+
+/** Whether the model has a record of this import, readable or not. */
+export const hasRecord = (elements: Elements, imported: string): boolean => elementValues(elements).some((el) => isRecordOf(el, imported));
 
 /** What the import met, as records again. Null when a copy isn't what it should be. */
 function metBy(record: IfcImportRecord): readonly BimElement[] | null {
@@ -175,6 +188,11 @@ export class ImportThen {
   asMade(el: BimElement, elements: Elements): boolean {
     const was = this.record.made?.[el.id];
     return was !== undefined && was === importFingerprint(el, elements);
+  }
+
+  /** Whether a level the import made is still at the height it gave it. `made` is the level as the file gives it: a new name is no other height. */
+  heightAsMade(level: Level, made: Level | undefined, elements: Elements): boolean {
+    return this.asMade(level, elements) || (made !== undefined && this.asMade({ ...level, name: made.name, buildingStory: made.buildingStory }, elements));
   }
 
   /** The phase and group a record was given when it landed. */
