@@ -580,6 +580,41 @@ describe("the model's own records the file has something for", () => {
       }
     });
 
+    it("a level given another storey's name, beside levels that had names of their own before the import: names it alone, and undoing that works", () => {
+      const named = imported(german, undefined, levels(["L1", "Ground floor", 0], ["L2", "Upper", 2700]));
+      expect(textFrom(back(named, german))).toBe(german);
+      for (const [id, name, its, other] of [["L2", "Erdgeschoss", "Dachgeschoss", "Ground floor"], ["L1", "Dachgeschoss", "Erdgeschoss", "Upper"], ["L2", "erdgeschoss", "Dachgeschoss", "Ground floor"]] as const) {
+        const changed = run(named, rename(id, name));
+        const words = said(changed);
+        expect(words).toContain(`What differs: Level "${name}" is named "${its}" in the file. ${ifChanged}`);
+        expect(words).not.toContain(other);
+        expect(textFrom(back(run(changed, rename(id, its)), german))).toBe(german);
+      }
+    });
+
+    it("a level at no storey's height, given a storey's name: says where it is and where the file has that storey", () => {
+      const named = imported(german, undefined, levels(["L1", "Ground floor", 0], ["L2", "Dachgeschoss", 2700], ["L3", "Attic", 7000]));
+      const words = said(run(named, rename("L3", "Erdgeschoss")));
+      expect(words).toContain(`What differs: Level "Erdgeschoss" is at 7000 mm; the file has it at 0 mm. ${ifChanged}`);
+      expect(words).not.toContain("Ground floor");
+    });
+
+    it("a level given another storey's name and one that was raised: gives both, the renamed one first", () => {
+      const named = imported(german, undefined, levels(["L1", "Ground floor", 0], ["L2", "Upper", 2700]));
+      expect(said(run(run(named, rename("L2", "Erdgeschoss")), { type: "update_level", levelId: "L1", elevationMm: 30 } as Command)))
+        .toContain('What differs: Level "Erdgeschoss" is named "Dachgeschoss" in the file; Level "Ground floor" is at 30 mm; the file has it named "Erdgeschoss" and at 0 mm.');
+    });
+
+    it("levels that were swapped and then raised, or only raised: compares each with its own storey, and names no other", () => {
+      const m = imported(german, undefined, levels(["L1", "Erdgeschoss", 0], ["L2", "Dachgeschoss", 2680]));
+      const raise = (id: string, elevationMm: number) => ({ type: "update_level", levelId: id, elevationMm }) as Command;
+      const swapped = [rename("L1", "Between"), rename("L2", "Erdgeschoss"), rename("L1", "Dachgeschoss"), raise("L1", 330)].reduce(run, m);
+      expect(said(swapped)).toContain('Level "Dachgeschoss" is at 330 mm; the file has it named "Erdgeschoss" and at 0 mm');
+      const raised = said(run(m, raise("L1", 330)));
+      expect(raised).toContain(`What differs: Level "Erdgeschoss" is at 330 mm; the file has it at 0 mm. ${ifChanged}`);
+      expect(raised).not.toContain("Dachgeschoss");
+    });
+
     it("a level whose storey another level of the model within 50 mm takes: names the renamed one, not the other", () => {
       const words = said(run(imported(german, undefined, levels(["N", "Near", 30], ["L1", "Erdgeschoss", 0])), rename("L1", "Ground")));
       expect(words).toContain(`What differs: Level "Ground" is named "Erdgeschoss" in the file. ${ifChanged}`);

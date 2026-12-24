@@ -204,6 +204,39 @@ function levelIdOf(el: Fields, levels: readonly BimElement[]): string | null {
 
 const heightOff = (mm: number, storey: ImportStorey): boolean => Math.abs(mm - storey.elevationMm) > 0.1;
 
+/** How close in height the import takes a level of the model for a storey, when no level has the storey's name, mm. */
+const SAME_FLOOR_MM = 50;
+
+/**
+ * Levels of the model's own that have the name of another storey of the file, and how each differs from its own storey
+ * (or, with none at its height, from the one whose name it has). The import goes by the name first, so what stands on
+ * that other storey then goes to the wrong level.
+ */
+function nameTakers(own: readonly BimElement[], storeys: readonly ImportStorey[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const level of own) {
+    if (level.kind !== "level") continue;
+    const off = (s: ImportStorey) => Math.abs(s.elevationMm - level.elevationMm);
+    const named = storeys.filter((s) => sameName(s.name, level.name));
+    const heights = named.map((s) => s.elevationMm);
+    // Storeys of one name at several heights: the import goes by height there.
+    if (!named[0] || Math.max(...heights) - Math.min(...heights) > SAME_FLOOR_MM || named.some((s) => off(s) <= SAME_FLOOR_MM)) continue;
+    const its = storeys.filter((s) => off(s) <= SAME_FLOOR_MM).sort((a, b) => off(a) - off(b))[0];
+    const how = levelOff(level, its ?? named[0]);
+    if (how) out.set(level.id, how);
+  }
+  return out;
+}
+
+/** Whether the import puts a storey on a level by its height whatever its name: nothing else is there, and no storey has that name. */
+function nameIsFree(level: BimElement, storey: ImportStorey, held: readonly BimElement[], storeys: readonly ImportStorey[]): boolean {
+  const near = held.filter((l) => l.kind === "level" && Math.abs(l.elevationMm - storey.elevationMm) <= SAME_FLOOR_MM);
+  return level.kind === "level" && near.length === 1 && near[0]?.id === level.id && !heightOff(level.elevationMm, storey) && level.buildingStory !== false && !storeys.some((s) => sameName(s.name, level.name));
+}
+
+/** Names the import takes for one. */
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** How a level of the model's own differs from the file's storey it stands for, or null. */
 function levelOff(level: BimElement | undefined, storey: ImportStorey): string | null {
   if (level?.kind !== "level" || gone(level)) return null;
@@ -543,7 +576,7 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   });
   /** How the levels these objects stand on in the model differ from their storeys in the file. A door goes by its wall. */
   const levelsUnder = (objects: readonly Fields[]) => {
-    const seen = new Map<string, { readonly byImport: boolean; readonly how: string }>();
+    const seen = new Map<string, { readonly id: string; readonly byImport: boolean; readonly free: boolean; readonly how: string }>();
     for (const el of objects) {
       const storey = storeys.find((s) => globalIdsOf(el).some((id) => storeyOf.get(id) === s.sourceId));
       if (!storey) continue;
@@ -552,7 +585,7 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       const offBy = (l: BimElement): number => (l.kind === "level" ? Math.abs(l.elevationMm - storey.elevationMm) : 0);
       const level = held && [...levelsHeld].sort((a, b) => offBy(a) - offBy(b)).find((l) => levelIdOf(fieldsOf(held), [l]) === l.id);
       const how = levelOff(level, storey);
-      if (level && how !== null) seen.set(level.id, { byImport: level.id.startsWith(imported), how });
+      if (level && how !== null) seen.set(level.id, { id: level.id, byImport: level.id.startsWith(imported), free: nameIsFree(level, storey, levelsHeld, storeys), how });
     }
     return [...seen.values()];
   };
@@ -565,11 +598,17 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       const made = wasMade.find((el) => el.kind === "level" && el.source?.storeyId === storey.sourceId);
       return (made && levelOff(model.elements[made.id], storey)) ?? [];
     });
-    if ((levelsOff.length > 0 || sure.length > 0) && marksOff.every((m) => m.sameData)) {
-      const ownUnder = (objects: readonly Fields[]) => levelsUnder(objects).filter((l) => !l.byImport).map((l) => l.how);
+    const takers = nameTakers(levelsHeld.filter((l) => !l.id.startsWith(imported)), storeys);
+    if ((levelsOff.length > 0 || sure.length > 0 || takers.size > 0) && marksOff.every((m) => m.sameData)) {
+      const ownUnder = (objects: readonly Fields[]) => levelsUnder(objects).filter((l) => !l.byImport);
       // When the levels under them are as in the file, another one took the name or the place of theirs.
       const under = ownUnder(offLevel);
-      const maybe = under.length > 0 || sure.length > 0 ? under : ownUnder(own.map(fieldsOf));
+      const beneath = under.length > 0 || sure.length > 0 ? under : ownUnder(own.map(fieldsOf));
+      // One that took another storey's name comes first. Beside it, a level whose own name changes nothing isn't to blame.
+      const maybe = [
+        ...[...takers].map(([id, how]) => beneath.find((l) => l.id === id)?.how ?? how),
+        ...beneath.filter((l) => !takers.has(l.id) && !(takers.size > 0 && l.free)).map((l) => l.how),
+      ];
       const reason = sure.length > 0
         ? `: ${listed(sure, "; ")}. Undo that, then export again.${maybe.length > 0 ? ` These differ too, maybe since before the import: ${listed(maybe, "; ")}.` : ""}`
         : `. What differs: ${listed(maybe.length > 0 ? maybe : levelsOff, "; ")}. If you changed that since the import, change it back, then export again.`;
