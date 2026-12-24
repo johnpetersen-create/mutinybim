@@ -51,7 +51,7 @@ When an IFC import has landed on its branch, the server adds one more record to 
 
 Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn or scheduled. The export onto the original doesn't use it yet.
 
-- In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. A model without one works as before, and so does one whose record is damaged.
+- In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. Leads limited to certain levels never cover the record, so it needs the discipline's general lead, or else the project lead, even when a limited lead covers everything else. It can also need an approval the rest of a merge doesn't, when Main got that discipline's things after the import. A model without one works as before, and so does one whose record is damaged.
 - It is the last change of the import, and the history calls it "IFC import record". The editor's Undo covers only your own changes, so it reaches neither the import nor the record.
 - It can be deleted once no object, level, type or property set of that import is left in the model. Materials and layer sets don't hold it.
 - A record is at most 512 KB. Above that it leaves out the copies first, then other lists, as few as it can, and names them in `leftOut`.

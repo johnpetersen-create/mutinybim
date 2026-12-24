@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import {
   IFC_IMPORT_KIND, elementValues, ifcImportsOf, summarizeChangeset, type BimElement, type Command, type MergeApprovalRecord, type ModelState, type ReadImportSource, type Responsibility,
 } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage } from "@permitzip/bim-sync";
+import { DurableLog, GroupCommitMemoryStore, InMemoryBranchHost, Sequencer, StaleLeaseError, type ApprovalSnapshot, type MergeApprovalSource, type MergeServerMessage } from "@permitzip/bim-sync";
 import { readIfcFile } from "@permitzip/bim-ifc";
 import { confirmedProposalObject, proposalObjectFocus } from "../../../../packages/bim-editor/src/editor/ifc-import/proposal-object-focus";
 import { architectureAndStructure, hostModel, mechanicalAndSprinkler } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
@@ -123,6 +123,7 @@ describe("landing it", () => {
         const real = await base.openBranch(id);
         return {
           head: () => real.head(),
+          durableRevision: (fallback) => real.durableRevision?.(fallback) ?? -1,
           submit: (request, context) => (request.idempotencyKey.endsWith("-record") ? write(real, () => real.submit(request, context)) : real.submit(request, context)),
         };
       },
@@ -144,6 +145,15 @@ describe("landing it", () => {
     expect(done.result.report.objectEvidence?.landing?.revision).toBe(done.head.revision);
     expect(shown(done)).not.toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  }));
+
+  it("a host that can't say what is saved isn't believed: the report then leaves the revision out", () => quietly(async (warn) => {
+    const deps = onRecord(await InMemoryBranchHost.start(main()), async (_real, send) => { await send(); throw new Error("connection reset"); });
+    const result = await landImportOnBranch({ ...deps, openBranch: async (id) => ({ ...(await deps.openBranch(id)), durableRevision: undefined }) },
+      { main: main(), source: source(), referenceId: "ref-arch", sourceKey: "v1", branchName: "Shell", actor: avery, chunkSize: 3 });
+    expect(result.report.objectEvidence?.rows.length).toBeGreaterThan(0);
+    expect(result.report.objectEvidence?.landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
   }));
 
   it("when the write failed and someone else's change is the next revision, that one isn't taken for it", () => quietly(async (warn) => {
@@ -169,6 +179,7 @@ describe("landing it", () => {
         const real = await base.openBranch(id);
         return {
           head: () => real.head(),
+          durableRevision: (fallback) => real.durableRevision?.(fallback) ?? -1,
           submit: async (request, context) => {
             if (!request.idempotencyKey.endsWith("-record")) return real.submit(request, context);
             const records = (context?.importLanding?.records ?? []).map((r) => ({ ...r, label: "Another" }) as BimElement);
@@ -180,6 +191,67 @@ describe("landing it", () => {
     });
     expect(recordsIn(done.head)).toEqual([expect.objectContaining({ label: "Another" })]);
     expect(done.result.report.objectEvidence?.landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  }));
+
+  /**
+   * The import on a branch whose store shows edits before it saves them, in groups. For the record's own write:
+   * whether saving it fails, and what comes back to the import instead of the answer.
+   */
+  const onGroups = async (saves: boolean, reply: (error?: unknown) => unknown) => {
+    const host = await InMemoryBranchHost.start(main());
+    let opened: { readonly log: DurableLog; readonly sequencer: Sequencer } | undefined;
+    const openBranch: ImportLandDeps["openBranch"] = async (modelId) => {
+      const log = new DurableLog({ ...main(), modelId });
+      const store = new GroupCommitMemoryStore(log);
+      const save = store.flush.bind(store);
+      store.flush = async (generation, commits) => {
+        if (!saves && commits.some((c) => c.idempotencyKey.endsWith("-record"))) throw new Error("the disk is full");
+        return save(generation, commits);
+      };
+      const sequencer = await Sequencer.start(store);
+      opened = { log, sequencer };
+      return {
+        head: () => sequencer.head(),
+        durableRevision: (fallback) => sequencer.durableRevision(fallback),
+        submit: async (request, context) => {
+          if (!request.idempotencyKey.endsWith("-record")) return sequencer.submit(request, context);
+          throw await sequencer.submit(request, context).then(() => reply(), reply);
+        },
+      };
+    };
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const result = await landImportOnBranch({ ...depsFor(host), openBranch }, { main: main(), source: source(), referenceId: "ref-arch", sourceKey: "v1", branchName: "Shell", actor: avery, chunkSize: 3 });
+      if (result.status !== "done" || !opened) throw new Error(`expected done, got ${result.status}`);
+      return { saved: opened.log.model, shownHead: await opened.sequencer.head(), landing: result.report.objectEvidence?.landing?.revision };
+    } finally {
+      error.mockRestore();
+    }
+  };
+
+  it.each([
+    ["the error says the sequencer must stop", (error: unknown) => error],
+    ["the error says nothing of it", () => new Error("connection reset")],
+  ])("when saving it failed but the branch still shows it, the report doesn't name that revision (%s)", (_how, reply) => quietly(async (warn) => {
+    const { saved, shownHead, landing } = await onGroups(false, reply);
+    expect(recordsIn(saved)).toEqual([]);
+    expect(recordsIn(shownHead)).toHaveLength(1);
+    expect(shownHead.revision).toBe(saved.revision + 1);
+    expect(landing).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  }));
+
+  it("when the group was saved and only its answer was lost, the report names the saved revision", () => quietly(async (warn) => {
+    const { saved, landing } = await onGroups(true, () => new Error("connection reset"));
+    expect(recordsIn(saved)).toHaveLength(1);
+    expect(landing).toBe(saved.revision);
+    expect(warn).not.toHaveBeenCalled();
+  }));
+
+  it("an error that says the sequencer must stop is never read as a lost answer", () => quietly(async (warn) => {
+    const { landing } = await onGroups(true, () => new StaleLeaseError(1, 2));
+    expect(landing).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
   }));
 

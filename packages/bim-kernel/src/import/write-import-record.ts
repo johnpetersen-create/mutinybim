@@ -87,8 +87,9 @@ function importStoreyLevels(source: ImportSource, input: { readonly main: ModelS
 }
 
 /**
- * The discipline the record merges with: one that what landed is reviewed under already, so that a note never asks for
- * an approval the import didn't need. The global partition's own when it is among them, else the first by name.
+ * The discipline the record merges with: one that what landed is reviewed under already. The global partition's own
+ * when it is among them, else the first by name. By the merge, Main may hold that discipline's things already: the
+ * record then asks for an approval the rest doesn't need.
  */
 function recordDiscipline(present: readonly BimElement[]): Discipline {
   const among = new Set(present.map((el) => reviewPartition(el).discipline));

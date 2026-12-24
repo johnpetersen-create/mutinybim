@@ -29,6 +29,7 @@ import {
   type ModelState,
 } from "@permitzip/bim-kernel";
 import type { Sequencer } from "../sequencer";
+import { StaleLeaseError } from "../store";
 
 /**
  * Land a linked model's import on a new branch of Main (round 9 I9). The
@@ -51,7 +52,7 @@ import type { Sequencer } from "../sequencer";
 export interface ImportLandDeps {
   createBranch(input: { readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef>;
   closeBranch(modelId: string): Promise<void>;
-  openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "upgradePolicy">>>;
+  openBranch(modelId: string): Promise<Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "upgradePolicy" | "durableRevision">>>;
   /**
    * Where this host keeps the model's mesh files (`MeshFileStore`). With one, a product whose shape is a free-form mesh
    * may convert: every file the plan names is stored before any record lands. Without one, it stays linked.
@@ -227,7 +228,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
  * Adds the import's record as the branch's next revision and answers the branch's revision: that one, or the one
  * before when it couldn't be written. The import has succeeded by now, so nothing here may fail it.
  */
-async function recordImport(sequencer: Pick<Sequencer, "head" | "submit">, input: ImportLandInput,
+async function recordImport(sequencer: Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "durableRevision">>, input: ImportLandInput,
   done: { readonly plan: IfcImportPlan; readonly session: string; readonly landedRevision: number; readonly blocked: Iterable<string>; readonly meshFiles: boolean }): Promise<number> {
   const { landedRevision, session } = done;
   let sent: BimElement | null = null;
@@ -253,20 +254,23 @@ async function recordImport(sequencer: Pick<Sequencer, "head" | "submit">, input
     if (outcome.status === "committed") return outcome.revision === landedRevision + 1 ? outcome.revision : landedRevision;
     console.warn("[bim-sync/import-land] the import's record was refused; the import itself is done", { modelId: landed.modelId, error: outcome.error });
   } catch (error) {
-    // The answer can be lost after the write went in.
-    if (sent && (await wroteRecord(sequencer, sent, landedRevision))) return landedRevision + 1;
+    // The answer can be lost after the write went in. A sequencer that must stop can't say so: it may still show the
+    // record after saving it failed.
+    if (sent && !(error instanceof StaleLeaseError) && (await wroteRecord(sequencer, sent, landedRevision))) return landedRevision + 1;
     console.warn("[bim-sync/import-land] couldn't write the import's record; the import itself is done", { error });
   }
   return landedRevision;
 }
 
-/** Whether the branch's next revision is the one that added `record`, just as it was sent. */
-async function wroteRecord(sequencer: Pick<Sequencer, "head">, record: BimElement, landedRevision: number): Promise<boolean> {
+/** Whether the branch's next revision is saved, and is the one that added `record`, just as it was sent. */
+async function wroteRecord(sequencer: Pick<Sequencer, "head"> & Partial<Pick<Sequencer, "durableRevision">>, record: BimElement, landedRevision: number): Promise<boolean> {
   try {
     const head = await sequencer.head();
     const stored = head.elements[record.id];
     const said = (el: BimElement) => canonicalJson({ ...el, version: 0, authoredRev: {} });
-    return head.revision === landedRevision + 1 && stored !== undefined && said(stored) === said(record);
+    // Edits show before they are saved. A host that can't say what is saved hasn't said this is.
+    const saved = sequencer.durableRevision?.(head.revision) ?? landedRevision;
+    return head.revision === landedRevision + 1 && saved >= head.revision && stored !== undefined && said(stored) === said(record);
   } catch {
     // The first error is the one to report.
     return false;
