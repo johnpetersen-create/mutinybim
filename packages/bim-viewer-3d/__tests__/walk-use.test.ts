@@ -9,7 +9,7 @@ const camera = new THREE.PerspectiveCamera(60, 1.6, .01, 100);
 camera.position.y = 1.6;
 camera.updateMatrixWorld();
 const fixture: WalkTarget = {
-  id: asElementId("door"), kind: "door", mark: "D", visible: () => true,
+  id: asElementId("door"), kind: "door", mark: "D", standoff: .25, visible: () => true,
   point: new THREE.Vector3(0, 1.3, -1.4),
 };
 
@@ -21,6 +21,13 @@ it("narrows use to visible fixtures in front, within reach and on the same floor
   const off = [[0, 1.3, 1], [0, 1.3, -3], [0, 4, -1], [2, 1, -1]];
   const other = off.map(([x, y, z]) => ({ ...fixture, point: new THREE.Vector3(x, y, z) }));
   expect(findWalkTarget([...other, { ...fixture, visible: () => false }], camera, () => true)).toBeUndefined();
+});
+
+it("takes a wide door from anywhere in front of it, and leaves parts to their own interactions", () => {
+  const side = { ...fixture, point: new THREE.Vector3(1.4, 1.5, -1.5) };
+  expect(findWalkTarget([side], camera, () => true)).toBeUndefined();
+  expect(findWalkTarget([{ ...side, span: { along: new THREE.Vector3(1, 0, 0), half: 1.8 } }], camera, () => true)).toBeDefined();
+  expect(findWalkTarget([{ ...fixture, kind: "part" }], camera, () => true)).toBeUndefined();
 });
 
 it("opens and closes with E, restores the original when leaving and never relays another walker's action", () => {
@@ -74,4 +81,84 @@ it("a thermostat key changes only the targeted display and ignores focused contr
     show.mockRestore();
     input.remove();
   }
+});
+
+it("uses the part the walker faces before a door beside it, reaches for it, and passes a peer's use on", () => {
+  const prompt = { partId: "panel", interactionId: "door", name: "Panel door", action: "Open", at: new THREE.Vector3(0, 1.5, -1) };
+  let facing: typeof prompt | null = prompt;
+  const parts = { facing: () => facing, use: jest.fn(() => facing && { prompt: facing, state: 1 }), receive: jest.fn(() => true) };
+  const report = jest.fn();
+  const open = jest.fn(() => null);
+  const use = new WalkUse(new THREE.Scene(), camera, document.createElement("canvas"), () => true, report, parts);
+  const reach = jest.spyOn(use.hands, "reach");
+  const key = () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE" }));
+  try {
+    use.setTargets([{ ...fixture, open }]);
+    use.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Open · Panel door");
+    key();
+    expect(open).not.toHaveBeenCalled();
+    expect(reach).toHaveBeenCalledWith("press", prompt.at);
+    expect(use.pending).toEqual({ kind: "part", id: "panel", use: "door", value: 1, seq: 1 });
+    facing = null;
+    key();
+    expect(open).toHaveBeenCalledTimes(1);
+    use.receive({ kind: "part", id: "panel", use: "door", value: 0, seq: 4 }, { x: 0, y: 0, z: 0, eyeHeight: 1.65, yaw: 0, pitch: 0 });
+    expect(parts.receive).toHaveBeenCalledWith("panel", "door", 0, new THREE.Vector3(0, 1.65, 0));
+  } finally { use.dispose(); }
+});
+
+const overhead = {
+  ...fixture, point: new THREE.Vector3(4.1, 1.4, 0),
+  span: { along: new THREE.Vector3(1, 0, 0), half: 1.8288 },
+};
+
+it.each([1, -1])("checks reach and the sight line at the aimed section of a 12 ft door from side %d", side => {
+  const eye = camera.clone();
+  eye.position.set(2.5, 1.65, side * 2.3);
+  eye.lookAt(2.5, 1.65, 0);
+  const clear = jest.fn(() => true);
+  expect(findWalkTarget([overhead], eye, clear)).toBe(overhead);
+  expect(clear).toHaveBeenCalledWith(overhead, expect.objectContaining({ x: expect.closeTo(2.5), y: 1.4, z: 0 }));
+  // A wall covers the left section while the middle is clear.
+  expect(findWalkTarget([overhead], eye, (_, at) => at.x >= 3)).toBeUndefined();
+  eye.position.x = 2.2; // Outside the jamb, still looking straight ahead.
+  expect(findWalkTarget([overhead], eye, clear)).toBeUndefined();
+  eye.position.set(2.5, 1.65, side * 2.45);
+  expect(findWalkTarget([overhead], eye, clear)).toBeUndefined();
+  eye.position.set(2.5, 1.65, side * .35);
+  eye.lookAt(2.5, 1.65, side);
+  expect(findWalkTarget([overhead], eye, clear)).toBeUndefined();
+});
+
+it("accepts a peer near one edge and delays closing on a walker in the other half", () => {
+  const scene = new THREE.Scene();
+  const eye = camera.clone();
+  eye.position.set(5.7, 1.65, .2);
+  const use = new WalkUse(scene, eye, document.createElement("canvas"), () => true, jest.fn());
+  const restore = jest.fn();
+  const open = jest.fn(() => ({
+    door: new WalkDoor(scene, { operation: "ROLLINGUP", along: { x: 1, y: 0 }, sweeps: [] }, [], () => new THREE.MeshBasicMaterial()),
+    restore,
+  }));
+  const tick = () => { for (let i = 0; i < 12; i++) use.step(.1); };
+  const pose = { x: 2.35, y: 0, z: 2.35, eyeHeight: 1.65, yaw: 0, pitch: 0 };
+  const action = { id: "door", kind: "door", value: 1, seq: 1 } as const;
+  try {
+    use.setTargets([{ ...overhead, open }]);
+    use.receive(action, { ...pose, z: 3 });
+    use.receive(action, { ...pose, x: -1 });
+    use.receive(action, { ...pose, y: 4 });
+    expect(open).not.toHaveBeenCalled();
+    use.receive(action, pose);
+    expect(open).toHaveBeenCalledTimes(1);
+    tick();
+    use.receive({ ...action, value: 0, seq: 2 }, pose);
+    tick();
+    expect(restore).not.toHaveBeenCalled();
+    eye.position.z = 1;
+    tick();
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(use.pending).toBeUndefined();
+  } finally { use.dispose(); }
 });

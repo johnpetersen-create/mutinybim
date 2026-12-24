@@ -51,7 +51,7 @@ import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./ki
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
@@ -1542,6 +1542,8 @@ export const plumbing = {
   ): PlumbingSizeSystemResult {
     const spec: PlumbingSizeSystemSpec = typeof specOrSystem === "string" ? { system: specOrSystem, ...(opts ?? {}) } : specOrSystem;
     const sys = onWorking(ctx, "plumbing.sizeSystem", (m) => resolvePipeSystem(m, spec.system));
+    // The calc itself refuses a read that leaves out kinds; this also catches a run on one level or zone.
+    if (sliceOf(ctx)?.areaOnly) requireWholeRuns(ctx, "plumbing.sizeSystem", onWorking(ctx, "plumbing.sizeSystem", (m) => elementsOfKind(m.elements, "run_segment").filter((s) => s.systemId === sys.id).map((s) => s.id)));
     const isGas = sys.systemKind === "natural_gas" || serviceOf(sys.systemKind) === "gas";
     const calcId = isGas ? ("plumbing.gas_system" as const) : ("plumbing.size_system" as const);
 

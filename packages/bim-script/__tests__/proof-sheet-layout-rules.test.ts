@@ -43,6 +43,21 @@ describe("proofSheet and inspectSheetLayout use the drawing area an edit is warn
       ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sh), proof: documents.proofSheet(ctx, sh) });
     });
 
+  it("reports one collision with the total area of the separate title and north arrow", async () => {
+    const { layout, proof } = await layoutAndProof(ctx => {
+      const sh = documents.sheet(ctx, { number: "A-101", name: "Floor Plan" });
+      const crop = { from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(9600), y: units.mm(4800) } };
+      for (const [name, y] of [["upper", 150], ["lower", 255]] as const) {
+        const v = documents.planView(ctx, { level: "L1", name, scale: 48, crop });
+        documents.place(ctx, sh, v, { x: units.mm(300), y: units.mm(y) }, 48);
+      }
+      ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sh), proof: documents.proofSheet(ctx, sh) });
+    });
+    // The lower frame starts at y = 205. Title reaches 213.5, arrow reaches 221.
+    expect(layout.overlaps).toMatchObject([{ overlapAreaMm2: 120 * 8.5 + 12 * 16 }]);
+    expect(proof.findings.filter(f => f.kind === "viewport_overlap")).toHaveLength(1);
+  });
+
   it("finds sheet note text under a bottom title strip without counting the empty width of another note", async () => {
     const { layout, proof } = await layoutAndProof(ctx => {
       const titleBlockRow = documents.titleBlockDefinition({

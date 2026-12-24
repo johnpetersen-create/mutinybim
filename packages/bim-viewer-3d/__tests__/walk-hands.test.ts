@@ -86,3 +86,21 @@ test("gloves cannot receive model picks and dispose releases the overlay", () =>
   expect(scene.children).toHaveLength(0);
   expect(release).toHaveBeenCalled();
 });
+
+test("a hand looks smaller the farther it reaches, and is full size again at rest", () => {
+  const { hands, camera, pose, mesh } = rig();
+  const rest = pose();
+  const size = (metres: number) => {
+    hands.reach("door", new THREE.Vector3(-0.1, 0, -metres).applyMatrix4(camera.matrixWorld));
+    pose(0.3);
+    const matrix = new THREE.Matrix4();
+    // Any one pad of the reaching hand's palm.
+    mesh.getMatrixAt(8, matrix);
+    const scale = matrix.getMaxScaleOnAxis();
+    pose(1);
+    return scale;
+  };
+  expect(size(2)).toBeLessThan(size(1));
+  expect(size(1)).toBeLessThan(size(0.5));
+  expect(pose()).toEqual(rest);
+});

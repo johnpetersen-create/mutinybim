@@ -83,7 +83,7 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
       if (room.id !== 'sp-201') expect(room.density).toBeLessThanOrEqual(60)
     }
     expect(all.stats.peakSpace).toBe('201 CONFERENCE')
-    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(59.7, 1)
+    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(59.8, 1)
     expect(all.stats.totalBtuh).toBe(Math.round(sum))
     expect(Number(all.stats.totalTons)).toBeCloseTo(sum / 12_000, 2)
     // The density counts the outdoor air, so the key and the summary say so.
@@ -92,9 +92,9 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    // The seven rooms' own peaks: 802.78 + 2,639.09 + 6,277.87 + 586.11 + 6,615.76 + 616.13 + 3,403.98 = 20,941.72 W.
-    // Each is 12 W a person lower than with the earlier 132 W a person, and 24 W a person lower in 201.
-    expect(Number(all.stats.totalTons)).toBeCloseTo(5.95, 2)
+    // The seven rooms' own peaks: 727.18 + 2,730.29 + 6,277.87 + 665.67 + 6,626.66 + 540.53 + 3,495.18 = 21,063.38 W.
+    // Each counts its design people: 3, 3 and 1 in the offices and 19 in 201, rounded up, and nobody in the two restrooms.
+    expect(Number(all.stats.totalTons)).toBeCloseTo(5.99, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
     expect(all.stats.peakBtuhPerFt2).toBe(Math.max(...values))

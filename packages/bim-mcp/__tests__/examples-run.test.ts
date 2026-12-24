@@ -2060,6 +2060,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(JSON.stringify(entry)).not.toContain("project-materials-assemblies");
   }, 120_000);
 
+  it("roof-drains saves a roof whose four slope zones fall to the drain", async () => {
+    const { model, report } = await run("roof-drains");
+    expect(report).toEqual([{ label: "Roof underside (mm)", value: { drain: 4000, south: 4100, east: 4100, north: 4100, west: 4100 } }]);
+    const roof = model.elements["roof-to-drain"] as unknown as { zones?: readonly { rise: number }[]; values?: Record<string, unknown> };
+    expect(roof.zones?.map((z) => z.rise)).toEqual([0.02, 0.02, 0.02, 0.02]);
+    expect(Object.keys(roof.values ?? {}).filter((k) => k.startsWith("architecture.slope_zone_"))).toEqual([]);
+  }, 120_000);
+
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
     const { model, report } = await run("wall-type-swap");
     expect(report).toEqual([{ label: "Wall type swap", value: {

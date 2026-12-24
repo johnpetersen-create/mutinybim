@@ -33,9 +33,10 @@ import {
   clashLevelName,
   commandFields,
   commandNamed,
-  evaluateClashReport,
-  previewPlacementReport,
-  evaluateSelfClashes,
+  clashReportSteps,
+  inTurns,
+  previewPlacementSteps,
+  selfClashSteps,
   formatKitNamespaceLine,
   jsonBytes,
   junctionInputFilter,
@@ -78,6 +79,7 @@ import {
   LANDED_FINDINGS_MS,
   verifyLandedInTurns,
   type ClashReport,
+  type PlacementReport,
   type ModelSlice,
   type OutputCheck,
   type RawClashReportOptions,
@@ -132,7 +134,7 @@ import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 import { canStillReadLines, quotedLines, readBranchQuestions, SCRIPT_BRANCH_QUESTION_LIMITS } from "../branch-questions";
-import { applyApprovalHooks, createApplyLedger, pinApplyAccess, pinApplyLines, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
+import { abandonedRunSignal, applyApprovalHooks, createApplyLedger, pinApplyAccess, pinApplyLines, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
 
 /** The script tools' host (kept under its first name for the hosts that already build one). */
 export type ScriptToolHelpers = ScriptToolHost;
@@ -1181,7 +1183,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const readSurfaces = scopedSurfaceReader(helpers, extra, modelArgs, head);
     const slice = await scriptReadSlice(head, (model, arrivalLevelReaders) =>
       sliceModel(model, script.reads, pin?.element_ids ?? args.selection ?? [], features, library, {
-        includePrivateNotes, arrivalLevelReaders,
+        includePrivateNotes, arrivalLevelReaders, areaOnly: args.level !== undefined || args.zone !== undefined,
         ...(undo ? { undo } : {}),
         ...(pullRequests ? { pullRequests } : {}),
         ...(asked ? { branchQuestions: asked.read } : {}),
@@ -1342,7 +1344,7 @@ interface Checked {
   readonly change: ScriptChangeReport | ScriptEditChangeReport;
   readonly hash: string;
   readonly clashes?: ClashReport;
-  readonly placement?: ReturnType<typeof previewPlacementReport>;
+  readonly placement?: PlacementReport;
   readonly linkedNote?: string;
   readonly selfClashes?: SelfClashReport;
   readonly governance?: ScriptImpactReport;
@@ -1421,10 +1423,11 @@ async function checked(
 ): Promise<Checked | { readonly stopped: Extract<ScriptRunResult, { ok: false }> } | ScriptChangeRefusal> {
   const result = run.result;
   if (!result.ok) return { stopped: result };
+  const signal = abandonedRunSignal();
   const output = withModelStatePacks(run.head, () => parseScriptOutput(result.output));
   // Before anything is checked, and for the run's pictures and files after it: without the engine a modeled part is its feature boxes, so the first check after a start would answer differently from the next.
   await drawingEngine(helpers);
-  let placement: ReturnType<typeof previewPlacementReport>;
+  let placement: PlacementReport | undefined;
   let clashLinkedSources: readonly LinkedSurfaceSource[] | undefined;
   let clashLinkedNote: string | undefined;
   const resolveClashLinkedSources = async (): Promise<readonly LinkedSurfaceSource[]> => {
@@ -1452,6 +1455,7 @@ async function checked(
     }
     return clashLinkedSources;
   };
+  let reportPlacement: (() => Promise<typeof placement>) | undefined;
   let reportClashes: (() => Promise<ClashReport>) | undefined;
   const discardStep = output.kind === "edits" && output.batches.length === 1 ? discardOfBatch(output.batches[0]!) : null;
   if (discardStep && run.branchBase && !run.branchBase.ok) return { refused: run.branchBase.reason, kernel_code: "invalid_value", element_ids: [...discardStep.ids] };
@@ -1463,7 +1467,7 @@ async function checked(
     ...(clashOptions !== undefined && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
-            placement = withModelStatePacks(after, () => previewPlacementReport(run.head, after, touchedIds));
+            reportPlacement = () => oneClashCheckAtATime(() => inTurns(previewPlacementSteps(run.head, after, touchedIds), signal));
             if (!clashOptions) return;
             reportClashes = async () => {
               let model = after;
@@ -1479,7 +1483,7 @@ async function checked(
                 before = surfaces.before ?? before;
               }
               const linkedForClashes = await resolveClashLinkedSources();
-              return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds, before, linkedForClashes));
+              return oneClashCheckAtATime(() => inTurns(clashReportSteps(model, clashOptions, touchedIds, before, linkedForClashes), signal));
             };
           },
         }
@@ -1500,6 +1504,7 @@ async function checked(
   }
   const refused = refusedBatch(check);
   if (refused) return { refused: refused.message, next: refused.next, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
+  placement = await reportPlacement?.();
   let clashes = await reportClashes?.();
   if (!clashes && clashOptions && output.kind === "edits" && output.steps === 0 && (clashOptions.scope === "all" || clashOptions.scope === "level")) {
     let model = run.head;
@@ -1507,7 +1512,7 @@ async function checked(
       model = (await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false, reportLevel: clashOptions.level })).model;
     }
     const linkedForClashes = await resolveClashLinkedSources();
-    clashes = withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, [], run.head, linkedForClashes));
+    clashes = await oneClashCheckAtATime(() => inTurns(clashReportSteps(model, clashOptions, [], run.head, linkedForClashes), signal));
   }
   const change = withModelStatePacks(run.head, () => editsChange(run.head, output, run.slice, branchBase));
   if ("refused" in change) return change;
@@ -1516,9 +1521,10 @@ async function checked(
   // WS-5 automatic self-clash guard: when the script creates/edits runs or parts, surface any hard self-clashes automatically.
   let selfClashes: SelfClashReport | undefined;
   try {
-    const sc = evaluateSelfClashes(run.head, output, { features: run.slice.features });
+    const sc = await oneClashCheckAtATime(() => inTurns(selfClashSteps(run.head, output, { features: run.slice.features }), signal));
     if (sc.scopeWarning || (sc.evaluated && sc.total > 0)) selfClashes = sc;
   } catch {
+    signal?.throwIfAborted();
     // Non-fatal preview enrichment; core checkScriptOutput already validated the edits.
   }
   // WS-6 low-token governance impacts: surface impacted prior decisions & linked detail views on preview.
@@ -2719,7 +2725,27 @@ function composeAfterSave(
   };
 }
 
-let landedChecks: Promise<unknown> = Promise.resolve();
+/** Aborts when the client cancelled this call or, where the host can tell, hung up. */
+function callerLeft(helpers: ScriptToolHost, extra: unknown): AbortSignal | undefined {
+  const cancelled = typeof extra === "object" && extra !== null && "signal" in extra && extra.signal instanceof AbortSignal ? extra.signal : undefined;
+  const hungUp = helpers.callerLeft?.(extra);
+  return cancelled && hungUp ? AbortSignal.any([cancelled, hungUp]) : cancelled ?? hungUp;
+}
+
+/** Runs what it is given one at a time, in the order asked. */
+function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (work) => {
+    const mine = last.then(work);
+    last = mine.catch(() => undefined);
+    return mine;
+  };
+}
+
+/** Each clash check of a preview indexes the whole model, so this process holds one such index at a time, whoever asked. */
+const oneClashCheckAtATime = oneAtATime();
+
+const landedChecks = oneAtATime();
 
 /**
  * Checks after a save index the whole model, so this process runs one at a
@@ -2728,9 +2754,7 @@ let landedChecks: Promise<unknown> = Promise.resolve();
  */
 function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>): Promise<T> {
   const endsAt = performance.now() + LANDED_FINDINGS_MS;
-  const mine = landedChecks.then(() => check(endsAt));
-  landedChecks = mine.catch(() => undefined);
-  return mine;
+  return landedChecks(() => check(endsAt));
 }
 
 /**
@@ -2985,6 +3009,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       key,
       callerId,
       extra,
+      left: callerLeft(helpers, extra),
       modelId,
       work,
       distinctCreation: Boolean(resume && args.branch_creation_id),
@@ -3973,7 +3998,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         });
       } catch (err) {
         if (err instanceof ScriptToolRefusal || err instanceof ScriptOutputError) return json({ status: "refused", message: err.message, ...(err instanceof ScriptToolRefusal && err.code ? { code: err.code } : {}), nothing_changed: true });
-        console.error("[mcp:bim_run_script] failed", err);
+        // not skipped: a run nobody waits for was stopped on purpose, which is no fault to log
+        if (!abandonedRunSignal()?.aborted) console.error("[mcp:bim_run_script] failed", err);
         return failure(`The script couldn't be run: ${err instanceof Error ? err.message : String(err)}. Nothing changed.`);
       }
     }),

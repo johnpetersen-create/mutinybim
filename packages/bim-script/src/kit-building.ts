@@ -78,7 +78,7 @@ import {
   projectMaterials,
   modelSpaceLocator,
   nearestLockableCategory,
-  nearestWallFace,
+  wallFaceSearch,
   snapToLinkedWallFace,
   type LinkedWallSegment,
   organizationOf,
@@ -959,7 +959,7 @@ export interface DoorSpec extends OpeningSpec {
 
 /** A storefront's mullions. Leave a setting out to keep it; null clears it, so the wall follows its type, then the usual frame. */
 export interface MullionSpec {
-  /** The widest a bay may be; the bays between openings are even. Not with `positions`. */
+  /** The widest a bay may be; the bays between openings are even. Not with `positions`: to replace a wall's own, give `positions: null` too. */
   readonly spacing?: Measure | null;
   /** The face width of every mullion, track and rail. */
   readonly width?: Measure | null;
@@ -2247,11 +2247,17 @@ export const building = {
       readonly slopeRise?: number;
       readonly slopeDirectionDeg?: number;
       readonly baseOffset?: Measure;
+      /** Slope zones that tile the outline, each its own plane rising `slopeRise` toward `slopeDirectionDeg` from its low corner (a roof falling to drains). */
+      readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number }[];
     },
   ): string {
     const size = sizeMm({ thickness: spec.thickness });
+    // One value per zone (a value holds at most 400 characters): architecture.slope_zone_1, _2, ...
+    const zones = spec.zones
+      ? Object.fromEntries(spec.zones.map((z, i) => [`architecture.slope_zone_${i + 1}`, JSON.stringify({ outline: z.points.map((p, j) => { const q = planMm(p, `Slope zone ${i + 1} corner ${j + 1}`); return [q.x, q.y]; }), rise: z.slopeRise, directionDeg: z.slopeDirectionDeg })]))
+      : undefined;
     const mergedValues =
-      spec.material || spec.values || spec.form || spec.slopeRise !== undefined || spec.slopeDirectionDeg !== undefined || spec.baseOffset !== undefined
+      spec.material || spec.values || spec.form || spec.slopeRise !== undefined || spec.slopeDirectionDeg !== undefined || spec.baseOffset !== undefined || zones
         ? {
             ...(spec.values ?? {}),
             ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
@@ -2259,6 +2265,7 @@ export const building = {
             ...(spec.slopeRise !== undefined ? { "architecture.slope_rise": spec.slopeRise } : {}),
             ...(spec.slopeDirectionDeg !== undefined ? { "architecture.slope_direction_deg": spec.slopeDirectionDeg } : {}),
             ...(spec.baseOffset !== undefined ? { "architecture.base_offset_mm": mm(spec.baseOffset, "Roof base offset") } : {}),
+            ...(zones ?? {}),
           }
         : undefined;
     const command: CreateElement = {
@@ -4941,14 +4948,25 @@ function resolveWallMount(
   ctx: ScriptContext,
   levelId: string,
   onWall: WallMountSpec | "nearest",
+  heightMm: number,
   fallbackAt?: { x: number; y: number },
   maxDistanceMm = 1500,
 ): { readonly host: Extract<PartHost, { kind: "wall_face" }>; readonly position: { x: number; y: number }; readonly rotationDeg: number } {
   return onWorking(ctx, "equipment.onWall", (model) => {
     if (onWall === "nearest") {
       if (!fallbackAt) throw new ScriptRunError('onWall: "nearest" needs a position (`at`) to snap to a wall face.');
-      const hit = nearestWallFace(model, levelId, fallbackAt, { maxDistanceMm });
+      const { face: hit, blocked } = wallFaceSearch(model, levelId, fallbackAt, { maxDistanceMm, heightMm });
+      if (blocked) throw new ScriptRunError("There is a wall opening at this height. Choose a solid face or change the mounting height.");
       if (!hit) throw new ScriptRunError(`No wall found within ${lengthText(maxDistanceMm, unitSystemOf(model))} on level ${levelId} to mount on.`);
+      // A saved wall can be present without its openings. Walls built in this run
+      // already have all their cuts in the working model.
+      const slice = sliceOf(ctx);
+      if (slice && !slice.complete && slice.elements[hit.wallId]) {
+        const missing = activePackSet().items(HOST_VOID_POINT)
+          .filter(row => row.hostKinds.includes("wall") && !sliceHoldsAll(slice, row.kind))
+          .map(row => row.kind);
+        if (missing.length) throw new ScriptReadError(`To snap to a saved wall, include ${missing.join(", ")} in reads.kinds so its openings are checked.`);
+      }
       const host: Extract<PartHost, { kind: "wall_face" }> = {
         kind: "wall_face",
         elementId: hit.wallId,
@@ -5024,7 +5042,8 @@ export const equipment = {
     if (spec.curb !== undefined && !spec.onSlab) throw new ScriptRunError("equipment.place: `curb` is the height above the slab it stands on; pass `onSlab` too.");
     if (spec.curb !== undefined && spec.height) throw new ScriptRunError("equipment.place: `curb` seats the part on its slab, so it takes no `height`. Use one or the other.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
-    const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, rawAt) : null;
+    const heightMm = spec.height ? mm(spec.height, "Height") : 0;
+    const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, heightMm, rawAt) : null;
     const position = wallMount ? wallMount.position : rawAt;
     if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onWall` specifies a wall and station.");
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
@@ -5046,7 +5065,7 @@ export const equipment = {
       ...(spec.definition !== undefined ? { partType: spec.definition } : libraryDefinition ? { partType: libraryDefinition } : {}),
       levelId,
       position,
-      ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),
+      ...(spec.height ? { offsetMm: heightMm } : {}),
       ...(rotationDeg !== undefined ? { rotationDeg } : {}),
       ...(spec.mark ? { mark: spec.mark } : {}),
       ...(spec.mount ? { mount: spec.mount } : {}),
@@ -5209,7 +5228,7 @@ export const equipment = {
         if (el?.kind !== "part") throw new ScriptRunError(`Part "${partId}" wasn't found in the model.`);
         return el;
       });
-      const resolved = resolveWallMount(ctx, part.levelId, onWall, part.position, maxDistMm);
+      const resolved = resolveWallMount(ctx, part.levelId, onWall, part.offsetMm, part.position, maxDistMm);
       ctx.edit({ type: "set_part_host", ids: [partId], host: resolved.host, seat: true });
       mounted.push({ partId, wallId: resolved.host.elementId, side: resolved.host.side, stationMm: resolved.host.stationMm });
     }

@@ -5,6 +5,7 @@ import { LintEngine } from "./engine";
 import { activeLintRules } from "./rules";
 import { rulesFor } from "./rules/registry";
 import { effectiveLintConfig } from "./settings";
+import { finish, inTurns } from "./turns";
 import { readLintConfig, type Finding, type Severity } from "./types";
 
 /**
@@ -268,6 +269,7 @@ function* clashFindings(model: ModelState, present: readonly string[], limit: nu
   const affected = engine.withTypedInstances(candidates.slice(0, limit), model, model);
   const ids = affected.slice(0, limit);
   const changed = new Set(ids);
+  // In one piece: another check of this model may move the kept index in a pause.
   const raw: readonly Finding[] = engine.check({ config, ids });
   const findings: MergeCheckFinding[] = raw
     .filter((f) => f.elementIds.some((id) => changed.has(id)) || f.dependencyIds?.some((id) => changed.has(id)))
@@ -350,27 +352,12 @@ function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, 
  * since the branch base). Null means the server couldn't identify changes.
  */
 export function mergeProposalChecks(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}): MergeProposalChecks {
-  const batches = proposalBatches(model, changedIds, options);
-  let step = batches.next();
-  while (!step.done) step = batches.next();
-  return step.value;
+  return finish(proposalBatches(model, changedIds, options));
 }
-
-/** The checks let other work in after this long. */
-const PAUSE_AFTER_MS = 12;
 
 /** The same checks for a host or page with other work to do: they pause while the clash index is built, between checks and between Print Proof batches. */
 export async function mergeProposalChecksAsync(model: ModelState, changedIds: readonly string[] | null, options: MergeProposalCheckOptions = {}, signal?: AbortSignal): Promise<MergeProposalChecks> {
-  const batches = proposalBatches(model, changedIds, options);
-  let since = -Infinity;
-  for (;;) {
-    signal?.throwIfAborted();
-    const step = batches.next();
-    if (step.done) return step.value;
-    if (performance.now() - since < PAUSE_AFTER_MS) continue;
-    await new Promise<void>(resume => setTimeout(resume, 0));
-    since = performance.now();
-  }
+  return inTurns(proposalBatches(model, changedIds, options), signal);
 }
 
 const PROOF_BATCH = 8;

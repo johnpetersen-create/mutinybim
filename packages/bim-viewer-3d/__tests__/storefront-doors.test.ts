@@ -130,4 +130,16 @@ describe("a storefront's mullion settings", () => {
     expect(centres(model({}, null, type))).toEqual([14, 2000, 5000, 7186]);
     expect(centres(model({ "architecture.mullion_spacing": 3600 }, null, type))).toEqual([14, 3600, 7186]);
   });
+
+  it.each([["wall", "w"], ["type", "t"]])("refuse a spacing beside exact positions on the same %s, and take it once they are cleared", (_, id) => {
+    const exact = { ...CURTAIN, "architecture.mullion_positions": "2000, 5000" };
+    const m = id === "w" ? model(exact, null) : model({}, null, exact);
+    const set = (values: Record<string, string | number | null>) => ({ type: "set_element_values", elementIds: [id], values }) as const;
+    expect(m.refused(set({ "architecture.mullion_spacing": 3600 }))).toMatch(/has "Mullion positions", which is used in place of "Mullion spacing"\. Clear "Mullion positions"/);
+    expect(m.refused(set({ "architecture.mullion_spacing": 3600, "architecture.mullion_positions": "900" }))).toMatch(/Mullion positions/);
+    // Other settings, and new positions, still go in.
+    m.ok(set({ "architecture.mullion_width": 50, "architecture.mullion_positions": "3000" }));
+    m.ok(set({ "architecture.mullion_width": null, "architecture.mullion_positions": null, "architecture.mullion_spacing": 3600 }));
+    expect(centres(m)).toEqual([14, 3600, 7186]);
+  });
 });

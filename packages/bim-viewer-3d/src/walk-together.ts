@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { WalkInteraction } from "@permitzip/bim-sync";
+import { walkerAccent } from "./walk-colors";
 import type { GameWalkController } from "./game-walk";
 
 export type { WalkInteraction };
@@ -36,9 +37,7 @@ function nameTag(name: string, accent: THREE.Color) {
 
 /** A small, articulated site robot. Local forward is -Z, just like the walk camera. */
 export function avatar(person: Walker, now: number) {
-  let hue = 0;
-  for (const c of person.id) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  const shell = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(hue / 360, 0.82, 0.49) });
+  const shell = new THREE.MeshStandardMaterial({ color: walkerAccent(person.id) });
   const dark = new THREE.MeshStandardMaterial({ color: 0x233249 });
   const trim = new THREE.MeshStandardMaterial({ color: 0xe9f3fa });
   const lights = new THREE.MeshBasicMaterial({ color: 0x94ffef });
@@ -57,6 +56,7 @@ export function avatar(person: Walker, now: number) {
     mesh.position.set(x, y, z);
     mesh.raycast = () => {};
     parent.add(mesh);
+    return mesh;
   }
   block(root, shell, 0, 1.12, 0, .46, .59, .29);
   block(root, trim, 0, 1.05, 0, .47, .065, .30);
@@ -71,7 +71,8 @@ export function avatar(person: Walker, now: number) {
     const arm = joint(side * .33, 1.32);
     block(arm, shell, 0, -.07, 0, .17, .30, .24);
     block(arm, dark, 0, -.34, 0, .15, .26, .21);
-    block(arm, trim, 0, -.51, 0, .17, .15, .22);
+    const glove = block(arm, shell, 0, -.51, 0, .17, .15, .22);
+    glove.name = side > 0 ? "Right glove" : "Left glove";
     const leg = joint(side * .125, .82);
     block(leg, dark, 0, -.35, 0, .20, .71, .25);
     block(leg, trim, 0, -.64, 0, .205, .06, .26);
@@ -86,10 +87,16 @@ export function avatar(person: Walker, now: number) {
   let eye = person.pose.eyeHeight;
   let phase = 0;
   let swing = 0;
+  let elapsed = Infinity;
+  let hold = 0;
   return {
     target: person.pose,
     seen: now,
     root,
+    reach(kind: WalkInteraction["kind"]) {
+      elapsed = 0;
+      hold = kind === "door" ? .60 : .32;
+    },
     step(dt: number, camera: THREE.Camera) {
       const p = this.target;
       const alpha = 1 - Math.exp(-16 * dt);
@@ -104,9 +111,18 @@ export function avatar(person: Walker, now: number) {
       root.scale.y = THREE.MathUtils.clamp(eye / 1.65, .5, 1.2);
       phase += stride * 4.6;
       swing += (Math.min(.55, stride / Math.max(.001, dt) * .21) - swing) * alpha;
+      // The pose stream carries aim, not a hand target. Blend the reach into
+      // the stride without sending extra samples or moving the walker.
+      elapsed += dt;
+      const reach = elapsed >= hold + .33 ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
+        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, hold + .33));
       for (const { arm, leg, side } of limbs) {
         leg.rotation.x = side * Math.sin(phase) * swing;
         arm.rotation.x = -leg.rotation.x * .8;
+        if (side > 0 && reach) {
+          const angle = Math.PI / 2 + THREE.MathUtils.clamp(head.rotation.x, -.9, .8);
+          arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, angle, reach);
+        }
       }
       const distance = root.position.distanceTo(camera.position);
       // Never fill the screen when two people drop at exactly the same spot.
@@ -172,6 +188,7 @@ export class WalkTogether {
     }
     if (action && action.seq > (this.lastReceivedSeq.get(connection) ?? -1)) {
       this.lastReceivedSeq.set(connection, action.seq);
+      this.peers.get(connection)?.reach(action.kind);
       this.receiveAction?.(action, pose);
     }
   }

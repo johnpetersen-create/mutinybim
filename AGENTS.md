@@ -92,6 +92,14 @@ Use the components and `--mutiny-*` variables from `packages/bim-ui`, never your
 own controls or colors, and check light and dark. Tests catch little of this, so
 read [the rules](CONTRIBUTING.md#one-look-the-shared-theme-and-components) first.
 
+## Engineering review is a courtesy
+
+A `needs licensed review` label invites feedback. It never blocks a merge, and a
+review, even by the engineer of record, must
+[never look like a stamp](CONTRIBUTING.md#engineering-calculations-get-a-courtesy-licensed-review):
+no seal, license number, signature block or "approved by a PE". Don't write that
+an engineer reviewed something unless they said so.
+
 ## Cryptography
 
 Read [docs/CRYPTOGRAPHY.md](docs/CRYPTOGRAPHY.md) before touching signing, key

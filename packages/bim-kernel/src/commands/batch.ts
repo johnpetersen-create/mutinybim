@@ -1,6 +1,6 @@
 import { QUERY_READ, storyReadOn, type StoryRead } from "../story-reads";
 import { z } from "zod";
-import { directTouchedIdsOf, recordDirectTouched, type AuthoredWrite, type ExecuteErr, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { directTouchedIdsOf, recordDirectTouched, type AuthoredWrite, type ExecuteErr, type ExecuteOk, type ExecuteOkBody, type ExecuteResult, type IntentPredicate } from "../command-core";
 import type { Connection, ElementId, ModelState } from "../types";
 import type { PortRef } from "../routing/types";
 import { leftOpenWords, stillOpen } from "../routing/delete";
@@ -114,7 +114,7 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
         removed.delete(id);
         changed.add(id);
       }
-      for (const id of directTouchedIdsOf(result) ?? result.changedIds) {
+      for (const id of directTouchedIdsOf(result)) {
         if (!current.elements[id]) continue;
         directChanged.add(id);
       }
@@ -149,7 +149,7 @@ export function executeSteps<S extends { readonly type: string }>(model: ModelSt
   }
   const open = stillOpen(current.elements, leftOpen);
   if (open.length > 0) summary.push(leftOpenWords(open.length));
-  const batchResult: ExecuteOk = {
+  const batchResult: ExecuteOkBody = {
     ok: true,
     model: current,
     changedIds: [...changed],

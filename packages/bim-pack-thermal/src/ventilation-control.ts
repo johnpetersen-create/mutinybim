@@ -141,14 +141,15 @@ export function roomOutdoorAirRates(elements: Elements, spaceId: ElementId): Roo
   if (!result || !governing) return { problem: `${label} has no outdoor air result.` };
   if (governing.status === "not_required") return { spaceId, label, perPersonM3PerS: 0, areaM3PerS: 0, standardLabel: governing.label };
   const ez = to(governing.ez.value, "1");
-  if (governing.status !== "ok" || !governing.rp || !governing.ra || result.areaM2 === null || !(ez > 0)) {
+  // `ok` means every rate the use has was read. A corridor or a storage room has one by floor area and none for people: that rate is zero.
+  if (governing.status !== "ok" || result.areaM2 === null || !(ez > 0)) {
     return { problem: `${label} has no outdoor air rates: ${governing.reasons.join("; ") || "its use, area or people are missing"}.` };
   }
   return {
     spaceId,
     label,
-    perPersonM3PerS: convert(to(governing.rp.value, "cfm/occ"), "cfm", "m3/s") / ez,
-    areaM3PerS: (convert(to(governing.ra.value, "cfm/ft2"), "cfm", "m3/s") * convert(result.areaM2, "m2", "ft2")) / ez,
+    perPersonM3PerS: governing.rp ? convert(to(governing.rp.value, "cfm/occ"), "cfm", "m3/s") / ez : 0,
+    areaM3PerS: governing.ra ? (convert(to(governing.ra.value, "cfm/ft2"), "cfm", "m3/s") * convert(result.areaM2, "m2", "ft2")) / ez : 0,
     standardLabel: governing.label,
   };
 }

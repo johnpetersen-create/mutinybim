@@ -1,6 +1,6 @@
 import { paramValue, resolveConnectors, resolveDim, type ConnectorRole, type PartConnector } from "../parts";
 import { sectionFlowConnectedConnectors } from "../part-model/sections";
-import type { BimElement, ElementId, PartInstance } from "../types";
+import type { BimElement, ElementId, ModelState, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
 import { componentBeyond, couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
@@ -357,8 +357,8 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
  * prefer a run end over the first element in the run.
  * Returns the ids it changed, sorted so every path reports the same order.
  */
-export function deriveRuns(elements: Elements, seeds: Iterable<ElementId>): ElementId[] {
-  return walkRuns(elements, [...seeds], null);
+export function deriveRuns(elements: Elements, seeds: Iterable<ElementId>, storedFlows?: ReadonlySet<string>): ElementId[] {
+  return walkRuns(elements, [...seeds], null, storedFlows);
 }
 
 /** Which path `deriveRunsAfter` took, for tests that assert the full walk runs only when it must. */
@@ -373,7 +373,7 @@ export const runDeriveStats = { local: 0, full: 0 };
  * joining two systems, no kept walk) walks the touched systems in full, as
  * before, and keeps those walks for the next edit.
  */
-export function deriveRunsAfter(base: Readonly<Elements>, elements: Elements, touched: readonly ElementId[], seeds: Iterable<ElementId>): ElementId[] {
+export function deriveRunsAfter(base: Readonly<Elements>, elements: Elements, touched: readonly ElementId[], seeds: Iterable<ElementId>, storedFlows?: ReadonlySet<string>): ElementId[] {
   const seedList = [...seeds];
   const forest = flowForestOf(base);
   const local = forest ? localLoadEdits(forest, base, elements, touched) : null;
@@ -400,7 +400,7 @@ export function deriveRunsAfter(base: Readonly<Elements>, elements: Elements, to
   }
   runDeriveStats.full += 1;
   const captured: FlowTree[] = [];
-  const changed = walkRuns(elements, seedList, captured);
+  const changed = walkRuns(elements, seedList, captured, storedFlows);
   // Kept walks stay valid only when this command changed nothing but load points outside them.
   const onlyLoads = touched.every((id) => elements[id]?.kind === "load_point" || (elements[id] === undefined && base[id]?.kind === "load_point"));
   const walkedNodes = new Set<string>(captured.flatMap((t) => t.order));
@@ -457,7 +457,7 @@ function rederiveHostedAround(elements: Elements, seedList: readonly ElementId[]
   return changed;
 }
 
-function walkRuns(elements: Elements, seedList: readonly ElementId[], capture: FlowTree[] | null): ElementId[] {
+function walkRuns(elements: Elements, seedList: readonly ElementId[], capture: FlowTree[] | null, storedFlows: ReadonlySet<string> | undefined): ElementId[] {
   const changed = new Set<ElementId>(rederiveHostedAround(elements, seedList));
 
   const visited = new Set<Node>();
@@ -472,7 +472,7 @@ function walkRuns(elements: Elements, seedList: readonly ElementId[], capture: F
     const start = pending.shift();
     if (start === undefined || visited.has(start)) continue;
     const before = visited.size;
-    for (const id2 of flowComponent(elements, start, visited, capture)) changed.add(id2);
+    for (const id2 of flowComponent(elements, start, visited, capture, storedFlows)) changed.add(id2);
     // A coupler (a water heater) joins its two systems: the pipe feeding it carries what the other side serves.
     if (visited.size > before) for (const n of [...visited].slice(before)) {
       const hash = n.indexOf("#");
@@ -802,13 +802,35 @@ export function upstreamRunSegments(elements: Readonly<Elements>, starts: readon
   return result;
 }
 
+/**
+ * Of `segmentIds`, those on a system whose saved flows this copy keeps
+ * (`ModelState.storedFlows`): not everything on it was read, so nothing here
+ * can say what the segment carries after an edit. Empty on a whole model.
+ */
+export function segmentsKeepingStoredFlow(model: Pick<ModelState, "elements" | "storedFlows">, segmentIds: readonly string[]): string[] {
+  const { elements, storedFlows } = model;
+  if (!storedFlows || storedFlows.size === 0) return [];
+  const keeps = new Map<Node, boolean>();
+  for (const id of segmentIds) {
+    if (keeps.has(id) || !elements[id]) continue;
+    const seen = new Set<Node>();
+    flowRoot(elements, id, seen);
+    const kept = [...seen].some((n) => storedFlows.has(n));
+    for (const n of seen) keeps.set(n, kept);
+  }
+  return segmentIds.filter((id) => keeps.get(id) === true);
+}
+
 /** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
-function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
+function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null, storedFlows: ReadonlySet<string> | undefined): ElementId[] {
   const root = flowRoot(elements, start, visited);
   if (root === undefined) return [];
 
   const walk = walkRunLoads(elements, root, capture !== null);
   const { order, parent, points, incompletePath } = walk;
+  // Not everything on this system was read, so a sum of what is here is too low. Keep the saved flows, and
+  // keep no walk: the next edit would refold it.
+  if (storedFlows && (order.some((n) => storedFlows.has(n)) || points.alsoRead.some((id) => storedFlows.has(id)))) return [];
   let shared = false;
   const sum = new Map<Node, number>();
   const ownOf = capture ? new Map<Node, number>() : null;

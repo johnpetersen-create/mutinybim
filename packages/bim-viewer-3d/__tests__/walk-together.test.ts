@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { GameWalkController } from "../src/game-walk";
 import { WalkTogether } from "../src/walk-together";
+import { WalkHands } from "../src/walk-hands";
 
 it("moves from the floor between updates, wraps turns, snaps teleports, and retires stale peers", () => {
   const scene = new THREE.Scene();
@@ -98,5 +99,60 @@ it("applies the newest interaction per connection once without echoing it", () =
   share.receive("one", peer, 4);
   expect(receive).toHaveBeenCalledTimes(3);
   expect(send).not.toHaveBeenCalled();
+  share.dispose();
+});
+
+it.each(["door", "thermostat", "part"] as const)("shows one visible reach for a peer's %s action, then returns to rest", kind => {
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  const camera = new THREE.PerspectiveCamera();
+  const controller = new GameWalkController();
+  const pose = { x: 1, y: 0, z: -3, yaw: 0, pitch: -.2, eyeHeight: 1.65 };
+  const person = { id: "a", name: "Avery", pose };
+  const action = { id: "panel", kind, use: "switch", value: kind === "thermostat" ? 71 : 1, seq: 7 };
+  const press = { ...person, pose: { ...pose, action } };
+  share.receive("one", press, 0);
+  const body = share.group.children[0]!;
+  const hand = body.getObjectByName("Right glove")!;
+  const atRest = hand.getWorldPosition(new THREE.Vector3());
+  share.receive("one", person, 100);
+  share.step(controller, camera, .3, 300);
+  const extended = hand.getWorldPosition(new THREE.Vector3());
+  expect(extended.z).toBeLessThan(atRest.z - .4);
+  expect(extended.y).toBeGreaterThan(atRest.y + .2);
+  share.receive("one", press, 320);
+  for (let i = 1; i <= 7; i++) share.step(controller, camera, .1, 300 + 100 * i);
+  expect(hand.getWorldPosition(new THREE.Vector3()).distanceTo(atRest)).toBeLessThan(.001);
+  share.dispose();
+});
+
+it("matches both first-person gloves to the shell and hands that other walkers see", () => {
+  const scene = new THREE.Scene();
+  const share = new WalkTogether(scene, jest.fn(), jest.fn());
+  const pose = { x: 1, y: 0, z: -3, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  const palette = new Set<number>();
+  for (const id of ["walker-1", "guest-57"]) {
+    share.receive("one", { id, name: "Avery", pose }, 0);
+    const body = share.group.children[0]!;
+    const shell = body.children[0];
+    if (!(shell instanceof THREE.Mesh) || !(shell.material instanceof THREE.MeshStandardMaterial)) throw new Error("Missing avatar shell");
+    const accent = shell.material.color.getHex();
+    palette.add(accent);
+    for (const name of ["Left glove", "Right glove"]) {
+      const glove = body.getObjectByName(name);
+      if (!(glove instanceof THREE.Mesh)) throw new Error("Missing avatar glove");
+      expect(glove.material).toBe(shell.material);
+    }
+    const hands = new WalkHands(scene, id);
+    const mesh = hands.group.children[0];
+    if (!(mesh instanceof THREE.InstancedMesh)) throw new Error("Missing hands");
+    const tint = new THREE.Color();
+    for (const index of [1, mesh.count / 2 + 1]) {
+      mesh.getColorAt(index, tint);
+      expect(tint.getHex()).toBe(accent);
+    }
+    hands.dispose();
+    share.receive("one", null);
+  }
+  expect(palette.size).toBe(2);
   share.dispose();
 });

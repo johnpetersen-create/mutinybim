@@ -9,7 +9,7 @@ import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim
 import { extractErrorLineNumber, loadSolidEngine, renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
+import { evaluateClashReport, KIT_EXAMPLES, kitExample, MAX_CLASH_FINDINGS } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { elementKindRefusal, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
@@ -392,7 +392,11 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     ...model_checks.issues.map((i) => `  [${i.code}] ${i.message}`),
     `Coordination (${ruleset}): ${plural(coordination.by_severity.error, "error")}, ${plural(coordination.by_severity.warning, "warning")}, ${coordination.by_severity.info} info`,
     ...(coordination.findings ?? []).map((f) => ("rule" in f ? `  ${f.severity} [${f.rule}] ${f.message}` : "")),
-    ...(coordination.next_offset !== undefined ? [`  ${coordination.total - coordination.next_offset} more. List more with --max.`] : []),
+    ...(coordination.next_offset === undefined ? [] : [
+      max < MAX_CLASH_FINDINGS
+        ? `  ${coordination.total - coordination.next_offset} more. List more with --max.`
+        : `  ${coordination.total - coordination.next_offset} more. For the next page, use checks.clashReport(ctx, { ruleset: "${ruleset}", offset: ${coordination.next_offset} }) on the same revision.`,
+    ]),
     ok
       ? `PASS: ${file} has no open issues and no coordination errors${strict ? " or warnings" : ""}.`
       : `FAIL: ${plural(failing, "problem")} to fix in ${file}${strict ? " (--strict counts warnings)" : ""}.`,

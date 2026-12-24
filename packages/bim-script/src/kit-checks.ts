@@ -7,9 +7,10 @@ import {
   type DoorLandingBasis, type StairArrivalResult, type InsulationFitResult, type InsulationFitSpec,
   type InsulationPenetrationResult, type InsulationPenetrationSpec,
 } from "@permitzip/bim-pack-architecture";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
-import { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, ALL_RULES, findingId, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -64,7 +65,7 @@ import {
   type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
-import { previewPlacementFindings } from "./duplicate-preview";
+import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
@@ -628,23 +629,31 @@ export function evaluateClashes(
   touchedIds: readonly string[] = [],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
-  /** Stop with an error once `performance.now()` passes this. Tested between elements, not while the model is indexed. */
-  deadline?: number,
 ): readonly Finding[] {
+  return finish(clashSteps(model, options, touchedIds, input, linkedSources));
+}
+
+/** `evaluateClashes` in small steps, for a host that must let other work in between. */
+export function* clashSteps(
+  model: ModelState,
+  options: RawClashReportOptions = {},
+  touchedIds: readonly string[] = [],
+  input?: ModelSlice | ModelState,
+  linkedSources?: readonly LinkedSurfaceSource[],
+): Steps<readonly Finding[]> {
   const scoped = touchedScopeOf(model, options, touchedIds)?.ids ?? touchedIds;
-  return evaluateScopedClashes(model, options, scoped, input, linkedSources, deadline);
+  return yield* scopedClashSteps(model, options, scoped, input, linkedSources);
 }
 
 // Re-expanding a bounded scope would add the next page of instances while
 // the report and junction preload still describe only the first page.
-function evaluateScopedClashes(
+function* scopedClashSteps(
   model: ModelState,
   options: RawClashReportOptions,
   scoped: readonly string[],
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
-  deadline?: number,
-): readonly Finding[] {
+): Steps<readonly Finding[]> {
   const scope: ClashScope = options.scope ?? "all";
   const ids =
     options.ids && options.ids.length > 0
@@ -714,14 +723,10 @@ function evaluateScopedClashes(
   const engine = reviews.length
     ? new LintEngine([...activeLintRules().filter((rule) => !rules || rules.has(rule.id)), ...reviews])
     : new LintEngine();
-  if (effectiveIncludeLinked && linkedIndexes.length > 0) {
-    engine.build(model, linkedIndexes);
-  } else {
-    engine.build(model);
-  }
-  const raw = engine.check({
+  yield;
+  yield* engine.buildSteps(model, linkedIndexes);
+  const raw = yield* engine.checkSteps({
     config,
-    ...(deadline !== undefined ? { deadline } : {}),
     ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(only ? { onlyRules: only } : {}),
@@ -856,9 +861,31 @@ export function evaluateClashReport(
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
 ): ClashReport {
+  return finish(reportSteps(model, options, touchedIds, input, linkedSources));
+}
+
+/** `evaluateClashReport` in small steps, under the model's own add-ons, for a host that must let other work in between (`inTurns`). */
+export function* clashReportSteps(
+  model: ModelState,
+  options: RawClashReportOptions = {},
+  touchedIds: readonly string[] = [],
+  input?: ModelSlice | ModelState,
+  linkedSources?: readonly LinkedSurfaceSource[],
+): Steps<ClashReport> {
+  return yield* stepsWithin((run) => withModelStatePacks(model, run), reportSteps(model, options, touchedIds, input, linkedSources));
+}
+
+function* reportSteps(
+  model: ModelState,
+  options: RawClashReportOptions,
+  touchedIds: readonly string[],
+  input: ModelSlice | ModelState | undefined,
+  linkedSources: readonly LinkedSurfaceSource[] | undefined,
+): Steps<ClashReport> {
   const reach = touchedScopeOf(model, options, touchedIds);
   const scoped = reach?.ids ?? touchedIds;
-  const all = evaluateScopedClashes(model, options, scoped, input, linkedSources);
+  const all = yield* scopedClashSteps(model, options, scoped, input, linkedSources);
+  yield;
   return clashSummary(model, options, all, scoped, reach, input, linkedSources);
 }
 
@@ -867,8 +894,20 @@ export function previewDuplicateReport(before: ModelState, after: ModelState, to
   return previewPlacementReport(before, after, touched)?.duplicates;
 }
 
+export type PlacementReport = NonNullable<ReturnType<typeof previewPlacementReport>>;
+
 /** Reuse the touched-instance index. Keep placement advice out of the duplicate counts. */
 export function previewPlacementReport(before: ModelState, after: ModelState, touched: readonly string[]) {
+  return finish(placementSteps(before, after, touched));
+}
+
+/** `previewPlacementReport` in small steps, under the edited model's own add-ons. */
+export function* previewPlacementSteps(before: ModelState, after: ModelState, touched: readonly string[]): Steps<PlacementReport | undefined> {
+  return yield* stepsWithin((run) => withModelStatePacks(after, run), placementSteps(before, after, touched));
+}
+
+function* placementSteps(before: ModelState, after: ModelState, touched: readonly string[]) {
+  yield* placementIndexSteps(before, after, touched);
   const review = previewPlacementFindings(before, after, touched);
   if (!review) return;
   const duplicates: Finding[] = [];
@@ -928,6 +967,9 @@ function clashSummary(
   const failed = notCheckedWords(all);
   const turnedOff = clashRulesTurnedOff(model, options);
   const givenIds = options.ids && options.ids.length > 0 ? [...new Set(options.ids)] : null;
+  const namedScope = scope === "touched" && givenIds
+    ? "The supplied ids replace the edited elements for this check. Omit ids to check the edited elements."
+    : undefined;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
   const notChecked = options.types?.includes("junctions") ? junctionsNotChecked(model, options, scoped) : null;
   const report = {
@@ -937,7 +979,7 @@ function clashSummary(
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     by_severity: bySeverity, by_rule: byRule,
     ...(givenIds ? { ids: { match: options.involving ? "involving" as const : "near" as const, given: givenIds.length, ...(notFound.length > 0 ? { notFound: notFound.slice(0, 20) } : {}) } } : {}),
-    ...(warning || capped || reachCut || failed || past || unmatched ? { warning: [failed, warning, capped, reachCut, past, unmatched].filter(Boolean).join(" ") } : {}),
+    ...(warning || namedScope || capped || reachCut || failed || past || unmatched ? { warning: [failed, warning, namedScope, capped, reachCut, past, unmatched].filter(Boolean).join(" ") } : {}),
   };
   if (detail === "summary") return { ...report, shown: 0 };
   const sliced = all.slice(offset, offset + maxFindings);
@@ -1331,7 +1373,7 @@ export const checks = {
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {
       const slice = sliceOf(ctx);
       const reach = touchedScopeOf(model, raw, touchedIds);
-      const all = evaluateScopedClashes(model, raw, reach?.ids ?? touchedIds, slice);
+      const all = finish(scopedClashSteps(model, raw, reach?.ids ?? touchedIds, slice));
       if (!comparingResults(ctx)) {
         const cut = touchedScopeWarning(reach);
         if (cut) ctx.report("Clash check scope cut short", cut);

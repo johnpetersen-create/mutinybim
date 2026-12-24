@@ -228,7 +228,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
       group: "Architectural", sortOrder: 1110, titleBlock: "ansi_b_mutinybim",
     },
     { type: "place_viewport", viewportId: "vp-a1110-south", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.south, center: { x: 255, y: 64 }, scale: 64 },
-    { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 262, y: 178 }, scale: 96 },
+    { type: "place_viewport", viewportId: "vp-a1110-axon", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.axon, center: { x: 253, y: 180 }, scale: 96 },
     { type: "place_viewport", viewportId: "vp-a1110-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.plan, center: { x: 95, y: 196 }, scale: 96 },
     { type: "place_viewport", viewportId: "vp-a1110-trim", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.trim, center: { x: 65, y: 118 } },
     { type: "place_viewport", viewportId: "vp-a1110-roof-plan", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.roofPlan, center: { x: 142, y: 112 }, scale: 192 },

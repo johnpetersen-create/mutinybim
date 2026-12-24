@@ -97,6 +97,9 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
         expect(values(front)).toMatchObject({
           "architecture.mullion_positions": "1524, 4000", "architecture.mullion_width": 50.8, "architecture.transom_heights": "none",
         });
+        // Its own positions would win, so a spacing alone is refused and nothing changes.
+        expect(() => building.setMullions(ctx, front, { spacing: units.mm(900) })).toThrow(/Mullion positions.*in place of.*Mullion spacing.*Clear/);
+        expect(values(front)).not.toHaveProperty(["architecture.mullion_spacing"]);
         building.setMullions(ctx, front, { positions: null, spacing: units.mm(900) });
         expect(values(front)).not.toHaveProperty(["architecture.mullion_positions"]);
         expect(values(front)).toHaveProperty(["architecture.mullion_spacing"], 900);

@@ -19,7 +19,7 @@ just carry the thermal transmittance label. For an explicitly asserted but
 unusable occurrence field, the other independently authored values remain
 available.
 
-## Swing door geometry
+## Door geometry
 
 The **Glazed leaf** setting (`architecture.glazed_leaf`) controls the 3D
 leaf of a left or right single swing door. Its IFC property is
@@ -36,3 +36,8 @@ The native door uses standard frame and pane dimensions. Export writes one
 `IfcDoor` with opaque frame members and a separately styled pane. Source RGB,
 exact transparency and individual rail dimensions are not preserved. No
 thermal or daylight rating is calculated from this geometry.
+
+The same goes for any door the model draws with glass: a sliding, revolving or
+sectional door, a door with a fixed glazed side, or a door in a glazed storefront.
+A door drawn without glass goes out as one solid box, except a pocket door, which
+goes out as its frame and closed leaf.

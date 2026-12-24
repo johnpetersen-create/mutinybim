@@ -166,10 +166,10 @@ describe("room names on the Showcase plans", () => {
     if (sheetId === "sheet-m302") {
       const expected = showcaseCooling(model).map(({ density }) => `${density.toFixed(1)} Btu/h·ft²`);
       expect(labels.filter((label) => /^\d+\.\d Btu\/h·ft²$/.test(label)).sort()).toEqual(expected.sort());
-      // 105 Print / Plotter by hand: 586.11 W × 3.412 = 2,000 Btu/h over 2.743 m × 2.286 m = 67.5 ft² is 29.6 Btu/h·ft².
-      // The 586.11 W is its combined design-day load: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
-      // people 0.34 × 120 W = 40, envelope and sun 166, infiltration 42, outdoor air 125.
-      expect(labels).toContain("29.6 Btu/h·ft²");
+      // 105 Print / Plotter by hand: 665.67 W × 3.412 = 2,271 Btu/h over 2.743 m × 2.286 m = 67.495 ft² is 33.65, printed 33.7 Btu/h·ft².
+      // The 665.67 W is its combined design-day load: lights 7 W/m² × 6.27 m² = 44, plug 26.9 × 6.27 = 169,
+      // people 1 × 120 W = 120 (67.5 ft² at 5 per 1,000 ft² is 0.34, rounded up), envelope and sun 166, infiltration 42, outdoor air 125.
+      expect(labels).toContain("33.7 Btu/h·ft²");
       expect(labels).toContain("Room + outdoor air. Verify delivery and treatment");
     }
     // Four supply diffusers use 8-inch flex. The branch to 105 is rigid.
@@ -195,7 +195,7 @@ describe("room names on the Showcase plans", () => {
       }
     }
     // Ensure the clearance test actually exercised the labels below the room.
-    if (sheetId === "sheet-m302") expect(below).toContain("29.6 Btu/h·ft²");
+    if (sheetId === "sheet-m302") expect(below).toContain("33.7 Btu/h·ft²");
     if (plan !== "M-302") expect(below).toContain('6"Ø');
     expect(sheetProof(printed, sheetId, { projectName: "Showcase" }).findings).toEqual([]);
   });

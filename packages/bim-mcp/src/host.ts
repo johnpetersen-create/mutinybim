@@ -282,6 +282,8 @@ export interface ScriptToolHost {
    * is kept, and a preview returns the whole script in apply_with.args.
    */
   previews?(extra: unknown): ScriptPreviewStore;
+  /** Aborts when the client that made this call hangs up, so a preview nobody can read is not worked out to the end. */
+  callerLeft?(extra: unknown): AbortSignal | undefined;
   /** Loads the part geometry engine for part pictures and clash checks (default: the open engine). */
   drawingEngine?(): Promise<void>;
   /** Optional host-side rasterizer for `ctx.render` / `markups.renderSheet` requests (attaches PNG image blocks to `bim_run_script` responses). */

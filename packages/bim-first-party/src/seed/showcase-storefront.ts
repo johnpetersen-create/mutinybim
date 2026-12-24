@@ -86,7 +86,7 @@ export function showcaseStorefront(): readonly Command[] {
     },
     { type: "place_viewport", viewportId: "vp-a1111-storefront-plan", sheetId, viewId: planId, center: { x: 125, y: 105 }, scale: 48, title: "none" },
     { type: "place_viewport", viewportId: "vp-a1111-storefront-elevation", sheetId, viewId: elevationId, center: { x: 125, y: 200 }, scale: 48 },
-    { type: "place_viewport", viewportId: "vp-a1111-storefront-section", sheetId, viewId: sectionId, center: { x: 285, y: 200 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-a1111-storefront-section", sheetId, viewId: sectionId, center: { x: 285, y: 200 }, scale: 48, titleOffsetMm: { x: -20, y: 0 } },
     { type: "place_viewport", viewportId: "vp-a1111-storefront", sheetId, viewId, center: { x: 285, y: 92 }, scale: 75 },
   ];
 }
@@ -141,6 +141,7 @@ export function showcaseMullionSettings(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "A STOREFRONT TAKES ITS MULLIONS FROM ITS TYPE", bold: true }] },
         { runs: [{ text: "Mullions stand 900, 1800, 2700, 4950 and 5800 mm from the wall's start, and at each side of door SF-2." }] },
+        { runs: [{ text: "Exact positions win over a spacing. To use a spacing, clear the positions in the same edit." }] },
         { runs: [{ text: "Every bar is 50 mm wide. The transoms are at 2159 mm, in line with the bar over the door, and 2750 mm." }] },
         { runs: [{ text: "A door in a storefront has a glazed leaf in the mullions' finish. The plan shows its stiles and pane." }] },
         { runs: [{ text: "Run the example storefront-mullions, or call building.setMullions(ctx, ids, spec) on a wall or a wall type." }] },

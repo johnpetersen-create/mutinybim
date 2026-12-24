@@ -6,10 +6,11 @@
  */
 import {
   asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, SPACE_ROLE_KEY, withUpgradePolicy,
-  type Command, type ModelState, type PartConnector, type PartTypeDefinition,
+  type BlockTableModel, type Command, type ModelState, type PartConnector, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { convert } from "@permitzip/bim-units";
+import { renderLoadAssumptionsTable } from "../src/blocks/envelope-assumptions-tables";
 import { renderLoadReportTable } from "../src/blocks/load-report-table";
 import { buildLoadCalculationReport, type LoadCalculationReport, type LoadReportOptions } from "../src/calc/load-report";
 import { runDesignDayLoads } from "../src/calc/thermal-loads-plugin";
@@ -339,4 +340,18 @@ it("keeps an unzoned return plenum out of the room and missing-room lists", () =
   expect(r.rooms.map((space) => space.spaceId)).toEqual(["sp-1", "sp-2"]);
   expect(topics(r, "rooms")).toEqual([]);
   expect(topics(r, "supply_air").some((i) => i.message.includes("return plenum"))).toBe(true);
+});
+
+it("says in the report and the assumptions table who is counted where no design count is given", () => {
+  const base = building();
+  const store = base.elements[asElementId("sp-1")];
+  if (store?.kind !== "space") throw new Error("a room");
+  // 101 is a storage room: its table row has no density. 102 and 103 have no use.
+  const model: ModelState = { ...base, elements: { ...base.elements, [store.id]: { ...store, use: { libraryId: "builtin:space-uses", useId: "storage", name: "Storage rooms", rates: [] } } } };
+  const nobody = /^IMC 2021 403\.3\.1\.1 \(not verified\) gives "Storage rooms" no occupant density and no people are entered, so nobody is counted\./;
+  const assumed = /^No use and no people count are given, so a general office density \(default\) is assumed\./;
+  const items = topics(report(model), "people");
+  expect(items.map((i) => [i.where, nobody.test(i.message), assumed.test(i.message)])).toEqual([[["101 Room 1"], true, false], [["102 Room 2"], false, true]]);
+  const table = renderLoadAssumptionsTable(model as unknown as BlockTableModel, { kind: "model" }).text.split("\n");
+  expect(table.filter((l) => l.startsWith("People in")).map((l) => l.replace(/:.*/, ""))).toEqual(["People in 101", "People in 102, 103"]);
 });

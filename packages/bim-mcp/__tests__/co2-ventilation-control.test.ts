@@ -93,6 +93,18 @@ describe("CO2 and outdoor airflow control", () => {
     expect(unit!.notes.join(" ")).toMatch(/under what the rooms' floor area needs/);
   });
 
+  it("takes a room whose use has a floor area rate and no rate for each person", () => {
+    // The office becomes a corridor: 0.06 cfm/ft² of its 600 ft², and nothing for people.
+    const corridor: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).map(([id, e]) => [id, e.kind === "space" && e.use?.useId === "office_space" ? { ...e, use: { ...e.use, useId: "corridor", name: "Corridors" } } : e])) };
+    const [unit] = compile({}, corridor).ventilation!.units;
+    expect(unit!.rooms.map((r) => [Math.round(r.perPersonM3PerS / CFM), Math.round(r.areaM3PerS / CFM)])).toEqual([[20, 308], [0, 36]]);
+    expect(Math.round((unit!.areaFloorM3PerS ?? 0) / CFM)).toBe(344);
+    // EnergyPlus's own occupancy control takes the zero too.
+    const scheduled = compile({ units: { [UNIT]: { control: "occupancy_schedule" } } }, corridor);
+    expect(validateEpJsonDocument(scheduled.epJson).errors).toEqual([]);
+    expect(Object.values((scheduled.epJson as Doc)["DesignSpecification:OutdoorAir"] ?? {}).map((d) => d.outdoor_air_flow_per_person)).toContain(0);
+  });
+
   it("refuses a two-step control that cannot release or supply its heating minimum", () => {
     const base = { control: "return_co2", setpointPpm: 900, releasePpm: 750, minimumM3PerS: 0.18, maximumM3PerS: 0.3 } as const;
     expect(trial({ ...base, setpointPpm: 400, releasePpm: 350 })).toMatch(/must be above the outdoor level/);

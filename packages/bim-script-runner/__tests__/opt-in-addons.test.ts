@@ -6,7 +6,7 @@
  * and installs only the add-ons its slice pins. Carrying isn't switching on,
  * and it isn't loading either: an unpinned add-on's code never runs.
  */
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -119,10 +119,16 @@ function slice(pinned: boolean | readonly { id: string; version: string }[]): Mo
 
 describe("opt-in add-ons through the runner", () => {
   beforeAll(() => installFirstPartyAddOns());
-  const outDir = join(realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-opt-in-carrying-"))), "lib");
+  const outRoot = realpathSync(mkdtempSync(join(tmpdir(), "mutinybim-opt-in-carrying-")));
+  const outDir = join(outRoot, "lib");
   // Carries both fixtures: the good one and the initializer control that throws when the child loads it.
   const carrying = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: LIMITS, outDir, optInAddOns: [FIXTURE, THROWING] });
   const plain = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: LIMITS, optInAddOns: [] });
+  afterAll(() => {
+    carrying.dispose();
+    plain.dispose();
+    rmSync(outRoot, { recursive: true, force: true });
+  });
   const run = (runner: LocalScriptRunner, pinned: Parameters<typeof slice>[0], source = script): Promise<ScriptRunResult> => runner.run({ source, scriptHash: "sha256:runner-opt-in", values: {}, slice: slice(pinned) });
   const levelScript = script.replace(`const answer = ctx.read(${JSON.stringify(OPT_IN_READ_ID)});`, 'const answer = { name: "Plain level" };');
 

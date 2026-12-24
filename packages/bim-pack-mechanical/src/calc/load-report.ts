@@ -305,7 +305,9 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     const where = env.spaceAssumptions.filter((r) => source(r) === "ashrae_default").map((r) => labelOf(r.spaceId));
     if (where.length > 0) add(topic, message, where);
   };
-  assumed("people", (r) => r.occupantSource, "No occupancy is given, so a general office density is assumed.");
+  const peopleNotes = new Map<string, string[]>();
+  for (const r of env.spaceAssumptions) if (r.occupantNote) peopleNotes.set(r.occupantNote, [...(peopleNotes.get(r.occupantNote) ?? []), labelOf(r.spaceId)]);
+  for (const [note, where] of peopleNotes) add("people", note, where);
   assumed("lighting", (r) => r.lightingSource, "No lighting power is given, so a general office value is assumed.");
   assumed("plug_loads", (r) => r.equipmentSource, "No plug load is given, so a general office value is assumed.");
   const unrecognized = new Map<string, string[]>();

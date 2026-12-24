@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.24.0
+# MutinyBIM pack contract, version 1.25.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -1217,6 +1217,9 @@ own words. Every name is trade-neutral.
   `spaces:occupants_basis`); a record without it reads as before. `SpaceStandardVentilation.ezCases`
   gives the cooling and heating supply cases when a space stores an Ez. The `occupancy.*` field
   paths read on spaces in schedules, tags and templates.
+- 1.25.0 (Dec 23 2026), additive: `PackParameter.yieldsTo` names the parameter used in place of this
+  one while the same record has a value for it. `set_element_values` then refuses to set this one
+  until the other is cleared, since it would change nothing. Optional; no model record changes.
 
 ## Version plan
 
@@ -1230,6 +1233,7 @@ own words. Every name is trade-neutral.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
 - 1.18.0: joints and IFC pieces of an assembled part.
+- 1.25.0: a parameter that another one is used in place of.
 - 1.24.0: a space's people beside its use's table count, with the reason for a difference.
 - 1.22.0: how a class of framed host sets out its uprights and rails.
 - 1.23.0: which material layer is stud space.

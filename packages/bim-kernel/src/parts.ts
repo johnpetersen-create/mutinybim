@@ -10,7 +10,7 @@ import { apply, boxCorners, modelDims2 } from "./part-model/resolve-2";
 import { posePreparedPartModel3, preparePartModel3, resolvePartModel3 } from "./part-model/resolve-3";
 import type { DetailLevel } from "./part-model/schema";
 import { sizeNameCollision } from "./part-model/types-table";
-import { anyPartModelSchema, isPartModel2, isPartModel3, isSolidProgramModel } from "./part-model/schema-3";
+import { anyPartModelSchema, GROUND_BODY, isPartModel2, isPartModel3, isSolidProgramModel } from "./part-model/schema-3";
 import { importedBodyGeometryKey } from "./part-model/bodies";
 import { encloseSweptMeshes, escapingRestBounds, foot, largestTurnDeg, MAX_TURN_PER_STEP_DEG, sweepStates, sweptBounds, type RestBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./part-model/motion";
 import { bodiesMeshKey, partMeshProvider, partMeshProviderGeneration } from "./part-model/mesh-provider";
@@ -31,6 +31,7 @@ import { BUILTIN_CONNECTOR_IDS, BUILTIN_SYSTEM_KIND_IDS } from "./services/built
 import { isRegistryIdShape, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "./ids";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelSchemaVersion } from "./part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
+import { PARTS_INTERACTIONS_FEATURE, partInteractionsSchema } from "./part-model/interactions";
 import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionLinkSchema, partSectionLinksIssues, partSectionSchema } from "./part-model/sections";
 import { PARTS_SCHEMATIC_FEATURE, partSchematicIssues, partSchematicSchema } from "./part-model/schematic";
 
@@ -583,6 +584,8 @@ export const partTypeDefinitionSchema = z.object({
   clearances: clearanceZonesSchema.optional(),
   /** Named positions of a part that moves (open, closed, travel) and the space each takes; read like clearances (part-model/clearance.ts). */
   positions: partPositionsSchema.optional(),
+  /** What a person can do with the part while walking through the model (`parts:interactions_1`, part-model/interactions.ts). An empty list: nothing. */
+  interactions: partInteractionsSchema.optional(),
   /** Ordered internal sections / sub-components along a flow or assembly path (`parts:sections_1`). */
   sections: z.array(partSectionSchema).max(64).optional(),
   /** Directed internal links between external connectors and internal section ports (`parts:schematic_1`). */
@@ -765,6 +768,7 @@ export function partTypeIssues(def: PartTypeDefinition, units?: UnitSystem): Par
   issues.push(...clearanceZoneIssues(def.clearances));
   issues.push(...partPositionIssues(def.positions));
   issues.push(...positionMotionIssues(def, issues.length === 0, units));
+  issues.push(...interactionIssues(def, issues.length === 0, units));
   for (const f of def.tagFields) {
     if (f !== "mark" && f !== "type_mark" && f !== "type_name" && !names.has(f)) issues.push({ field: f, message: `Tag field ${f} is not a parameter` });
   }
@@ -875,6 +879,53 @@ function positionMotionIssues(def: PartTypeDefinition, pose: boolean, units: Uni
     if (!pose) continue;
     const swept = partSweep(def, {}, p.sweep, "fine", units);
     if ("refusedAt" in swept && !swept.unloaded) issues.push({ field, message: `${p.name} can't be swept: at ${p.sweep.param} = ${Math.round(swept.refusedAt * 1e6) / 1e6}, ${swept.why}` });
+  }
+  return issues;
+}
+
+/**
+ * What a type's interactions say about its parameters and bodies. Each state
+ * must be one a placed part can stand in and reach by its joints alone, so
+ * using a part in a walk never redraws its solid. With `pose` (the type has
+ * no other issue) the part is also posed at each state.
+ */
+function interactionIssues(def: PartTypeDefinition, pose: boolean, units: UnitSystem | undefined): PartIssue[] {
+  const issues: PartIssue[] = [];
+  if (!def.interactions) return issues;
+  const model = def.model && isPartModel3(def.model) ? def.model : null;
+  const bodies = new Set(model ? [GROUND_BODY, ...model.bodies.map((b) => b.id)] : []);
+  const seen = new Set<string>();
+  for (const i of def.interactions) {
+    const at = `interactions.${i.id}`;
+    if (seen.has(i.id)) issues.push({ field: at, message: `Interaction ${i.id} is defined twice` });
+    seen.add(i.id);
+    if (i.body !== undefined && !bodies.has(i.body)) issues.push({ field: `${at}.body`, message: `${i.name} names the body ${i.body}, which the part doesn't have${bodies.size > 0 ? ` (it has ${[...bodies].join(", ")})` : "; give the part bodies and joints"}` });
+    if (!i.states && i.bounceMm === undefined && i.signal === undefined) issues.push({ field: at, message: `${i.name} does nothing; give it states to move between, a bounce or a signal` });
+    if (i.bounceMm !== undefined && i.trigger !== "stand") issues.push({ field: `${at}.bounceMm`, message: `${i.name} throws a person standing on it, so its trigger is stand` });
+    if (i.returnAfterSeconds !== undefined && !i.states) issues.push({ field: `${at}.returnAfterSeconds`, message: `${i.name} has no states to go back to` });
+    if (i.trigger === "signal" && (i.signal === undefined || !i.states)) issues.push({ field: `${at}.signal`, message: `${i.name} answers a signal, so it names the signal parameter and the states it moves between` });
+    if (i.signal !== undefined) {
+      const link = [...def.instanceParams, ...def.typeParams].find((p) => p.name === i.signal);
+      if (!link || (link.kind !== "text" && link.kind !== "choice")) issues.push({ field: `${at}.signal`, message: `${i.name}'s signal is ${i.signal}, which ${link ? "isn't a text parameter" : "isn't a parameter of the part"}; name a text parameter, whose value is shared by the parts that work together` });
+    }
+    if (i.states && !model) {
+      issues.push({ field: `${at}.states`, message: `${i.name} moves the part, and a part moves by its bodies and joints; this part has none` });
+      continue;
+    }
+    for (const s of i.states ?? []) {
+      const field = `${at}.states`;
+      const named = Object.keys(s.values);
+      const redraws = named.find((name) => modelShapeParams(def).has(name));
+      if (redraws !== undefined) {
+        issues.push({ field, message: `${i.name}, ${s.name}: ${redraws} changes a body's drawn shape rather than only moving its joints; a state sets joint parameters` });
+        continue;
+      }
+      const bad = instanceValueIssues(def, s.values).filter((issue) => named.includes(issue.field));
+      for (const issue of bad) issues.push({ field, message: `${i.name}, ${s.name}: ${issue.message}` });
+      if (!pose || bad.length > 0 || !model) continue;
+      const first = resolvePartModel(model, (d) => resolveDim(def, s.values, d), { units }).issues[0];
+      if (first) issues.push({ field, message: `${i.name}, ${s.name}: the part can't be put there: ${first.message}` });
+    }
   }
   return issues;
 }
@@ -1940,6 +1991,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);
+  if (def.interactions) out.push(PARTS_INTERACTIONS_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
     out.push(PARTS_SECTIONS_FEATURE);
   }

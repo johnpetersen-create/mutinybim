@@ -133,6 +133,7 @@ export default defineScript({
     // ── Dimensions (a positive offset sits on the right of from → to) ──
     drafting.dimension(ctx, { view: detail, from: pt(0, 0), to: pt(LEDGE_END, 0), offset: inch(0.45), suffix: " LEDGE" });
     drafting.dimension(ctx, { view: detail, from: pt(LEDGE_END, 0), to: pt(LEDGE_END, LEDGE_TOP), offset: inch(0.4) });
+    drafting.dimension(ctx, { view: detail, from: pt(LEDGE_END, 0), to: pt(LEDGE_END, STEM_BOTTOM), offset: inch(0.85), suffix: " STEM BRG." });
 
     // ── Notes ──
     drafting.calloutStack(ctx, {

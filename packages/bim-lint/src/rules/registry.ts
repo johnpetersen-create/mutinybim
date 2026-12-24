@@ -3,6 +3,7 @@ import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { Aabb, PairMeasure } from "../geometry/convex";
 import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
+import type { Steps } from "../turns";
 
 /**
  * Rules are data plus a small pure function. A new rule is one file (or a
@@ -171,6 +172,8 @@ export interface RuleDef {
   readonly limits?: string;
   /** Null when it can run on this model; else why it can't yet (shown as "not available"). */
   available?(ctx: AvailabilityContext): string | null;
+  /** The slow reads `run` makes, in small steps that keep their answers for it. A run in turns pauses between them. */
+  prepare?(ctx: RuleContext, el: BimElement): Steps<unknown>;
   run(ctx: RuleContext, el: BimElement): void;
 }
 

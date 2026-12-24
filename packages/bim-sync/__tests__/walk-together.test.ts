@@ -81,4 +81,7 @@ it("bounds transient actions and accepts the existing pose without an action", (
     expect(parse({ ...door, ...patch })).toBe(false);
   }
   for (const value of [0, 121, Infinity, "72"]) expect(parse({ ...thermostat, value })).toBe(false);
+  const part = { ...door, kind: "part", use: "breaker_4", value: 1 };
+  expect(parse(part)).toBe(true);
+  for (const patch of [{ use: undefined }, { use: "" }, { use: "a".repeat(65) }, { value: 1.5 }, { value: -1 }, { value: 128 }]) expect(parse({ ...part, ...patch })).toBe(false);
 });

@@ -1600,16 +1600,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
-        // A pocket door goes out with the frame and closed leaf the model draws.
-        if (el.openingType === "door" && activePocket(el)) {
+        // A pocket door, or a door the model draws with glass, goes out as the parts drawn, whatever its operation.
+        if (el.openingType === "door") {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-          if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
-        } else if (el.openingType === "door") {
-          const operation = elementTypeValue(els, el, "architecture.door_operation");
-          // Blank operations fall back to the handing or default swing in Architecture. A swinging leaf with glass goes out as drawn.
-          if (typeof operation !== "string" || !operation.trim() || /^(SINGLE_SWING_|DOUBLE_SWING_|DOUBLE_DOOR_(SINGLE|DOUBLE)_SWING$)/i.test(operation.trim())) {
-            const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-            if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
+          if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
+            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
         }
         body ??= geo.box({ x: -el.width / 2, y: -fillDepth / 2, z: 0 }, { x: el.width / 2, y: fillDepth / 2, z: el.height });

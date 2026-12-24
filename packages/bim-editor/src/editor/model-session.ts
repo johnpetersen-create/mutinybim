@@ -15,7 +15,7 @@ import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bi
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, modelArriving, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
-import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
+import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, placementFaceAt,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
@@ -3340,8 +3340,13 @@ export class ModelSession {
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
       !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
-        ? nearestPlacementFace(this.view, target.levelId, target.raw, linkedCandidates)
+        ? placementFaceAt(this.view, target.levelId, target.raw, linkedCandidates, undefined, undefined, target.offsetMm)
         : null
+    if (typeof wallHit === 'string') {
+      this.viewer?.setGhost(null)
+      this.pendingPlacement = null
+      return wallHit
+    }
     const snapped = wallHit
       ? { point: wallHit.position, kind: 'reference' as const, label: wallHit.label }
       : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())

@@ -11,7 +11,7 @@ import { kindRowOf } from "../kinds/rows";
 import { sectionOutlineBox } from "./member-section";
 import { catalogueSectionOf, incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
-import { withPackParameters } from "../fields/pack-parameters";
+import { withPackParameters, yieldingValueRefusal } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
 import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
@@ -1200,6 +1200,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             merged[k] = applyTextReplaces(cur, ops, `${el.id}.${k}`, [el.id]);
           }
+          const why = yieldingValueRefusal(isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id, existingValues, merged);
+          if (why) refuse("invalid_value", why, [el.id]);
           return merged;
         };
         let redrawn = 0;

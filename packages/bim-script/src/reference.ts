@@ -3202,7 +3202,7 @@ export interface OccupantsBasis {
   readonly approval?: { readonly status: "not_required" | "required" | "requested" | "approved"; readonly by?: string; readonly date?: string; /** Filled in when an approval is recorded: the table count it was for. A value you send is ignored. */ readonly tablePeople?: number };
 }
 export interface OccupancyCite { readonly text: string; readonly verified: boolean }
-/** relation: "table" when nobody typed a count, "unknown" (see unknownReason) when there is no table count to compare with. statement is the footnote the ventilation table prints. */
+/** relation: "table" when nobody typed a count, "unknown" (see unknownReason) when there is no table count to compare with. A typed 0 is "equal" when the table gives the use no density: both count nobody. statement is the footnote the ventilation table prints. */
 export interface SpaceOccupancy {
   readonly spaceId: string;
   readonly label: string;
@@ -4614,6 +4614,27 @@ export interface BlockingInputsReport { readonly results: number; readonly block
 /** A part limit PartBuilder.headroom reports on. */
 export type PartLimit = "sketches" | "profiles" | "features" | "planes" | "polygonCorners" | "loopEdges";
 /** Each part limit's use, cap and room left; tightest has the smallest share left; summary is one line for a report. */
+/** Values a part moves to, by instance parameter name. \`action\` is what the prompt says will happen: "Open". */
+export interface PartInteractionState { readonly name: string; readonly action?: string; readonly values: Record<string, number | string | boolean> }
+/** What a person can do with a part while walking (\`PartBuilder.interaction\`). */
+export interface PartInteractionSpec {
+  readonly id: string;
+  /** What the person uses, as the prompt names it: "Panel door". */
+  readonly name: string;
+  /** \`use\`: they face it and press E. \`stand\`: their feet come down on it. \`signal\`: a part with the same link value was used. */
+  readonly trigger: "use" | "stand" | "signal" | (string & {});
+  /** The one body this is about. Absent: any of the part. */
+  readonly body?: string;
+  /** Where the part goes, in order. Each use moves to the next. */
+  readonly states?: PartInteractionState[];
+  readonly seconds?: number;
+  /** It goes back to the first state by itself, this long after arriving. */
+  readonly returnAfterSeconds?: number;
+  /** Throws a person standing on it this high. */
+  readonly bounce?: Length;
+  /** The text parameter whose value links it to other parts. */
+  readonly signal?: string;
+}
 export interface PartHeadroom { readonly limits: readonly { readonly limit: PartLimit; readonly used: number; readonly cap: number; readonly left: number }[]; readonly tightest: PartLimit; readonly summary: string; }
 /** A measured verdict and its display focus have separate provenance. Coordinates are in model millimetres. */
 export interface DecisionReview {
@@ -5056,19 +5077,16 @@ export interface ReloadCadSpec {
   readonly vectors: UnderlayVectorData;
 }
 
-export interface LinkCadUnderlaySpec {
+export type LinkCadUnderlaySpec = {
   /** Opaque uploaded file id. Never pass a signed URL. */
   readonly modelFileId?: string;
   readonly id?: string;
   readonly name: string;
-  readonly format?: "dwg" | "dxf" | "pdf";
   readonly ref?: string;
   readonly sourceFileDigest?: string;
   readonly page?: number;
   readonly host: CadUnderlayHostSpec;
   readonly vectors: UnderlayVectorData | LinkCadVectorInput;
-  readonly cadUnit?: CadUnit;
-  readonly paperScale?: string;
   readonly modelAt?: { readonly x: Measure; readonly y: Measure };
   readonly rotationDeg?: number;
   readonly viewOnly?: string;
@@ -5077,7 +5095,22 @@ export interface LinkCadUnderlaySpec {
   readonly hiddenLayers?: readonly string[];
   readonly opacityPct?: number;
   readonly locked?: boolean;
-}
+  /** Drawing units for CAD. A PDF uses its calibration even if a unit is also supplied. */
+  readonly cadUnit?: CadUnit;
+} & (
+  | { readonly format?: "dwg" | "dxf"; readonly paperScale?: never; readonly twoPoints?: never }
+  | { readonly format: "pdf"; readonly paperScale: string; readonly twoPoints?: never }
+  | {
+      readonly format: "pdf";
+      readonly paperScale?: never;
+      /** Two positions in source PDF points and the real length between them. */
+      readonly twoPoints: {
+        readonly a: { readonly x: number; readonly y: number };
+        readonly b: { readonly x: number; readonly y: number };
+        readonly distance: Measure;
+      };
+    }
+);
 export interface EditCadUnderlayPatch {
   readonly host?: CadUnderlayHostSpec;
   readonly viewOnly?: string | null;
@@ -5501,7 +5534,7 @@ export interface SheetLayoutItemBox {
 /** The size a view prints at, paper mm; scale null for a live diagram or schedule (it prints at its own size). placed.box: its printed frame on its sheet. */
 export interface PrintedSize {
   readonly viewId: string; readonly widthMm: number; readonly heightMm: number; readonly scale: number | null;
-  readonly placed: { readonly viewportId: string; readonly sheetId: string; readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number } } | null;
+  readonly placed: { readonly viewportId: string; readonly sheetId: string; readonly printBoxes: readonly SheetLayoutItemBox["box"][]; readonly box: { readonly xMm: number; readonly yMm: number; readonly widthMm: number; readonly heightMm: number } } | null;
 }
 export interface SheetLayoutInspection {
   readonly sheetId: string; readonly sheetNumber: string; readonly paper: { readonly widthMm: number; readonly heightMm: number };
@@ -7276,6 +7309,8 @@ export interface SpaceLoadAssumption extends Readonly<Record<string, unknown>> {
   readonly spaceName: string;
   readonly occupants: number;
   readonly occupantSource: string;
+  /** Set when the room has no design count: why, and what is counted instead (nobody, or a general default). */
+  readonly occupantNote?: string;
   readonly lpdWPerFt2: number;
   readonly lightingSource: string;
   readonly epdWPerFt2: number;

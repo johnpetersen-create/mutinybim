@@ -198,6 +198,8 @@ export * from "./quantities";
 export * from "./quantities/input";
 export * from "./load-points";
 export * from "./part-model/clearance";
+export * from "./part-model/interactions";
+export * from "./part-model/play";
 export * from "./spatial";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";

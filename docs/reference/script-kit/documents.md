@@ -1864,7 +1864,7 @@ export default defineScript({
 
 ## documents.printedSize
 
-The size a view prints at on paper (mm), before or after it is placed: at `scale` (default its viewport's, else its own). A live diagram (HVAC or hydronic schematic, one-line, riser) or a schedule isn't drawn to a scale: it prints at its own size and reports `scale: null`, so read this to fit it to a sheet (or to see that it won't, and narrow what it draws with hints such as `systemScope`). When the view is on a sheet, `placed.box` is its printed frame, the box `inspectSheetLayout` and Print Proof check (example `schematic-sheet-fit`).
+The size a view prints at on paper (mm), before or after it is placed: at `scale` (default its viewport's, else its own). A live diagram (HVAC or hydronic schematic, one-line, riser) or a schedule isn't drawn to a scale: it prints at its own size and reports `scale: null`, so read this to fit it to a sheet (or to see that it won't, and narrow what it draws with hints such as `systemScope`). When the view is on a sheet, `placed.box` is its printed frame. `placed.printBoxes` gives the frame followed by any separate title and north arrow that `inspectSheetLayout` and Print Proof check (example `schematic-sheet-fit`).
 
 ```ts
 printedSize(ctx: ScriptContext, viewRef: string, scale?: number): PrintedSize
@@ -3437,13 +3437,13 @@ export default defineScript({
 
 ## documents.linkCad
 
-Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane. Supports display order, color, layers and view-only binding. Pass sourceFileDigest when the exact original file SHA-256 is available. For hosted drawings use mutiny files link or pass modelFileId plus digest and parsed vectors. Files are read by the host outside the script sandbox.
+Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane. For PDF use paperScale as printed or twoPoints with a known distance. For DWG/DXF use cadUnit. Supports display order, color, layers and view-only binding. Pass sourceFileDigest when the exact original file SHA-256 is available. For hosted drawings use mutiny files link or pass modelFileId plus digest and parsed vectors. Files are read by the host outside the script sandbox.
 
 ```ts
 linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): string
 ```
 
-Topics: underlay, link cad, dwg, dxf, vector pdf, level, reference plane, section, elevation, background, foreground
+Topics: underlay, link cad, dwg, dxf, vector pdf, pdf scale, two points, calibrate pdf, level, reference plane, section, elevation, background, foreground
 
 <details><summary>Example script</summary>
 
@@ -3494,7 +3494,7 @@ export default defineScript({
   parameters: {},
   reads: { all: true },
   run(ctx) {
-    ctx.note({ publicNote: "Link a sample CAD grid and reload its revised 4.8 m line in place to verify the drawing stays calibrated." });
+    ctx.note({ publicNote: "Link a sample CAD grid and reload its revised 4.8 m line in place and calibrate a PDF grid using a measured span." });
     const level = building.level(ctx, { name: "CAD coordination", elevation: units.mm(0) });
     const vectors = (x: number) => ({
       cadUnit: "mm" as const,
@@ -3511,6 +3511,14 @@ export default defineScript({
       expectedDigest, modelFileId: "sample-v2", name: "Grid-revised.dxf",
       sourceFileDigest: "sha256:" + "b".repeat(64), format: "dxf", vectors: vectors(4800),
     });
+    // Two source PDF points are 72 points apart on paper. The known dimension
+    // is 4.8 m. If the scale is printed, use paperScale instead of twoPoints.
+    const pdf = documents.linkCad(ctx, {
+      name: "Grid.pdf", format: "pdf", host: { kind: "level", level },
+      vectors: { layers: [{ name: "Grid" }], segments: [{ x1: 0, y1: 0, x2: 72, y2: 0 }] },
+      twoPoints: { a: { x: 0, y: 0 }, b: { x: 72, y: 0 }, distance: units.mm(4800) },
+    });
+    ctx.report("Measured PDF", documents.underlays(ctx).find(u => u.id === pdf));
     ctx.report("Linked drawing", documents.underlays(ctx).find(u => u.id === id));
   },
 });

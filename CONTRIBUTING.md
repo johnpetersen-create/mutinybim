@@ -348,15 +348,24 @@ components and theme in `packages/bim-ui`.
 A change that adds or changes an engineering calculation, a code rule, a
 sizing method or a design default gets the `needs licensed review` label.
 The label invites a licensed professional in that discipline to look it over
-and give input before it merges. The invitation is not a gate: a maintainer
-decides when the pull request can proceed, with or without a response, and
-gives the reviewer a fair chance to answer first. It is a courtesy technical
-review:
+and give input. It is a courtesy, not a requirement: a maintainer can merge at
+any time, with or without a response. It is a technical review:
 
 - it is not a seal, a stamp, a certification or a sign-off;
 - nobody who reviews takes on professional responsibility for the code, a
   model, or any project that uses it;
 - the change rests on its cited sources and its tests, not on who reviewed it.
+
+**A review must never look like a stamp.** This holds for an engineer of record
+too, and everywhere a review is mentioned: pull requests, commits, docs, the
+Showcase, scripts and the app.
+
+- Write plain feedback, such as "I checked the friction numbers against the
+  cited table."
+- Never add a seal or stamp image, a license number, a signature or date block,
+  or words such as "sealed", "certified" or "approved by a PE".
+- Never add a reviewer's name or license to a calculation, a sheet or a model
+  because they reviewed the code.
 
 Sealing applies only to issued record drawings, formal calculations and
 engineering reports, never to code, models or pull requests (see

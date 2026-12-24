@@ -33,7 +33,9 @@ import { digest } from "../src/secrets";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
-const scripts = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT }));
+const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
+const scripts = localScripts(runner);
+afterAll(() => runner.dispose());
 const EXPORT = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
   ctx.export({ target: "glb", scope: { kind: "model" }, label: "Flythrough", fileName: "flythrough.glb" });

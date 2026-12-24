@@ -50,6 +50,7 @@ export default defineScript({
 
     // What prints: each frame, the sheet's layout boxes, and Print Proof's frame checks agree with the sizes read above.
     const placed = documents.printedSize(ctx, air.viewId).placed;
+    ctx.report("Frame and separate sheet annotations", placed?.printBoxes);
     const proof = documents.proofSheet(ctx, sheet, { kinds: ["viewport_overhang", "viewport_overlap"] });
     ctx.report("RTU-1 schematic", { ...airSize, placed });
     ctx.report("Empty hydronic schematic", waterSize);

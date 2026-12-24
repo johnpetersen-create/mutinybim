@@ -3,6 +3,7 @@ import type { Vec2 } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
 import type { Solid } from "./native-geometry";
 import { isMesh } from "./scene-objects";
+import { looseBodies } from "./walk-fittings";
 
 export interface WalkDoorSpec {
   readonly operation: string;
@@ -51,6 +52,21 @@ function pieces(solid: Solid, finish: THREE.Material, axes: THREE.Matrix4): Piec
   });
 }
 
+/** What is drawn on or around the door by other parts, body by body, in the door's axes. */
+function fittingPieces(fittings: readonly THREE.Mesh[], axes: THREE.Matrix4): Piece[] {
+  const rotated = new THREE.BufferGeometry();
+  return fittings.flatMap(fitting => looseBodies(fitting).map(geometry => {
+    rotated.setAttribute("position", geometry.getAttribute("position").clone());
+    rotated.applyMatrix4(axes).computeBoundingBox();
+    return { mesh: new THREE.Mesh(geometry, fitting.material), bounds: rotated.boundingBox?.clone() ?? new THREE.Box3() };
+  }));
+}
+
+/** Whether a fitting is fixed to a leaf that fills this much of the opening: inside it, off the frame round it, and not a threshold on the floor. */
+function rides(from: number, to: number, bottom: number, head: number, { bounds: b }: Piece): boolean {
+  return b.min.x >= from - 0.01 && b.max.x <= to + 0.01 && b.max.y <= head + 0.005 && b.max.y > bottom + 0.05;
+}
+
 function extent(parts: Piece[]): THREE.Box3 {
   return parts.reduce((box, p) => box.union(p.bounds), new THREE.Box3());
 }
@@ -62,8 +78,10 @@ export class WalkDoor {
   private readonly handles: THREE.Object3D[] = [];
   private readonly hardware = new THREE.MeshStandardMaterial({ color: 0xb6b9ba, metalness: 0.65, roughness: 0.32 });
   private readonly motions: ((fraction: number) => void)[] = [];
+  private readonly fittings: Piece[];
 
-  constructor(scene: THREE.Scene, spec: WalkDoorSpec, solids: readonly Solid[], material: (solid: Solid) => THREE.Material) {
+  /** `fittings`: what other parts draw in the opening, placed in the scene. What is on the leaf swings with it. */
+  constructor(scene: THREE.Scene, spec: WalkDoorSpec, solids: readonly Solid[], material: (solid: Solid) => THREE.Material, fittings: readonly THREE.Mesh[] = []) {
     const along = direction(spec.along);
     const normal = up.clone().cross(along);
     const axes = new THREE.Matrix4().makeBasis(along, up, normal);
@@ -71,9 +89,11 @@ export class WalkDoor {
     const all = solids.flatMap(s => pieces(s, material(s), project));
     // Both jambs and the header reach the very top. Even the tallest stile
     // stops underneath the header. This works with widened and offset frames.
-    const head = extent(all).max.y;
+    const opening = extent(all);
+    const head = opening.max.y;
     const moving = all.filter(p => p.bounds.max.y < head - MM);
-    for (const piece of all) this.group.add(piece.mesh);
+    this.fittings = fittingPieces(fittings, project);
+    for (const piece of [...all, ...this.fittings]) this.group.add(piece.mesh);
     const track = all.at(-1)?.bounds;
     const panel = all.at(-5)?.bounds;
     if (spec.sectional && panel && track) {
@@ -104,8 +124,13 @@ export class WalkDoor {
         // nominal jamb depth differs from the installed frame.
         const x = sign > 0 ? box.min.x : box.max.x;
         const z = side > 0 ? box.max.z : box.min.z;
-        const pivot = this.mount(parts, new THREE.Vector3(x, box.min.y, z).applyMatrix4(axes));
-        this.grips(pivot, axes, box, sign);
+        // The door draws a frame inside its opening, so its leaf is narrower than one the hardware is set out for.
+        const middle = (opening.min.x + opening.max.x) / 2;
+        const from = sweeps.length > 1 && sign < 0 ? middle : opening.min.x;
+        const to = sweeps.length > 1 && sign > 0 ? middle : opening.max.x;
+        const on = this.fittings.filter(p => rides(from, to, box.min.y, head, p));
+        const pivot = this.mount([...parts, ...on], new THREE.Vector3(x, box.min.y, z).applyMatrix4(axes));
+        this.grips(pivot, axes, box, sign, on.length > 0);
         this.motions.push(t => { pivot.rotation.y = side * sign * t * Math.PI / 2; });
       }
     }
@@ -143,8 +168,9 @@ export class WalkDoor {
       const b = extent(section);
       const origin = b.getCenter(new THREE.Vector3());
       origin.y = b.min.y;
-      const pivot = this.mount(section, origin.applyMatrix4(axes));
-      if (!i) this.grips(pivot, axes, b, 0);
+      const on = this.fittings.filter(p => rides(b.min.x, b.max.x, b.min.y, b.max.y, p));
+      const pivot = this.mount([...section, ...on], origin.applyMatrix4(axes));
+      if (!i) this.grips(pivot, axes, b, 0, on.length > 0);
       const next = sections[i + 1]?.[0]?.bounds.min.y ?? top;
       return { pivot, origin, height: next - b.min.y };
     });
@@ -165,7 +191,8 @@ export class WalkDoor {
     });
   }
 
-  private grips(pivot: THREE.Group, axes: THREE.Matrix4, box: THREE.Box3, sign: number): void {
+  /** Where a hand goes, and a plain handle there unless the door is drawn with hardware of its own. */
+  private grips(pivot: THREE.Group, axes: THREE.Matrix4, box: THREE.Box3, sign: number, fitted: boolean): void {
     const centre = box.getCenter(new THREE.Vector3());
     const x = sign ? (sign > 0 ? box.max.x : box.min.x) - sign * 0.115 : centre.x;
     const y = sign ? Math.min(centre.y, box.min.y + 1.01) : centre.y;
@@ -174,6 +201,9 @@ export class WalkDoor {
       const grip = new THREE.Group();
       grip.position.set(x, y, z + side * 0.065).applyMatrix4(axes).sub(pivot.position);
       grip.rotation.y = Math.atan2(-axes.elements[2], axes.elements[0]);
+      pivot.add(grip);
+      this.handles.push(grip);
+      if (fitted) continue;
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.021, 0.024), this.hardware);
       grip.add(bar);
       for (const post of sign ? [sign] : [-1, 1]) {
@@ -183,8 +213,6 @@ export class WalkDoor {
         stem.position.set(post * 0.053, 0, side * 0.0325);
         grip.add(stem);
       }
-      pivot.add(grip);
-      this.handles.push(grip);
     }
   }
 

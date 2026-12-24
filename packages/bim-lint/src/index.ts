@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./engine";
+export { finish, inTurns, stepsWithin, type Steps } from "./turns";
 export * from "./decision-review";
 export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";
 export * from "./block";

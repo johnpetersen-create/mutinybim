@@ -10,7 +10,7 @@ import { GRID_HEAD_MAX_LATERAL_MM, gridHeadSettings } from "../annotation/grid-h
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { recomputeDerivedAfter } from "../derived";
-import { guard, recordDirectTouched, refuseMissing, type ExecuteOk } from "../command-core";
+import { guard, recordDirectTouched, refuseMissing, type ExecuteOkBody } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { peersReadStoredFeature } from "../schema-version/registry";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -1896,7 +1896,7 @@ function finishDocs(reader: TrackedReader, working: Record<string, BimElement>, 
   carryOrganization(base.elements, derived.model.elements, changed);
   carryClassIndexes(base.elements, derived.model.elements, changed);
   carryRevision(base.elements, derived.model.elements, changed);
-  const res: ExecuteOk = {
+  const res: ExecuteOkBody = {
     ok: true,
     model: derived.model,
     changedIds: changed,

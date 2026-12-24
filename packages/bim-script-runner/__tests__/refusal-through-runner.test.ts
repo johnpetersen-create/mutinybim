@@ -32,6 +32,7 @@ const script = (body: string) =>
 describe("refusal-through-runner", () => {
   beforeAll(() => installFirstPartyAddOns());
   const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT, limits: { memoryMb: 512, wallMs: 20_000, outputBytes: 2 * 1024 * 1024 } });
+  afterAll(() => runner.dispose());
   const run = (source: string): Promise<ScriptRunResult> => runner.run({ source, scriptHash: "sha256:runner-refusal", values: {}, slice: sliceModel(oneLevel(), { levels: true }) });
 
   it("reports step_refused with the original sentence and kernel metadata", async () => {

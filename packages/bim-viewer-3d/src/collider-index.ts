@@ -22,6 +22,11 @@ export function interactionHit(hit: THREE.Intersection | undefined): THREE.Inter
   return owner ? { ...hit, ...owner } : hit;
 }
 
+/** What a target from `ColliderSpatialIndex.query` was drawn as: the instanced mesh and its slot, or the mesh itself. */
+export function colliderSource(target: THREE.Object3D): { readonly object: THREE.Object3D; readonly instanceId?: number } {
+  return instanceOwners.get(target) ?? { object: target };
+}
+
 /** One collider's plan bounds. Its raycast target is only made when a walker comes near it. */
 class Entry {
   minX = Infinity;
@@ -48,6 +53,17 @@ class Entry {
 
   near(minX: number, maxX: number, minZ: number, maxZ: number): boolean {
     return this.maxX >= minX && this.minX <= maxX && this.maxZ >= minZ && this.minZ <= maxZ;
+  }
+
+  /** False once the drawing it stands for is hidden, as a part's still drawing is while the part moves. */
+  shown(): boolean {
+    const { source, instance } = this;
+    if (!source.visible) return false;
+    if (instance < 0 || !isInstancedMesh(source)) return true;
+    // One instance is hidden by shrinking it to nothing.
+    const { array } = source.instanceMatrix;
+    const at = instance * 16;
+    return array[at] !== 0 || array[at + 1] !== 0 || array[at + 2] !== 0;
   }
 
   collider(): THREE.Object3D {
@@ -165,6 +181,16 @@ export class ColliderSpatialIndex {
   private wide: Entry[] = [];
   private stamp = 0;
   private meshCount = 0;
+  /** How many times this index has been built. */
+  builds = 0;
+  /** Meshes that move between rebuilds. Few: the parts someone has used in this walk. */
+  private movers: readonly THREE.Mesh[] = [];
+  private readonly sphere = new THREE.Sphere();
+
+  /** Test these where they are now, on every query. Keep their `matrixWorld` current. They outlive `rebuild`. */
+  setMovers(movers: readonly THREE.Mesh[]): void {
+    this.movers = movers;
+  }
 
   clear(): void {
     this.cells.clear();
@@ -172,9 +198,9 @@ export class ColliderSpatialIndex {
     this.meshCount = 0;
   }
 
-  /** Meshes and instances indexed. */
+  /** Meshes and instances indexed, and movers. */
   size(): number {
-    return this.meshCount;
+    return this.meshCount + this.movers.length;
   }
 
   private insert(entry: Entry): boolean {
@@ -202,6 +228,7 @@ export class ColliderSpatialIndex {
 
   rebuild(roots: readonly THREE.Object3D[]): void {
     this.clear();
+    this.builds++;
     const box = new THREE.Box3();
     const instance = new THREE.Matrix4();
     const whole = (mesh: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4) => {
@@ -241,19 +268,26 @@ export class ColliderSpatialIndex {
   /** Raycast targets whose plan bounds come within `radius` of a point, each once. A target can stand in for part of a mesh, so read `userData`, never identity. */
   query(x: number, z: number, radius: number, out: THREE.Object3D[] = []): THREE.Object3D[] {
     out.length = 0;
+    for (const mover of this.movers) {
+      if (!mover.geometry.boundingSphere) mover.geometry.computeBoundingSphere();
+      const bounds = mover.geometry.boundingSphere;
+      if (!bounds) continue;
+      const { center, radius: r } = this.sphere.copy(bounds).applyMatrix4(mover.matrixWorld);
+      if (Math.abs(center.x - x) <= radius + r && Math.abs(center.z - z) <= radius + r) out.push(mover);
+    }
     if (this.meshCount === 0) return out;
     const minX = x - radius;
     const maxX = x + radius;
     const minZ = z - radius;
     const maxZ = z + radius;
     const mark = ++this.stamp;
-    for (const entry of this.wide) if (entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
+    for (const entry of this.wide) if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
     for (let cx = Math.floor(minX / CELL_M); cx <= Math.floor(maxX / CELL_M); cx++) {
       for (let cz = Math.floor(minZ / CELL_M); cz <= Math.floor(maxZ / CELL_M); cz++) {
         for (const entry of this.cells.get(cellKey(cx, cz)) ?? []) {
           if (entry.stamp === mark) continue;
           entry.stamp = mark;
-          if (entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
+          if (entry.shown() && entry.near(minX, maxX, minZ, maxZ)) out.push(entry.collider());
         }
       }
     }

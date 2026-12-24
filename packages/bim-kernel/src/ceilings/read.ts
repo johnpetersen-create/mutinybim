@@ -1,5 +1,6 @@
 import { isRegistryIdShape, rawRegistryWords } from "../ids";
 import { activePackSet } from "../packs/scope";
+import { areaConvexPieces, type PlanPoint } from "../placement/area-pieces";
 import { containsPoint } from "../spaces/space-geometry";
 import type { BimElement, Vec2 } from "../types";
 import { CEILING_DEFAULT_THICKNESS_MM, CEILING_THICKNESS_MAX_MM, KNOWN_CEILING_FORMS, SURFACE_ROLE_POINT, type Ceiling, type CeilingForm, type CeilingGrid, type CeilingSlope, type SurfaceRoleDef } from "./types";
@@ -90,6 +91,28 @@ export function ceilingCovers(c: Ceiling, p: Vec2): boolean {
   if (c.outline.length < 3 || !containsPoint(c.outline, p)) return false;
   for (const hole of c.holes ?? []) if (hole.length >= 3 && containsPoint(hole, p)) return false;
   return true;
+}
+
+/** One convex piece of a ceiling's plan, with the box round it. */
+export interface CeilingPlanPiece {
+  readonly ring: readonly PlanPoint[];
+  readonly min: PlanPoint;
+  readonly max: PlanPoint;
+}
+
+const planPieces = new WeakMap<Ceiling, readonly CeilingPlanPiece[]>();
+
+/** What the ceiling covers (inside its outline and outside every hole) as convex plan pieces, worked out once per stored ceiling. */
+export function ceilingPlanPieces(c: Ceiling): readonly CeilingPlanPiece[] {
+  let pieces = planPieces.get(c);
+  if (!pieces) {
+    pieces = areaConvexPieces(c.outline, c.holes ?? []).map((ring) => {
+      const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+      return { ring, min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } };
+    });
+    planPieces.set(c, pieces);
+  }
+  return pieces;
 }
 
 /** The role a form plays when the ceiling names none. */

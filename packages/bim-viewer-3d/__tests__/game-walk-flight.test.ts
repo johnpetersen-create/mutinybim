@@ -53,7 +53,7 @@ it("jumps once on the floor, publishes airborne feet, and lands through a held S
   } finally { walk.stop(); }
 });
 
-it("flies, hovers, descends instead of sprinting and returns to gravity", () => {
+it("flies, hovers, descends with Q and returns to gravity", () => {
   const { walk, change, tick, y } = rig();
   try {
     doubleTap();
@@ -63,10 +63,10 @@ it("flies, hovers, descends instead of sprinting and returns to gravity", () => 
     tick(4);
     expect(y()).toBe(high);
     expect(high).toBeGreaterThan(2);
-    key("ShiftRight");
+    key("KeyQ");
     tick();
     expect(y()).toBeCloseTo(2.24);
-    key("ShiftRight", "keyup");
+    key("KeyQ", "keyup");
     doubleTap(1200);
     tick(12);
     expect(y()).toBeCloseTo(0);
@@ -94,6 +94,37 @@ it.each(["KeyW", "ArrowUp"])("steers flight up and down as the camera pitches wi
     expect(camera.position.y).toBeLessThan(high.y - 0.5);
     expect(camera.position.z).toBeLessThan(high.z - 0.5);
     expect(y()).toBeCloseTo(camera.position.y - 1.65);
+  } finally { walk.stop(); }
+});
+
+it.each([["KeyW", "ShiftLeft"], ["ArrowUp", "ShiftRight"]])("boosts %s along the gaze and hovers when movement stops", (forward, shift) => {
+  const { camera, walk, tick, look } = rig();
+  try {
+    doubleTap();
+    key("Space", "keyup");
+    look(-220);
+    key(forward);
+    tick(8);
+    const slow = camera.position.clone();
+    tick();
+    expect(camera.position.distanceTo(slow)).toBeCloseTo(0.32);
+    key(shift);
+    tick(6);
+    const fast = camera.position.clone();
+    tick();
+    const advance = camera.position.clone().sub(fast);
+    expect(advance.length()).toBeCloseTo(0.65);
+    expect(advance.normalize().dot(camera.getWorldDirection(new THREE.Vector3()))).toBeCloseTo(1);
+    key(forward, "keyup");
+    const altitude = camera.position.y;
+    tick(4);
+    expect(camera.position.y).toBeCloseTo(altitude);
+    key(shift, "keyup");
+    key(forward);
+    tick(6);
+    const normal = camera.position.clone();
+    tick();
+    expect(camera.position.distanceTo(normal)).toBeCloseTo(0.32);
   } finally { walk.stop(); }
 });
 
@@ -139,7 +170,7 @@ it("sweeps against thin ceilings, walls and an elevated floor at maximum pace", 
     expect(camera.position.y).toBeLessThan(5.58);
     expect(y()).toBeGreaterThan(3.5);
     key("Space", "keyup");
-    key("ShiftLeft");
+    key("KeyQ");
     tick(3);
     expect(y()).toBeCloseTo(3);
   } finally { walk.stop(); }
@@ -197,9 +228,9 @@ it("keeps the head below a low ceiling when standing up during a hover", () => {
     tick(6);
     expect(camera.position.y).toBeLessThanOrEqual(underside - 0.12 + 0.001);
     // Once there is headroom the requested standing height is possible again.
-    key("ShiftLeft");
+    key("KeyQ");
     tick(3);
-    key("ShiftLeft", "keyup");
+    key("KeyQ", "keyup");
     tick(6);
     expect(camera.position.y - (y() ?? -1)).toBeCloseTo(1.65, 2);
   } finally { walk.stop(); }
@@ -214,6 +245,7 @@ it("sweeps the actual diagonal head path past a shallow overhang at maximum flig
     doubleTap();
     key("Space", "keyup");
     look(-357);
+    key("ShiftRight");
     key("KeyW");
     tick();
     expect(camera.position.z).toBeLessThan(-0.18);

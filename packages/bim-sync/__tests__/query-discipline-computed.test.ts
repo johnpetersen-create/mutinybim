@@ -8,7 +8,7 @@
  * a link reads as its trade, a sheet as the discipline its number names.
  * Stored partitions are unchanged, so existing models need no migration.
  */
-import { coveringResponsibilities, freezeElements, GLOBAL_PARTITION, modelCoverageContext, partitionKey, partitionOf, type BimElement, type Responsibility } from "@permitzip/bim-kernel";
+import { coveringResponsibilities, freezeElements, GLOBAL_PARTITION, modelCoverageContext, partitionKey, partitionOf, SHEET_MARKUPS_FEATURE, withUpgradePolicy, type BimElement, type Responsibility } from "@permitzip/bim-kernel";
 import { elementDiscipline, inspectNetwork, queryElements, sheetNumberDiscipline, summarizeModel } from "../src";
 import { Building, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -73,6 +73,46 @@ describe("discipline computed on read", () => {
     const b = referenceDistribution();
     b.ok({ type: "create_sheet", sheetId: "s-g", number: "E-900", name: "Coordination", discipline: "general" });
     expect(elementDiscipline(b.head.elements["s-g"] as BimElement)).toBe("general");
+  });
+});
+
+describe("sheet-owned drawing items", () => {
+  const b = new Building();
+  b.ok({ type: "create_sheet", sheetId: "sheet", number: "E-901", name: "Coordination", discipline: "plumbing" });
+  b.ok({ type: "create_view", viewId: "view", viewType: "detail", name: "Detail", props: { discipline: "structure" } });
+  for (const ownerId of ["sheet", "view"]) {
+    b.ok({ type: "create_text_note", ownerId, itemId: `note-${ownerId}`, at: { x: 40, y: 50 }, width: 80,
+      paragraphs: [{ runs: [{ text: "Test note" }] }] });
+  }
+  b.ok({ type: "add_drawing_item", itemId: "line", ownerId: "sheet", shape: "line", points: [{ x: 10, y: 10 }, { x: 40, y: 10 }] });
+  withUpgradePolicy(f => f === SHEET_MARKUPS_FEATURE, () => b.ok({ type: "add_sheet_markup", itemId: "review", sheetId: "sheet", points: [{ x: 10, y: 20 }, { x: 20, y: 20 }],
+    markup: { tool: "marker", color: "#dc2626", widthMm: 1.8, status: "open" } }));
+  const m = b.head;
+  const note = m.elements["note-sheet"];
+  if (note?.kind !== "drawing_item") throw new Error("Missing note");
+
+  it("finds the sheet, its text and line together without reassigning review", () => {
+    expect(queryElements(m, { discipline: "plumbing" }).rows.map(r => r.id).sort()).toEqual(["line", "note-sheet", "sheet"]);
+    expect(inspectNetwork(m, note.id)?.element.area).toBe("project|documents|plumbing");
+    expect(summarizeModel(m).areas).toContainEqual({ level: "project", zone: "documents", discipline: "plumbing", elements: 3 });
+    expect(queryElements(m, { kinds: ["drawing_item"], discipline: "mechanical" }).total).toBe(0);
+    expect(partitionOf(note).discipline).toBe("mechanical");
+    expect(modelCoverageContext(m).disciplineOf(note)).toBe("mechanical");
+  });
+
+  it("follows the current sheet number when its explicit discipline is cleared", () => {
+    b.ok({ type: "set_sheet_properties", sheetId: "sheet", discipline: null });
+    expect(queryElements(b.head, { ids: [note.id], discipline: "electrical" }).total).toBe(1);
+  });
+
+  it("preserves markups, view notes, unavailable owners and independent assignments", () => {
+    expect(inspectNetwork(m, "review")?.element.area).toBe("project|documents|documentation");
+    expect(inspectNetwork(m, "note-view")?.element.area).toBe("project|documents|structure");
+    const partial = { ...m, elements: { [note.id]: note } };
+    expect(inspectNetwork(partial, note.id)?.element.area).toBe("project|documents|mechanical");
+    const assigned = { ...note, partition: { ...partitionOf(note), discipline: "civil" } };
+    const changed = { ...m, elements: { ...m.elements, [note.id]: assigned } };
+    expect(inspectNetwork(changed, note.id)?.element.area).toBe("project|documents|civil");
   });
 });
 

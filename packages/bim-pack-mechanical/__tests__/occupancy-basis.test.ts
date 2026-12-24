@@ -71,6 +71,13 @@ describe("a room's people beside the table's count", () => {
     expect(table(model(gym({ occupants: 35 }))).filter((l) => l.startsWith("["))).toEqual([]);
     expect(table(model(gym({ occupants: 35 })))).toEqual(table(model(gym())));
   });
+
+  it("prints no footnote for a typed 0 in a room whose use has no density, and one for anyone counted there", () => {
+    const closets = (occupants: number) => table(model(...["toilet_public", "storage", "corridor"].map((use, i) => space(`r${i}`, `11${i}`, use, use, 10, 10, { occupants }))));
+    expect(closets(0).filter((l) => l.startsWith("["))).toEqual([]);
+    expect(closets(0).find((l) => l.startsWith("111 "))).toMatch(/\| 100 ft² \| 0 \|/);
+    expect(closets(2).filter((l) => /^\[\d\] 11\d .*2 people entered\. The table gives no occupant density/.test(l))).toHaveLength(3);
+  });
 });
 
 describe("the check for a count below the table", () => {

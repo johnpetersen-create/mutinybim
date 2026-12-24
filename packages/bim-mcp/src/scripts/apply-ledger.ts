@@ -27,6 +27,11 @@ import type { ToolResult } from "../host";
  * arguments again join the render and then read the run's answer, once. While
  * a call waits, render progress goes to the client as MCP progress
  * notifications when it sent a progressToken.
+ *
+ * A run's answer is read only by the calls waiting on it. When every one of
+ * them has left and none came back within `ABANDONED_AFTER_MS`, the run is
+ * told to stop (`abandonedRunSignal`), unless it already answered pending.
+ * An apply is never told: it may still save.
  */
 
 /** How long an apply works before it answers pending: well under the 60 s an MCP client waits by default. */
@@ -34,6 +39,8 @@ export const APPLY_ANSWER_MS = 40_000;
 /** Applies one tool server tracks at once (a running one may be waiting up to the host's approval window). */
 export const MAX_RUNNING_APPLIES = 256;
 const MAX_ENDED = 256;
+/** How long a run goes on with nobody waiting: a client that gave up often sends the same call again, and joins it. */
+export const ABANDONED_AFTER_MS = 30_000;
 /** How long an ended apply that answered pending can still be read. */
 const ENDED_KEEP_MS = 24 * 60 * 60_000;
 
@@ -81,6 +88,10 @@ interface Running {
   /** Settles once this call may answer pending (an apply at once; a run once a render or a print starts). */
   readonly pendable: Promise<void>;
   readonly markPendable: () => void;
+  /** Calls whose client is still there to read the answer. */
+  waiting: number;
+  alone: ReturnType<typeof setTimeout> | undefined;
+  readonly abandoned: AbortController;
 }
 
 const current = new AsyncLocalStorage<Running>();
@@ -88,6 +99,11 @@ const current = new AsyncLocalStorage<Running>();
 export function pinApplyAccess(access: ApplyAccess): void {
   const running = current.getStore();
   if (running) running.access ??= access;
+}
+
+/** Inside a run: aborted once nobody waits for its answer any more. */
+export function abandonedRunSignal(): AbortSignal | undefined {
+  return current.getStore()?.abandoned.signal;
 }
 
 /** The call also read questions on these lines: a replay needs them readable too. */
@@ -150,6 +166,8 @@ export interface ApplyCall {
   readonly key: string;
   readonly callerId: string;
   readonly extra: unknown;
+  /** Aborts when this call's client can no longer read an answer. Absent: it is taken to be there. */
+  readonly left?: AbortSignal | undefined;
   readonly modelId: string | undefined;
   /** The apply itself, run once. */
   readonly work: () => Promise<ToolResult>;
@@ -328,6 +346,26 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     }
   };
 
+  /** This call waits on the run until its client leaves. */
+  function attend(call: ApplyCall, entry: Running): void {
+    if (tool === "bim_apply_output") return;
+    entry.waiting += 1;
+    clearTimeout(entry.alone);
+    const leave = () => {
+      entry.waiting -= 1;
+      if (entry.waiting > 0 || running.get(call.key) !== entry) return;
+      entry.alone = setTimeout(() => {
+        if (entry.answeredPending || running.get(call.key) !== entry) return;
+        // The same call sent later starts again: it must not join a run that is stopping.
+        running.delete(call.key);
+        entry.abandoned.abort(new Error("Stopped: nobody was waiting for the answer any more"));
+      }, ABANDONED_AFTER_MS);
+      entry.alone.unref?.();
+    };
+    if (call.left?.aborted) leave();
+    else call.left?.addEventListener("abort", leave, { once: true });
+  }
+
   async function shown(call: ApplyCall, access: ApplyAccess | undefined, result: ToolResult, applyId?: string, budgetMs = APPLY_ANSWER_MS): Promise<ToolResult> {
     const kept = ended.get(call.key);
     let allowed: ReplayAllowed = false;
@@ -393,6 +431,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
       const joined = running.get(call.key);
       if (joined) {
         if (joined.callerId !== call.callerId) return refusedReplay("unknown");
+        attend(call, joined);
         // Concurrent callers share the initial wait. Only shorten polls once
         // a pending answer has actually been sent, or an ordinary concurrent
         // save would enter the pending cache after just one second.
@@ -418,6 +457,9 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         listeners: new Set(),
         pendable: pendable.promise,
         markPendable: () => pendable.resolve(),
+        waiting: 0,
+        alone: undefined,
+        abandoned: new AbortController(),
       };
       entry.done = current.run(entry, async () => {
         try {
@@ -427,8 +469,10 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         }
       });
       running.set(call.key, entry);
+      attend(call, entry);
       void entry.done.then(async (result) => {
-        running.delete(call.key);
+        clearTimeout(entry.alone);
+        if (running.get(call.key) === entry) running.delete(call.key);
         const { answeredPending } = entry;
         if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result, call) || receiptOf(result).exported_files !== undefined)) return;
         ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id });

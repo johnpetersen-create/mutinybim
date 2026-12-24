@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SYSTEM_KINDS, inheritedDuctDesign, type ModelState } from "@permitzip/bim-kernel";
+import { SYSTEM_KINDS, inheritedDuctDesign, segmentsKeepingStoredFlow, type ModelState } from "@permitzip/bim-kernel";
 import { sizingCriteriaFor, suggestDuctSize } from "./duct-sizing";
 import type { MechanicalPackRead } from "../agent-tools";
 
@@ -36,6 +36,7 @@ function ductSizeRead(model: ModelState, input: unknown) {
   const kind = system?.systemKind ?? a.system_kind ?? "supply_air";
   const design = system?.design ?? (a.system_kind ? inheritedDuctDesign(model, { systemKind: a.system_kind }) : undefined);
   const insulation = seg ? seg.insulation : design?.insulation;
+  if (a.cfm === undefined && seg && segmentsKeepingStoredFlow(model, [seg.id]).length > 0) return { refused: `this script read only part of the system ${seg.id} is on, so what it carries isn't known. Add "run_segment", "run_fitting" and "part" to reads.kinds and run it on the whole model, or give cfm.` };
   const cfm = a.cfm ?? (seg && seg.flow > 0 ? seg.flow : undefined);
   if (cfm === undefined) return { refused: seg ? `${seg.id} carries no air yet; give cfm.` : "Give cfm, or element_id of a segment that carries air." };
   const base = sizingCriteriaFor(kind, design);

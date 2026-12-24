@@ -116,6 +116,7 @@ beforeAll(async () => {
 }, 180_000);
 afterEach(() => jest.restoreAllMocks());
 afterAll(async () => {
+  runner.dispose();
   await app.close();
   await rm(dataDir, { recursive: true, force: true });
 });
@@ -136,12 +137,14 @@ test("the health probe is answered while a save is being checked", async () => {
     const args = await preview(client, renameLevel);
     const order: string[] = [];
     app.server.on("request", (req) => { if (req.url === "/healthz") order.push("healthz"); });
-    const build = LintEngine.prototype.build;
-    jest.spyOn(LintEngine.prototype, "build").mockImplementation(function (this: LintEngine, ...given) {
+    const build = LintEngine.prototype.buildSteps;
+    jest.spyOn(LintEngine.prototype, "buildSteps").mockImplementation(function* (this: LintEngine, ...given) {
       order.push(`index ${given[0].revision}`);
       // The probe arrives while the thread is busy with this step.
       probe.write(`GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
-      return build.apply(this, given);
+      // As long as a real model takes.
+      for (const until = performance.now() + 20; performance.now() < until;);
+      yield* build.apply(this, given);
     });
     const saved = await call(client, "bim_apply_output", args);
     expect(saved).toMatchObject({ status: "saved", verification: { landed: { changed: 1 } } });
@@ -164,7 +167,7 @@ test("an apply sent again reads the saved result, and a restart never lands it t
   expect(saved).toMatchObject({ status: "saved" });
 
   const run = jest.spyOn(runner, "run");
-  const build = jest.spyOn(LintEngine.prototype, "build");
+  const build = jest.spyOn(LintEngine.prototype, "buildSteps");
   expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "saved", revision: saved.revision });
   await client.close();
   const again = await connect(token);

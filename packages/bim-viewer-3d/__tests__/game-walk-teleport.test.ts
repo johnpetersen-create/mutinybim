@@ -29,6 +29,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
   const massingGroup = new THREE.Group();
 
   const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
+  const walkPlay = { stop: jest.fn() };
   const fragments = { update: jest.fn(async () => {}) };
   Object.assign(viewer, {
     mode: "3d",
@@ -48,6 +49,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
     walkOn: false,
     walkListeners: new Set(),
     gameWalk: new GameWalkController(),
+    walkPlay,
     gameWalkOn: false,
     pendingTeleport: null,
     gameWalkListeners: new Set(),
@@ -72,13 +74,13 @@ function viewerRig(floorMesh: THREE.Mesh) {
   void controls.setLookAt(20, 15, 20, 0, 0, 0, false);
   controls.update(0);
 
-  return { viewer, controls, perspective, gameWalk: viewer["gameWalk"] as GameWalkController };
+  return { viewer, controls, perspective, walkPlay, gameWalk: viewer["gameWalk"] as GameWalkController };
 }
 
 describe("walk mode teleportCamera (#903)", () => {
   it("keeps gameWalkOn true and controls disabled when teleportCamera is called while walking", () => {
     const floor = makeFloorMesh(20, 20, 0, 0, 0);
-    const { viewer, controls, perspective, gameWalk } = viewerRig(floor);
+    const { viewer, controls, perspective, walkPlay, gameWalk } = viewerRig(floor);
     const events: boolean[] = [];
     viewer.onGameWalkChange((active) => events.push(active));
 
@@ -99,7 +101,9 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.y).toBeCloseTo(1.65, 2);
     expect(perspective.position.z).toBeCloseTo(-2, 3);
 
+    expect(walkPlay.stop).not.toHaveBeenCalled();
     viewer.setGameWalk(false);
+    expect(walkPlay.stop).toHaveBeenCalledTimes(1);
     expect(viewer.gameWalking()).toBe(false);
     expect(gameWalk.isActive()).toBe(false);
     expect(controls.enabled).toBe(true);

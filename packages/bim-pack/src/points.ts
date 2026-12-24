@@ -137,6 +137,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     PARAMETER_SET_POINT,
     (items, set, packId) => [
       ...items.flatMap((s) => s.parameters.flatMap((p) => (p.key.startsWith(`${packId}.`) ? [] : [`parameter ${p.key} (in ${s.id}) must start with "${packId}."`]))),
+      ...items.flatMap((s) => s.parameters.flatMap((p) => (p.yieldsTo === undefined || (p.yieldsTo !== p.key && items.some((o) => o.parameters.some((q) => q.key === p.yieldsTo))) ? [] : [`parameter ${p.key} (in ${s.id}) yields to "${p.yieldsTo}", which isn't another parameter of this add-on`]))),
       ...caught("Parameter sets", () => withPackParameters(fieldProviderRegistry(), set)),
     ],
     null,

@@ -23,6 +23,7 @@ import { DRAFTING_GRID_MM, snapPoint, wallsNear, type Snap } from './tools/snap'
 import { toolTypeFor } from './tools/tool-types'
 import { linkedReferenceWords, linkedSnapNear } from '../linked-reference/linked-reference-store'
 import { useLinkedReferenceState } from '../linked-reference/use-linked-reference'
+import { typingInField } from '../input/typing-in-field'
 
 /** How near (screen pixels) the pointer must come to snap. */
 const SNAP_PX = 12
@@ -76,11 +77,6 @@ function faceFor(model: ModelState, levelId: string, p: Vec2, room: boolean): Fa
 }
 
 const TOOL_KEYS: ReadonlySet<string> = new Set(['Escape', 'Enter', 'Backspace', 'Tab', ' ', 'u', 'U', 'h', 'H', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.'])
-
-/** Typing in a field (a dialog, the inspector) never drives the tool. */
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-}
 
 /**
  * The Architecture workflow, mounted over the canvas: the armed tool's

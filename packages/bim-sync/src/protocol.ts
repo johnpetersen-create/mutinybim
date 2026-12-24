@@ -10,10 +10,13 @@ import { lineageClientMessageSchemas, type LineageServerMessage } from "./lineag
 /** One change to the shared walkthrough, never a command to a building system. */
 const walkInteractionSchema = z.object({
   id: z.string().trim().min(1).max(200),
-  kind: z.enum(["door", "thermostat"]),
+  kind: z.enum(["door", "thermostat", "part"]),
+  /** For a part: which of its interactions. `value` is the state it goes to. */
+  use: z.string().min(1).max(64).optional(),
   value: z.number().finite(),
   seq: z.number().int().nonnegative(),
-}).refine(a => a.kind === "door" ? a.value === 0 || a.value === 1 : a.value >= 32 && a.value <= 120);
+}).refine(a => a.kind === "part" ? a.use !== undefined && Number.isInteger(a.value) && a.value >= 0 && a.value < 128
+  : a.kind === "door" ? a.value === 0 || a.value === 1 : a.value >= 32 && a.value <= 120);
 export type WalkInteraction = z.infer<typeof walkInteractionSchema>;
 
 /** Ephemeral activity: never persisted, never a model edit. */

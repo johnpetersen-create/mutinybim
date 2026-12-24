@@ -101,11 +101,13 @@ test("whatever changes the picture is drawn in the next frame, and every frame f
 
 test("walking, a realistic picture getting better and a link being toned are never slowed", () => {
   const render = jest.fn(() => true);
-  const walking = idleViewer({ gameWalkOn: true, gameWalk: { step: () => false } });
+  const step = jest.fn(() => false);
+  const walking = idleViewer({ gameWalkOn: true, gameWalk: { step: () => false }, walkPlay: { step } });
   const realistic = idleViewer({ visualStyle: "realistic", realisticStyle: {}, activeBackend: { render } });
   Object.assign(realistic.view, { renderer: { render: noop, info: { reset: noop }, getPixelRatio: () => 1 } });
   const toning = idleViewer({ referenceMaterialFrames: 1000 });
   expect(walking.run(6_000)).toEqual({ drawn: 360, frames: 360 });
+  expect(step).toHaveBeenCalledTimes(360);
   expect(toning.run(6_000)).toEqual({ drawn: 360, frames: 360 });
   realistic.run(6_000);
   expect(render).toHaveBeenCalledTimes(360);

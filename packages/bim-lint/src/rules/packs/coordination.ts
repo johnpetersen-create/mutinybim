@@ -10,6 +10,7 @@ import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, partAp
 import { FIT_SLACK_MM, fitInStudSpace, studOverrunWords, withinWallHeights, type StudOverrun } from "../../stud-space";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
+import { finish, type Steps } from "../../turns";
 import { linkedDrawingRules } from "./linked-drawings";
 import { bearsOnThisWall } from "./footprint";
 import { bearingContact } from "./bearing-contact";
@@ -507,6 +508,11 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
 
 /** Every body `el` comes within clearance of, measured once per element per run. */
 export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
+  return finish(pairSteps(ctx, el));
+}
+
+/** `pairsOf`, a solid or a pair at a time: one element can have a hundred detailed neighbors. */
+function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
   let byEl = cache.get(ctx);
   if (!byEl) {
     byEl = new Map();
@@ -560,6 +566,13 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
     const gap = boxGap(body.box, other.box);
     if (gap > 0 && (gap >= clearanceMm || linkedContact(el, other))) continue;
     const known = ctx.measured(body.key, other.key, far);
+    if (!known) {
+      yield;
+      body.pieces();
+      yield;
+      other.pieces();
+      yield;
+    }
     // The native slab must be the second body so its cutouts are respected.
     const measure = known ?? (checkDeck ? measureNeighbor(ctx, other, body, far) : measureNeighbor(ctx, body, other, far));
     if (!known) ctx.remember(body.key, other.key, far, measure);
@@ -962,6 +975,7 @@ export const coordinationRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["run_segment", "run_fitting", "part", "duct_segment", "equipment", "slab", "component", "beam"],
     pairObstacles: { kinds: ["slab", "component", "beam"] },
+    prepare: pairSteps,
     run: (ctx, el) => {
       hardOrSelf(ctx, el, false);
       framingThroughShell(ctx, el, solidInWallOpening);
@@ -975,6 +989,7 @@ export const coordinationRules: readonly RuleDef[] = [
     title: "A run passes through a wall opening or a floor slab: it needs a sleeve and a seal",
     scope: "element",
     kinds: ["run_segment"],
+    prepare: pairSteps,
     run: (ctx, el) => {
       if (el.kind !== "run_segment") return;
       const a = ctx.name(el.id);
@@ -1007,6 +1022,7 @@ export const coordinationRules: readonly RuleDef[] = [
     title: "A run crosses another run of the same system",
     scope: "element",
     kinds: ["run_segment", "run_fitting"],
+    prepare: pairSteps,
     run: (ctx, el) => hardOrSelf(ctx, el, true),
   },
   {
@@ -1018,6 +1034,7 @@ export const coordinationRules: readonly RuleDef[] = [
     title: "Closer than the clearance distance",
     scope: "element",
     kinds: ["run_segment", "run_fitting", "part", "duct_segment", "equipment"],
+    prepare: pairSteps,
     run: (ctx, el) => {
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       const units = unitSystemOf(ctx.model);

@@ -455,7 +455,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
     }
     for (const o of sheetViewportOverhangs(model, sheetId)) {
       const vp = model.elements[o.viewportId];
-      const at = vp?.kind === "viewport" ? round(vp.center) : { x: 0, y: 0 };
+      const at = round(o.at ?? (vp?.kind === "viewport" ? vp.center : { x: 0, y: 0 }));
       findings.push({ kind: "viewport_overhang", ids: [o.viewportId, o.viewId], at, viewId: o.viewId, message: o.message });
     }
     for (const o of sheetViewportOverlaps(model, sheetId)) {

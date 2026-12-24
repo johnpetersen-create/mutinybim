@@ -44,6 +44,9 @@ import {
   type PartHostingMode,
   type PartModel2,
   type PartModel3,
+  type InteractionState,
+  type InteractionTrigger,
+  type PartInteraction,
   type PartPosition,
   type PartProfile,
   type PartSymbol,
@@ -1040,6 +1043,26 @@ export interface PartHeadroom {
   readonly summary: string;
 }
 
+/** What a person can do with a part while walking (`PartBuilder.interaction`). */
+export interface PartInteractionSpec {
+  readonly id: string;
+  /** What the person uses, as the prompt names it: "Panel door". */
+  readonly name: string;
+  /** `use`: they face it and press E. `stand`: their feet come down on it. `signal`: a part with the same link value was used. */
+  readonly trigger: InteractionTrigger;
+  /** The one body this is about. Absent: any of the part. */
+  readonly body?: string;
+  /** Where the part goes, in order. Each use moves to the next. */
+  readonly states?: InteractionState[];
+  readonly seconds?: number;
+  /** It goes back to the first state by itself, this long after arriving. */
+  readonly returnAfterSeconds?: number;
+  /** Throws a person standing on it this high. */
+  readonly bounce?: Length;
+  /** The text parameter whose value links it to other parts. */
+  readonly signal?: string;
+}
+
 export class PartBuilder {
   private readonly typeParams: ParamDef[] = [];
   private readonly instanceParams: ParamDef[] = [];
@@ -1055,6 +1078,7 @@ export class PartBuilder {
   private motion: Mechanism | undefined;
   private tableCurves: PartTypeDefinition["curves"];
   private readonly positions: PartPosition[] = [];
+  private interactions: PartInteraction[] | undefined;
   private readonly datumFrames: NonNullable<PartTypeDefinition["datumFrames"]> = [];
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
@@ -1079,6 +1103,26 @@ export class PartBuilder {
   /** A named parked pose or a travel driven by one instance parameter. */
   position(spec: Omit<PartPosition, "envelopes"> & { envelopes?: PartPosition["envelopes"] }): this {
     this.positions.push({ ...spec, envelopes: spec.envelopes ?? [] });
+    return this;
+  }
+
+  /**
+   * What a person can do with the part while walking through the model: open
+   * it, press it, stand on it. States move the part's joints, so give it a
+   * `mechanism` first. Using a part never edits the model. A part with parked
+   * positions can be used between them without this; `still` stops that.
+   */
+  interaction(spec: PartInteractionSpec): this {
+    const { bounce, ...stored } = spec;
+    const bounceMm = bounce === undefined ? undefined : mm(bounce, "Bounce");
+    if (bounceMm !== undefined && typeof bounceMm !== "number") throw new PartBuildError("A bounce is a fixed height, not a parameter.");
+    (this.interactions ??= []).push({ ...stored, ...(bounceMm !== undefined ? { bounceMm } : {}) });
+    return this;
+  }
+
+  /** Nobody can use this part while walking, whatever positions it has. */
+  still(): this {
+    this.interactions = [];
     return this;
   }
 
@@ -2072,6 +2116,7 @@ export class PartBuilder {
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
       ...(this.positions.length > 0 ? { positions: [...this.positions] } : {}),
+      ...(this.interactions ? { interactions: [...this.interactions] } : {}),
       ...(this.datumFrames.length > 0 ? { datumFrames: [...this.datumFrames] } : {}),
     });
   };

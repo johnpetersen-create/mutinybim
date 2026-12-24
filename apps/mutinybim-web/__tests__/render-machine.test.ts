@@ -117,7 +117,8 @@ describe("the render machine's own process", () => {
 });
 
 describe("a script's render on the hosted app's render machine", () => {
-  const scripts = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT }));
+  const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
+  const scripts = localScripts(runner);
   let dataDir = "";
   let app: App | null = null;
   let base = "";
@@ -130,7 +131,10 @@ describe("a script's render on the hosted app's render machine", () => {
       if (/^job \S+ done in /.test(line)) renders += 1;
     } });
   });
-  afterAll(() => machine.close());
+  afterAll(async () => {
+    runner.dispose();
+    await machine.close();
+  });
 
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-web-render-machine-"));

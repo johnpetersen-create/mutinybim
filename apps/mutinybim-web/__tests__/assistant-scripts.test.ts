@@ -56,7 +56,9 @@ import { localScripts, type HostedScripts } from "../src/script-sandbox";
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
 const EDIT_FAMILY = toolFamily("bim_create_level") ?? "";
-const scripts: HostedScripts = localScripts(new LocalScriptRunner({ repoRoot: REPO_ROOT }));
+const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
+const scripts: HostedScripts = localScripts(runner);
+afterAll(() => runner.dispose());
 
 let dataDir = "";
 let port = 0;

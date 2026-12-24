@@ -7,6 +7,7 @@ import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/reg
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
 import { elementName, elementShape, isSweptElbow, openingVoidBox } from "./shapes";
+import { finish, inPacksOf, type Steps } from "./turns";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
 
 /** Keep the common no-demolition fast path shared by clash pairs and placement queries.
@@ -196,25 +197,16 @@ export class LintEngine {
 
   /** Index every element (cold). */
   build(model: ModelState, linked: readonly LinkedModelIndex[] = this.linkedModels): void {
-    this.current = model;
-    const state = new IndexState(model.elements);
-    this.state = state;
-    this.linkedModels = linked;
-    withDefaultModelStatePacks(model, () => state.bulkLoad(() => {
-      state.buildAll();
-      state.setLinked(linked);
-    }));
+    finish(this.buildSteps(model, linked));
   }
 
-  /** `build` without linked models, in small steps. The engine keeps what it had read until the last one. */
-  *buildSteps(model: ModelState): Generator<void, void> {
+  /** `build` in small steps. The engine keeps what it had read until the last one. */
+  *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = []): Steps<void> {
     const state = new IndexState(model.elements);
-    const steps = state.buildSteps();
-    // Each step enters the model's own add-on set: other models are read in the pauses.
-    while (!withDefaultModelStatePacks(model, () => steps.next()).done) yield;
+    yield* inPacksOf(model, state.buildSteps(linked));
     this.current = model;
     this.state = state;
-    this.linkedModels = [];
+    this.linkedModels = linked;
   }
 
   /** Replace the linked models' read-only elements. */
@@ -352,13 +344,18 @@ export class LintEngine {
 
   /** Findings for one scope, at the revision the engine holds. Sorted: errors first, then by id. */
   run(scope: LintScope, given: LintRunOptions): Finding[] {
+    return finish(this.runSteps(scope, given));
+  }
+
+  /** `run` in small steps, for a caller that must let other work in between. Don't move the engine to another model before the last one. */
+  *runSteps(scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
     const state = this.state;
     const model = this.current;
     if (!state || !model) throw new Error("The lint engine has not read a model yet");
-    return withDefaultModelStatePacks(model, () => this.runModel(model, state, scope, given));
+    return yield* inPacksOf(model, this.runModel(model, state, scope, given));
   }
 
-  private runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Finding[] {
+  private *runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
     const config = effectiveLintConfig(model, given.config);
     const opts = config === given.config ? given : { ...given, config };
@@ -425,8 +422,12 @@ export class LintEngine {
     for (const id of ids) {
       const el = inScope.get(id);
       if (!el) continue;
-      for (const r of rulesHere(id, el.kind)) r.run(ctx, el);
+      for (const r of rulesHere(id, el.kind)) {
+        if (r.prepare) yield* r.prepare(ctx, el);
+        r.run(ctx, el);
+      }
       tick();
+      yield;
     }
     if (inScope.size > 0) tick();
 
@@ -443,6 +444,7 @@ export class LintEngine {
         const owner = model.elements[id];
         if (owner) for (const r of zoneRules) if (r.kinds?.some(kind => kind === owner.kind)) r.run(ctx, owner);
         tick();
+        yield;
       }
     }
 
@@ -461,6 +463,7 @@ export class LintEngine {
         for (const el of targets) {
           if (ran.has(el.id) || !rulesHere(el.id, el.kind).includes(r)) continue;
           r.run(ctx, el);
+          yield;
         }
         tick();
       }
@@ -477,7 +480,10 @@ export class LintEngine {
       for (const id of [...systems].sort()) {
         const sys = model.elements[id];
         if (!sys) continue;
-        for (const r of systemRules) r.run(ctx, sys);
+        for (const r of systemRules) {
+          r.run(ctx, sys);
+          yield;
+        }
         tick();
       }
     }
@@ -492,6 +498,7 @@ export class LintEngine {
           if (r.kinds && !r.kinds.includes(el.kind)) continue;
           if (r.documentTarget && !r.documentTarget(model, el)) continue;
           r.run(ctx, el);
+          yield;
         }
         tick();
       }
@@ -502,7 +509,11 @@ export class LintEngine {
       for (const id of scope.changed) {
         const el = model.elements[id];
         if (!el) continue;
-        for (const r of editRules) if (!r.kinds || r.kinds.includes(el.kind)) r.run(ctx, el);
+        for (const r of editRules) {
+          if (r.kinds && !r.kinds.includes(el.kind)) continue;
+          r.run(ctx, el);
+          yield;
+        }
       }
     }
 
@@ -522,21 +533,26 @@ export class LintEngine {
    * readers that depend on them), never the span between scattered ids.
    */
   check(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
-    const model = this.current;
-    if (!model) throw new Error("The lint engine has not read a model yet");
-    return withDefaultModelStatePacks(model, () => this.checkModel(model, opts));
+    return finish(this.checkSteps(opts));
   }
 
-  private checkModel(model: ModelState, opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
+  /** `check` in small steps, on the same terms as `runSteps`. */
+  *checkSteps(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Steps<Finding[]> {
+    const model = this.current;
+    if (!model) throw new Error("The lint engine has not read a model yet");
+    return yield* inPacksOf(model, this.checkModel(model, opts));
+  }
+
+  private *checkModel(model: ModelState, opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Steps<Finding[]> {
     if (opts.ids && opts.ids.length > 0) {
       // Each element's own neighbourhood: one box around scattered ids would scope the span between them.
       const radiusMm = opts.config.scope_radius_ft * MM_PER_FT;
       const ids = [...new Set(opts.ids)];
       const boxes = this.boxesIn(model, ids);
       const regions = boxes.map((b) => growAabb(b, radiusMm));
-      return this.run({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
+      return yield* this.runSteps({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
     }
-    const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
+    const all = yield* this.runSteps({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
     const level = opts.level;
     return all.filter((f) => findingOnLevel(f, model, level));
