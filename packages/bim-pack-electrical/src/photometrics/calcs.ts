@@ -349,7 +349,7 @@ const CITE_IES_RP8_RP20: Citation = {
   code: "IES RP-8 / RP-20 & IES/IDA MLO",
   edition: "2022",
   clause: "Parking Facility Illuminance & LZ-2/LZ-3 Property-Line Trespass",
-  text: "IES RP-8 / RP-20 (parking illuminance & uniformity) & IES/IDA Model Lighting Ordinance (property-line spill ≤ 0.5 fc) — needs licensed electrical/civil review",
+  text: "IES RP-8 / RP-20 (parking illuminance & uniformity) & IES/IDA Model Lighting Ordinance (property-line spill ≤ 0.5 fc); check the adopted ordinance",
 };
 
 const exteriorCustomZoneSchema = z
@@ -440,7 +440,7 @@ export const photometricsSiteCalc = defineCalc({
     }
     issues.push({
       severity: "info",
-      message: "Needs licensed review: exterior parking illuminance, BUG ratings, and municipal light-trespass limits must be verified by a licensed electrical/civil engineer.",
+      message: "Preliminary: check parking illuminance, BUG ratings and light-trespass limits against the local ordinance.",
       cite: [CITE_IES_RP8_RP20],
     });
 

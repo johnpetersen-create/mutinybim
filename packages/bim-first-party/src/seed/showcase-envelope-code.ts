@@ -107,7 +107,7 @@ export function showcaseEnvelopeCodeSheet(model: ModelState, architecture: Categ
         { runs: [{ text: stuccoWords }] },
         { runs: [{ text: `Sources: ${basis.clauses.opaque}; ${basis.clauses.fenestration}. Mass walls are those of at least 35 lb/ft² or heat capacity above 7 Btu/ft²·°F (C402.2.2).` }] },
         { runs: [{ text: "Run the envelope-code-check-1a example for a worked unit. Use mechanical.envelopeSchedule for the model and thermal.envelopeCodeLimits for the reference values." }] },
-        { runs: [{ text: "Values transcribed from the published IECC 2021 tables for review by a licensed professional against the edition and amendments the authority having jurisdiction adopted. The Florida Building Code, Energy Conservation is not encoded." }] },
+        { runs: [{ text: "Values transcribed from the published IECC 2021 tables. Check them against the edition and amendments the authority having jurisdiction adopted. The Florida Building Code, Energy Conservation is not encoded." }] },
       ],
     },
     ...ENVELOPE_CODE_PLANS.flatMap((v) => [

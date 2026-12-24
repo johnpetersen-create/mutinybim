@@ -229,6 +229,34 @@ export function ceilingsOnLevel(elements: Elements, levelId: ElementId): Ceiling
   return out;
 }
 
+/** A line over more cells than this asks for every ceiling on its level instead. */
+const MAX_LINE_CELLS = 2048;
+
+/** The ceilings on a level whose cells a straight line of some width passes, each once: a superset of those over or under it. */
+export function ceilingsAlong(elements: Elements, levelId: ElementId, start: Vec2, end: Vec2, halfWidthMm: number): Ceiling[] {
+  const lvl = indexOf(elements).levels.get(levelId);
+  if (!lvl) return [];
+  const steps = Math.max(1, Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) / GRID_MM));
+  const cell = (v: number) => Math.floor(v / GRID_MM);
+  if (steps * (2 + (2 * halfWidthMm) / GRID_MM) ** 2 > MAX_LINE_CELLS) return ceilingsOnLevel(elements, levelId);
+  const ids = new Set<ElementId>(lvl.wide);
+  for (let i = 0; i < steps; i++) {
+    const a = { x: start.x + ((end.x - start.x) * i) / steps, y: start.y + ((end.y - start.y) * i) / steps };
+    const b = { x: start.x + ((end.x - start.x) * (i + 1)) / steps, y: start.y + ((end.y - start.y) * (i + 1)) / steps };
+    for (let x = cell(Math.min(a.x, b.x) - halfWidthMm); x <= cell(Math.max(a.x, b.x) + halfWidthMm); x++) {
+      for (let y = cell(Math.min(a.y, b.y) - halfWidthMm); y <= cell(Math.max(a.y, b.y) + halfWidthMm); y++) {
+        for (const id of lvl.cells.get(cellKey(x, y)) ?? []) ids.add(id);
+      }
+    }
+  }
+  const out: Ceiling[] = [];
+  for (const id of ids) {
+    const c = elements[id];
+    if (isCeiling(c) && c.levelId === levelId) out.push(c);
+  }
+  return out;
+}
+
 /** Test seam: how many times an index was built from scratch (carried revisions don't count). */
 export function ceilingIndexBuilds(): number {
   return builds;

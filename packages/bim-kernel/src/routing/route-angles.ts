@@ -1,3 +1,4 @@
+import { activeServiceRegistry, serviceById } from "../services/registry";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { SystemKind } from "../parts";
 import type { Vec2 } from "../types";
@@ -316,9 +317,18 @@ export function legalRunAngles(input: RunAngleConstraintsInput): LegalRunAngles 
   return { ...base, headingsDeg: shiftHeadings(base.headingsDeg, frame), workFrameDeg: frame };
 }
 
+export function arbitraryPipeHeadings(domain: RunDomain, systemKind?: SystemKind): boolean {
+  return domain === "pipe" && !!systemKind && serviceById(systemKind, activeServiceRegistry())?.arbitraryPipeHeadings === true;
+}
+
 function modelAxisRunAngles(input: RunAngleConstraintsInput): LegalRunAngles {
   if (input.domain === "profile") return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: [90],
     planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: 90 };
+  if (arbitraryPipeHeadings(input.domain, input.systemKind)) {
+    const turns = input.discreteTurnAngles ?? pipeTurnAngles(input.systemKind, input.size?.shape === "pipe" ? input.size : undefined);
+    return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: turns,
+      planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: Math.max(...turns, 90) };
+  }
   if (input.discreteTurnAngles && input.discreteTurnAngles.length > 0) {
     const turns = [...new Set(input.discreteTurnAngles.filter((a) => Number.isFinite(a) && a > 0 && a <= 180))].sort((a, b) => a - b);
     if (turns.length > 0) {

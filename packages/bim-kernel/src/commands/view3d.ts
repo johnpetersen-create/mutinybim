@@ -14,7 +14,6 @@ import {
   boxPlanRect,
   boxTurnedTo,
   camera3dSchema,
-  walkProfileSchema,
   walkCourseSchema,
   cameraLookingFrom,
   cropBox3dSchema,
@@ -24,11 +23,13 @@ import {
   modelAabb,
   normalizeBox,
   viewCropBox3d,
+  walkerWriteRefusal,
   workingViewOf,
   type Aabb3,
   type CropBox3d,
   type View3dCamera,
 } from "../view3d";
+import { walkProfileSchema } from "../walk/body";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { lockedViewWords } from "../annotation/anchor3d";
@@ -190,6 +191,8 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
       }
       if (command.cropBox && command.fit) fail("Send a crop box or ask to fit it, not both.", [command.viewId]);
       if (command.camera && (command.lookFrom || command.fovDeg !== undefined)) fail("Send a camera or say where to look from, not both.", [command.viewId]);
+      const unread = walkerWriteRefusal(command, undefined, peerReads);
+      if (unread) fail(unread, [command.viewId]);
       if (hidesLinkedElements(command.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [command.viewId]);
       const box = command.cropBox
         ? normalizeBox(command.cropBox)
@@ -216,6 +219,8 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     case "set_3d_view_camera": {
       const view = threeD(ctx, command.viewId);
       refuseLocked(ctx, view, "camera");
+      const unread = walkerWriteRefusal(command, view.props, peerReads);
+      if (unread) fail(unread, [view.id]);
       const camera = roundCamera(command.camera);
       const { walkProfile: prior, walkCourse: priorCourse, ...rest } = view.props ?? {};
       const walkCourse = command.walkCourse === undefined ? priorCourse : command.walkCourse;

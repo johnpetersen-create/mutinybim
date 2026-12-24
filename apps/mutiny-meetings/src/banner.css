@@ -1,0 +1,66 @@
+#eyebrow {
+  display: block;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--mutiny-text);
+}
+.banner-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.banner-preview svg {
+  width: 32px;
+  height: 22px;
+  flex: none;
+}
+.banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.banner-text strong {
+  display: block;
+  font: var(--mutiny-heading-weight) 1.1rem/1.2 var(--mutiny-font-heading);
+}
+.banner-text small {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: var(--mutiny-muted);
+}
+.banner-preview button {
+  border: 1px solid var(--mutiny-control-border);
+  border-radius: var(--mutiny-radius);
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+#banner-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  gap: 12px;
+  margin-top: 16px;
+  border-bottom: 1px solid var(--mutiny-border);
+  padding-bottom: 16px;
+}
+#banner-fields[hidden] {
+  display: none;
+}
+.banner-field:last-child {
+  grid-column: 1 / -1;
+}
+.banner-field label {
+  margin-bottom: 5px;
+}
+.banner-field input {
+  width: 100%;
+  height: 38px;
+  padding: 4px 8px;
+  font-size: 1rem;
+  border-radius: var(--mutiny-radius);
+}
+#banner-accent {
+  padding: 2px;
+  cursor: pointer;
+}

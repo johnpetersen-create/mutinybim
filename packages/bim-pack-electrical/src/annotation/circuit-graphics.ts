@@ -3,6 +3,7 @@ import {
   clipSegment,
   copyPoint,
   copyText,
+  drawPartSymbol,
   organizationOf,
   partPlanOutline,
   partToWorld,
@@ -15,6 +16,7 @@ import {
   type GroupEntry,
   type ModelState,
   type PartInstance,
+  type PartLabelBox,
   type PlanOutline,
   type Primitive,
   type ServiceLink,
@@ -28,7 +30,7 @@ import { roundWireCorners } from "./wire-corners";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
-import { readControlProtocol, readSwitchLeg } from "../controls/values";
+import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
   HASH_MARK_STYLES,
@@ -83,6 +85,7 @@ export interface ResolvedCircuitGraphics {
   readonly style: CircuitGraphicStyle;
   readonly chamferRadiusMm?: number;
   readonly showCircuits: boolean;
+  readonly showSwitchedFixturePower: boolean;
   readonly homeRuns: boolean;
   readonly switchLegs: boolean;
   readonly switchLegLabels: boolean;
@@ -110,7 +113,8 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
     ...(style === "chamfered" && p.chamferRadiusMm !== undefined && Number.isFinite(p.chamferRadiusMm) && p.chamferRadiusMm > 0
       ? { chamferRadiusMm: p.chamferRadiusMm } : {}),
     showCircuits: p.showCircuits ?? true,
-    homeRuns: p.homeRuns ?? true,
+    showSwitchedFixturePower: p.showSwitchedFixturePower === true,
+    homeRuns: p.homeRuns ?? p.showCircuits ?? true,
     switchLegs: p.switchLegs ?? true,
     switchLegLabels: p.switchLegLabels ?? true,
     allCopies: p.allCopies ?? false,
@@ -1092,14 +1096,26 @@ function chain(start: Node, rest: readonly Node[]): Node[] {
 }
 
 /**
- * O(V²) Prim's minimum spanning tree rooted at `start` under `metric`.
- * Caches each unvisited node's nearest tree neighbor and updates only against
- * the newly inserted node, preserving exact earliest-added tie-breaking.
+ * Prim's tree in drawing order. The home run, or all controllers already
+ * joined by travelers, are the initial tree. Keep edited spans ahead of
+ * automatic ones. Each new member updates the remaining distances once.
  */
-function primTree(start: Node, rest: readonly Node[], metric: (p: Vec2, q: Vec2) => number): Array<readonly [Node, Node]> {
+function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[], otherRoots: readonly Node[] = [], pinned?: ReadonlySet<string>): Array<readonly [Node, Node]> {
+  const metric = style === "orthogonal" ? (p: Vec2, q: Vec2) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y) : dist;
+  const cost = (a: Node, b: Node) => pinned?.has(bendKey(a.id, b.id)) ? -1 : metric(a.point, b.point);
   const left = [...rest];
-  const bestDist = left.map((n) => metric(start.point, n.point));
+  const bestDist = left.map((n) => cost(start, n));
   const bestParent = left.map(() => start);
+  const consider = (next: Node) => {
+    for (let i = 0; i < left.length; i++) {
+      const d = cost(next, left[i]!);
+      if (d < bestDist[i]!) {
+        bestDist[i] = d;
+        bestParent[i] = next;
+      }
+    }
+  };
+  otherRoots.forEach(consider);
   const out: Array<readonly [Node, Node]> = [];
   while (left.length > 0) {
     let bi = 0;
@@ -1115,37 +1131,9 @@ function primTree(start: Node, rest: readonly Node[], metric: (p: Vec2, q: Vec2)
     const parent = bestParent.splice(bi, 1)[0]!;
     bestDist.splice(bi, 1);
     out.push([parent, next]);
-    for (let i = 0; i < left.length; i++) {
-      const d = metric(next.point, left[i]!.point);
-      if (d < bestDist[i]!) {
-        bestDist[i] = d;
-        bestParent[i] = next;
-      }
-    }
+    consider(next);
   }
   return out;
-}
-
-/**
- * Square style: each member joins the nearest one already drawn (square
- * distance), growing a tree out from the home run, so a line never runs back
- * across the room over the lines before it. Ties: the order they were added.
- * Display only, like `chain`.
- */
-function squareTree(start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  const manhattan = (p: Vec2, q: Vec2) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
-  return primTree(start, rest, manhattan);
-}
-
-/** Arc style: minimum spanning tree rooted at `start` (Euclidean distance) so mid-circuit home-runs branch naturally without long loop-back crossings. */
-function arcTree(start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  return primTree(start, rest, dist);
-}
-
-/** Pairs to join in drawing order: a tree rooted at the home run (Manhattan for square lines, Euclidean for arcs). */
-function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  if (style === "orthogonal") return squareTree(start, rest);
-  return arcTree(start, rest);
 }
 
 /**
@@ -1215,14 +1203,38 @@ export function upstreamLinkOfPart(model: Pick<ModelState, "elements">, partId: 
 
 /** The circuit drawing for one link in model mm, or null when none of its members is shown. */
 function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
-  const nodes: Node[] = [];
-  for (const m of link.members) {
-    const part = shown.get(m.elementId);
-    if (part) nodes.push(nodeOf(model, part, m.connector, scale, detail, symbolScale));
-  }
-  if (nodes.length === 0) return null;
   const hint = settings.hints[link.id];
   const hrHint = hint?.homeRun;
+  // A control on another branch (or outside the view) cannot replace a visible feed.
+  // Index only this branch's visible wall controls, using the same leg reader as the dashed paths.
+  const stations = new Map<string, string>();
+  if (settings.switchLegs && !settings.showSwitchedFixturePower && settings.style !== "numbers") {
+    for (const m of link.members) {
+      const part = shown.get(m.elementId);
+      if (!part || !legOf(part) || !isControlDevice(model, part)) continue;
+      const type = model.elements[part.typeId];
+      if (type?.kind === "part_type" && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
+    }
+  }
+  const legs = new Set(stations.values());
+  const switched = new Set<string>();
+  const nodes: Node[] = [];
+  let pinned: Node | undefined;
+  for (const m of link.members) {
+    const part = shown.get(m.elementId);
+    if (!part) continue;
+    const leg = legs.size ? legOf(part) : "";
+    const type = model.elements[part.typeId];
+    if (legs.has(leg) && type?.kind === "part_type" && type.definition.category === "lighting_fixture" &&
+        m.connector !== "unswitched" && readControlEmergencyMode(part, type) !== "unswitched") {
+      switched.add(leg);
+      // Honor a manually placed arrow without reintroducing solid spans to that fixture.
+      if (hrHint?.memberId === part.id) pinned = nodeOf(model, part, m.connector, scale, detail, symbolScale);
+      continue;
+    }
+    nodes.push(nodeOf(model, part, m.connector, scale, detail, symbolScale));
+  }
+  if (nodes.length === 0) return null;
   const rawSource = model.elements[link.source.elementId];
   // When a branch link is fed from a local disconnect switch (e.g. HP-1-1,3,5 -> SD-RTU-1 -> RTU-1),
   // connect equipment -> disconnect with a real branch wire and draw the home-run arrow OUT OF the
@@ -1243,10 +1255,13 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
       nodes.push(discNode);
     }
   }
-  let home = (hrHint?.memberId ? nodes.find((n) => n.id === hrHint.memberId) : undefined) ?? discNode ?? nodes[0]!;
-  if (!hrHint?.memberId && !discNode && sourceAt) {
-    for (const n of nodes) if (dist(n.part.position, sourceAt) < dist(home.part.position, sourceAt)) home = n;
+  const roots = switched.size ? nodes.filter(n => switched.has(stations.get(n.id) ?? "")) : nodes;
+  const explicit = hrHint?.memberId ? nodes.find(n => n.id === hrHint.memberId) : undefined;
+  let root = explicit ?? discNode ?? roots[0]!;
+  if (!explicit && !discNode && sourceAt) {
+    for (const n of roots) if (dist(n.part.position, sourceAt) < dist(root.part.position, sourceAt)) root = n;
   }
+  const home = pinned ?? root;
   const paths: Vec2[][] = [];
   const joins: Array<[string, string]> = [];
   const name = serviceLinkName(model.elements, effectiveLink);
@@ -1322,8 +1337,8 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     };
     drawn.add(hrPath);
   }
-  if (settings.style === "arcs" || settings.style === "orthogonal" || settings.style === "chamfered") {
-    for (const [a, b] of joinPairs(settings.style, home, nodes.filter((n) => n !== home))) {
+  if (settings.showCircuits && (settings.style === "arcs" || settings.style === "orthogonal" || settings.style === "chamfered")) {
+    for (const [a, b] of joinPairs(settings.style, root, nodes.filter((n) => n !== root))) {
       const k = bendKey(a.id, b.id);
       const path = joinPath(settings.style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, scale, spanRadiusOverride(settings, hint, k) ?? settings.chamferRadiusMm);
       if (settings.style === "orthogonal" || settings.style === "chamfered") drawn.add(path);
@@ -1332,7 +1347,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     }
   }
   const numbers =
-    settings.style === "numbers" && link.source.positions.length > 0
+    settings.showCircuits && settings.style === "numbers" && link.source.positions.length > 0
       ? nodes.map((n) => {
           const r = n.outline.reduce((m, o) => Math.max(m, o.kind === "circle" ? o.r + dist(o.c, n.point) : Math.max(dist(o.a, n.point), dist(o.b, n.point))), 0);
           const off = r + 1.2 * scale;
@@ -1359,14 +1374,12 @@ function controlProtocolOf(part: PartInstance): string {
   return readControlProtocol(part);
 }
 
-function isLowVoltageControl(parts: readonly PartInstance[]): boolean {
-  return parts.some((p) => {
-    const proto = controlProtocolOf(p);
-    return proto === "0-10v" || proto === "dali" || proto === "low_voltage";
-  });
+function isLowVoltageControl(part: PartInstance): boolean {
+  const proto = controlProtocolOf(part);
+  return proto === "0-10v" || proto === "dali" || proto === "low_voltage";
 }
 
-function switchLegLabelPoint(node: Node, scale: number, symbolScale: number, hasSubscript: boolean, offset?: Vec2): Vec2 {
+function switchLegLabelPoint(model: ModelState, node: Node, scale: number, symbolScale: number, detail: DetailLevel, offset?: Vec2): Vec2 {
   if (offset) return { x: node.point.x + offset.x, y: node.point.y + offset.y };
   // Compute full visual outline radius around `node.point` and clear subscripts like `$3`, `$4`, `$D` on switches (which sit at +1.55 mm right, -0.7 mm down).
   let maxX = node.point.x;
@@ -1384,12 +1397,18 @@ function switchLegLabelPoint(node: Node, scale: number, symbolScale: number, has
     }
   }
   const s = scale * symbolScale;
-  if (hasSubscript) {
-    // Sit neatly to the upper-right of the switch symbol, well clear of lower-right subscript (`3`, `4`, `D`, `OS`).
-    return { x: Math.max(maxX, node.point.x + 1.6 * s) + 1.15 * s, y: maxY + 0.5 * s };
-  }
+  const hasSubscript = hasSymbolSubscript(model, node.part);
   const r = Math.max(maxX - node.point.x, (maxY - minY) / 2);
-  return { x: node.point.x + r + 1.15 * s, y: node.point.y - (maxY - minY) * 0.15 };
+  let x = (hasSubscript ? Math.max(maxX, node.point.x + 1.6 * s) : node.point.x + r) + 1.15 * s;
+  const y = hasSubscript ? maxY + 0.5 * s : node.point.y - (maxY - minY) * 0.15;
+  // The wire outline excludes text. Use the renderer's padded, rotated
+  // word boxes without expanding the outline where wires terminate.
+  const boxes: PartLabelBox[] = [];
+  drawPartSymbol(model, node.part, () => {}, () => {}, null, detail, {
+    scale, symbolScale, takenBoxes: boxes, showMark: false, skipClearances: true, circle: () => {},
+  });
+  for (const box of boxes) if (box.words) x = Math.max(x, box.max.x);
+  return { x, y };
 }
 
 function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
@@ -1398,12 +1417,42 @@ function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
   return type.definition.symbol.some((p) => p.kind === "text" && p.uprightOffset !== undefined);
 }
 
-/**
- * Dashed switch legs and low-voltage control loops: grouped by `switch_leg` letter
- * so 3-way/4-way switch pairs and occupancy/daylight sensors share one traveler
- * chain to their controlled fixtures and controlled receptacles, with ANSI/NECA 100
- * lowercase switch-leg designations ("a", "b") beside each device.
- */
+/** A switch letter can repeat on another circuit. Devices without a feed
+ * (such as a ceiling sensor) can join a unique branch, but cannot bridge two.
+ * Read actual membership even when solid lines and home runs are both off. */
+function switchGroups(model: ModelState, controllers: PartInstance[], loads: PartInstance[], hasHiddenPeer: (branch: string) => boolean) {
+  const groups = new Map<string, { ctrls: PartInstance[]; loads: PartInstance[] }>();
+  const unassigned = { ctrls: [] as PartInstance[], loads: [] as PartInstance[] };
+  function group(part: PartInstance) {
+    const served = part.served ?? {};
+    const branch = served.power ?? Object.entries(served).find(([port, id]) => {
+      const link = model.elements[id];
+      return port !== "unswitched" && link?.kind === "service_link" && link.role === "branch";
+    })?.[1];
+    if (!branch) return unassigned;
+    let g = groups.get(branch);
+    if (!g) {
+      g = { ctrls: [], loads: [] };
+      groups.set(branch, g);
+    }
+    return g;
+  }
+  for (const part of controllers) group(part).ctrls.push(part);
+  for (const part of loads) group(part).loads.push(part);
+  // A separately powered sensor can signal one lighting branch. Only infer
+  // this when there is a controls-only feed and a loads-only feed. Cropping
+  // two independent groups must never make them look like this case.
+  const separateSignal = groups.size === 2 && controllers.every(isLowVoltageControl)
+    && [...groups.values()].some(g => g.ctrls.length && !g.loads.length)
+    && [...groups.values()].some(g => g.loads.length && !g.ctrls.length)
+    && ![...groups.keys()].some(hasHiddenPeer);
+  if (groups.size <= 1 || separateSignal) return [{ ctrls: controllers, loads, split: false }];
+  return [...groups.entries()].sort(([a], [b]) => a < b ? -1 : 1).map(([, g]) => ({ ...g, split: true }))
+    .concat({ ...unassigned, split: true });
+}
+
+/** Dashed switch legs and low-voltage control loops retain the printed letter
+ * and chain multi-way controls within their own branch. */
 function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, drawn: DrawnRuns, circuits: readonly CircuitGraphic[], detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic[] {
   const controllersByLeg = new Map<string, PartInstance[]>();
   const loadsByLeg = new Map<string, PartInstance[]>();
@@ -1434,13 +1483,32 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       });
     }
   }
-  for (const leg of [...controllersByLeg.keys()].sort()) {
-    const ctrls = [...(controllersByLeg.get(leg) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
-    const loads = [...(loadsByLeg.get(leg) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
-    if (ctrls.length === 0 || loads.length === 0) continue;
-    const key = ctrls.length === 1 ? `switch:${ctrls[0]!.id}` : `switch:${leg}`;
+  // Index cropped letters only for possible cross-supply signal groups,
+  // once per relevant link even when many letters share the same feed.
+  const hiddenLegs = new Map<string, Set<string>>();
+  const hiddenOn = (branch: string, leg: string) => {
+    let letters = hiddenLegs.get(branch);
+    if (!letters) {
+      letters = new Set<string>();
+      const link = model.elements[branch];
+      if (link?.kind === "service_link") for (const m of link.members) {
+        const p = model.elements[m.elementId];
+        if (p?.kind === "part" && !shown.has(p.id)) letters.add(legOf(p));
+      }
+      hiddenLegs.set(branch, letters);
+    }
+    return letters.has(leg);
+  };
+  const groups = [...controllersByLeg.keys()].sort().flatMap(leg =>
+    switchGroups(model, controllersByLeg.get(leg) ?? [], loadsByLeg.get(leg) ?? [], branch => hiddenOn(branch, leg))
+      .map(g => ({ ...g, leg })));
+  for (const { leg, ctrls, loads, split } of groups) {
+    if (!ctrls.length || !loads.length) continue;
+    ctrls.sort((a, b) => (a.id < b.id ? -1 : 1));
+    loads.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const key = split || ctrls.length === 1 ? `switch:${ctrls[0]!.id}` : `switch:${leg}`;
     const byLetter = `switch:${leg}`;
-    const hintKey = !settings.hints[key] && settings.hints[byLetter] ? byLetter : key;
+    const hintKey = !split && !settings.hints[key] && settings.hints[byLetter] ? byLetter : key;
     const hint = settings.hints[hintKey];
     const ctrlNodes = ctrls.map((c) => nodeOf(model, c, "power", scale, detail, symbolScale));
     const loadNodes = loads.map((f) => nodeOf(model, f, "power", scale, detail, symbolScale));
@@ -1453,16 +1521,32 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       paths.push(path);
       joins.push([a.id, b.id]);
     };
-    // Chain controllers first, then route to the loads from the last controller.
-    const orderedCtrls = ctrlNodes.length > 1 ? chain(ctrlNodes[0]!, ctrlNodes.slice(1)) : ctrlNodes;
+    // Start the traveler chain at a physical end. IDs only break spatial ties.
+    const spatial = [...ctrlNodes].sort((a, b) => a.point.x - b.point.x || a.point.y - b.point.y);
+    let orderedCtrls = chain(spatial[0]!, spatial.slice(1));
+    const pinned = hint ? new Set([
+      ...Object.keys(hint.bends ?? {}), ...Object.keys(hint.waypoints ?? {}),
+      ...Object.keys(hint.flipArc ?? {}), ...Object.keys(hint.chamferRadiiMm ?? {}),
+    ]) : undefined;
+    const firstById = ctrlNodes[0];
+    if (ctrlNodes.length > 1 && pinned?.size && firstById) {
+      // Older plans began at the first ID. Keep that order if changing it
+      // would drop an edited traveler between two controllers.
+      const travelerKeys = (nodes: readonly Node[]) => nodes.flatMap((node, i) => {
+        const prev = nodes[i - 1];
+        return prev ? [bendKey(prev.id, node.id)] : [];
+      });
+      const automatic = new Set(travelerKeys(orderedCtrls));
+      const legacy = chain(firstById, ctrlNodes.slice(1));
+      if (travelerKeys(legacy).some(pair => pinned.has(pair) && !automatic.has(pair))) orderedCtrls = legacy;
+    }
     for (let i = 0; i + 1 < orderedCtrls.length; i++) join(orderedCtrls[i]!, orderedCtrls[i + 1]!);
-    const anchorCtrl = orderedCtrls[orderedCtrls.length - 1]!;
-    for (const [a, b] of joinPairs(style, anchorCtrl, loadNodes)) join(a, b);
-    const lowVolt = isLowVoltageControl(ctrls);
+    for (const [a, b] of joinPairs(style, orderedCtrls[0]!, loadNodes, orderedCtrls.slice(1), pinned)) join(a, b);
+    const lowVolt = ctrls.some(isLowVoltageControl);
     const numbers = settings.switchLegLabels
       ? [...orderedCtrls, ...loadNodes].map((n) => ({
           memberId: n.id,
-          at: switchLegLabelPoint(n, scale, symbolScale, hasSymbolSubscript(model, n.part), hint?.memberLabelOffsets?.[n.id]),
+          at: switchLegLabelPoint(model, n, scale, symbolScale, detail, hint?.memberLabelOffsets?.[n.id]),
           text: leg,
         }))
       : [];
@@ -1538,7 +1622,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   const symbolScale = view.props?.symbolScale ?? 1;
   // Every circuit on the plan shares one index, so a second circuit's square run steps beside the first's.
   const drawn = new DrawnRuns(RUN_CELL_MM * scale, (SQUARE_RUN_OFFSET_MM / 2) * scale);
-  if (settings.showCircuits) {
+  if (settings.showCircuits || settings.homeRuns) {
     for (const link of [...links.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
       // A circuit wholly inside one typical repeats with it.
       const groups = new Set(link.members.map((m) => model.elements[m.elementId]?.groupId));
@@ -1918,15 +2002,16 @@ export function circuitSwitchLegLabelsOnPaper(
   const settings = resolveCircuitGraphics(view);
   const symbolScale = view.props?.symbolScale ?? 1;
   const out: CircuitSwitchLegLabelOnPaper[] = [];
-  for (const g of deriveCircuitGraphics(model, view, shown, scale)) {
+  for (const g of deriveCircuitGraphics(model, view, shown, scale, view.props?.detailLevel ?? "medium")) {
     if (g.kind !== "switch_leg" || g.key.includes("@")) continue;
-    const hint = settings.hints[g.key];
+    const hintKey = g.hintKey ?? g.key;
+    const hint = settings.hints[hintKey];
     for (const num of g.numbers) {
       const part = shown.get(num.memberId);
       if (!part) continue;
       const node = nodeOf(model, part, "power", scale, view.props?.detailLevel ?? "medium", symbolScale);
       out.push({
-        hintKey: g.key,
+        hintKey,
         memberId: num.memberId,
         text: num.text,
         memberAnchorModel: node.point,

@@ -224,7 +224,7 @@ export const UNIT_VENTILATION_CHART: ChartKind = {
       x: { label: "Hour of the day", min: 0, max: 24, step: 3 },
       y: { label: co2 ? "CO2 (ppm)" : `Outdoor air (${metric ? "L/s" : "cfm"})`, min: 0, max: y.max, step: y.step },
       series, markers: [],
-      note: `${saved.run ?? ""}. ${saved.notes[0] ?? ""}${saved.status === "out_of_date" ? " The model changed after this run." : ""}`,
+      note: `${saved.run ?? ""}. ${saved.notes[0] ?? ""}${co2 ? "" : " The need counts everyone in the run, not the code's diversity (D) or system efficiency (Ev)."}${saved.status === "out_of_date" ? " The model changed after this run." : ""}`,
     };
   },
 };

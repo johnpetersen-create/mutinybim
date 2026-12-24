@@ -4,6 +4,10 @@ import { ceilingHeightAt } from "../ceilings/ceiling-index";
 import { asCeiling, ceilingLabel } from "../ceilings/read";
 import { modelLevels } from "../levels";
 import { inSlabOpening } from "../placement/slab-top";
+import { areaConvexPieces, convexIntersection } from "../placement/area-pieces";
+import { polygonAreaAndCentroid } from "../placement/geometric-math";
+import { inspectPlanRings } from "../placement/plan-rings";
+import { pointInOutline } from "../propose/perimeter";
 import { containsPoint } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
 import { hostSupport, partBaseMm } from "../spatial";
@@ -260,10 +264,43 @@ function faceOrigin(f: NativeFace): SurfaceOrigin {
   return { kind: "element", id: f.el.id, name: `${f.row.label.toLowerCase()} ${f.el.id}`, elementKind: f.el.kind };
 }
 
-/** Our faced elements over a plan point with their faces there, leaving out a slab where the point is in one of its openings. */
+/** A point in one of an add-on area record's drawn holes (a courtyard through a roof). */
+function inDrawnHole(el: BimElement, point: Vec2): boolean {
+  return !!inspectPlanRings(el)?.holes.some((hole) => pointInOutline(point, hole));
+}
+
+/** A strip of roof no wider than this over a room is where two drawn edges meet, not a roof over it, mm. */
+const ROOF_STRIP_MM = 1;
+
+/**
+ * Where to ask for the roof over a room outline: `middle`, a point of the
+ * room, unless one of our roofs has an opening there. One opening doesn't
+ * unroof the whole room, so then it is the middle of the largest piece the room
+ * shares with what is left of that roof. `middle` when nothing is left of it.
+ */
+export function roofedPointIn(model: Pick<ModelState, "elements">, outline: readonly Vec2[], middle: Vec2): Vec2 {
+  const openedAt = (p: Vec2) => nativeFaceGrid(model).at(p).filter((f) => f.row.role === "roof" && inDrawnHole(f.el, p));
+  const opened = openedAt(middle);
+  if (opened.length === 0) return middle;
+  const room = areaConvexPieces(outline);
+  const shared = opened.flatMap(({ el }) => {
+    const rings = inspectPlanRings(el);
+    return rings ? areaConvexPieces(rings.outline, rings.holes).flatMap((left) => room.map((piece) => convexIntersection(piece, left))) : [];
+  }).flatMap((ring) => {
+    if (ring.length < 3) return [];
+    const { areaMm2, centroid } = polygonAreaAndCentroid(ring);
+    const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+    const long = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    return centroid && Math.abs(areaMm2) > long * ROOF_STRIP_MM ? [{ areaMm2: Math.abs(areaMm2), centroid }] : [];
+  }).sort((a, b) => b.areaMm2 - a.areaMm2);
+  // Another roof over the same piece can have its own opening there.
+  return shared.find((piece) => openedAt(piece.centroid).length === 0)?.centroid ?? middle;
+}
+
+/** Our faced elements over a plan point with their faces there, leaving out a slab or a roof where the point is in one of its drawn holes. */
 function* nativeFacesAt(model: Pick<ModelState, "elements">, point: Vec2): Generator<{ readonly f: NativeFace; readonly face: FacePair }> {
   for (const f of nativeFaceGrid(model).at(point)) {
-    if (f.el.kind === "slab" && inSlabOpening(f.el, point)) continue;
+    if (f.el.kind === "slab" ? inSlabOpening(f.el, point) : inDrawnHole(f.el, point)) continue;
     const face = f.row.faceAt(f.el, model.elements, point);
     if (face) yield { f, face };
   }

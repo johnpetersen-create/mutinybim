@@ -79,21 +79,24 @@ export function measureSlabPair(subject: readonly Convex[], pieces: readonly Con
   return { kind: "overlap", depthMm: depth };
 }
 
-// Cache by the indexed solid pieces, whose lifetime already tracks slab edits
-// and level moves. Only a plumb run overlapping a cut slab needs this test.
-const holeSolids = new WeakMap<readonly Convex[], readonly Convex[]>();
+/** A flat slab's openings as solids through its thickness. */
+export function slabOpeningPieces(slab: Slab, span: Aabb): readonly Convex[] {
+  if (slab.placement?.kind !== "area" || !slab.placement.holes?.length) return [];
+  return (inspectPlanRings(slab)?.holes ?? []).flatMap((hole) => areaConvexPieces(hole).map((ring) => prismConvex(ring, span.min.z, span.max.z)));
+}
 
-/** Distinguish clipping the rim of an authored cut from passing through uncut floor. */
-export function intersectsSlabVoid(subject: readonly Convex[], pieces: readonly Convex[], slab: Slab, span: Aabb): boolean {
-  if (slab.placement?.kind !== "area" || !slab.placement.holes?.length) return false;
-  let voids = holeSolids.get(pieces);
-  if (!voids) {
-    const holes = inspectPlanRings(slab)?.holes;
-    if (!holes?.length) return false;
-    voids = holes.flatMap((hole) => areaConvexPieces(hole).map((ring) => prismConvex(ring, span.min.z, span.max.z)));
-    holeSolids.set(pieces, voids);
-  }
-  return subject.some((shape) => {
+// Cache by the indexed solid pieces, whose lifetime already tracks edits to the
+// host, its hosted cuts and its level. Only a body near a cut host needs this test.
+const openingSolids = new WeakMap<readonly Convex[], readonly Convex[]>();
+
+/**
+ * Whether a body stands in an opening of the slab or roof whose solid is `pieces`. It tells clipping the rim of a
+ * cut from passing through uncut material. `openings` builds the host's openings, once per version of its solid.
+ */
+export function standsInOpening(subject: readonly Convex[], pieces: readonly Convex[], openings: () => readonly Convex[]): boolean {
+  let voids = openingSolids.get(pieces);
+  if (!voids) openingSolids.set(pieces, (voids = openings()));
+  return voids.length > 0 && subject.some((shape) => {
     const box = aabbOfPoints(shape.points);
     return voids.some((voidPiece) => aabbOverlap(box, aabbOfPoints(voidPiece.points)) && penetration(shape, voidPiece) > 0);
   });

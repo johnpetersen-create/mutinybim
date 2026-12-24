@@ -134,6 +134,8 @@ export type ModelArgs = {
   base_revision?: number;
   /** Where the branch's numbers started when `base_revision` was read (`branchStartOf`). `edit` saves nothing once a rebase moved it. */
   branch_start?: string | undefined;
+  /** The apply this edit belongs to (`applySaveKey`). It names the save in the model's history, so the same apply sent after a restart finds it. Left out when the apply also writes files or runs an analysis: the save is only part of it. */
+  save_key?: string | undefined;
 };
 
 export interface ModelAccess {
@@ -148,7 +150,8 @@ export interface ModelAccess {
   /**
    * Send a built command through the model server as the caller (the host
    * checks edit access first). `editArgs` with the run, model and base
-   * revision make the idempotency key, so a retried call lands once.
+   * revision make the idempotency key, so a retried call lands once. An apply's
+   * `args.save_key` makes it instead (`savedApplyKey`).
    */
   edit(
     tool: string,
@@ -282,6 +285,8 @@ export interface ScriptToolHost {
    * is kept, and a preview returns the whole script in apply_with.args.
    */
   previews?(extra: unknown): ScriptPreviewStore;
+  /** Aborts when the client that made this call hangs up, so a preview nobody can read is not worked out to the end. */
+  callerLeft?(extra: unknown): AbortSignal | undefined;
   /** Loads the part geometry engine for part pictures and clash checks (default: the open engine). */
   drawingEngine?(): Promise<void>;
   /** Optional host-side rasterizer for `ctx.render` / `markups.renderSheet` requests (attaches PNG image blocks to `bim_run_script` responses). */

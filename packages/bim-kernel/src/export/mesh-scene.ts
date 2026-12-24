@@ -39,6 +39,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import { levelOf } from "../fields/providers/level-room";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
@@ -655,8 +656,10 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     return;
   }
   if (shape.form === "prisms") {
-    for (const block of shape.blocks) {
-      appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
+    // A body divided round its openings (a roof) exports as its whole plates, with no walls inside it.
+    const plates: readonly (UprightBlock & { readonly holes?: readonly (readonly Vec2[])[] })[] = shape.divided ? wholePlates(shape.blocks) : shape.blocks;
+    for (const block of plates) {
+      appendPrism(builder, block.outline, block.holes ?? [], block.z0, block.z1, block.tilt0, block.tilt1);
     }
     return;
   }

@@ -120,6 +120,33 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   });
 
+  it.each(["spec reference census", "missing spec section", "stale table of contents", "do all cited spec numbers exist", "audit specification references for handoff"])("spec-reference-census: find the census helper for '%s'", (query) => {
+    expect(searchReference(query, 3).map((hit) => hit.name)).toContain("documents.censusSpecReferences");
+  });
+
+  it("spec-reference-census: compares complete, partial and stale TOCs without editing the model", async () => {
+    const { report, steps, model } = await run("spec-reference-census");
+    expect(steps).toBe(0);
+    expect(model.revision).toBe(0);
+    expect(report?.map((row) => row.value)).toMatchObject([
+      {
+        status: "missing_sections",
+        reference: { effectiveCoverage: "complete", revision: "R2" },
+        summary: { foundCount: 1, missingCount: 1, notAssessedCount: 0, duplicateVariantCount: 1 },
+      },
+      {
+        status: "not_assessed",
+        reference: { effectiveCoverage: "partial", revision: "R2" },
+        summary: { foundCount: 1, missingCount: 0, notAssessedCount: 1 },
+      },
+      {
+        status: "not_assessed",
+        reference: { effectiveCoverage: "stale", revision: "R1" },
+        summary: { foundCount: 1, missingCount: 0, notAssessedCount: 1 },
+      },
+    ]);
+  });
+
   it("passage-widths identifies the 900 mm door as the limiting modeled section", async () => {
     const { report } = await run("passage-widths");
     expect(report?.[0]?.value).toMatchObject({
@@ -745,7 +772,7 @@ describe("examples: every showcase script runs through the core tools", () => {
         largestDemandOverCapacity: 0.842,
         footingsWithoutReactions: expect.arrayContaining(["FB-P1", "FB-S1", "FB-T1"]),
         values: { bearing_pressure: "661 psf", pu: "22.8 kip" },
-        notices: expect.arrayContaining([expect.stringContaining("licensed engineer"), expect.stringContaining("Not checked")]),
+        notices: expect.arrayContaining([expect.stringContaining("A design aid, not a finding"), expect.stringContaining("Not checked")]),
       } }],
     });
   }, 120_000);
@@ -773,7 +800,7 @@ describe("examples: every showcase script runs through the core tools", () => {
           expect.objectContaining({ depth_in: 9.25, within: true, governing: "Bending", demandOverLimit: 0.738, over: [] }),
           expect.objectContaining({ depth_in: 11.25, within: true, demandOverLimit: 0.558 }),
         ],
-        notices: expect.arrayContaining([expect.stringContaining("design aid for a licensed engineer"), expect.stringContaining("Not checked")]),
+        notices: expect.arrayContaining([expect.stringContaining("design aid, not a finding"), expect.stringContaining("Not checked")]),
       },
     }]);
     expect(ofKind(result.model, "beam")).toHaveLength(1);
@@ -1050,7 +1077,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["school-ventilation"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });
-    const [uses, asDrawn, raised, balance] = result.report as readonly { label: string; value: unknown }[];
+    const [uses, asDrawn, raised, oneAirflow, withHeating, balance] = result.report as readonly { label: string; value: unknown }[];
     expect(uses).toMatchObject({ label: "Education space uses" });
     expect(uses?.value).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "classroom_5_8", peoplePer1000Ft2: 25, outdoorAirCfmPerPerson: 10, outdoorAirCfmPerFt2: 0.12, exhaustCfmPerFt2: null, recirculationLimit: null }),
@@ -1060,6 +1087,9 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(asDrawn).toMatchObject({ label: "Recirculation as drawn", value: { status: "over", groups: [{ suppliedCfm: 1500, exhaustCfm: 700, returnedCfm: 800, within: false }] } });
     expect((asDrawn?.value as { warnings: string[] }).warnings.join(" ")).toContain("up to 10.8% of its supply air can be air recirculated from S102 ART ROOM; the limit is 10%");
     expect(raised).toMatchObject({ label: "Recirculation with the fan raised", value: { status: "within", groups: [{ exhaustCfm: 900, returnedCfm: 600, within: true }], warnings: [] } });
+    // 2,500 cfm covers the gym's need with cool supply air only. A heating airflow of its own settles the other.
+    expect(oneAirflow?.value).toMatchObject({ verdict: "unknown", heating: null });
+    expect(withHeating?.value).toMatchObject({ verdict: "meets", heating: { outdoorAirCfm: 3000, comparison: "meets" } });
     expect(balance).toMatchObject({ label: "Art room air balance", value: { zones: [{ zoneId: "zone-m306-art" }] } });
     expect(result.model.elements["m306-ef-s1"]).toMatchObject({ values: { exhaust_cfm: 900 } });
     expect(result.model.elements["sp-m306-art"]).toMatchObject({ kind: "space", number: "S102", use: { useId: "art_classroom" } });
@@ -1826,6 +1856,23 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(messages).toContain(`T-1 runs through exterior wall BRICK, ${lengthText(20 * 25.4, "imperial")} past its outside face`);
   }, 120_000);
 
+  it("indoor-deck-envelope leaves the deck and doors in a tall hall alone, and asks for an attic floor's layers until it has them", async () => {
+    const { report } = await run("indoor-deck-envelope");
+    expect(report).toEqual([
+      { label: "Deck open to the hall", value: [] },
+      { label: "Under an attic", value: [{ ids: [expect.any(String)], message: expect.stringContaining("under a roof with no room drawn between them, is missing material.layer_set") }] },
+      { label: "Attic floor with its layers", value: [] },
+    ]);
+    // On the Showcase: the preview reads A-205's three bays, and the model keeps no rooms there.
+    const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
+    const { INDOOR_DECKS_FINDINGS } = await import("../../bim-first-party/src/seed/showcase-indoor-decks");
+    const showcase = await runScriptThroughCoreTools(createShowcaseDemoModel("indoor-decks"), KIT_EXAMPLE_SOURCES["indoor-deck-envelope"] ?? "", { repoRoot: REPO_ROOT, apply: false, values: { showcase: true } });
+    const rows = (showcase.preview?.report as { value: { ids: string[]; message: string }[] }[])[0]?.value ?? [];
+    expect(rows.map((row) => row.ids[0]).sort()).toEqual(INDOOR_DECKS_FINDINGS.map(([id]) => id).sort());
+    expect(showcase.model.elements["a205-room-1"]).toBeUndefined();
+    expect(searchReference("attic floor thermal data", 5).map((hit) => hit.name)).toContain("checks.clashes");
+  }, 120_000);
+
   it("structural-frame-parts: a frame of generic parts reports 22 hard clashes, and one once equipment.setClass classes it as structure", async () => {
     const { report, model } = await run("structural-frame-parts");
     expect(report?.[0]).toEqual({ label: "Frame as generic parts", value: { hardClashes: 22, againstWalls: 12 } });
@@ -2059,6 +2106,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     const entry = report?.find((r) => r.label === "Library entry")?.value as Record<string, unknown>;
     expect(entry).toMatchObject({ scope: "personal", license: "Apache-2.0", author: "Example designer" });
     expect(JSON.stringify(entry)).not.toContain("project-materials-assemblies");
+  }, 120_000);
+
+  it("roof-opening keeps the courtyard open and takes the R2 thickness", async () => {
+    const { model, report } = await run("roof-opening");
+    expect(model.elements["courtyard-roof"]).toMatchObject({ typeId: "courtyard-r2", thicknessMm: 240 });
+    expect(report).toEqual([{ label: "Roof coverage", value: { courtyardOpen: true, deckPresent: true } }]);
+  }, 120_000);
+
+  it("roof-drains saves a roof whose four slope zones fall to the drain", async () => {
+    const { model, report } = await run("roof-drains");
+    expect(report).toEqual([{ label: "Roof underside (mm)", value: { drain: 4000, south: 4100, east: 4100, north: 4100, west: 4100 } }]);
+    const roof = model.elements["roof-to-drain"] as unknown as { zones?: readonly { rise: number }[]; values?: Record<string, unknown> };
+    expect(roof.zones?.map((z) => z.rise)).toEqual([0.02, 0.02, 0.02, 0.02]);
+    expect(Object.keys(roof.values ?? {}).filter((k) => k.startsWith("architecture.slope_zone_"))).toEqual([]);
   }, 120_000);
 
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
@@ -2837,6 +2898,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(field<Record<string, unknown>>(byMark("S-101"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.08 });
   }, 120_000);
 
+  it("fabric-duct-airflow: the outlets fit the static pressure, and the airflow and pressure reach the run and the unit", async () => {
+    const r = await run("fabric-duct-airflow");
+    const value = r.report?.find((x) => x.label === "fabricDuct")?.value as { outletsPerRow: number; inletStaticInWc: number; ductRunCfm: number; unitExternalStaticInWc: number; assumed: string[]; airflow: { first: number; last: number }[] };
+    // Hand check: 0.65 x (pi/4)(2/12)^2 ft2 x 4,005 x sqrt(0.5) = 40.2 CFM an outlet, so 1,600 CFM takes about 40.
+    expect(value.outletsPerRow).toBe(20);
+    expect(value.inletStaticInWc).toBeLessThanOrEqual(0.5);
+    expect(value.ductRunCfm).toBe(1600);
+    expect(value.unitExternalStaticInWc).toBeGreaterThan(value.inletStaticInWc);
+    expect(value.airflow[0]?.last).toBeGreaterThan(value.airflow[0]?.first ?? Infinity);
+    expect(value.assumed).toHaveLength(5);
+  }, 120_000);
+
   it("lined-return-elbow-sound: each elbow's attenuation, the unit noise in the office and the speech between offices, read from the ducts drawn", async () => {
     const r = await run("lined-return-elbow-sound");
     const value = <T>(label: string) => r.report?.find((x) => x.label.startsWith(label))?.value as T;
@@ -2858,17 +2931,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {
     const r = await run("hvac-zone-map");
-    type Row = { unit: string; object: string; zones: string[]; controlZone?: string; controlZoneBasis?: string; heating?: string; capacity?: string; airflow?: string; efficiency?: string; terminals?: string[] };
+    type Row = { unit: string; object: string; zones: string[]; controlZone?: string; controlZoneBasis?: string; controlZoneDetail?: string; heating?: string; capacity?: string; airflow?: string; efficiency?: string; terminals?: string[] };
     const rows = r.report?.find((x) => x.label === "HVAC units in the energy model")?.value as Row[];
     const zoneOf = (number: string) => expect.stringMatching(new RegExp(`_${ofKind(r.model, "space").find((sp) => field<string>(sp, "number") === number)?.id ?? "none"}$`));
     const byUnit = Object.fromEntries(rows.map((row) => [row.unit, row]));
     expect(Object.keys(byUnit).sort()).toEqual(["AHU-1", "PTAC-1", "VPAK-1"]);
-    // AHU-1: one unitary system for Living and Bedroom, controlled from the larger room, hard-sized from its ratings.
+    // AHU-1: one unitary system for Living and Bedroom, hard-sized from its ratings.
     expect(byUnit["AHU-1"]).toMatchObject({
       object: "AirLoopHVAC:UnitarySystem",
       zones: [zoneOf("101"), zoneOf("102")],
-      controlZone: zoneOf("101"),
-      controlZoneBasis: "largest_floor_area",
+      // The bedroom's sensor is linked to it. The larger living room's thermostat runs a radiant panel.
+      controlZone: zoneOf("102"),
+      controlZoneBasis: "thermostat",
+      controlZoneDetail: "room temperature sensor TS-1 is linked to it",
       heating: "heat_pump",
       capacity: "product_data",
       airflow: "product_data",

@@ -7,6 +7,7 @@
  * - Continue with Google (OAuth 2.0 authorization code + PKCE S256)
  * - Self-service password reset emails + recovery token verification + password update
  */
+import { withinLimit } from "./answer-limit";
 import type { SupabaseConfig } from "./config";
 import type { Fetch } from "./oauth";
 
@@ -122,18 +123,21 @@ async function authRequest(
   if (options.bearer) headers.authorization = `Bearer ${options.bearer}`;
   if (options.body !== undefined) headers["content-type"] = "application/json";
   let response: Response;
+  let text: string;
   try {
-    response = await fetchImpl(`${config.url}${endpoint}`, {
-      method: options.method ?? "POST",
-      headers,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-    });
+    ({ response, text } = await withinLimit(AUTH_TIMEOUT_MS, async (signal) => {
+      const response = await fetchImpl(`${config.url}${endpoint}`, {
+        method: options.method ?? "POST",
+        headers,
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        signal,
+      });
+      return { response, text: await response.text() };
+    }));
   } catch (err) {
     console.error("[mutinybim-web supabase-auth] request failed", { endpoint, err });
     throw new SupabaseAuthError(502, "Our sign-in service can't be reached right now. Try again in a minute.", "network_error");
   }
-  const text = await response.text();
   let data: unknown = null;
   if (text) {
     try {

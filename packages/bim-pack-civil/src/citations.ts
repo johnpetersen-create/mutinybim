@@ -61,7 +61,7 @@ export const MANNING_N_TABLE: CivilCitation = {
  * it). A sign change inside the triangle is split on the zero contour so cut
  * and fill are not netted in one prism. The triangles are the plan overlay
  * of the two triangulations, so each facet lies in one triangle of each
- * surface. Not a code minimum. A licensed civil engineer has not reviewed it.
+ * surface. Not a code minimum.
  */
 export const TIN_PRISMOIDAL_VOLUME: CivilCitation = {
   source: "method",

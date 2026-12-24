@@ -5,6 +5,9 @@
       "@permitzip/bim-kernel/audience": [
         "./bim-kernel/src/audience.ts"
       ],
+      "@permitzip/bim-kernel/external-plot": [
+        "./bim-kernel/src/drawing/external-plot.ts"
+      ],
       "@permitzip/bim-kernel": [
         "./bim-kernel/src/index.ts"
       ],
@@ -65,6 +68,9 @@
       "@permitzip/bim-kernel/lifecycle": [
         "./bim-kernel/src/lifecycle/index.ts"
       ],
+      "@permitzip/bim-kernel/walk-keys": [
+        "./bim-kernel/src/walk/keys.ts"
+      ],
       "@permitzip/bim-kernel/basis": [
         "./bim-kernel/src/basis/index.ts"
       ],
@@ -115,6 +121,7 @@
     "./bim-kernel/src/categories/index.ts",
     "./bim-kernel/src/commands.ts",
     "./bim-kernel/src/connections/index.ts",
+    "./bim-kernel/src/drawing/external-plot.ts",
     "./bim-kernel/src/elements/index.ts",
     "./bim-kernel/src/findings/api.ts",
     "./bim-kernel/src/formats.ts",

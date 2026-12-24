@@ -21,7 +21,7 @@ import { RAILING_KIND } from "./railing";
  *
  * The lint rules (`building-code-rules.ts`) report fails and unverified items
  * as findings; `checks.buildingCode` returns every item, passes included.
- * Limits and methods need licensed review before anyone relies on them.
+ * Check limits and methods against the adopted code before relying on them.
  */
 
 export const CODE_EDITION = "IBC 2021";

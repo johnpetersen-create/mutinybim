@@ -46,6 +46,7 @@ import {
   DEFAULT_ROOM_REFLECTANCES,
   NFPA101_IBC_EGRESS_THRESHOLDS,
   isEgressSpace,
+  roomWords,
   resolveNormalLightingTarget,
   type NormalLightingTarget,
   type RoomReflectances,
@@ -621,6 +622,12 @@ function levelOfRoom(room: Room, levels: { readonly byId: ReadonlyMap<string, Le
   return levels.all[0];
 }
 
+/** A firm can use a different id for a built-in use or reuse one for another purpose. */
+export function photometricOccupancyHint(space: Space): string | undefined {
+  return space.use?.builtinUseId ?? space.use?.useId ?? space.use?.name ??
+    (typeof space.values?.occupancy === "string" ? space.values.occupancy : undefined);
+}
+
 /** Discover active Spaces (and fallback Rooms not already wrapped by a Space). */
 export function collectModelSpaces(
   model: ModelState,
@@ -646,7 +653,7 @@ export function collectModelSpaces(
     if (!matchesLevelFilter(level, levelFilter)) continue;
     const areaMm2 = outlineAreaMm2(outline);
     if (areaMm2 < 10_000) continue;
-    const occHint = space.use?.useId ?? space.use?.name ?? (typeof space.values?.occupancy === "string" ? space.values.occupancy : undefined);
+    const occHint = photometricOccupancyHint(space);
     out.push({
       id: space.id,
       name: space.name || space.number || space.id,
@@ -706,7 +713,7 @@ function collectAutoEgressZones(model: ModelState, levelFilter?: string, exitDoo
 
   for (const sp of allSpaces) {
     if (isEgressSpace(sp.occupancyHint, sp.name)) {
-      const isStair = /\b(stair|stairwell)\b/i.test(`${sp.occupancyHint ?? ""} ${sp.name}`);
+      const isStair = /\b(stair|stairwell)\b/i.test(roomWords(sp.occupancyHint, sp.name));
       out.push({
         ...sp,
         egressKind: isStair ? "stair" : "corridor_space",
@@ -1452,9 +1459,7 @@ export function evaluateNormalPhotometrics(
     let radiosityField: RoomRadiosityField | null = null;
     let uniformReflectedFc = 0;
 
-    const isOutdoorArea = /\b(balcony|terrace|patio|exterior|outdoor|porch|plaza|courtyard|rooftop)\b/i.test(
-      `${poly.name} ${poly.occupancyHint ?? ""}`,
-    );
+    const isOutdoorArea = /\b(balcony|terrace|patio|exterior|outdoor|porch|plaza|courtyard|rooftop)\b/i.test(roomWords(poly.occupancyHint, poly.name));
 
     if (interReflectance) {
       if (radiosityMethod === "patch_radiosity" && !isOutdoorArea && (candidates.length > 0 || skyDome !== null)) {

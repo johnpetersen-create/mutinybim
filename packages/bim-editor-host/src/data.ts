@@ -499,6 +499,10 @@ export interface EditorDataHost {
   readonly drawingSets?: EditorDrawingSetsPort
   /** Save an explicitly selected render to the current model's shared files. */
   readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
+  /** Short-lived relay access for voice in a meeting on this model. Absent: browsers connect directly where they can. */
+  readonly meetingRelay?: (signal: AbortSignal) => Promise<{ readonly iceServers: RTCIceServer[]; readonly expiresAt: number }>
+  /** A fresh worker running `@permitzip/bim-meetings/voice-worker`, which encrypts meeting voice. Absent: meetings here have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort

@@ -17,6 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.polygon`](#partspolygon): Any closed polygon profile of fixed corners (wound either way); corners filleted or chamfered.
 - [`parts.pieceAlong`](#partspiecealong): One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post.
 - [`parts.views`](#partsviews): The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
+- [`parts.grip`](#partsgrip): How a walker's hand will take hold of a part when they use it: the body it moves with, and the grip's kind, point, directions and thickness in the part's own frame (mm).
 - [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): Search the starter library before authoring a custom type.
@@ -167,7 +168,7 @@ Search phrases: draw a rooftop unit schematic with state points, airside unit sc
  * The humidity targets are parameters: change them and run again.
  *
  * Every number for the unit is synthetic. Use the submitted unit's own tables,
- * at its own altitude and airflow. Needs licensed review.
+ * at its own altitude and airflow.
  *
  * Run it: `npm run example -- rtu-real-performance`.
  */
@@ -521,6 +522,48 @@ export default defineScript({
     const b = parts.part("Plate", { type: "24", category: "generic" });
     for (const view of parts.views) if (view === "front") b.extrude(parts.rect(v.width, units.in(12)), { on: view, to: units.in(0.5) });
     ctx.parts.define("acme.plate.24", b.build());
+  },
+});
+```
+
+</details>
+
+## parts.grip
+
+How a walker's hand will take hold of a part when they use it: the body it moves with, and the grip's kind, point, directions and thickness in the part's own frame (mm). It is the interaction's own grip, or the one worked out from the shape of the body that moves and which way it goes, by the same rule a building's doors use. eye is where the person's eyes are and facing the point they look at, both in the part's frame. from says where the part is: a state by name (the first by default), or a level's value (where the part stands by default), and turn ("up" or "down") which way a level goes. At its limit a level is held as though it went on. Check it before a walk, and give the interaction a grip when the guess is wrong. Null when nothing it moves can be held.
+
+```ts
+grip(definition: PartTypeDefinition, spec: PartGripQuery): InteractionGrip | null
+```
+
+Topics: interactive parts, hand, grip, handle, walk, interaction, lever, knob
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Folding door", { type: "900 x 2100", category: "generic" });
+    b.instanceParam("fold", { label: "Fold angle", kind: "angle", min: 0, max: 90, default: 0 });
+    for (const [id, x] of [["near", 450], ["far", 1350]] as const) {
+      b.extrude(parts.rect(units.mm(900), units.mm(40), { center: [units.mm(x), units.mm(20)] }), { to: units.mm(2100), id });
+    }
+    b.mechanism({
+      bodies: [{ id: "first", name: "First leaf", features: ["near"] }, { id: "second", name: "Second leaf", features: ["far"] }],
+      joints: [
+        { kind: "revolute", id: "pivot", name: "Jamb pivot", parent: "ground", child: "first", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "fold" } },
+        { kind: "revolute", id: "hinge", name: "Fold hinge", parent: "first", child: "second", axis: { at: { x: 900, y: 0, z: 0 }, along: "z" } },
+      ],
+      closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
+    });
+    b.interaction({ id: "leaves", name: "Folding door", trigger: "use", states: [{ name: "Shut", values: { fold: 0 } }, { name: "Folded", action: "Open", values: { fold: 90 } }] });
+    const door = b.build();
+    ctx.report("How a hand takes it", { ...parts.grip(door, { interaction: "leaves", eye: [units.mm(450), units.mm(900), units.mm(1650)] }) });
+    ctx.parts.define("example.folding-door", door);
   },
 });
 ```

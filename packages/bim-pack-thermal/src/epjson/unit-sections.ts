@@ -66,12 +66,12 @@ export function sectionFanPosition(s: UnitSections): "blow_through" | "draw_thro
   return s.all.indexOf(s.fan) < s.all.indexOf(s.coolingCoil) ? "blow_through" : "draw_through";
 }
 
-/** Modulation alone can mean demand-controlled ventilation. A fixed damper cannot economize. */
+/** Modulation alone can mean demand-controlled ventilation. A fixed damper cannot economize. A type can list its economizer damper without linking its sections. */
 export function sectionEconomizer({ all, outdoorDamper }: UnitSections): boolean | undefined {
   if (outdoorDamper?.params?.control === "fixed") return false;
   const capability = outdoorDamper?.params?.economizer;
   if (typeof capability === "boolean") return capability;
-  return all.some((s) => s.role === "economizer") ? true : undefined;
+  return all.some((s) => s.role === "economizer" || s.params?.economizer === true) ? true : undefined;
 }
 
 /** The outdoor conditions above which the unit's economizer returns to minimum outdoor air. */

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { elementSolid, meshAabbCorners, planPointsOf } from "./drawing/solids";
 import { levelContentExtent, type Rect } from "./view-extents";
+import { canonicalJson } from "./canonical";
 import { round } from "./geometry";
 import { modelLevels, viewFloorMm } from "./levels";
 import { levelOf } from "./fields/providers/level-room";
@@ -11,6 +12,7 @@ import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
 import type { PackSet } from "./packs/set";
 import type { RunPoint } from "./routing/types";
+import { VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
 import type { ViewProps } from "./documents";
 import type { BimElement, ModelState, ViewElement } from "./types";
 import { workingAngleOf } from "./work-frame";
@@ -96,16 +98,6 @@ export const cropBox3dSchema = z
 
 export const aabb3Schema = z.object({ min: point3, max: point3 }).strict();
 
-/** Body dimensions for a saved walkthrough. Bound the work per frame for every client. */
-export const walkProfileSchema = z.object({
-  eyeHeightMm: z.number().finite().positive(),
-  bandsMm: z.array(z.number().finite().nonnegative()).min(1).max(16).readonly(),
-  maxStepMm: z.number().finite().nonnegative(),
-}).strict().refine(p => p.bandsMm.some(h => h > p.maxStepMm), {
-  message: "At least one walk probe must be above the step limit.",
-});
-export type WalkProfile = z.infer<typeof walkProfileSchema>;
-
 /** A saved route in world millimetres. Checkpoints are on the walking surface. */
 export const VIEW_WALK_COURSE_FEATURE = "views:walk-course";
 const courseLabel = z.string().trim().min(1).max(64);
@@ -113,7 +105,12 @@ export const walkCourseSchema = z.object({
   version: z.literal(1),
   radiusMm: z.number().finite().min(200).max(5000),
   checkpoints: z.array(point3.extend({ label: courseLabel })).min(2).max(32).readonly(),
-  guide: z.object({ name: courseLabel, speedMmPerSec: z.number().finite().min(100).max(8000) }).strict().optional(),
+  guide: z.object({
+    name: courseLabel,
+    speedMmPerSec: z.number().finite().min(100).max(8000),
+    /** The part type it wears (`views:walker`). Absent, or one this model lacks: the default person. */
+    avatar: z.string().min(1).max(200).optional(),
+  }).strict().optional(),
 }).strict();
 export type WalkCourse = z.infer<typeof walkCourseSchema>;
 
@@ -135,6 +132,16 @@ export function walkCheckpointReached(checkpoint: WalkCourse["checkpoints"][numb
   const length2 = dx * dx + dy * dy;
   const t = length2 === 0 ? start : Math.max(start, Math.min(end, -(x * dx + y * dy) / length2));
   return Math.hypot(x + t * dx, y + t * dy) <= radiusMm;
+}
+
+/** Why these walk settings can't be saved while some open page or server is older. Null when they can: everyone reads them, or `before` has the same. */
+export function walkerWriteRefusal(next: { readonly walkProfile?: WalkProfile | null | undefined; readonly walkCourse?: WalkCourse | null | undefined }, before: { readonly walkProfile?: WalkProfile | undefined; readonly walkCourse?: WalkCourse | undefined } | undefined, reads: (feature: string) => boolean): string | null {
+  const { walkProfile: body, walkCourse: course } = next;
+  const newBody = body && walkProfileNeedsWalker(body) && canonicalJson(body) !== canonicalJson(before?.walkProfile ?? null);
+  const newGuide = course?.guide?.avatar !== undefined && course.guide.avatar !== before?.walkCourse?.guide?.avatar;
+  return (newBody || newGuide) && !reads(VIEW_WALKER_FEATURE)
+    ? "Update the model server and all open pages before changing how people walk this view."
+    : null;
 }
 
 /** The saved-3D-view fields a view record carries (restore and undo take them back). */

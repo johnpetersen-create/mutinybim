@@ -424,7 +424,7 @@ export function openBoundedSpaces(elements: Elements): Space[] {
  * dwelling block drawn over its rooms) the smallest one wins: it is the more
  * specific answer.
  */
-export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Space | null {
+export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space | null {
   const state = indexFor(elements);
   const g = state.grids.get(levelId);
   if (!g) return null;
@@ -433,6 +433,7 @@ export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Sp
   for (const id of [...(cell ?? []), ...g.wide]) {
     const e = state.spaces.get(id);
     if (!e?.box || !inBox(point, e.box)) continue;
+    if (accept && !accept(e.space)) continue;
     if (!e.outlines.some((o) => containsPoint(o, point))) continue;
     if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
   }

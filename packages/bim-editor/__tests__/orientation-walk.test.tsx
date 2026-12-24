@@ -218,3 +218,47 @@ describe('the walk speed slider under the Walk button', () => {
     expect(speedPanel()).toHaveTextContent('63%')
   })
 })
+
+describe('walking together', () => {
+  const together = () => screen.getByRole('button', { name: 'Walk together' })
+  const walkWith = () => {
+    const stop = jest.fn()
+    const shareWalk = jest.fn(() => stop)
+    const viewer = { ...viewerWith(), gameWalking: () => true, setGameWalk: jest.fn(), onGameWalkChange: () => () => {} }
+    viewer.setWalk(true)
+    const { unmount } = render(
+      <TooltipProvider>
+        <OrientationControls
+          viewer={viewer as unknown as Parameters<typeof OrientationControls>[0]['viewer']}
+          walkSession={{ shareWalk }}
+          rightInset={0}
+          canCreateViews
+          blockedReason=""
+          onCreatePlan={() => {}}
+          onCreateElevation={() => {}}
+          trueNorthDeg={0}
+          projection="perspective"
+          onProjectionChange={() => {}}
+        />
+      </TooltipProvider>,
+    )
+    return { shareWalk, stop, unmount }
+  }
+  beforeEach(() => localStorage.clear())
+
+  it('is on as soon as you walk', () => {
+    const { shareWalk } = walkWith()
+    expect(shareWalk).toHaveBeenCalledTimes(1)
+    expect(together()).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('stays off on the next walk for someone who chose to walk alone', () => {
+    const first = walkWith()
+    fireEvent.click(together())
+    expect(first.stop).toHaveBeenCalledTimes(1)
+    first.unmount()
+    const next = walkWith()
+    expect(next.shareWalk).not.toHaveBeenCalled()
+    expect(together()).toHaveAttribute('aria-pressed', 'false')
+  })
+})

@@ -84,6 +84,13 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const kept = new MemoryScriptPreviewStore();
   const ownedRunner = options.runner ? null : new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
   const runner = options.runner ?? ownedRunner!;
+  let unwatchServer: (() => void) | undefined;
+  const dispose = () => {
+    unwatchServer?.();
+    unwatchServer = undefined;
+    ownedRunner?.dispose();
+  };
+  if (ownedRunner) unwatchServer = options.server.onClose?.(dispose);
   const scriptsOff = options.scripts === false;
   const allowPrivateNotes = options.includePrivateNotes === true;
   const runnerHost: ScriptRunnerHost = {
@@ -126,7 +133,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     branches: options.branches ?? sessionBranchActions(activeBranches),
     ...(options.readOnly ? { branchWriteRefusal: READ_ONLY_REFUSAL } : {}),
     ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
-    dispose: () => ownedRunner?.dispose(),
+    dispose,
     ...(allowPrivateNotes
       ? {
           includePrivateNotes: () => true,

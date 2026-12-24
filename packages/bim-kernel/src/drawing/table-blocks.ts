@@ -157,7 +157,22 @@ export function estimateTextWidthMm(text: string, capHeightMm: number, bold = fa
   return units * em * boldFactor * 1.06;
 }
 
-function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
+/** Size the legend and fit its text with the same glyph widths used for tables. */
+export function fitTextToWidth(text: string, size: number, width: number, bold = false): string {
+  if (estimateTextWidthMm(text, size, bold) <= width) return text;
+  let room = width - estimateTextWidthMm("…", size, bold);
+  if (room < 0) return "";
+  let prefix = "";
+  for (const ch of text) {
+    room -= estimateTextWidthMm(ch, size, bold);
+    if (room < 0) break;
+    prefix += ch;
+  }
+  return `${prefix.trimEnd()}…`;
+}
+
+/** Text as lines no wider than `widthMm`, broken at words, then inside a word that is too long alone. */
+export function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
   const clean = text.trim();
   if (!clean) return [""];
   const maxW = Math.max(6, widthMm);

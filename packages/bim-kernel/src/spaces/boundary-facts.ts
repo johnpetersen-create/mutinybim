@@ -4,9 +4,12 @@ import { hostVoidsOf, voidAreaM2 } from "../hosting/voids";
 import type { PackRefusal } from "../packs/points";
 import { activePackSet } from "../packs/scope";
 import { RATING_KIND_POINT, ratingOf } from "../registry/rating-kind-point";
+import { lineJoinsOf } from "../joins/solve";
 import type { BimElement, ElementId, ModelState, Vec2 } from "../types";
+import { boundarySegmentsNear } from "./boundaries/boundary-index";
 import { ancestorsOf } from "./nesting";
 import { parseEdgeBoundaryOverrides, resolveEdgeBoundaryOverride, resolveWallEdgeBoundary, type BoundaryConditionOverride } from "./boundary-semantics";
+import { containsPoint } from "./space-geometry";
 import { spaceAt } from "./space-index";
 import type { Space } from "./types";
 
@@ -37,6 +40,8 @@ export interface BoundaryOpening {
   readonly areaM2: number;
   /** The hosted kind's void role: `fill` (door / window) or `open` (cased opening, shaft). */
   readonly role: "fill" | "open";
+  /** What is beyond the opening itself. One long edge can face a room for part of its length and outdoors for the rest. */
+  readonly otherSide: BoundarySide;
 }
 
 /** One edge of a space. */
@@ -84,24 +89,88 @@ function typeIdOf(el: BimElement): ElementId | undefined {
   return "typeId" in el && typeof el.typeId === "string" ? (el.typeId as ElementId) : undefined;
 }
 
-/** What is beyond one edge: the room a probe just past it lands in (not this space or one it sits inside), outside when none is, unknown off a level. */
-function otherSideOf(elements: Elements, space: Space, levelId: ElementId, a: Vec2, b: Vec2): BoundarySide {
+/** Clear of a wall's face when stepping aside from it (mm). */
+const STEP_MM = 10;
+/** Walls standing side by side against one edge: how many to step past each way. */
+const MAX_BUTTING = 4;
+
+/** Where a line leaves the closed outline it is inside at `s`, as distances along it. */
+function crossingAt(outline: readonly Vec2[], from: Vec2, u: Vec2, s: number): readonly [number, number] | null {
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (let i = 0; i < outline.length; i++) {
+    const p = outline[i] as Vec2;
+    const q = outline[(i + 1) % outline.length] as Vec2;
+    const dp = (p.x - from.x) * -u.y + (p.y - from.y) * u.x;
+    const dq = (q.x - from.x) * -u.y + (q.y - from.y) * u.x;
+    if (dp > 0 === dq > 0) continue;
+    const t = dp / (dp - dq);
+    const at = (p.x + (q.x - p.x) * t - from.x) * u.x + (p.y + (q.y - p.y) * t - from.y) * u.y;
+    if (at <= s) lo = Math.max(lo, at);
+    if (at >= s) hi = Math.min(hi, at);
+  }
+  return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null;
+}
+
+/** The stretch, along `u` from `from`, that lies inside a wall's body at `s`; null when no body is there. */
+function bodyAcross(elements: Elements, levelId: ElementId, from: Vec2, u: Vec2, s: number): readonly [number, number] | null {
+  const p = { x: from.x + u.x * s, y: from.y + u.y * s };
+  const ids = new Set(boundarySegmentsNear(elements, levelId, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }).map((seg) => seg.elementId));
+  for (const id of ids) {
+    const body = lineJoinsOf(elements, id)?.outline;
+    if (body && body.length >= 3 && containsPoint(body, p)) return crossingAt(body, from, u, s);
+  }
+  return null;
+}
+
+/**
+ * What is beyond an edge of a space at one place along it (`atMm` from `a`;
+ * default its middle): the room a probe just past it lands in (not this space
+ * or one it sits inside), outside when none is, unknown off a level.
+ *
+ * Where a wall butts the far side of the edge, the probe runs up the inside
+ * of that wall and finds no room there, so the reading is taken just past
+ * each side of it. With a room on one side only, the edge is outside.
+ *
+ * The one reader of an edge's other side: the boundary facts, the 3D
+ * extractor and an opening's own side all ask it. `outline` runs
+ * counter-clockwise, so outside is to the right of each edge.
+ */
+export function sideBeyondEdge(elements: Elements, space: Space, levelId: ElementId, a: Vec2, b: Vec2, atMm?: number): BoundarySide {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
   if (len === 0) return { kind: "unknown" };
-  // The outline runs counter-clockwise, so outside is to the right of each edge.
-  const nx = (b.y - a.y) / len;
-  const ny = -(b.x - a.x) / len;
-  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+  const n = { x: u.y, y: -u.x };
   const own = new Set<string>([space.id, ...ancestorsOf(elements, space).map((p) => p.id)]);
-  for (const d of PROBES_MM) {
-    const hit = spaceAt(elements, levelId, { x: mid.x + nx * d, y: mid.y + ny * d });
-    if (hit && !own.has(hit.id)) return { kind: "space", spaceId: hit.id };
+  const roomAt = (s: number): BoundarySide | null => {
+    for (const d of PROBES_MM) {
+      const hit = spaceAt(elements, levelId, { x: a.x + u.x * s + n.x * d, y: a.y + u.y * s + n.y * d });
+      if (hit && !own.has(hit.id)) return { kind: "space", spaceId: hit.id };
+    }
+    return null;
+  };
+  const at = atMm ?? len / 2;
+  const direct = roomAt(at);
+  if (direct) return direct;
+  const deepest = PROBES_MM[PROBES_MM.length - 1] as number;
+  const from = { x: a.x + n.x * deepest, y: a.y + n.y * deepest };
+  const sides: (BoundarySide | null)[] = [];
+  for (const way of [0, 1] as const) {
+    let s = at;
+    for (let i = 0; i < MAX_BUTTING; i++) {
+      const body = bodyAcross(elements, levelId, from, u, s);
+      if (!body) break;
+      s = way === 0 ? body[0] - STEP_MM : body[1] + STEP_MM;
+    }
+    if (s === at) return { kind: "outside" };
+    if (s >= 0 && s <= len) sides.push(roomAt(s));
   }
-  return { kind: "outside" };
+  const [first] = sides;
+  return first && sides.every((side) => side !== null) ? first : { kind: "outside" };
 }
 
 /** The voids hosted in `host` whose centre lies along this edge's stretch of it. */
-function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2): BoundaryOpening[] {
+function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2, sideAt: (alongMm: number) => BoundarySide): BoundaryOpening[] {
   const line = hostLineOf(host, elements);
   if (!line) return [];
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
@@ -120,7 +189,7 @@ function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2): 
     const type = "openingType" in el && typeof el.openingType === "string" ? el.openingType : null;
     const label = type ? `${type.charAt(0).toUpperCase()}${type.slice(1)}` : (hostVoidRow(el.kind)?.label ?? el.kind.replace(/_/g, " "));
     const typeId = typeIdOf(el);
-    return [{ elementId: el.id, label, ...(typeId ? { typeId } : {}), areaM2: voidAreaM2(v), role: v.role }];
+    return [{ elementId: el.id, label, ...(typeId ? { typeId } : {}), areaM2: voidAreaM2(v), role: v.role, otherSide: sideAt(Math.abs(centre - along(a))) }];
   });
 }
 
@@ -143,7 +212,7 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
     if (!el) return [];
     const typeId = typeIdOf(el);
     const isSeparator = el.kind === "space_separator";
-    const inferredSide = otherSideOf(elements, space, levelId, ref.start, ref.end);
+    const inferredSide = sideBeyondEdge(elements, space, levelId, ref.start, ref.end);
     const override = resolveEdgeBoundaryOverride(space, edgeIdx, { segmentId: ref.elementId, host: el, parsedOverrides });
     let otherSide: BoundarySide = inferredSide;
     let virtual = isSeparator;
@@ -171,7 +240,7 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
         lengthMm: Math.hypot(ref.end.x - ref.start.x, ref.end.y - ref.start.y),
         heightMm: space.ceilingHeightMm ?? numberField(el, "height") ?? 0,
         otherSide,
-        openings: virtual ? [] : openingsAlong(elements, el, ref.start, ref.end),
+        openings: virtual ? [] : openingsAlong(elements, el, ref.start, ref.end, (s) => (override ? otherSide : sideBeyondEdge(elements, space, levelId, ref.start, ref.end, s))),
         virtual,
         ...(override ? { boundaryOverride: override } : {}),
         ratings: virtual ? {} : ratingsOf(elements, el),

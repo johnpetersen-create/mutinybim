@@ -297,6 +297,8 @@ export interface SpaceLoadAssumptionRow {
   readonly occupants: number;
   readonly ft2PerPerson: number;
   readonly occupantSource: LoadAssumptionSource;
+  /** Set when the room has no design count: why, and what is counted instead. */
+  readonly occupantNote?: string;
   readonly lpdWPerFt2: number;
   readonly lightingW: number;
   readonly lightingSource: LoadAssumptionSource;
@@ -1292,6 +1294,7 @@ export function extractThermalEnvelopeAndAssumptions(
         occupants: reportValue(loads.occupants, 1),
         ft2PerPerson: loads.occupants > 0 ? reportValue(areaFt2 / loads.occupants, 0) : 0,
         occupantSource: loads.sources.occupants,
+        ...(loads.occupantsNote ? { occupantNote: loads.occupantsNote } : {}),
         lpdWPerFt2: reportValue(lpdWPerFt2, 2),
         lightingW: reportValue(loads.lightingW, 0),
         lightingSource: loads.sources.lighting,

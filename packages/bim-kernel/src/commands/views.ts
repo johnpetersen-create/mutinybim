@@ -10,7 +10,7 @@ import { GRID_HEAD_MAX_LATERAL_MM, gridHeadSettings } from "../annotation/grid-h
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { recomputeDerivedAfter } from "../derived";
-import { guard, recordDirectTouched, refuseMissing, type ExecuteOk } from "../command-core";
+import { guard, recordDirectTouched, refuseMissing, type ExecuteOkBody } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { peersReadStoredFeature } from "../schema-version/registry";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -68,6 +68,7 @@ import {
   type ViewTemplateProps,
   type Viewport,
 } from "../documents";
+import { CHART_SIZE_MM, VIEW_CHART_FEATURE, chartDefinitionSchema } from "../charts/definition";
 import { ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
 import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
@@ -111,7 +112,7 @@ import { carryClassIndexes } from "../registry/recognition";
 import { carryRevision } from "../revision-carry";
 import { LINKED_HIDDEN_ELEMENTS_UNREAD, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, hidesLinkedElements } from "../reference-display";
 import { viewVisibilityFields } from "../view-visibility";
-import { VIEW_WALK_COURSE_FEATURE, boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, withDefault3d, withoutWorking } from "../view3d";
+import { VIEW_WALK_COURSE_FEATURE, boxFollowingPlanCrop, view3dPropsProblem, view3dPropsShape, walkerWriteRefusal, withDefault3d, withoutWorking } from "../view3d";
 import { MIN_MEASURABLE_RATIO, dimension3d, lockedViewWords, unmeasurableWords, view3dAnnotationProblem, view3dDimensionProblem } from "../annotation/view3d-anchors";
 import { executeView3dCommand, isView3dCommand, view3dCommandSchemas } from "./view3d";
 import { formScheduleSchema } from "../schedules/forms/types";
@@ -468,6 +469,7 @@ const viewPropsPatchObject = z
     cutPattern: z.enum(CUT_PATTERNS),
     section: sectionSchema,
     profile: profileViewSpecSchema,
+    chart: chartDefinitionSchema,
     cropView: z.boolean(),
     /** Optional closed polygonal crop boundary (model mm, >= 3 vertices); null resets to the plain rectangle. */
     cropPolygon: z.array(vec2).min(3).max(200).nullable(),
@@ -552,8 +554,16 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
       }
     }
   }
+  if (restored.kind === "view" && restored.props) {
+    const unread = walkerWriteRefusal(restored.props, current?.kind === "view" && !current.deleted ? current.props : undefined, peersReadStoredFeature);
+    if (unread) return unread;
+  }
   if (restored.props?.gridHeads && !peersReadStoredFeature(VIEW_GRID_HEADS_FEATURE)) {
     if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
+  }
+  if (restored.kind === "view" && restored.viewType === "chart" && !peersReadStoredFeature(VIEW_CHART_FEATURE)) {
+    const previous = current?.kind === "view" && !current.deleted ? current.props?.chart : undefined;
+    if (!previous || canonicalJson(previous) !== canonicalJson(restored.props?.chart)) return CHARTS_UNREAD;
   }
   if (restored.kind === "view" && restored.props?.scheduleV2?.showAutoCount !== undefined && !peersReadStoredFeature(SCHEDULE_AUTO_COUNT_FEATURE)) {
     const previous = current?.kind === "view" && !current.deleted ? current.props?.scheduleV2 : undefined;
@@ -604,7 +614,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     ...base,
     kind: z.literal("view"),
     name,
-    viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile"]),
+    viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile", "chart"]),
     cropMin: vec2,
     cropMax: vec2,
     props: viewPropsPatchObject.extend({ detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
@@ -614,7 +624,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     kind: z.literal("view_template"),
     name,
     description: z.string().max(400).optional(),
-    viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile"])).max(8).optional(),
+    viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"])).max(9).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
     props: viewPropsPatchObject.extend({ detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
@@ -663,7 +673,7 @@ export function toDocumentRecord(el: BimElement): DocumentRecord | null {
   return parsed.success ? parsed.data : null;
 }
 
-const viewTemplateTypeEnum = z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile"]);
+const viewTemplateTypeEnum = z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"]);
 const viewTemplateLockEnum = z.enum(VIEW_TEMPLATE_LOCK_KEYS);
 
 export const viewCommandSchemas = [
@@ -672,7 +682,7 @@ export const viewCommandSchemas = [
     viewTemplateId: id,
     name,
     description: z.string().max(400).optional(),
-    viewTypes: z.array(viewTemplateTypeEnum).max(8).optional(),
+    viewTypes: z.array(viewTemplateTypeEnum).max(9).optional(),
     locks: z.array(viewTemplateLockEnum).max(VIEW_TEMPLATE_LOCK_KEYS.length),
     props: viewPropsPatch,
     sourceLibraryId: z.string().min(1).max(200).optional(),
@@ -682,7 +692,7 @@ export const viewCommandSchemas = [
     viewTemplateId: id,
     name: name.optional(),
     description: z.string().max(400).nullable().optional(),
-    viewTypes: z.array(viewTemplateTypeEnum).max(8).nullable().optional(),
+    viewTypes: z.array(viewTemplateTypeEnum).max(9).nullable().optional(),
     locks: z.array(viewTemplateLockEnum).max(VIEW_TEMPLATE_LOCK_KEYS.length).optional(),
     props: viewPropsPatch.optional(),
   }),
@@ -694,7 +704,7 @@ export const viewCommandSchemas = [
     type: z.literal("create_view"),
     viewId: id,
     name,
-    viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile"]),
+    viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"]),
     crop: crop.optional(),
     props: viewPropsPatch.optional(),
   }),
@@ -1367,7 +1377,7 @@ function sectionLength(cut: { start: Vec2; end: Vec2 }): number {
 
 function defaultViewProps(viewType: ViewElement["viewType"], patch: z.infer<typeof viewPropsPatch> | undefined): ViewProps {
   const defaults: ViewProps =
-    viewType === "schedule"
+    viewType === "schedule" || viewType === "chart"
       ? { scale: 1, cropView: false }
       : viewType === "profile"
         ? { scale: patch?.profile?.horizontalScale ?? 600, cropView: false }
@@ -1499,6 +1509,14 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   } else if (props.profile) {
     fail("Only profile views take a profile spec.", [viewId]);
   }
+  if (viewType === "chart") {
+    if (!peersReadStoredFeature(VIEW_CHART_FEATURE)) fail(CHARTS_UNREAD, [viewId]);
+    if (!props.chart) fail("A chart needs a source and at least one layer (props.chart).", [viewId]);
+    if (props.scale !== undefined && props.scale !== 1) fail(CHART_NO_SCALE, [viewId]);
+    if (props.cropView === true) fail(CHART_NO_CROP, [viewId]);
+  } else if (props.chart) {
+    fail("Only chart views take a chart definition.", [viewId]);
+  }
   if (!isPlan && (props.viewBottomMm !== undefined || props.viewTopMm !== undefined || props.viewTopRef !== undefined)) fail("Only plans have a top and bottom to what they show. A section's reach is its far clip depth.", [viewId]);
   if (isPlan && props.viewTopMm !== undefined && (!props.viewTopRef || props.viewTopRef === "associated_level") && props.viewTopMm < (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The top of the view must be at or above the cut height (${lengthText(props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM, units, { round: "up" })}).`, [viewId]);
   if (isPlan && viewType === "floor_plan" && props.viewBottomMm !== undefined && props.viewBottomMm > (props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM)) fail(`The bottom of the view must be at or below the cut height (${lengthText(props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM, units, { round: "down" })}).`, [viewId]);
@@ -1530,6 +1548,9 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (problem3d) fail(problem3d, [viewId]);
 }
 
+const CHARTS_UNREAD = "Charts can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const CHART_NO_SCALE = "Charts print at their own size; they have no drawing scale. Resize the chart instead.";
+const CHART_NO_CROP = "A chart has no crop box. Resize it, or set the ends of its axes.";
 const DIAGRAM_NO_CROP = "A live diagram is as big as what it draws, like a schedule; it has no crop box. Change what it draws (hints: orientation, hidden, roots) to change its size.";
 
 /**
@@ -1604,7 +1625,7 @@ function framePaperSize(model: Pick<ModelState, "elements">, view: ViewElement, 
  * size, placement, fit and proof reads this, so what a script is told is what prints.
  */
 export function printsAtOwnSize(view: Pick<ViewElement, "viewType" | "props">): boolean {
-  return view.viewType === "schedule" || Boolean(view.props?.diagram);
+  return view.viewType === "schedule" || view.viewType === "chart" || Boolean(view.props?.diagram);
 }
 
 /**
@@ -1800,7 +1821,7 @@ function checkCallout(reader: TrackedReader, shape: DrawingItem["shape"], spec: 
   if (spec.viewId === ownerId) fail("A callout can't refer to the view it is drawn in. Pick the enlarged view it points to.", [itemId]);
   const target = reader.find(asElementId(spec.viewId));
   if (!target || target.kind !== "view" || target.deleted) fail(`There is no view ${spec.viewId} for the callout to refer to. It may have been deleted.`, [spec.viewId], "element_not_found");
-  if (target.viewType === "schedule" || target.viewType === "three_d") fail(`"${target.name}" is a ${target.viewType === "schedule" ? "schedule" : "3D view"}; callouts refer to a plan, section or detail view.`, [spec.viewId], "wrong_kind");
+  if (target.viewType === "schedule" || target.viewType === "chart" || target.viewType === "three_d") fail(`"${target.name}" is a ${target.viewType === "three_d" ? "3D view" : target.viewType}; callouts refer to a plan, section or detail view.`, [spec.viewId], "wrong_kind");
   const [a, b] = points;
   if (spec.boundary) {
     const cleaned = cleanPolygon(spec.boundary, 0.5);
@@ -1896,7 +1917,7 @@ function finishDocs(reader: TrackedReader, working: Record<string, BimElement>, 
   carryOrganization(base.elements, derived.model.elements, changed);
   carryClassIndexes(base.elements, derived.model.elements, changed);
   carryRevision(base.elements, derived.model.elements, changed);
-  const res: ExecuteOk = {
+  const res: ExecuteOkBody = {
     ok: true,
     model: derived.model,
     changedIds: changed,
@@ -2228,6 +2249,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "set_view_crop": {
         const view = live(reader, command.viewId, "view", "The view");
         if (view.viewType === "schedule") fail("A schedule is always as big as its rows; it has no crop box. Change its columns or filters instead.", [view.id]);
+        if (view.viewType === "chart") fail(CHART_NO_CROP, [view.id]);
         if (command.crop && command.fit) fail("Send a crop box or ask to fit it to the content, not both.", [view.id]);
         if (command.farClipMm !== undefined && view.viewType !== "section" && view.viewType !== "elevation") fail("Only sections and elevations have a far clip depth.", [view.id]);
         if (command.crop || command.fit || command.cropPolygon !== undefined || (command.cropView !== undefined && command.cropView !== (view.props?.cropView !== false))) refuseLockedView(docs(), view, "crop box");
@@ -2439,6 +2461,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const sheet = live(reader, command.sheetId, "sheet", "The sheet");
         const view = live(reader, command.viewId, "view", "The view");
         if (view.viewType === "schedule" && command.scale !== undefined && command.scale !== 1) fail("Schedules print at their own size; they have no drawing scale.", [view.id]);
+        if (view.viewType === "chart" && command.scale !== undefined && command.scale !== 1) fail(CHART_NO_SCALE, [view.id]);
         if (view.props?.workingFor) fail(`"${view.name}" is someone's working 3D view. Duplicate it to make a saved 3D view you can place on a sheet.`, [view.id], "in_use");
         const existing = docs().viewportByView.get(view.id);
         if (existing) {
@@ -2497,6 +2520,20 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const sheet = live(reader, vp.sheetId, "sheet", "The sheet");
         const view = live(reader, vp.viewId, "view", "The view");
         if (view.viewType === "schedule") fail("A schedule's frame is as big as its rows and columns. Change the schedule instead.", [vp.id]);
+        if (view.viewType === "chart") {
+          // A chart redraws at any size: its text keeps its height and its plot takes the rest.
+          const center = roundVec(command.center ?? vp.center);
+          const size = roundVec(command.size);
+          const { min, max } = CHART_SIZE_MM;
+          if (size.x < min || size.y < min || size.x > max || size.y > max) fail(`A chart can be from ${paperSizeText(min, min, unitSystemOf(model))} to ${paperSizeText(max, max, unitSystemOf(model))}.`, [vp.id]);
+          checkViewport(sheet, { ...vp, center, size });
+          if (!view.props?.chart) fail("This chart has lost its definition.", [view.id]);
+          const props: ViewProps = { ...view.props, chart: { ...view.props.chart, size } };
+          write({ ...view, props, cropMin: { x: 0, y: -size.y }, cropMax: { x: size.x, y: 0 } });
+          write({ ...vp, center, size });
+          authored.push({ elementId: view.id, field: F.prop("chart"), value: canonicalJson(props.chart) }, { elementId: vp.id, field: F.center, value: center }, { elementId: vp.id, field: F.size, value: size });
+          break;
+        }
         if (view.viewType === "three_d" && view.props?.camera3d) fail("A 3D view's frame is its 3D crop box seen from its camera. Change the box (its grips or numbers) or the camera in the view; the frame follows.", [vp.id]);
         if (viewRotationDeg(siteOf(model), view) !== 0) fail(`This plan is turned to ${view.props?.orientation === "working_angle" ? "the working angle" : "true north"}, so its frame's edges aren't square to the crop box. Change the crop box in the view; the frame follows.`, [vp.id]);
         const items = viewContentItems(model, view);
@@ -2523,6 +2560,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const sheet = live(reader, vp.sheetId, "sheet", "The sheet");
         const view = live(reader, vp.viewId, "view", "The view");
         if (view.viewType === "schedule") fail("Schedules print at their own size; they have no drawing scale.", [vp.id]);
+        if (view.viewType === "chart") fail(CHART_NO_SCALE, [vp.id]);
         // Keep the same crop box: the frame grows or shrinks on paper. Also sync the view's own scale so the view and sheet viewport never disagree.
         const size = framePaperSize(model, view, viewWindowIn(model, view), command.scale);
         checkViewport(sheet, { ...vp, size });

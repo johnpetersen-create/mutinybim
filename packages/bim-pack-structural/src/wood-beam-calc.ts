@@ -9,7 +9,7 @@ import { WOOD_BEAM_CALC_ID, WOOD_BEAM_CALC_VERSION, nds, woodBeam, woodBeamInput
 type Citation = CalcValue["cite"][number];
 
 export const WOOD_BEAM_NOTICE =
-  "This is a design aid for a licensed engineer, not a finding that the member meets a code. The engineer must confirm the loads, the design values, every factor and the result before anyone relies on it.";
+  "This is a design aid, not a finding that the member meets a code. Confirm the loads, the design values, every factor and the result before relying on it.";
 
 export const WOOD_BEAM_NOT_CHECKED =
   "Not checked: load combinations beyond dead plus one live load and dead alone, uplift, posts and axial load, notches, holes, connections and hangers, the fastening between plies, bearing under point loads, the member below the bearing, vibration, fire, and sloped, continuous or overhanging members.";
@@ -143,7 +143,7 @@ export const WOOD_BEAM_CALC = defineCalc({
   domain: "struct",
   title: "Wood beam (NDS 2018, allowable stress design)",
   summary:
-    "A simply supported rectangular wood header, joist, beam or girder, sawn lumber (one or more plies) or structural composite lumber, by allowable stress design to the 2018 NDS: bending with beam stability, shear, bearing, and live and total deflection against stated limits. The engineer states Fb, Fv, Fc-perp, E and Emin and their source. A design aid that needs a licensed engineer's review.",
+    "A simply supported rectangular wood header, joist, beam or girder, sawn lumber (one or more plies) or structural composite lumber, by allowable stress design to the 2018 NDS: bending with beam stability, shear, bearing, and live and total deflection against stated limits. The engineer states Fb, Fv, Fc-perp, E and Emin and their source. A design aid.",
   codeFamily: null,
   needsModel: false,
   input: woodBeamInputSchema,

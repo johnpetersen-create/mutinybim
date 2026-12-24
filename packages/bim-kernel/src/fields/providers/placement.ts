@@ -13,7 +13,7 @@ export const PLACEMENT_PLACED = "Placed";
 export const PLACEMENT_PLANNED = "Not placed yet";
 
 /** Every class a part is recognised as (registry/builtin.ts part categories). */
-const PART_CLASSES: readonly ClassId[] = [
+export const PART_CLASSES: readonly ClassId[] = [
   "mep.mechanical_equipment",
   "mep.air_terminal",
   "mep.duct_accessory",

@@ -132,4 +132,13 @@ describe("c5p conformance covers the new points", () => {
       ]),
     );
   });
+
+  it("a parameter that yields to itself, or to one the add-on doesn't have, is listed", () => {
+    const row = (name: string, yieldsTo?: string) => ({ key: `yy.${name}`, label: name, classes: ["arch.wall"], valueType: "text", ...(yieldsTo ? { yieldsTo } : {}) }) as const;
+    const pack = definePack({ id: "yy", name: "Yields", version: "1.0.0", kernel: "^1.0.0" }, [
+      contribute(PARAMETER_SET_POINT, [{ id: "yy.set", label: "S", parameters: [row("exact"), row("even", "yy.exact"), row("self", "yy.self"), row("typo", "yy.exat")] }]),
+    ]);
+    const problems = runPackConformance(pack).problems.filter((p) => p.includes("yields"));
+    expect(problems).toEqual([expect.stringContaining('yy.self (in yy.set) yields to "yy.self"'), expect.stringContaining('yy.typo (in yy.set) yields to "yy.exat"')]);
+  });
 });

@@ -5,6 +5,7 @@
  * and an optional quote link.
  * One Node process, no framework; see README.md.
  */
+import { GuestWalks } from "./guest-walk";
 import { byteRange, mediaType, uploadInput } from "./uploads";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -20,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
-import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
+import { parseAgentSubject, parseBranchModelId, timedWork } from "@permitzip/bim-kernel";
 import { createDefaultThermalAnalysisRunner, RenderJobError, renderServiceRenderer, resolveThermalWorkerEnv, scriptMachineRunner, TOOL_FAMILIES, type PresentationRenderer, type RenderServiceClientOptions, type ScriptMachineClientOptions } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
@@ -32,7 +33,7 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { previewPart } from "@permitzip/bim-script-runner";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { principalForAgentKey, readClientMessage, type HubConnection } from "@permitzip/bim-sync";
+import { principalForAgentKey, readClientMessage, type ClientMessage, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
 import { PlanCutFailure } from "./ifc-plan-backgrounds";
 import { hostedEditorInputs } from "./editor-inputs";
@@ -49,6 +50,7 @@ import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
+import { messagesNamed, startRequest } from "./loop-delay";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { createLocalWebStorage, type WebModelHub, type WebModels, type WebStorage, type WebStorageFactory } from "./web-storage";
@@ -68,7 +70,7 @@ import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./a
 import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider } from "./early-access";
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, standingAllowsApproval, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
-import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -226,15 +228,16 @@ export function scriptMachineFor(
 }
 
 /** The scripts setting as a runner: the sealed box (default; on the script machine when one is set), off, or this computer's own runner (loopback servers only). */
-function scriptsFor(config: WebConfig): HostedScripts {
+function scriptsFor(config: WebConfig): { readonly scripts: HostedScripts; readonly dispose?: () => void } {
   const chosen = config.scripts ?? { mode: "sealed" };
-  if (chosen.mode === "off") return scriptsOff("Scripts are off on this server. Turn on a tool family with bim_enable_pack and use its tools, or run the script with the open-source kit on your own computer and send its output to bim_apply_output.");
+  if (chosen.mode === "off") return { scripts: scriptsOff("Scripts are off on this server. Turn on a tool family with bim_enable_pack and use its tools, or run the script with the open-source kit on your own computer and send its output to bim_apply_output.") };
   if (chosen.mode === "local") {
     console.warn("[mutinybim-web] scripts run in plain local processes (MUTINYBIM_WEB_SCRIPTS=local): for one person's own computer only");
-    return localScripts(new LocalScriptRunner({ repoRoot: path.resolve(APP_DIR, "../..") }));
+    const runner = new LocalScriptRunner({ repoRoot: path.resolve(APP_DIR, "../..") });
+    return { scripts: localScripts(runner), dispose: () => runner.dispose() };
   }
   const box = () => new ScriptSandbox({ runnerDir: chosen.runnerDir ?? DEFAULT_RUNNER_DIR, workDir: path.join(os.tmpdir(), "mutinybim-script-requests"), ...(chosen.maxRunning ? { maxRunning: chosen.maxRunning } : {}) });
-  return scriptMachineFor(config, box) ?? sealedScripts(box());
+  return { scripts: scriptMachineFor(config, box) ?? sealedScripts(box()) };
 }
 
 export interface App<Models extends WebModels = ModelStore> {
@@ -390,8 +393,20 @@ function errorCode(err: unknown): string {
   return typeof err;
 }
 
+/** Relay access outlives most meetings. The editor asks again before it runs out. */
+const MEETING_RELAY_MS = 2 * 60 * 60_000;
+
 function baseModelOf(modelId: string): string {
   return parseBranchModelId(modelId)?.baseModelId ?? modelId;
+}
+
+/**
+ * Sent many times a minute, and it changes nothing saved, so it isn't worth reading the accounts for each one.
+ * Taking away someone's access or session closes their connection at once, which ends these too.
+ */
+function routine(message: ClientMessage): boolean {
+  return message.type === "heartbeat" || message.type === "presence" ||
+    (message.type === "meeting" && (message.act.kind === "signal" || message.act.kind === "flags"));
 }
 
 /** Per-address attempt counter for sign-in forms (resets each window). */
@@ -447,9 +462,13 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const bucketTests = new Throttle(6, 60_000);
   const planCuts = new Throttle(30, 60_000);
   const fileUploads = new Throttle(30, 60_000);
+  const meetingRelays = new Throttle(20, 10 * 60_000);
   const libraryWrites = new Throttle(60, 60_000);
   const libraryUploads = new Throttle(12, 60_000);
   const siteContextHandler = createSiteContextHandler();
+  const walks = new GuestWalks(db);
+  const joins = new Throttle(60, 60_000);
+  const starts = new Throttle(12, 60_000);
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
   // A few reset emails per address per hour, so nobody can flood an inbox or keep replacing its link.
@@ -1129,6 +1148,43 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
     if (method === "POST" && !sameOrigin(req)) throw new Refusal(403, "That form came from another site, so it was not accepted. Reload this app and try again.");
 
+    if (editor && method === "GET" && pathname === "/walk") {
+      return html(res, 200, editorHtml("Guest walkthrough", "{}", "system"), { "referrer-policy": "no-referrer", "x-robots-tag": "noindex" });
+    }
+    if (method === "POST" && (pathname === "/api/walk/join" || pathname === "/api/walk/pulse")) {
+      const entering = pathname === "/api/walk/join";
+      if (entering && !joins.allow(ipOf(req))) throw new Refusal(429, "Too many guests at once. Try again in one minute.");
+      const text = await readBody(req);
+      let input: unknown;
+      try { input = JSON.parse(text); }
+      catch { throw new Refusal(400, "Reopen the walkthrough link."); }
+      if (entering) {
+        const result = await walks.enter(input);
+        if ("error" in result) throw new Refusal(result.status, result.error);
+        const zipped = req.headers["accept-encoding"]?.split(",").some(v => v.trim() === "gzip");
+        const body = zipped ? await compress(result.bytes, { level: 1 }) : result.bytes;
+        return send(res, 200, "model/gltf-binary", body, {
+          "x-walk-session": result.session, "x-walk-start": result.start, "x-content-type-options": "nosniff",
+          vary: "Accept-Encoding", ...(zipped ? { "content-encoding": "gzip" } : {}),
+        });
+      }
+      const result = await walks.pulse(input);
+      if ("error" in result) throw new Refusal(result.status, result.error);
+      return json(res, 200, result);
+    }
+    const walk = pathname.match(/^\/api\/models\/([a-z0-9-]+)\/walk\/(copy|status|end)$/);
+    if (method === "POST" && walk?.[1] && walk[2]) {
+      if (!user) throw new Refusal(401, "Sign in to manage guest links.");
+      const model = await ownModel(user, walk[1]);
+      if (walk[2] === "copy" && !starts.allow(user.id)) throw new Refusal(429, "Wait a minute before copying again.");
+      const result = await walks.manage(model.id, user.id, walk[2], async () => {
+        const head = await models.head(model.id);
+        return await models.confirmSavedRevision(model.id, head.revision) ? head : null;
+      });
+      if ("error" in result) throw new Refusal(result.status, result.error);
+      return json(res, 200, result);
+    }
+
     const reference = pathname.match(/^\/api\/models\/([a-z0-9-]+)\/uploads\/ifc(?:\/([a-f0-9-]{36}))?$/);
     const upload = reference ?? pathname.match(/^\/api\/models\/([a-z0-9-]+)\/uploads(?:\/([a-f0-9-]{36})(?:\/(commit|cancel|content))?)?$/);
     if (uploads && upload?.[1]) {
@@ -1559,7 +1615,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     // Everything below needs a signed-in person.
     if (!user) {
       if (pathname.startsWith("/api/")) return json(res, 401, { error: "You are signed out. Log in again." });
-      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
+      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/meet", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
         return redirect(res, `/login?return_to=${encodeURIComponent(pathname + url.search)}`);
       }
     }
@@ -1709,6 +1765,16 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         }
         return redirect(res, `/m/${result.model_id}?view=plan`);
       }
+    }
+    if (user && method === "GET" && pathname === "/meet") return html(res, 200, meetPage(config, user, await meetRows(user)));
+    // Loading the page never makes relay access, only joining does. A foreign site can't ask for it (checked for every POST above).
+    const meetingIce = pathname.match(/^\/api\/models\/([a-z0-9-]+)\/meeting\/ice$/);
+    if (user && meetingIce?.[1]) {
+      if (method !== "POST") return json(res, 405, { error: "Method not allowed." });
+      await reachableModel(user, meetingIce[1]);
+      if (!meetingRelays.allow(user.id)) return json(res, 429, { error: "You've joined a lot of meetings in a few minutes. Wait a while, then try again." });
+      const expiresAt = Date.now() + MEETING_RELAY_MS;
+      return json(res, 200, { iceServers: await config.meetingIce?.(expiresAt) ?? [], expiresAt });
     }
     if (user && method === "POST" && pathname === "/models/creations/cancel") {
       const form = await readForm(req);
@@ -2666,7 +2732,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 <link rel="icon" type="image/svg+xml" href="/assets/bim-ui/mutiny-icon.svg">
 <link rel="stylesheet" href="/dist/styles.css">
 <script type="application/json" id="mutinybim-page">${pageData}</script>
-</head><body><div id="app"><p style="font:15px system-ui,sans-serif;padding:24px;color:#5d6670" id="loading">Opening the editor…</p></div>
+</head><body><div id="app"><p style="font:15px system-ui,sans-serif;padding:24px;color:#5d6670" id="loading">Opening MutinyBIM…</p></div>
 <script type="module" src="/dist/app.js"></script></body></html>`;
   }
 
@@ -2681,7 +2747,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   }
   const server = createServer((req, res) => {
     if (closing) { res.destroy(); return; }
-    track(requestWithSession(req, res).catch(async (err: unknown) => {
+    const answered = startRequest(req);
+    track(requestWithSession(req, res).finally(answered).catch(async (err: unknown) => {
       if (err instanceof Refusal) {
         const user = await sessionUser(req).catch(() => null);
         if ((req.url ?? "").startsWith("/api/")) return json(res, err.status, { error: err.words });
@@ -2778,6 +2845,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     readonly auth: ConnectionAuth;
     active: boolean;
     readonly endpoint: ModelEndpoint;
+    readonly hub: WebModelHub;
   }
   interface TrackedSocket {
     readonly ws: WebSocket;
@@ -2845,6 +2913,26 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     }
   }
 
+  /** The models this person can open, with the meetings on now (on Main, and on copies they can open). Only connected models are asked. */
+  async function meetRows(user: UserRow): Promise<MeetRow[]> {
+    const [own, shared] = await Promise.all([db.modelsOf(user.id), db.sharedWith(user.id)]);
+    const rows = await Promise.all([
+      ...own.map((model) => ({ model, owner: null, access: "owner" as ModelAccess })),
+      ...shared.map((model) => ({ model, owner: model.owner_name, access: model.role as ModelAccess })),
+    ].map(async ({ model, owner, access }): Promise<MeetRow> => {
+      const hubs = new Map<string, WebModelHub>();
+      for (const entry of live.get(model.id) ?? []) if (entry.active) hubs.set(entry.modelId, entry.hub);
+      const meetings: { modelId: string; people: number }[] = [];
+      for (const [modelId, hub] of hubs) {
+        const people = hub.meetingPeople?.() ?? 0;
+        if (people > 0 && (modelId === model.id || await models.copyAdmission(model.id, modelId, user.id, access !== "view"))) meetings.push({ modelId, people });
+      }
+      return { id: model.id, name: model.name, owner, changed: model.updated_at, meetings };
+    }));
+    const people = (row: MeetRow) => row.meetings.reduce((sum, m) => sum + m.people, 0);
+    return rows.sort((a, b) => people(b) - people(a) || b.changed.localeCompare(a.changed));
+  }
+
   /** A copy grant changes only the live connections whose copy access changed. */
   async function refreshCopyAccess(modelId: string, userId: string): Promise<void> {
     await Promise.all([...(live.get(modelId) ?? [])].filter((entry) => entry.userId === userId && entry.modelId !== modelId)
@@ -2895,8 +2983,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         // Existing view and edit grants do not distinguish internal staff from
         // outside reviewers. Until a grant explicitly names an internal team,
         // only the model owner receives private note fields on this transport.
-        endpoint.send(withoutInternalNotesOnWire(data, entry?.access === "owner"));
+        endpoint.send(timedWork("hold back private notes", undefined, () => withoutInternalNotesOnWire(data, entry?.access === "owner")));
       },
+      waitingBytes: () => endpoint.waitingBytes?.() ?? 0,
     };
     let joined: WebModelHub | null = null;
     async function authStillValid(binding: LiveModelConnection): Promise<boolean> {
@@ -2985,7 +3074,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!admitted) return deny("That branch was closed or no longer exists. Switch back to Main.");
           const hub = await models.hubFor(base, requested);
           if (!hub) return deny("That branch was closed or no longer exists. Switch back to Main.");
-          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint };
+          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
           const set = live.get(base) ?? new Set();
           set.add(entry);
           live.set(base, set);
@@ -3001,6 +3090,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           joined.join(conn, {
             actorId: resolvedActorId,
             actorKind: resolvedActorKind,
+            displayName: person.display_name,
             ...(canonicalActor ? { canonicalActor } : {}),
             canWrite: admitted.canWrite,
             canManage: found.access === "owner",
@@ -3010,7 +3100,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           });
         } else if (entry) {
           const message = readClientMessage(raw);
-          if (message.ok && message.message.type !== "heartbeat" && message.message.type !== "presence" && !(await current(entry))) return;
+          if (message.ok && !routine(message.message) && !(await current(entry))) return;
           if (message.ok && (message.message.type === "merge_preview" || message.message.type === "merge_apply") && auth.kind === "session") {
             const hub = joined;
             return mergeLogin.run({ userId: person.id, tokenHash: auth.tokenHash }, () => hub.handle(conn, raw));
@@ -3026,9 +3116,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   }
 
   const attach: AttachModel = (person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts) =>
-    attachConnection(person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts, { kind: "assistant" });
+    messagesNamed(attachConnection(person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts, { kind: "assistant" }));
 
-  const hostedScripts = options.scripts ?? scriptsFor(config);
+  const { scripts: hostedScripts, dispose: disposeScripts } = options.scripts ? { scripts: options.scripts, dispose: undefined } : scriptsFor(config);
   const renderer = renderMachineFor(config);
   const thermalAnalysisRunner = createDefaultThermalAnalysisRunner({
     resolveWorker: () => resolveThermalWorkerEnv(process.env),
@@ -3076,15 +3166,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       }
     };
     const viaAgentKey = auth.kind === "agentKey";
-    const attachment = attachConnection(
+    const attachment = messagesNamed(attachConnection(
       person,
       person.id,
       modelFromUrl,
-      { send: (data) => socket.send(data), close: (code, reason) => socket.close(code, reason) },
+      { send: (data) => socket.send(data), close: (code, reason) => socket.close(code, reason), waitingBytes: () => socket.bufferedAmount },
       viaAgentKey ? true : undefined,
       auth,
       clearHelloTimer,
-    );
+    ));
     const left = Promise.withResolvers<void>();
     track(left.promise);
     let sessionFailed = false;
@@ -3135,6 +3225,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     } finally {
       await closed;
       while (inFlight.size || afterReply.size) await Promise.allSettled([...inFlight, ...afterReply]);
+      disposeScripts?.();
       await closeStorage(db, storage);
     }
   }

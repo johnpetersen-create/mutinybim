@@ -7,3 +7,6 @@ export function editorIfcExport(byName: string) {
     createWorker: () => new Worker('/dist/file-worker.js', { type: 'module', name: 'IFC export' }),
   })
 }
+
+/** Encrypts meeting voice, beside the page (`@permitzip/bim-meetings/voice-worker`). */
+export const meetingVoiceWorker = () => new Worker('/dist/voice-worker.js', { type: 'module', name: 'Meeting voice' })

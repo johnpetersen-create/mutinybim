@@ -2228,3 +2228,65 @@ test("private merge review follows current source grants, requires the browser a
     sessions.forEach(session => session.close());
   }
 }, 60_000);
+
+test("guest walkthroughs are owner-scoped, anonymous, geometry-only and revocable during a visit", async () => {
+  await start({}, undefined, { editor: true });
+  const owner = await signUp("host@example.test");
+  const editor = await signUp("editor@example.test");
+  const modelId = await makeModel(owner, "Confidential model title");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: "editor@example.test", role: "edit" });
+  const path = `/api/models/${modelId}/walk/`;
+  expect((await post(path + "copy", {})).status).toBe(401);
+  expect((await post(path + "copy", {}, editor)).status).toBe(403);
+  expect((await post(path + "copy", {}, owner)).status).toBe(422);
+  const { main } = await app!.models.host(modelId);
+  const submitted = await main.sequencer.submit({
+    actor: { id: "host", name: "Owner", kind: "human" },
+    idempotencyKey: "guest-wall", baseRevision: (await main.sequencer.head()).revision,
+    command: { type: "create_element", elementId: "confidential-wall", kind: "wall", levelId: "level-1",
+      size: { thicknessMm: 200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } },
+  });
+  expect(submitted.status).toBe("committed");
+  const page = await fetch(base + "/walk");
+  expect(page.status).toBe(200);
+  expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(await page.text()).not.toContain(modelId);
+  const copy = await post(path + "copy", {}, owner);
+  expect(copy.status).toBe(200);
+  const { active } = await copy.json();
+  expect(active.key).toHaveLength(43);
+  expect(active.revision).toBe(1);
+  expect(await (await post(path + "copy", {}, owner)).json()).toEqual({ active });
+  expect(await (await post(path + "status", {}, owner)).text()).not.toContain(active.key);
+  const guest = (action: string, input: unknown) => fetch(base + "/api/walk/" + action, {
+    method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(input),
+  });
+  const enter = (name: string) => guest("join", { key: active.key, name });
+  expect((await enter("  ")).status).toBe(400);
+  expect((await guest("join", { key: randomToken(), name: "A" })).status).toBe(410);
+  const arrival = await enter("Kenny");
+  expect(arrival.headers.get("content-type")).toBe("model/gltf-binary");
+  expect(arrival.headers.get("cache-control")).toBe("no-store");
+  expect(arrival.headers.has("set-cookie")).toBe(false);
+  const glb = Buffer.from(await arrival.arrayBuffer());
+  expect(glb.subarray(0, 4).toString()).toBe("glTF");
+  for (const secret of [modelId, "confidential-wall", "Confidential model title", "host@example.test", active.key]) {
+    expect(glb.includes(secret)).toBe(false);
+  }
+  const session = arrival.headers.get("x-walk-session");
+  const other = (await enter("Rae")).headers.get("x-walk-session");
+  const pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  expect((await guest("pulse", { session: active.key, pose })).status).toBe(410);
+  expect((await guest("pulse", { session, pose: { ...pose, action: "edit" } })).status).toBe(410);
+  expect((await guest("pulse", { session, pose })).status).toBe(200);
+  const update = await guest("pulse", { session: other, pose });
+  expect(await update.json()).toMatchObject({ peers: [{ name: "Kenny", pose }] });
+  expect((await post(path + "end", {}, editor)).status).toBe(403);
+  expect((await post(path + "end", {}, owner)).status).toBe(200);
+  expect((await guest("pulse", { session, pose })).status).toBe(410);
+  expect((await enter("Retry")).status).toBe(410);
+  const next = await (await post(path + "copy", {}, owner)).json();
+  expect(next.active.key).not.toBe(active.key);
+  expect((await enter("Retry")).status).toBe(410);
+  await post(path + "end", {}, owner);
+}, 60_000);

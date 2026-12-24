@@ -4,7 +4,7 @@ import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash, randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, GLOBAL_LEVEL, branchApprovalsOf, MAIN_LINE_ID, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState } from "@permitzip/bim-kernel";
+import { withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, branchApprovalsOf, MAIN_LINE_ID, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, timedWork, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -33,9 +33,10 @@ import {
   clashLevelName,
   commandFields,
   commandNamed,
-  evaluateClashReport,
-  previewPlacementReport,
-  evaluateSelfClashes,
+  clashReportSteps,
+  inTurns,
+  previewPlacementSteps,
+  selfClashSteps,
   formatKitNamespaceLine,
   jsonBytes,
   junctionInputFilter,
@@ -78,6 +79,7 @@ import {
   LANDED_FINDINGS_MS,
   verifyLandedInTurns,
   type ClashReport,
+  type PlacementReport,
   type ModelSlice,
   type OutputCheck,
   type RawClashReportOptions,
@@ -93,7 +95,7 @@ import {
 } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, type AgentSession } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
-import { interestOf } from "../area";
+import { interestOf, NO_AREA, withoutElements } from "../area";
 import { BRANCH_RULE_NOTE, MAX_TOUCHED_IDS, approvalAsks, gateFor, type ApprovalIo, type ApprovalProposal, type BranchRuleGrant } from "../approvals";
 import {
   MERGE_REVIEWS_UNAVAILABLE_MESSAGE,
@@ -130,9 +132,11 @@ import { BRANCH_CLOSE_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, BRANCH
 import { SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewLinesOf, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
+import { savedEarlier } from "./saved-earlier";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 import { canStillReadLines, quotedLines, readBranchQuestions, SCRIPT_BRANCH_QUESTION_LIMITS } from "../branch-questions";
-import { applyApprovalHooks, createApplyLedger, pinApplyAccess, pinApplyLines, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
+import { abandonedRunSignal, applyApprovalHooks, applySaveKey, createApplyLedger, pinApplyAccess, pinApplyLines, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
+import { APPROVAL_STAGE, noteScriptMs, stage, withStages } from "./stages";
 
 /** The script tools' host (kept under its first name for the hosts that already build one). */
 export type ScriptToolHelpers = ScriptToolHost;
@@ -521,7 +525,11 @@ async function scriptText(store: ScriptPreviewStore | null, ownerId: string, arg
 }
 
 /** Keeps a script on a host that keeps them; a store that fails is logged and the answer goes on without an id. */
-async function keepQuietly(store: ScriptPreviewStore | null, ownerId: string, source: string, reads: ScriptReads, now: number): Promise<KeptScript | null> {
+async function keepQuietly(...input: Parameters<typeof keepScriptNow>): ReturnType<typeof keepScriptNow> {
+  return stage("read or keep the script", () => keepScriptNow(...input));
+}
+
+async function keepScriptNow(store: ScriptPreviewStore | null, ownerId: string, source: string, reads: ScriptReads, now: number): Promise<KeptScript | null> {
   if (!store) return null;
   try {
     return await keepScript(store, ownerId, source, reads, now);
@@ -546,7 +554,11 @@ function authoredBy(item: ScriptItem, callerId: string): boolean {
   return item.authors.some((a) => a.subject === callerId || a.onBehalfOf?.subject === callerId);
 }
 
-async function resolveScript(helpers: ScriptToolHost, extra: unknown, lib: ScriptLibrary, arg: ScriptArg): Promise<Resolved> {
+async function resolveScript(...input: Parameters<typeof findScriptNow>): ReturnType<typeof findScriptNow> {
+  return stage("read or keep the script", () => findScriptNow(...input));
+}
+
+async function findScriptNow(helpers: ScriptToolHost, extra: unknown, lib: ScriptLibrary, arg: ScriptArg): Promise<Resolved> {
   const checked = validateScriptArg(arg);
   if (!checked.ok) return { ok: false, message: checked.message };
   const safeArg = checked.script;
@@ -613,7 +625,11 @@ function landingRun(script: ResolvedScript, call: { project_id: string; model_id
 }
 
 /** Notes a successful preview on its kept script; false (logged) when the host's store failed, and the answer then carries the whole script. */
-async function notePreviewQuietly(store: ScriptPreviewStore | null, script: KeptScript | null, preview: KeptPreview): Promise<boolean> {
+async function notePreviewQuietly(...input: Parameters<typeof notePreviewNow>): ReturnType<typeof notePreviewNow> {
+  return stage("read or keep the script", () => notePreviewNow(...input));
+}
+
+async function notePreviewNow(store: ScriptPreviewStore | null, script: KeptScript | null, preview: KeptPreview): Promise<boolean> {
   if (!store || !script) return false;
   try {
     await notePreview(store, script, preview);
@@ -1079,6 +1095,14 @@ async function changesSince(session: AgentSession, from: number | undefined, to:
   return undefined;
 }
 
+/** Linked models come from other hosts, each with its own time limit. */
+function readLinked(helpers: Pick<ScriptToolHelpers, "linkedSurfaces">, ...input: Parameters<NonNullable<ScriptToolHelpers["linkedSurfaces"]>>): ReturnType<NonNullable<ScriptToolHelpers["linkedSurfaces"]>> {
+  return stage("read linked models", () => {
+    if (!helpers.linkedSurfaces) throw new Error(NO_LINKED_GEOMETRY);
+    return helpers.linkedSurfaces(...input);
+  });
+}
+
 /** Read the identical allowed slice for a preview, re-run and a post-approval freshness check. */
 async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string; model_id?: string; branch?: string; level?: string; zone?: string; selection?: string[]; selection_context?: AssistantSelectionContext; seedRevision?: number; baseRevision?: number }, script: ResolvedScript): Promise<ScriptInput> {
   const pin = args.selection_context;
@@ -1130,10 +1154,10 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       } else {
         try {
           const fetched = pins
-            ? await helpers.linkedSurfaces(extra, args.project_id, head.modelId, script.reads.linkedPoints, pins)
+            ? await readLinked(helpers, extra, args.project_id, head.modelId, script.reads.linkedPoints, pins)
             : script.reads.linkedPoints
-            ? await helpers.linkedSurfaces(extra, args.project_id, head.modelId, script.reads.linkedPoints)
-            : await helpers.linkedSurfaces(extra, args.project_id, head.modelId);
+            ? await readLinked(helpers, extra, args.project_id, head.modelId, script.reads.linkedPoints)
+            : await readLinked(helpers, extra, args.project_id, head.modelId);
           linkedSamples = fetched.samples;
           hostLinkedSources = fetched.sources;
           currentRevisions = fetched.currentRevisions;
@@ -1181,7 +1205,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const readSurfaces = scopedSurfaceReader(helpers, extra, modelArgs, head);
     const slice = await scriptReadSlice(head, (model, arrivalLevelReaders) =>
       sliceModel(model, script.reads, pin?.element_ids ?? args.selection ?? [], features, library, {
-        includePrivateNotes, arrivalLevelReaders,
+        includePrivateNotes, arrivalLevelReaders, areaOnly: args.level !== undefined || args.zone !== undefined,
         ...(undo ? { undo } : {}),
         ...(pullRequests ? { pullRequests } : {}),
         ...(asked ? { branchQuestions: asked.read } : {}),
@@ -1205,7 +1229,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       ...(hostLinkedSources !== undefined ? { hostLinkedSources } : {}),
       ...(linkedNote ? { linkedNote } : {}),
       ...(interveningChangedIds ? { interveningChangedIds } : {}),
-      readBranchBase: (ids: readonly string[]) => helpers.withModel(extra, modelArgs, async (s) =>
+      readBranchBase: (ids: readonly string[]) => helpers.withModel(extra, withoutElements(modelArgs), async (s) =>
         typeof s.branchBase === "function" ? s.branchBase(ids) : { ok: false as const, reason: DISCARD_ON_MAIN }),
     };
   });
@@ -1256,7 +1280,7 @@ function withDiscardReport(output: Extract<ScriptOutput, { kind: "edits" }>, hea
 
 /** Runs against the model (or, with no model, an empty slice: part scripts read nothing). */
 async function runScriptFor(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string; model_id?: string; branch?: string; level?: string; zone?: string; selection?: string[]; selection_context?: AssistantSelectionContext; seedRevision?: number; baseRevision?: number }, script: ResolvedScript, values: RunValues, skip?: Skip): Promise<RunOnModel> {
-  const input = await scriptInputFor(helpers, extra, args, script);
+  const input = await stage("read the model", () => scriptInputFor(helpers, extra, args, script));
   const skipped = skip?.(input.slice);
   if (skipped) return { ...input, result: skipped };
   return runScriptInput(helpers, extra, args, script, values, input);
@@ -1274,7 +1298,8 @@ async function readPullRequests(host: ScriptToolHost, modelId: string, selection
 async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: { project_id: string }, script: ResolvedScript, values: RunValues, input: ScriptInput): Promise<RunOnModel> {
   const allowed = await helpers.authorize(extra, { action: "script.run", projectId: args.project_id });
   if (!allowed.ok) throw new ScriptToolRefusal(`The script wasn't run: ${allowed.reason}`);
-  const result = await helpers.runner(extra).run({ source: script.source, scriptHash: script.seed, values, slice: input.slice }, helpers.scope(extra, args.project_id));
+  const result = await stage("wait for a script turn", () => helpers.runner(extra).run({ source: script.source, scriptHash: script.seed, values, slice: input.slice }, helpers.scope(extra, args.project_id)));
+  noteScriptMs(result.ms);
   if (input.verifyLinks) {
     if (!await input.verifyLinks()) throw new ScriptToolRefusal("IFC access or registration changed during the run. Read Main again.");
     // Pinned sheet output is cut from Main's linked plans at exactly these revisions. An edit is
@@ -1308,7 +1333,7 @@ async function runScriptInput(helpers: ScriptToolHelpers, extra: unknown, args: 
   const proposed = input.slice.branches?.filter((branch) => branch.proposal) ?? [];
   if (proposed.length) {
     const permission = await helpers.authorize(extra, { action: "script.run", projectId: args.project_id });
-    const target = { project_id: args.project_id, model_id: input.head.modelId, ...(!input.branchRef ? { branch: "main" } : {}) };
+    const target = { project_id: args.project_id, model_id: input.head.modelId, level: NO_AREA, ...(!input.branchRef ? { branch: "main" } : {}) };
     const stillVisible = permission.ok && await helpers.withModel(extra, target, async (session) => {
       const visible = new Set((await listSessionBranches(session)).filter((b) => branchAcceptsEdits(b.state)).map((b) => b.branchId));
       return session.model().modelId === input.head.modelId && proposed.every((b) => visible.has(b.id));
@@ -1342,7 +1367,7 @@ interface Checked {
   readonly change: ScriptChangeReport | ScriptEditChangeReport;
   readonly hash: string;
   readonly clashes?: ClashReport;
-  readonly placement?: ReturnType<typeof previewPlacementReport>;
+  readonly placement?: PlacementReport;
   readonly linkedNote?: string;
   readonly selfClashes?: SelfClashReport;
   readonly governance?: ScriptImpactReport;
@@ -1413,7 +1438,11 @@ function refusedBatch(check: OutputCheck) {
 }
 
 /** The run's output, checked and summarised. */
-async function checked(
+async function checked(...input: Parameters<typeof checkRun>): ReturnType<typeof checkRun> {
+  return stage("check the output", () => checkRun(...input));
+}
+
+async function checkRun(
   helpers: ScriptToolHost,
   run: RunOnModel,
   clashOptions?: RawClashReportOptions | null,
@@ -1421,10 +1450,11 @@ async function checked(
 ): Promise<Checked | { readonly stopped: Extract<ScriptRunResult, { ok: false }> } | ScriptChangeRefusal> {
   const result = run.result;
   if (!result.ok) return { stopped: result };
+  const signal = abandonedRunSignal();
   const output = withModelStatePacks(run.head, () => parseScriptOutput(result.output));
   // Before anything is checked, and for the run's pictures and files after it: without the engine a modeled part is its feature boxes, so the first check after a start would answer differently from the next.
   await drawingEngine(helpers);
-  let placement: ReturnType<typeof previewPlacementReport>;
+  let placement: PlacementReport | undefined;
   let clashLinkedSources: readonly LinkedSurfaceSource[] | undefined;
   let clashLinkedNote: string | undefined;
   const resolveClashLinkedSources = async (): Promise<readonly LinkedSurfaceSource[]> => {
@@ -1440,7 +1470,7 @@ async function checked(
       return clashLinkedSources;
     }
     try {
-      const fetched = await helpers.linkedSurfaces(clashContext.extra, clashContext.projectId, run.head.modelId);
+      const fetched = await readLinked(helpers, clashContext.extra, clashContext.projectId, run.head.modelId);
       clashLinkedSources = fetched.sources;
       if (fetched.note) {
         clashLinkedNote = fetched.note;
@@ -1452,18 +1482,19 @@ async function checked(
     }
     return clashLinkedSources;
   };
+  let reportPlacement: (() => Promise<typeof placement>) | undefined;
   let reportClashes: (() => Promise<ClashReport>) | undefined;
   const discardStep = output.kind === "edits" && output.batches.length === 1 ? discardOfBatch(output.batches[0]!) : null;
   if (discardStep && run.branchBase && !run.branchBase.ok) return { refused: run.branchBase.reason, kernel_code: "invalid_value", element_ids: [...discardStep.ids] };
   const branchBase = run.branchBase?.ok ? run.branchBase.base : undefined;
-  const check = checkScriptOutput(run.head, output, {
+  const check = timedWork("apply a script's edits", elementCount(run.head.elements), () => checkScriptOutput(run.head, output, {
     features: run.slice.features,
     slice: run.slice,
     ...(branchBase ? { branchBase } : {}),
     ...(clashOptions !== undefined && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
-            placement = withModelStatePacks(after, () => previewPlacementReport(run.head, after, touchedIds));
+            reportPlacement = () => oneClashCheckAtATime(() => inTurns(previewPlacementSteps(run.head, after, touchedIds), signal));
             if (!clashOptions) return;
             reportClashes = async () => {
               let model = after;
@@ -1479,12 +1510,12 @@ async function checked(
                 before = surfaces.before ?? before;
               }
               const linkedForClashes = await resolveClashLinkedSources();
-              return withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, touchedIds, before, linkedForClashes));
+              return oneClashCheckAtATime(() => inTurns(clashReportSteps(model, clashOptions, touchedIds, before, linkedForClashes), signal));
             };
           },
         }
       : {}),
-  });
+  }));
   if (output.kind === "part_types") return { output, check, change: partTypesChange(output), hash: outputHash(output) };
   if (output.kind === "branch_action") {
     const change = branchActionChange(output);
@@ -1500,6 +1531,7 @@ async function checked(
   }
   const refused = refusedBatch(check);
   if (refused) return { refused: refused.message, next: refused.next, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
+  placement = await reportPlacement?.();
   let clashes = await reportClashes?.();
   if (!clashes && clashOptions && output.kind === "edits" && output.steps === 0 && (clashOptions.scope === "all" || clashOptions.scope === "level")) {
     let model = run.head;
@@ -1507,24 +1539,25 @@ async function checked(
       model = (await run.readSurfaces(run.head, elementValues(run.head.elements), { includeSlabSubjects: false, reportLevel: clashOptions.level })).model;
     }
     const linkedForClashes = await resolveClashLinkedSources();
-    clashes = withModelStatePacks(model, () => evaluateClashReport(model, clashOptions, [], run.head, linkedForClashes));
+    clashes = await oneClashCheckAtATime(() => inTurns(clashReportSteps(model, clashOptions, [], run.head, linkedForClashes), signal));
   }
-  const change = withModelStatePacks(run.head, () => editsChange(run.head, output, run.slice, branchBase));
+  const change = timedWork("describe a script's edits", undefined, () => withModelStatePacks(run.head, () => editsChange(run.head, output, run.slice, branchBase)));
   if ("refused" in change) return change;
   // What the discard puts back, by id (#1335): restored elements keep their original ids.
   const reported = discardStep && "after" in change ? withDiscardReport(output, run.head, change.after, change.changedIds, branchBase) : output;
   // WS-5 automatic self-clash guard: when the script creates/edits runs or parts, surface any hard self-clashes automatically.
   let selfClashes: SelfClashReport | undefined;
   try {
-    const sc = evaluateSelfClashes(run.head, output, { features: run.slice.features });
+    const sc = await oneClashCheckAtATime(() => inTurns(selfClashSteps(run.head, output, { features: run.slice.features }), signal));
     if (sc.scopeWarning || (sc.evaluated && sc.total > 0)) selfClashes = sc;
   } catch {
+    signal?.throwIfAborted();
     // Non-fatal preview enrichment; core checkScriptOutput already validated the edits.
   }
   // WS-6 low-token governance impacts: surface impacted prior decisions & linked detail views on preview.
   let governance: ScriptImpactReport | undefined;
   try {
-    const gov = analyzeScriptOutputImpacts(run.head, output, run.slice.features);
+    const gov = timedWork("find what a script's edits affect", undefined, () => analyzeScriptOutputImpacts(run.head, output, run.slice.features));
     if (gov.decisionImpacts.length > 0 || gov.detailImpacts.length > 0) governance = gov;
   } catch {
     // Non-fatal preview enrichment.
@@ -2384,7 +2417,7 @@ async function staleIdsSince(session: AgentSession, proposal: ApprovalProposal, 
 async function gate(helpers: ScriptToolHost, server: McpServer, extra: unknown, proposal: ApprovalProposal, deniedBody = {}, fresh?: GateFreshness, approved?: { by?: string }): Promise<ToolResult | null> {
   const approvals = gateFor(helpers.approvals, { exportsFiles: Boolean(proposal.exportDetails?.length), changesBranchApprovals: Boolean(proposal.changesBranchApprovals) });
   setApplyPhase("approval");
-  const decision = await approvals.decide(extra, proposal, { ...approvalIo(server), ...applyApprovalHooks() });
+  const decision = await stage(APPROVAL_STAGE, () => approvals.decide(extra, proposal, { ...approvalIo(server), ...applyApprovalHooks() }));
   if (decision.approved) {
     setApplyPhase("saving");
     if (approved) approved.by = decision.by;
@@ -2719,18 +2752,30 @@ function composeAfterSave(
   };
 }
 
-let landedChecks: Promise<unknown> = Promise.resolve();
+/** Aborts when the client cancelled this call or, where the host can tell, hung up. */
+function callerLeft(helpers: ScriptToolHost, extra: unknown): AbortSignal | undefined {
+  const cancelled = typeof extra === "object" && extra !== null && "signal" in extra && extra.signal instanceof AbortSignal ? extra.signal : undefined;
+  const hungUp = helpers.callerLeft?.(extra);
+  return cancelled && hungUp ? AbortSignal.any([cancelled, hungUp]) : cancelled ?? hungUp;
+}
+
+/** A preview and a check after a save both index the whole model. Hold only one such index at a time in this process. */
+let lastClashCheck: Promise<unknown> = Promise.resolve();
+export function oneClashCheckAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const ahead = lastClashCheck;
+  const mine = stage("wait for another clash check", () => ahead).then(() => stage("check clashes", work));
+  lastClashCheck = mine.catch(() => undefined);
+  return mine;
+}
 
 /**
  * Checks after a save index the whole model, so this process runs one at a
  * time, whoever saved. Waiting counts toward a check's time limit: in a rush
  * of saves the later ones still compare what landed, and say what they left out.
  */
-function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>): Promise<T> {
+export function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>): Promise<T> {
   const endsAt = performance.now() + LANDED_FINDINGS_MS;
-  const mine = landedChecks.then(() => check(endsAt));
-  landedChecks = mine.catch(() => undefined);
-  return mine;
+  return oneClashCheckAtATime(() => check(endsAt));
 }
 
 /**
@@ -2746,7 +2791,7 @@ function verificationAfterSave(
   access: ApplyAccess,
   preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[]; readonly alternate?: () => ModelState | undefined },
 ): Parameters<ModelAccess["edit"]>[5] {
-  return async (saved, readFile) => {
+  return (saved, readFile) => stage("compare the save with its preview", async () => {
     try {
       const unavailable = (why: string) => ({
         verification_note: "Saved Rev " + saved.revision + " could not be verified. " + why + " Read the saved model before reporting changes.",
@@ -2764,12 +2809,12 @@ function verificationAfterSave(
       if ("durable" in readback && !(readback.durable >= saved.revision)) return unavailable("The read has not confirmed that revision durable.");
       // Linked models are outside the save: one read serves the before and after clash checks.
       // An edit no clash rule reads (a sheet title, a note) needs neither them nor a clash check.
-      const diff = landedDiff(preview.base, after);
+      const diff = timedWork("compare a save with its preview", undefined, () => landedDiff(preview.base, after));
       let linked: readonly LinkedSurfaceSource[] | undefined;
       let linkedNote: string | undefined;
       if (helpers.linkedSurfaces && landedNeedsClashCheck(preview.base, after, diff)) {
         try {
-          const fetched = await helpers.linkedSurfaces(extra, args.project_id, after.modelId);
+          const fetched = await readLinked(helpers, extra, args.project_id, after.modelId);
           linked = fetched.sources;
           linkedNote = fetched.note ?? undefined;
         } catch {
@@ -2787,7 +2832,7 @@ function verificationAfterSave(
     } catch {
       return { verification_note: "The edit was saved, but independent readback or comparison failed. Read the saved model before reporting changes." };
     }
-  };
+  });
 }
 
 /** Where a hosted product runs scripts, as bim_run_script says it. */
@@ -2831,7 +2876,7 @@ async function canReadLanding(helpers: ScriptToolHost, extra: unknown, args: Mod
 
 // Pending polls and landed-preview retries share the same read boundary.
 async function canReplayLanding(helpers: ScriptToolHost, extra: unknown, args: ModelArgs, access?: ApplyAccess): Promise<ReplayAllowed> {
-  const allowed = await helpers.withModel(extra, args, async (session): Promise<ReplayAllowed> => {
+  const allowed = await helpers.withModel(extra, withoutElements(args), async (session): Promise<ReplayAllowed> => {
     if (!access) return true; // Still checking, before reading a model or creating an approval.
     if (session.model().modelId !== access.modelId || (session.branch?.()?.branchId ?? null) !== access.branch) return false;
     if (!await canReadLanding(helpers, extra, args, access)) return false;
@@ -2853,16 +2898,24 @@ async function replayLanding(helpers: ScriptToolHost, extra: unknown, args: Mode
   }
 }
 
-function isSavedToolResult(result: ToolResult): boolean {
-  if (result.isError) return false;
+function toolResultStatus(result: ToolResult): unknown {
   const first = result.content[0];
-  if (!first || first.type !== "text") return false;
+  if (!first || first.type !== "text") return undefined;
   try {
-    const parsed = JSON.parse(first.text) as Record<string, unknown>;
-    return parsed.status === "saved";
+    return (JSON.parse(first.text) as Record<string, unknown>).status;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+function isSavedToolResult(result: ToolResult): boolean {
+  return !result.isError && toolResultStatus(result) === "saved";
+}
+
+/** A person said no, or the permission ended while they were asked. The answer is final, and the model isn't read again for it. */
+function wasDeclined(result: ToolResult): boolean {
+  const status = toolResultStatus(result);
+  return status === "not_approved" || status === "revision_requested";
 }
 
 function createLandedPreviewLedger(): LandedPreviewLedger {
@@ -2985,15 +3038,29 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       key,
       callerId,
       extra,
+      left: callerLeft(helpers, extra),
       modelId,
-      work,
+      work: () => withStages(kind === "apply" ? "bim_apply_output" : "bim_run_script", work),
       distinctCreation: Boolean(resume && args.branch_creation_id),
       stillAllowed: async access => modelId === undefined
         ? !helpers.canReadApplyResult || await helpers.canReadApplyResult(extra)
         : canReplayLanding(helpers, extra, validateBranchModelArgs({ ...args, model_id: modelId }), access),
     });
   }
-  const applyOnce = (args: { project_id: string; model_id: string; branch?: string }, extra: unknown, work: () => Promise<ToolResult>) => onceThrough("apply", args, extra, work);
+  const applyOnce = (args: { project_id: string; model_id: string; branch?: string; base_revision: number }, extra: unknown, work: () => Promise<ToolResult>) => onceThrough("apply", args, extra, async () => {
+    const result = await work();
+    const saveKey = applySaveKey();
+    if (saveKey === undefined || isSavedToolResult(result) || wasDeclined(result)) return result;
+    try {
+      return await helpers.withModel(extra, validateBranchModelArgs(args), async (session) => {
+        const earlier = await savedEarlier(session, saveKey, args.base_revision);
+        return earlier && withLandedOn(earlier, { head: session.model(), branchRef: session.branch?.() ?? null });
+      }) ?? result;
+    } catch (err) {
+      console.warn("[mcp:bim_apply_output] looking for an earlier save of this apply failed", err);
+      return result;
+    }
+  });
   const pendingWritebacks = new Map<string, Promise<void>>();
   const target = { project_id: (options.schemas ?? PROJECT_SCHEMAS).scripts.project_id, model_id: MODEL_ID };
   const programmable = programmableDiscovery();
@@ -3519,7 +3586,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                   renderNote = "This host provides no linked geometry. The 3D render shows the model only.";
                 } else {
                   try {
-                    const fetched = await helpers.linkedSurfaces(extra, args.project_id, run.head.modelId);
+                    const fetched = await readLinked(helpers, extra, args.project_id, run.head.modelId);
                     linkedSources = fetched.sources;
                     renderNote = fetched.note ?? undefined;
                   } catch (err) {
@@ -3973,7 +4040,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         });
       } catch (err) {
         if (err instanceof ScriptToolRefusal || err instanceof ScriptOutputError) return json({ status: "refused", message: err.message, ...(err instanceof ScriptToolRefusal && err.code ? { code: err.code } : {}), nothing_changed: true });
-        console.error("[mcp:bim_run_script] failed", err);
+        // not skipped: a run nobody waits for was stopped on purpose, which is no fault to log
+        if (!abandonedRunSignal()?.aborted) console.error("[mcp:bim_run_script] failed", err);
         return failure(`The script couldn't be run: ${err instanceof Error ? err.message : String(err)}. Nothing changed.`);
       }
     }),
@@ -4561,11 +4629,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (branchRule && !(await branchRuleFor(helpers, extra, normArgs.project_id, runForAttempt.head.modelId))) {
             return { editResult: json({ status: "refused", message: RULE_CHANGED, nothing_changed: true }), mismatchObserved: null };
           }
-          const editResult = await helpers.edit(
+          const editResult = await stage("save", () => helpers.edit(
             SCRIPT_APPLY_TOOL,
             extra,
             // The person may have decided slowly: nothing saves if a rebase renumbered the branch meanwhile.
-            runForAttempt.branchStart ? { ...editModelArgs, branch_start: runForAttempt.branchStart } : editModelArgs,
+            { ...editModelArgs, ...(runForAttempt.branchStart ? { branch_start: runForAttempt.branchStart } : {}), save_key: exportsForAttempt.length || analysesForAttempt.length ? undefined : applySaveKey() },
             editModelArgs,
             (model) => {
               const lostPin = pin && checkAssistantSelection(pin, normArgs.project_id, model);
@@ -4588,7 +4656,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               exportsAfterSave(helpers, extra, normArgs, runForAttempt.head, exportsForAttempt, () => drawingEngine(helpers)),
               analysesAfterSave(helpers, server, extra, normArgs, runForAttempt.head, analysesForAttempt),
             ),
-          );
+          ));
           return {
             editResult,
             mismatchObserved: mismatchObserved as { readonly currentRevision: number; readonly modelChanged: boolean } | null,
@@ -5015,7 +5083,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     const savedResult = await helpers.edit(
       SCRIPT_APPLY_TOOL,
       extra,
-      activeBranchStart ? { ...editArgs, branch_start: activeBranchStart } : editArgs,
+      { ...editArgs, ...(activeBranchStart ? { branch_start: activeBranchStart } : {}), save_key: exports.length || analyses.length ? undefined : applySaveKey() },
       editArgs,
       (model) => {
         if (model.revision === revForAttempt && model.modelId === headForAttempt.modelId) {
@@ -5197,13 +5265,17 @@ function branchRuleEligible(change: ScriptChangeReport, extras: { readonly expor
  * Read from Main's head at the time it's asked (one session on Main's
  * shared records), so the owner's change takes effect on the next apply.
  */
-async function branchRuleFor(helpers: ScriptToolHost, extra: unknown, projectId: string, ranOn: string | undefined,
+async function branchRuleFor(...input: Parameters<typeof readBranchRule>): ReturnType<typeof readBranchRule> {
+  return stage("read the branch's approval rule", () => readBranchRule(...input));
+}
+
+async function readBranchRule(helpers: ScriptToolHost, extra: unknown, projectId: string, ranOn: string | undefined,
   merge?: { readonly source: BranchRef; readonly target: BranchRef } | null): Promise<BranchRuleGrant | undefined> {
   const on = ranOn ? parseBranchModelId(ranOn) : null;
   if (!on || (merge && (merge.target.modelId !== ranOn || merge.source.baseModelId !== on.baseModelId))) return undefined;
   try {
     if (!(await helpers.authorize(extra, { action: "script.run", projectId })).ok) return undefined;
-    const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: GLOBAL_LEVEL }, async (main) => {
+    const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: NO_AREA }, async (main) => {
       if (main.model().modelId !== on.baseModelId || main.branch() || branchApprovalsOf(main.model().settings) !== "none") return false;
       // An unsupported request or missing permission cannot prove the copy's
       // role. A merge also needs proof for the copy supplying the work.

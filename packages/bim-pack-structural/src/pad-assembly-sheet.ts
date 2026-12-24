@@ -167,7 +167,7 @@ export function padAssemblySheetSpec(model: ModelState, request: { readonly subj
     ...r.missing.map((x) => ["INCOMPLETE INPUTS", x]),
     ...r.unsupported.map((x) => ["UNSUPPORTED", x]),
     ...r.unverified.map((x) => ["UNVERIFIED", `${x.reference}: ${x.toConfirm}`]),
-    ["SCOPE", calcRecord && !isObject(request.options?.["input"]) ? `Loads, soil and materials are the engineer's, from the stored calc record (saved ${calcRecord.savedAt}, ${calcRecord.status}); sizes are the model's as it stands. A licensed engineer reviews every check.` : "Loads, soil and materials are the sheet's input option, not the model's. Column position and orientation are as that input states. A licensed engineer reviews every check."],
+    ["SCOPE", calcRecord && !isObject(request.options?.["input"]) ? `Loads, soil and materials are the engineer's, from the stored calc record (saved ${calcRecord.savedAt}, ${calcRecord.status}); sizes are the model's as it stands.` : "Loads, soil and materials are the sheet's input option, not the model's. Column position and orientation are as that input states."],
   ];
   return {
     template: PAD_ASSEMBLY_SHEET_ID,

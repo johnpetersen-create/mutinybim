@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.24.0
+# MutinyBIM pack contract, version 1.28.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -49,7 +49,7 @@ so a newer server writing a pack id never breaks an older browser.
 
 Agent tool names can't hold dots: they are `<pack>_<verb>` (`struct_size_beam`).
 
-## Extension points (all version 1)
+## Extension points (version 1 unless a row says otherwise)
 
 | Point id | Import | Item | Notes |
 | --- | --- | --- | --- |
@@ -99,6 +99,8 @@ are gone: what they installed is a contribution read per model.
 | `kernel.demand_rule_set` | `DEMAND_RULE_SET_POINT` | `ElectricalRules` | No `idOf` (stored ids like `nec-2023`); the first row with an id wins, in set order. |
 | `kernel.outdoor_air_reader` | `OUTDOOR_AIR_READER_POINT` | `VentilationReader` | The last row in set order is in force (a model's pack overrides the first-party engine). |
 | `kernel.occupant_density_source` | `OCCUPANT_DENSITY_SOURCE_POINT` | `OccupantDensitySource` (`id`, `libraryId`, `row(useId)` → density and its citation or null, `minimum`, `exception`) | 1.24.0. The table a space-use library's occupant densities come from, and the clauses `occupancyOf` prints beside a count that departs from it. The last row for a library is in force. |
+| `kernel.usable_source` | `USABLE_SOURCE_POINT` | `UsableSourceRow` (`kinds`, `classes?`, `ofType?(type)`, `ofElement?(el, elements)` → `Usable[]`, `carries?(carrier, part, elements)`) | 1.27.0. What people can use in a walk: a door, a dial, an add-on's own kind. A usable has `states` to go round or a `level` to turn, how it is aimed at, and the `mover` that draws it. A part type's own `interactions` stand in place of any row. `ofElement` reads the records it depends on by id, and is asked again only when one of them changes. `carries` (1.27.1) says whether a placed part is put on this, so it goes along when this moves. |
+| `viewer.walk_mover` | `WALK_MOVER_POINT` from `@permitzip/bim-viewer-3d/walk-mover-point` | `WalkMover` (`start?(job)` → `WalkMoverMotion`, `readout?(scene)` → `WalkReadout`) | **Version 2** since 1.28.0. Draws what a usable's `mover` names: where it stands now (`step`), and what a hand holds while it is used (`hold`, or `press` for a readout's keys). |
 | `kernel.pressure_target` | `PRESSURE_TARGET_POINT` | `PressureTargetRow` (`id`, `target`) | The last row in set order is in force. |
 | `kernel.drawn_source` | `DRAWN_SOURCE_POINT` | `DrawnSourceRow` (`id`, `check(elements, hostId, sourceId)` → true, false or null) | Whether the network drawn to a piped load comes from the source it names (`load-status-mismatch`). The first row that can tell answers; with none, a piped load is never a mismatch for that reason. |
 | `kernel.network_coupling` | `NETWORK_COUPLING_POINT` | `NetworkCouplingDef` (`id`, `couples(elements, part)`, `isOutlet(elements, part, connector)`, `carry?(input)`) | A part that is the source of one system and a load on another (a water heater; a heat exchanger, a pump skid). The run walks root a system at a coupler's outlet, walk on through a coupler's other connectors, and add what `carry` puts into a walked tree's own loads; `serves` treats a coupler as a source. No built-ins. |
@@ -634,7 +636,8 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
   bump: a row without it behaves as before) marks a cover, such as a roof or the trim along it: a floor plan leaves a
   record out when its whole `solid` is above the cut plane, and a ceiling plan when it is overhead.
   A class's `hiddenAboveCut` (additive too, inherited by subclasses) marks framing: a floor plan of
-  another discipline leaves out a member that is wholly above its cut.
+  another discipline leaves out a member that is wholly above its cut. The value `"every_plan"` marks a
+  cover instead, for parts that go with the roof: every plan leaves it out, as it does such a kind.
 - Spaces: `bounds.kind = "bounded"` (seed, derived outline and boundary, stored so bare readers
   show the area; `spaces:bounded`); `space_separator` records (`spaces:separators`); `parentId` on
   spaces and zones, read through `parentOf`, `childrenOf`, `ancestorsOf`, `nestingRefusal` and
@@ -1217,6 +1220,37 @@ own words. Every name is trade-neutral.
   `spaces:occupants_basis`); a record without it reads as before. `SpaceStandardVentilation.ezCases`
   gives the cooling and heating supply cases when a space stores an Ez. The `occupancy.*` field
   paths read on spaces in schedules, tags and templates.
+- 1.25.0 (Dec 23 2026), additive: `PackParameter.yieldsTo` names the parameter used in place of this
+  one while the same record has a value for it. `set_element_values` then refuses to set this one
+  until the other is cleared, since it would change nothing. Optional; no model record changes.
+- 1.26.0 (Dec 23 2026), additive: `kernel.part_behavior` (`PART_BEHAVIOR_POINT`) says what a part
+  type does while people walk through the model: one row per kind, with a schema that reads it and
+  checks on what the part can do. Being driven and being worn are the built-in kinds. A part type
+  stores its own in `behaviors`, written only to peers advertising `parts:behaviors_1`; a new kind
+  needs no new feature, and a reader keeps a kind whose add-on isn't on. `behaviorReader` reads
+  one kind back. A script writes one with `PartBuilder.behavior`.
+- 1.27.0 (Dec 23 2026), additive: `kernel.usable_source` (`USABLE_SOURCE_POINT`), so an add-on says
+  what people can use in a walk: doors, a dial on a wall, its own kinds. A part type's own
+  `interactions` come first, and may now have a `level`, `delaySeconds`, `clearMm`, a `mover` and
+  what that mover needs (`how`), written only to peers advertising `parts:interactions_2`.
+  `viewer.walk_mover` (`WALK_MOVER_POINT` from `@permitzip/bim-viewer-3d/walk-mover-point`) draws a mover. The `use.*` values on an
+  element or its type change how it is used, and `use` is no longer free as an add-on id.
+- 1.27.1 (Dec 24 2026), additive: parts that go along when something else moves in a walk. The built-in
+  part behaviour `rides` says how each body or drawn feature of a part type goes along; the values
+  `use.rides_on`, `use.rides_piece` and `use.rides` change one placed part. `UsableSourceRow.carries`
+  says which parts are put on an element, and a mover may call the optional `riders` in place of `take`
+  to get what goes along piece by piece (`WalkRider`: `mesh`, `ride`). A readout's optional `key` says where the
+  use key shows so it doesn't cover the value. `viewer.walk_mover` and `kernel.usable_source` stay v1.
+- 1.28.0 (Dec 24 2026), **breaking for `viewer.walk_mover` only**, now version 2, because a mover says what
+  a hand holds and not only where it goes. Gone: `WalkMover.reach`, `WalkMoverMotion.handle` and
+  `WalkReadout.button`. In their place, `WalkMoverMotion.hold(eye, seconds)` gives the grip and the object
+  it moves with, and `WalkReadout.press(delta, seconds)` gives the key a finger is on; `press` is required.
+  Added: `step` also gets `lead`, how far the use is through its wait; a readout may have its own `step`; a
+  `WalkRider` has `putOn`, whether anything says it is put on this one or it only sits near; and `show` may
+  say that it was drawn again. A set mixing add-ons written for v1 and v2 of this point is refused, naming
+  both. In a release that reads v2, what a v1 mover draws stays still and the walker is told both versions.
+  Every other point is unchanged. Additive: an interaction may carry a `grip`, written only to peers
+  advertising `parts:interaction_grips_1`, and a drive may say what each hand holds.
 
 ## Version plan
 
@@ -1230,6 +1264,11 @@ own words. Every name is trade-neutral.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
 - 1.18.0: joints and IFC pieces of an assembled part.
+- 1.28.0: what a hand holds while people walk.
+- 1.27.1: parts that go along when something else moves.
+- 1.27.0: things people use in a walk, from any add-on.
+- 1.26.0: what a part does while people walk.
+- 1.25.0: a parameter that another one is used in place of.
 - 1.24.0: a space's people beside its use's table count, with the reason for a difference.
 - 1.22.0: how a class of framed host sets out its uprights and rails.
 - 1.23.0: which material layer is stud space.

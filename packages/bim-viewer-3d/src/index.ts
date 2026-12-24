@@ -29,6 +29,7 @@ export * from "./visual-assets";
 export * from "./ies-cookie";
 export * from "./render-backend";
 export * from "./game-walk";
+export type { AvatarChoice } from "./walk-avatars";
 export * from "./atmosphere-controller";
 export * from "./site-context";
 export * from "./asset-thumbnail";

@@ -133,7 +133,7 @@ export const conduitRules: readonly RuleDef[] = [
       if (!result.linkIds.length || result.status === "within_limit") return;
       const message = result.status === "unverified"
         ? `Fill unverified. ${result.reason}`
-        : `${result.conduit.tradeSize} in EMT uses ${result.areaIn2.toFixed(4)} in², limit ${result.allowedIn2.toFixed(4)} in² (${result.fillPercent}%). NEC ${result.edition} Ch. 9 Tables 1, 4, 5. Needs licensed review.`;
+        : `${result.conduit.tradeSize} in EMT uses ${result.areaIn2.toFixed(4)} in², limit ${result.allowedIn2.toFixed(4)} in² (${result.fillPercent}%). NEC ${result.edition} Ch. 9 Tables 1, 4, 5.`;
       ctx.emit({
         rule: "conduit-fill", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
         at: runPointAt(ctx, el), message: clip(message),

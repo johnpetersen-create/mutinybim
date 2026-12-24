@@ -9,7 +9,7 @@ import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim
 import { extractErrorLineNumber, loadSolidEngine, renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
-import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
+import { evaluateClashReport, KIT_EXAMPLES, kitExample, MAX_CLASH_FINDINGS } from "@permitzip/bim-script";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { elementKindRefusal, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
@@ -392,7 +392,11 @@ async function cmdCheck(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     ...model_checks.issues.map((i) => `  [${i.code}] ${i.message}`),
     `Coordination (${ruleset}): ${plural(coordination.by_severity.error, "error")}, ${plural(coordination.by_severity.warning, "warning")}, ${coordination.by_severity.info} info`,
     ...(coordination.findings ?? []).map((f) => ("rule" in f ? `  ${f.severity} [${f.rule}] ${f.message}` : "")),
-    ...(coordination.next_offset !== undefined ? [`  ${coordination.total - coordination.next_offset} more. List more with --max.`] : []),
+    ...(coordination.next_offset === undefined ? [] : [
+      max < MAX_CLASH_FINDINGS
+        ? `  ${coordination.total - coordination.next_offset} more. List more with --max.`
+        : `  ${coordination.total - coordination.next_offset} more. For the next page, use checks.clashReport(ctx, { ruleset: "${ruleset}", offset: ${coordination.next_offset} }) on the same revision.`,
+    ]),
     ok
       ? `PASS: ${file} has no open issues and no coordination errors${strict ? " or warnings" : ""}.`
       : `FAIL: ${plural(failing, "problem")} to fix in ${file}${strict ? " (--strict counts warnings)" : ""}.`,
@@ -686,19 +690,6 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         return await cmdRender(io, parsed, out);
       case "review":
         return await cmdReview(io, parsed, out);
-      case "plot-receipt": {
-        const [file] = parsed.positional, expectation = parsed.named.get("expect");
-        const dest = parsed.named.get("out");
-        if (!file || parsed.positional.length !== 1 || !expectation) throw new UsageError("Use mutiny plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>].");
-        if (dest && !dest.toLowerCase().endsWith(".json")) throw new UsageError("Write the receipt to a new .json file, separate from the author PDF.");
-        if (dest && await io.readFileIfExists(dest) !== null) throw new Refusal("Choose a new receipt filename. Existing files are not overwritten.");
-        const { drawings } = await import("@permitzip/bim-mcp-packs");
-        const receipt = await drawings.inspectReceivedPlot(await io.readFile(file), JSON.parse(decode(await io.readFile(expectation))));
-        const result = JSON.stringify(receipt, null, 2) + "\n";
-        if (dest) await io.writeFile(dest, encode(result));
-        out(receipt, result);
-        return receipt.assessment.status === "matches_selected_controls" ? 0 : 1;
-      }
       case "title-block-review": {
         const [original] = parsed.positional, selection = parsed.named.get("expect");
         if (!original || parsed.positional.length !== 1 || !selection) throw new UsageError("Use mutiny title-block-review <original.pdf> --expect <review.json>.");

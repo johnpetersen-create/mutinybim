@@ -29,6 +29,10 @@ RUN npm ci --include=dev --no-audit --no-fund
 ENV MUTINYBIM_WEB_BUILD=/app/editor-build
 RUN node --import tsx apps/mutinybim-web/src/build-editor.ts
 
+# Build the sample starter into the image so a restart doesn't wait for it. A failure fails the image.
+ENV MUTINYBIM_WEB_STARTER_TEMPLATE=/app/starter-template
+RUN node --import tsx apps/mutinybim-web/src/build-starter-template.ts
+
 # Keep the IFC cutter outside the public editor build. Each cut still uses a
 # fresh, credential-free process and a private scratch directory.
 RUN node --import tsx --input-type=module -e 'import { packagePlanWorker } from "./apps/mutinybim-web/src/ifc-plan-package.ts"; await packagePlanWorker("apps/mutinybim-web/src");' \

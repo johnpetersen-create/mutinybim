@@ -1,12 +1,26 @@
 import * as THREE from "three";
-import type { WalkInteraction } from "@permitzip/bim-sync";
+import { MAX_WALK_STATES, WALKER_GONE_MS, type WalkInteraction, type WalkPoint, type WalkState } from "@permitzip/bim-sync";
+import { walkerAccent } from "./walk-colors";
 import type { GameWalkController } from "./game-walk";
+import type { Wardrobe } from "./walk-avatars";
+import type { Figure } from "./walk-figure";
+import { PersonFigure } from "./walk-person";
 
 export type { WalkInteraction };
-export type WalkPose = NonNullable<ReturnType<GameWalkController["pose"]>> & { readonly action?: WalkInteraction };
-export type Walker = { id: string; name: string; pose: WalkPose };
+export type WalkPose = Omit<NonNullable<ReturnType<GameWalkController["pose"]>>, "stance"> & {
+  readonly stance?: "crouch" | "air" | undefined;
+  readonly action?: WalkInteraction | undefined;
+  readonly states?: WalkState[] | undefined;
+  /** A spot this person points at, sent once. */
+  readonly point?: WalkPoint | undefined;
+  /** The part type this person wears, by id (walk-avatars.ts). Absent, or not in this model: the default person. */
+  readonly avatar?: string | undefined;
+};
+/** `picture` is a profile picture the host already holds, for the face of a person who wears no avatar. */
+export type Walker = { id: string; name: string; pose: WalkPose; picture?: CanvasImageSource | undefined };
 
-function nameTag(name: string, accent: THREE.Color) {
+/** A name on a dark plate, in its person's color. */
+export function nameTag(name: string, accent: THREE.Color) {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -34,93 +48,109 @@ function nameTag(name: string, accent: THREE.Color) {
   return { sprite: tag, aspect: canvas.width / canvas.height };
 }
 
-/** A small, articulated site robot. Local forward is -Z, just like the walk camera. */
-export function avatar(person: Walker, now: number) {
-  let hue = 0;
-  for (const c of person.id) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  const shell = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(hue / 360, 0.82, 0.49) });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x233249 });
-  const trim = new THREE.MeshStandardMaterial({ color: 0xe9f3fa });
-  const lights = new THREE.MeshBasicMaterial({ color: 0x94ffef });
-  const cube = new THREE.BoxGeometry();
+/** Who sent something: which connection, and the name people know them by. */
+export interface WalkSender {
+  readonly connection: string;
+  readonly name: string;
+}
+
+/** Parts driven in a shared walk (walk-play.ts): what this walker says of theirs, and what others do. */
+export interface SharedDriving {
+  /** The part this walker drives, or drove last. The same until they drive again. */
+  said(): WalkState | undefined;
+  /** They stopped walking or went quiet: what they drove stays where it is. */
+  left(connection: string): void;
+  /** Where the eyes of someone at the wheel are, and the height of the top of what they drive, as it is drawn. */
+  seatOf(connection: string): { readonly eyes: THREE.Vector3; readonly topM: number } | null;
+}
+
+/** A type that couldn't be drawn yet (its shapes are still loading) is tried again this often. */
+const DRESS_AGAIN_SECONDS = 1;
+
+/** Someone else in the walk, in what they wear. Local forward is -Z, just like the walk camera. A frame costs one matrix per body of it. */
+export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
+  const color = walkerAccent(person.id);
   const root = new THREE.Group();
   root.name = "Walk together";
-  const joint = (x: number, y: number) => {
-    const group = new THREE.Group();
-    group.position.set(x, y, 0);
-    root.add(group);
-    return group;
+  let wears = wardrobe?.wearable(person.pose.avatar) ?? null;
+  let undrawn = false;
+  let sinceDressed = 0;
+  const dress = (): Figure => {
+    const body = (wears && wardrobe?.figure(wears)) || null;
+    undrawn = wears !== null && body === null;
+    sinceDressed = 0;
+    return body ?? new PersonFigure({ name: person.name, color, picture: person.picture });
   };
-  function block(parent: THREE.Group, material: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) {
-    const mesh = new THREE.Mesh(cube, material);
-    mesh.scale.set(w, h, d);
-    mesh.position.set(x, y, z);
-    mesh.raycast = () => {};
-    parent.add(mesh);
-  }
-  block(root, shell, 0, 1.12, 0, .46, .59, .29);
-  block(root, trim, 0, 1.05, 0, .47, .065, .30);
-  block(root, dark, 0, .86, 0, .48, .10, .31);
-  const head = joint(0, 1.65);
-  block(head, trim, 0, 0, 0, .45, .43, .42);
-  block(head, dark, 0, 0, -.19, .42, .22, .07);
-  block(head, shell, 0, .21, 0, .49, .14, .46);
-  block(head, shell, 0, .14, -.055, .52, .045, .57);
-  const limbs = [-1, 1].map(side => {
-    block(head, lights, side * .095, 0, -.23, .052, .09, .02);
-    const arm = joint(side * .33, 1.32);
-    block(arm, shell, 0, -.07, 0, .17, .30, .24);
-    block(arm, dark, 0, -.34, 0, .15, .26, .21);
-    block(arm, trim, 0, -.51, 0, .17, .15, .22);
-    const leg = joint(side * .125, .82);
-    block(leg, dark, 0, -.35, 0, .20, .71, .25);
-    block(leg, trim, 0, -.64, 0, .205, .06, .26);
-    block(leg, dark, 0, -.75, -.04, .22, .14, .34);
-    return { side, arm, leg };
-  });
-  const tag = nameTag(person.name, shell.color);
+  let figure = dress();
+  root.add(figure.root);
+  const tag = nameTag(person.name, color);
   if (tag) root.add(tag.sprite);
   root.position.copy(person.pose);
   root.rotation.y = person.pose.yaw;
-  head.rotation.x = person.pose.pitch;
+  let pitch = person.pose.pitch;
   let eye = person.pose.eyeHeight;
-  let phase = 0;
-  let swing = 0;
+  let elapsed = Infinity;
+  let hold = 0;
+  let seated = false;
+  // How far they still are from the seat they are getting onto.
+  const aside = new THREE.Vector3();
+  const seat = new THREE.Vector3();
   return {
     target: person.pose,
     seen: now,
     root,
-    step(dt: number, camera: THREE.Camera) {
+    reach(kind: WalkInteraction["kind"]) {
+      elapsed = 0;
+      hold = kind === "door" ? .60 : .32;
+    },
+    step(dt: number, camera: THREE.Camera, driver: ReturnType<SharedDriving["seatOf"]> = null) {
       const p = this.target;
+      sinceDressed += dt;
+      const wanted = wardrobe?.wearable(p.avatar) ?? null;
+      if (wanted !== wears || (undrawn && sinceDressed >= DRESS_AGAIN_SECONDS)) {
+        wears = wanted;
+        const next = dress();
+        figure.dispose();
+        figure = next;
+        root.add(figure.root);
+      }
       const alpha = 1 - Math.exp(-16 * dt);
-      const gap = root.position.distanceTo(p);
-      const snap = gap > 4;
-      const stride = snap ? 0 : Math.hypot(p.x - root.position.x, p.z - root.position.z) * alpha;
-      root.position.lerp(p, snap ? 1 : alpha);
+      let stride = 0;
+      if (driver) {
+        // They ride with the part as it is drawn, so neither slides about on the other.
+        seat.set(driver.eyes.x, driver.eyes.y - eye, driver.eyes.z);
+        if (!seated) aside.subVectors(root.position, seat);
+        if (aside.length() > 4) aside.set(0, 0, 0);
+        root.position.addVectors(seat, aside.multiplyScalar(1 - alpha));
+      } else {
+        const snap = root.position.distanceTo(p) > 4;
+        if (!snap) stride = Math.hypot(p.x - root.position.x, p.z - root.position.z) * alpha;
+        root.position.lerp(p, snap ? 1 : alpha);
+      }
+      seated = driver !== null;
       const turn = p.yaw - root.rotation.y;
       root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * alpha;
-      head.rotation.x += (p.pitch - head.rotation.x) * alpha;
+      pitch += (p.pitch - pitch) * alpha;
       eye += (p.eyeHeight - eye) * alpha;
-      root.scale.y = THREE.MathUtils.clamp(eye / 1.65, .5, 1.2);
-      phase += stride * 4.6;
-      swing += (Math.min(.55, stride / Math.max(.001, dt) * .21) - swing) * alpha;
-      for (const { arm, leg, side } of limbs) {
-        leg.rotation.x = side * Math.sin(phase) * swing;
-        arm.rotation.x = -leg.rotation.x * .8;
-      }
+      // The pose stream carries aim, not a hand target. Blend the reach into
+      // the stride without sending extra samples or moving the walker.
+      elapsed += dt;
+      const reach = elapsed >= hold + .33 ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
+        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, hold + .33));
+      figure.step({ seconds: dt, movedM: stride, pitch, eyeHeightM: eye, crouched: p.stance === "crouch", airborne: p.stance === "air", seated, reach });
       const distance = root.position.distanceTo(camera.position);
       // Never fill the screen when two people drop at exactly the same spot.
       root.visible = Math.hypot(root.position.x - camera.position.x, root.position.z - camera.position.z) > .48 || distance > 2.3;
       if (tag) {
         const h = THREE.MathUtils.clamp(distance * .032, .12, .68);
-        tag.sprite.position.y = 2.04 + h * .6;
-        tag.sprite.scale.set(h * tag.aspect, h / root.scale.y, 1);
+        // Over the roof of what they drive, where it can be read.
+        tag.sprite.position.y = Math.max(figure.topM, driver ? driver.topM - root.position.y : 0) + .2 + h * .6;
+        tag.sprite.scale.set(h * tag.aspect, h, 1);
       }
     },
     dispose() {
       root.removeFromParent();
-      cube.dispose();
-      for (const material of [shell, dark, trim, lights]) material.dispose();
+      figure.dispose();
       tag?.sprite.material.map?.dispose();
       tag?.sprite.material.dispose();
     },
@@ -135,6 +165,12 @@ export class WalkTogether {
   private readonly lastReceivedSeq = new Map<string, number>();
   private sent = -Infinity;
   private sampled = -Infinity;
+  /** Someone joined since the last pose: the next one says where everything used so far stands. */
+  private greet = false;
+  /** The spot to send with the next pose. */
+  private point?: WalkPoint;
+  private readonly lastPointed = new Map<string, number>();
+  private lastDrive: string | undefined;
 
   readonly group = new THREE.Group();
 
@@ -144,6 +180,12 @@ export class WalkTogether {
     private count: (n: number) => void,
     private readAction?: () => WalkInteraction | undefined,
     private receiveAction?: (action: WalkInteraction, pose: WalkPose) => void,
+    private wardrobe?: Wardrobe,
+    private readWorn?: () => string | undefined,
+    private readStates?: () => readonly WalkState[],
+    private receiveStates?: (states: readonly WalkState[], from: WalkSender) => void,
+    private driving?: SharedDriving,
+    private receivePoint?: (connection: string, person: Walker, at: WalkPoint) => void,
   ) {
     this.group.visible = false;
     scene.add(this.group);
@@ -155,56 +197,99 @@ export class WalkTogether {
       if (!peer) return;
       peer.dispose();
       this.peers.delete(connection);
+      this.driving?.left(connection);
       this.lastReceivedSeq.delete(connection);
+      this.lastPointed.delete(connection);
       this.count(this.peers.size);
       return;
     }
     // Keep only the pose for interpolation. Never relay a peer's action to the next walker.
-    const { action, ...pose } = person.pose;
+    const { action, states, point, ...pose } = person.pose;
     if (peer) {
       peer.target = pose;
       peer.seen = now;
     } else {
-      const next = avatar({ ...person, pose }, now);
+      const next = avatar({ ...person, pose }, now, this.wardrobe);
       this.group.add(next.root);
       this.peers.set(connection, next);
       this.count(this.peers.size);
+      this.greet = true;
+    }
+    if (states) this.receiveStates?.(states, { connection, name: person.name });
+    if (point && point.seq > (this.lastPointed.get(connection) ?? -1)) {
+      this.lastPointed.set(connection, point.seq);
+      this.receivePoint?.(connection, person, point);
     }
     if (action && action.seq > (this.lastReceivedSeq.get(connection) ?? -1)) {
       this.lastReceivedSeq.set(connection, action.seq);
+      this.peers.get(connection)?.reach(action.kind);
       this.receiveAction?.(action, pose);
     }
+  }
+
+  /** Show the others this spot. Goes with the next pose. */
+  pointAt(point: WalkPoint): void {
+    this.point = point;
+  }
+
+  /** Where someone last said they are. */
+  poseOf(connection: string): WalkPose | undefined {
+    return this.peers.get(connection)?.target;
   }
 
   step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now()) {
     // At most 12 updates/s while moving. A stationary person still greets new arrivals.
     if (now - this.sampled >= 1000 / 12) {
       this.sampled = now;
-      const p = controller.pose();
+      const at = controller.pose();
+      const worn = this.readWorn?.();
+      const p: WalkPose | null = at && worn !== undefined ? { ...at, avatar: worn } : at;
       const l = this.last;
       // A new action wakes a stationary walker for one sample only. No heartbeat or replay.
       const pending = p ? this.readAction?.() : undefined;
       const action = pending && pending.seq > this.lastSentSeq ? pending : undefined;
-      if (p && (action || !l || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
+      const drive = p ? this.driving?.said() : undefined;
+      const driveNow = drive && JSON.stringify(drive);
+      const drove = drive !== undefined && driveNow !== this.lastDrive;
+      // At the wheel every pose says so, which is what keeps the seat theirs. Getting off is said once.
+      const states = drive && (drove || drive.value === 1) ? [drive] : [];
+      const greeting = p && this.greet ? this.readStates?.().filter((s) => !states.some((told) => told.id === s.id && told.use === s.use)) ?? [] : [];
+      const told = [...states, ...greeting].slice(0, MAX_WALK_STATES);
+      if (p) {
+        this.greet = false;
+        this.lastDrive = driveNow;
+      }
+      const { point } = this;
+      if (p && (action || drove || point || greeting.length > 0 || !l || p.avatar !== l.avatar || p.stance !== l.stance || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
           Math.abs(p.yaw-l.yaw) + Math.abs(p.pitch-l.pitch) > .002)) {
         this.sent = now;
         this.last = p;
         if (action) this.lastSentSeq = action.seq;
-        this.publish(action ? { ...p, action } : p);
+        this.point = undefined;
+        this.publish(action || told.length > 0 || point ? { ...p, ...(action ? { action } : {}), ...(told.length > 0 ? { states: told } : {}), ...(point ? { point } : {}) } : p);
       }
     }
     const hadPeers = this.peers.size > 0;
     for (const [id, peer] of this.peers) {
-      if (now - peer.seen > 4500) this.receive(id, null);
-      else peer.step(dt, camera);
+      if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null);
+      else peer.step(dt, camera, this.driving?.seatOf(id));
     }
     return hadPeers;
   }
 
+  /** Feet of the others, where they are drawn. */
+  people(): THREE.Vector3[] {
+    return [...this.peers.values()].map(({ root }) => root.position);
+  }
+
   dispose() {
-    for (const peer of this.peers.values()) peer.dispose();
+    for (const [connection, peer] of this.peers) {
+      peer.dispose();
+      this.driving?.left(connection);
+    }
     this.peers.clear();
     this.lastReceivedSeq.clear();
+    this.lastPointed.clear();
     this.group.removeFromParent();
     this.publish(null);
   }

@@ -3,7 +3,7 @@ import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { RunFitting } from "../routing/types";
 import type { BimElement, ElementId, MaterialLayerSet, ModelState } from "../types";
-import { isCoreElement } from "../elements/feature";
+import { hasElementTypeFields, isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
   DEFAULT_MATERIAL_UV_TRANSFORM,
@@ -96,7 +96,21 @@ export function materialLayerSetOf(id: string | undefined | null, packSet: PackS
   return materialLayerSetCatalogue(packSet).get(trimmed) ?? null;
 }
 
-/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). */
+const PLAIN_COLOR = /^#[0-9a-f]{6}$/;
+const plainColors = new Map<string, MaterialDef>();
+
+/** A material that is only a colour, named by it (`#ffd21f`), so a part can carry its own colours to any model with nothing else to install. */
+function plainColor(ref: string): MaterialDef | null {
+  if (!PLAIN_COLOR.test(ref)) return null;
+  let found = plainColors.get(ref);
+  if (!found) {
+    if (plainColors.size >= 1000) plainColors.clear();
+    plainColors.set(ref, (found = { id: ref, name: ref, color: ref, roughness: 0.65 }));
+  }
+  return found;
+}
+
+/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). A `#rrggbb` reference is that plain colour. */
 export function materialOf(ref: string | undefined | null, packSet: PackSet = activePackSet()): MaterialDef | null {
   if (!ref || typeof ref !== "string") return null;
   const trimmed = ref.trim();
@@ -109,7 +123,7 @@ export function materialOf(ref: string | undefined | null, packSet: PackSet = ac
     idx.byLowerName.get(lower) ??
     idx.byLowerId.get(lower) ??
     idx.bySuffix.get(lower.replace(/[^a-z0-9]+/g, "_")) ??
-    null
+    plainColor(lower)
   );
 }
 
@@ -188,6 +202,7 @@ const MAX_JOINED_FITTINGS = 32;
 function joinedRunMaterial(elements: Elements, fitting: RunFitting, packSet: PackSet): MaterialDef | null {
   const seen = new Set<string>([fitting.id]);
   const open = [fitting];
+  let fittingCount = 1;
   let shared: MaterialDef | null = null;
   for (let f = open.pop(); f !== undefined; f = open.pop()) {
     for (let i = f.host ? -1 : 0; i < f.ports.length; i++) {
@@ -197,7 +212,8 @@ function joinedRunMaterial(elements: Elements, fitting: RunFitting, packSet: Pac
       seen.add(el.id);
       const ref = instanceMaterialId(el);
       if (ref === null) {
-        if (el.kind === "run_segment" || seen.size > MAX_JOINED_FITTINGS) return null;
+        if (el.kind === "run_segment" || fittingCount >= MAX_JOINED_FITTINGS) return null;
+        fittingCount += 1;
         open.push(el);
         continue;
       }
@@ -270,7 +286,7 @@ export function resolveElementMaterial(
       if (found) return found;
     }
   }
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, MATERIAL_ID_KEY);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -310,7 +326,7 @@ export function resolveElementSurfaceMaterial(
   if (primary) return primary;
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
-  if (ref === undefined && isCoreElement(el) && el.typeId !== undefined) {
+  if (ref === undefined && hasElementTypeFields(el) && el.typeId !== undefined) {
     ref = elementTypeValue(model.elements, el, MATERIAL_LAYER_SET_KEY);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -361,7 +377,7 @@ function resolveTypeKeyedMaterial(
   key: string,
   packSet: PackSet,
 ): MaterialDef | null {
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, key);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -448,7 +464,7 @@ export function resolveElementFaceMaterials(
   if (!bottom) bottom = resolveTypeKeyedMaterial(model, el, MATERIAL_BOTTOM_ID_KEY, packSet);
 
   // Tier 5: Type layered assembly default
-  if (isCoreElement(el)) {
+  if (hasElementTypeFields(el)) {
     let typeSetRef: unknown = elementTypeValue(model.elements, el, "material.layer_set");
     if (typeSetRef === undefined && el.typeId !== undefined) {
       const type = model.elements[el.typeId];
@@ -481,7 +497,7 @@ function resolveNumericKey(
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   const direct = directValues?.[key];
   if (typeof direct === "number" && Number.isFinite(direct)) return direct;
-  if (isCoreElement(el) && el.typeId !== undefined) {
+  if (hasElementTypeFields(el) && el.typeId !== undefined) {
     let ref = elementTypeValue(model.elements, el, key);
     if (ref === undefined) {
       const type = model.elements[el.typeId];
@@ -547,7 +563,7 @@ export function resolveElementPlanarReflection(
 ): ElementPlanarReflection {
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   let explicitFlag: unknown = directValues?.[MATERIAL_PLANAR_REFLECTION_KEY];
-  if (explicitFlag === undefined && isCoreElement(el) && el.typeId !== undefined) {
+  if (explicitFlag === undefined && hasElementTypeFields(el) && el.typeId !== undefined) {
     explicitFlag = elementTypeValue(model.elements, el, MATERIAL_PLANAR_REFLECTION_KEY);
     if (explicitFlag === undefined) {
       const type = model.elements[el.typeId];

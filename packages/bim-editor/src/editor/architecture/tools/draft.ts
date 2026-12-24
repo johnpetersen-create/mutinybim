@@ -2,6 +2,7 @@ import { MIN_WALL_MM, type BimElement, type Command, type Vec2 } from '@permitzi
 import type { ArchitectureTool } from './catalog'
 import { chainHint, clickCorner, EMPTY_CHAIN, finishChain, flipLocation, typeDigit, typedCorner, undoCorner, type ChainState } from './wall-chain'
 import { nextOpeningMark } from './door-flips'
+import { aimRoof, cutRoof, type RoofAim } from './roof-opening'
 import { aimOpening, openingHint, placeOpening, type OpeningAim, type OpeningKind } from './opening-place'
 
 /**
@@ -19,6 +20,8 @@ export interface Draft {
   readonly chain: ChainState
   readonly side: 1 | -1
   readonly aim: OpeningAim | null
+  /** Roof opening: the roof under the first corner, or why there is none to cut. */
+  readonly roof?: RoofAim | null
   /** Floor and Room: the closed walls under the pointer (null before the pointer moves, or once a floor sketch has started). */
   readonly face: FaceAt | null
 }
@@ -52,6 +55,9 @@ export interface Step {
 export function startDraft(tool: ArchitectureTool): Draft {
   return { tool, chain: EMPTY_CHAIN, side: 1, aim: null, face: null }
 }
+
+/** Two corners nearer than this either way are one click, not an opening. */
+const MIN_CUT_MM = 10
 
 const keep = (draft: Draft): Step => ({ draft, command: null })
 
@@ -101,6 +107,15 @@ export function clickDraft(d: Draft, ctx: DraftContext, p: Vec2, hovered: readon
       if (Math.abs(p.x - first.x) < MIN_WALL_MM || Math.abs(p.y - first.y) < MIN_WALL_MM) return keep(d)
       return { draft: { ...d, chain: EMPTY_CHAIN }, command: commitChain(d, ctx, { ...d.chain, points: rectangleCorners(first, p) }, true) }
     }
+    case 'cut': {
+      const first = d.chain.points[0]
+      if (!first) {
+        const roof = aimRoof(ctx.elements, ctx.levelId, hovered, p)
+        return keep(roof.ok ? { ...d, roof, chain: clickCorner(d.chain, p) } : { ...d, roof })
+      }
+      if (!d.roof?.ok || Math.abs(p.x - first.x) < MIN_CUT_MM || Math.abs(p.y - first.y) < MIN_CUT_MM) return keep(d)
+      return { draft: { ...d, chain: EMPTY_CHAIN }, command: cutRoof(ctx.elements, d.roof.roofId, rectangleCorners(first, p)) }
+    }
     case 'line': {
       const start = d.chain.points[0]
       if (!start) return keep({ ...d, chain: clickCorner(d.chain, p) })
@@ -138,6 +153,8 @@ export function clickDraft(d: Draft, ctx: DraftContext, p: Vec2, hovered: readon
 export function hoverDraft(d: Draft, ctx: DraftContext, p: Vec2 | null, hovered: readonly string[]): Draft {
   if (d.tool.mode === 'hosted') return { ...d, aim: aimOpening(ctx.elements, d.tool.kind as OpeningKind, hostCandidates(ctx, p, hovered), p, ctx.openingSize?.widthMm) }
   if (d.tool.mode === 'room' || d.tool.mode === 'area') return { ...d, face: faceFor(d, ctx, p) }
+  // Once its first corner is down, the opening stays with that roof.
+  if (d.tool.mode === 'cut' && d.chain.points.length === 0) return { ...d, roof: aimRoof(ctx.elements, ctx.levelId, hovered, p) }
   return d
 }
 
@@ -152,6 +169,8 @@ export function keyDraft(d: Draft, ctx: DraftContext, key: string, pointer: Vec2
     case 'Escape':
       return { draft: { ...d, chain: EMPTY_CHAIN }, command: chainCommit(), finish: true }
     case 'Enter': {
+      // The opposite corner is clicked: a typed length says nothing of the other side. Properties takes exact sizes.
+      if (d.tool.mode === 'cut') return { draft: d, command: null, finish: false }
       const corner = typedCorner(d.chain, pointer)
       if (corner) return { draft: { ...d, chain: clickCorner(d.chain, corner) }, command: null, finish: false }
       return { draft: { ...d, chain: EMPTY_CHAIN }, command: chainCommit(), finish: false }
@@ -163,6 +182,7 @@ export function keyDraft(d: Draft, ctx: DraftContext, key: string, pointer: Vec2
     case ' ':
       return { draft: d.tool.mode === 'hosted' ? { ...d, side: d.side === 1 ? -1 : 1 } : d, command: null, finish: false }
     default:
+      if (d.tool.mode === 'cut') return { draft: d, command: null, finish: false }
       return { draft: { ...d, chain: typeDigit(d.chain, key) }, command: null, finish: false }
   }
 }
@@ -174,6 +194,9 @@ export function draftHint(d: Draft): string {
       return chainHint(d.chain, d.tool.noun)
     case 'rectangle':
       return d.chain.points.length === 0 ? 'Click one corner of the rectangle' : `Click the opposite corner: four walls, joined at every corner · Tab: drawing on the ${d.chain.location === 'centre' ? 'centre line' : 'finish face'} · Esc to stop`
+    case 'cut':
+      if (d.chain.points.length > 0) return 'Click the opposite corner · Sizes are level, as a curb is measured, not along the slope · Esc to stop'
+      return d.roof && !d.roof.ok ? d.roof.reason : "Click one corner of the opening, inside the roof's edge"
     case 'line':
       return d.chain.points.length === 0 ? `Click the ${d.tool.noun}'s start` : `Click its end · Esc to stop`
     case 'area':

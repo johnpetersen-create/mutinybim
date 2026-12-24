@@ -118,12 +118,12 @@ describe("rc1225 struct.spread_footing (the garage's F16)", () => {
     expect(out.values.find((v) => v.key === "passes")?.value).toBe(true);
   });
 
-  it("cites ACI 318-19 clauses, says a licensed engineer must review it, and names what it leaves out", () => {
+  it("cites ACI 318-19 clauses, says it is a design aid, and names what it leaves out", () => {
     const out = run("struct.spread_footing", F16);
     const clauses = out.citations.filter((c) => c.code === "ACI 318").map((c) => c.clause);
     for (const c of ["22.6.5.2", "22.5.5.1", "13.2.7.1", "8.6.1.1", "25.4.2.4", "22.8.3.2", "13.2.6.2"]) expect(clauses).toContain(c);
     expect(out.citations.every((c) => c.text.length < 200)).toBe(true);
-    expect(out.issues.some((i) => i.severity === "info" && /licensed engineer/.test(i.message))).toBe(true);
+    expect(out.issues.some((i) => i.severity === "info" && /design aid, not a finding/.test(i.message))).toBe(true);
     expect(out.issues.some((i) => /Not checked: moment or eccentric load/.test(i.message))).toBe(true);
     expect(out.issues.filter((i) => i.severity === "error")).toEqual([]);
     expect(out.steps.map((s) => s.label)).toEqual(expect.arrayContaining(["Service soil pressure", "Factored load", "Two-way shear", "Flexure, x", "Column bearing"]));

@@ -84,7 +84,7 @@ const COUNTED_AT_TARGET: Readonly<Record<string, string>> = {
 };
 
 /** Element kinds that carry the network a `connections` dependency walks. */
-const NETWORK_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>(["run_segment", "run_fitting", "riser_segment", "service_link", "mep_system", "load_point"]);
+export const NETWORK_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>(["run_segment", "run_fitting", "riser_segment", "service_link", "mep_system", "load_point"]);
 
 const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
@@ -676,6 +676,13 @@ function childSignature(set: RowSet | undefined): string {
 
 // ---------------------------------------------------------------- session
 
+/** The recognition rule a class goes by: its own, or its nearest ancestor's. */
+function recognizerOf(registry: Registry, cls: ObjectClass | undefined): ObjectClass["recognize"] {
+  let at = cls;
+  while (at && !at.recognize && at.parent) at = registry.getClass(at.parent);
+  return at?.recognize;
+}
+
 class Session implements ScheduleSession {
   private readonly registry: Registry;
   private elements: Elements;
@@ -840,9 +847,7 @@ class Session implements ScheduleSession {
     }
     for (const candidate of this.candidateClasses) {
       // A class with no rule of its own (a subclass assigned by type) lists elements its nearest ancestor recognises.
-      let cls: ObjectClass | undefined = candidate;
-      while (cls && !cls.recognize && cls.parent) cls = registry.getClass(cls.parent);
-      const rule = cls?.recognize;
+      const rule = recognizerOf(registry, candidate);
       if (!rule) {
         anyRow = true;
         continue;
@@ -869,7 +874,9 @@ class Session implements ScheduleSession {
     for (const cls of this.candidateClasses) if (recognizes(cls, el, elements)) return cls.id;
     // A class with no recognition rule (a pack's struct.beam_precast) is reached only by naming it; the source list already found it that way.
     const named = (el as { readonly classId?: unknown }).classId;
-    return typeof named === "string" && this.candidateIds.has(named) ? named : undefined;
+    if (typeof named !== "string" || !this.candidateIds.has(named)) return undefined;
+    // A type that names a class of things in the model isn't one of them. Only a class nothing recognises can be one of types.
+    return el.kind === "element_type" && recognizerOf(this.registry, this.registry.getClass(named)) ? undefined : named;
   }
 
   private sourceElements(): BimElement[] {

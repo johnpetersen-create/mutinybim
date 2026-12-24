@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { BimElement, PartInstance, RunFitting, RunSegment } from '@permitzip/bim-kernel'
+import { typingInField } from './input/typing-in-field'
 
 /**
  * Create similar (review video V1 1:37: "a similar CS command for any time I select
@@ -53,10 +54,6 @@ export class CreateSimilarChord {
     this.armedAt = null
     return done
   }
-}
-
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
 }
 
 export interface CreateSimilarOptions {

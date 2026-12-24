@@ -104,6 +104,7 @@ import {
   type WalkProfile,
   type WalkCourse,
   walkCourseSchema,
+  walkProfileSchema,
   type ViewAtmosphere,
   type ViewLightingPreset,
   type VisualAssetBoundsMm,
@@ -117,6 +118,7 @@ import {
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import { convert, measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
 import {
   RENDER_QUALITY_NOTE,
@@ -388,6 +390,33 @@ export interface RealisticViewSpec {
   readonly discipline?: string;
 }
 
+/** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
+export interface WalkerBodySpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
+  readonly bands?: readonly Measure[];
+  /** The highest riser or threshold it steps over. Default 450 mm. */
+  readonly maxStep?: Measure;
+  /** The highest ledge it pulls itself up onto. Default 2.2 m. */
+  readonly ledge?: Measure;
+  /** Half its width against walls. Default 320 mm. */
+  readonly radius?: Measure;
+  readonly crouchEyeHeight?: Measure;
+  /** Default 3.2 m. */
+  readonly walkSpeed?: Measure;
+  /** Default 9.6 m. */
+  readonly sprintSpeed?: Measure;
+  /** Default 1.7 m. */
+  readonly crouchSpeed?: Measure;
+  /** Default 1.4 m. */
+  readonly ladderSpeed?: Measure;
+  /** Leaving the floor. Default 3.6 m, a jump of 0.66 m. */
+  readonly jumpSpeed?: Measure;
+  /** Gained each second while falling. Default 9.81 m. The moon's is 1.62 m. */
+  readonly gravity?: Measure;
+  /** Set one to false to stop it. */
+  readonly abilities?: { readonly fly?: boolean; readonly sprint?: boolean; readonly jump?: boolean; readonly climb?: boolean; readonly changeSpeed?: boolean };
+}
+
 /** Eye-level walkthrough camera preset centered inside a room or space. */
 export interface WalkthroughPresetSpec {
   /** Reach checkpoints in order. Offsets are east and north from the same interior point as startOffset.
@@ -395,13 +424,14 @@ export interface WalkthroughPresetSpec {
   readonly course?: {
     readonly checkpoints: readonly { readonly label: string; readonly offset: readonly [Measure, Measure] }[];
     readonly radius?: Measure;
-    readonly guide?: { readonly name: string; readonly speedMps?: number };
+    /** `avatar` is the id of a part type it wears (`PartBuilder.avatar`, or a built-in one). */
+    readonly guide?: { readonly name: string; readonly speedMps?: number; readonly avatar?: string };
   };
   /** Offset east and north from the interior point. Use opposite offsets for Walk together. */
   readonly startOffset?: readonly [Measure, Measure];
-  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
-  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
-  /** Optional explicit view id; generated deterministically via `ctx.id("view3d")` when omitted. */
+  /** How people walk it: probe heights, speeds, gravity and what they may do. */
+  readonly walkProfile?: WalkerBodySpec;
+  /** Optional view id. Use "guest-start" for the guest arrival camera. Only the owner can publish a link. */
   readonly id?: string;
   /** Target room or space element id. */
   readonly roomId?: string;
@@ -1125,14 +1155,38 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
   discipline: true,
 });
 
-const WALK_PROFILE_OPTIONS = knownOptionKeys<NonNullable<WalkthroughPresetSpec["walkProfile"]>>({
-  bands: true,
-  maxStep: true,
+const WALK_PROFILE_OPTIONS = knownOptionKeys<WalkerBodySpec>({
+  bands: true, maxStep: true, ledge: true, radius: true, crouchEyeHeight: true, walkSpeed: true, sprintSpeed: true,
+  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true,
 });
+
+/** The stored body a script's stands for. */
+function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
+  const path = "rendering.walkthroughPreset walkProfile";
+  assertKnownOptions(spec, WALK_PROFILE_OPTIONS, path);
+  const { bands, abilities } = spec;
+  if (bands !== undefined && (!Array.isArray(bands) || bands.length < 1 || bands.length > 16)) {
+    throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
+  }
+  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities">) => {
+    const value = spec[key];
+    return value === undefined ? undefined : mm(value, `${path} ${key}`);
+  };
+  const said = {
+    eyeHeightMm, bandsMm: spec.bands?.map((h) => mm(h, "rendering.walkthroughPreset probe")), maxStepMm: length("maxStep"),
+    ledgeMm: length("ledge"), radiusMm: length("radius"), crouchEyeHeightMm: length("crouchEyeHeight"),
+    walkMmPerSec: length("walkSpeed"), sprintMmPerSec: length("sprintSpeed"), crouchMmPerSec: length("crouchSpeed"),
+    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities,
+  };
+  const parsed = walkProfileSchema.safeParse(Object.fromEntries(Object.entries(said).filter(([, value]) => value !== undefined)));
+  if (parsed.success) return parsed.data;
+  const [issue] = parsed.error.issues;
+  throw new ScriptRunError(`${path} ${issue ? [issue.path.join("."), issue.message].filter(Boolean).join(" ") : "is invalid."}`);
+}
 
 type CourseSpec = NonNullable<WalkthroughPresetSpec["course"]>;
 const COURSE_OPTIONS = knownOptionKeys<CourseSpec>({ radius: true, guide: true, checkpoints: true });
-const GUIDE_OPTIONS = knownOptionKeys<NonNullable<CourseSpec["guide"]>>({ name: true, speedMps: true });
+const GUIDE_OPTIONS = knownOptionKeys<NonNullable<CourseSpec["guide"]>>({ name: true, speedMps: true, avatar: true });
 const CHECKPOINT_OPTIONS = knownOptionKeys<CourseSpec["checkpoints"][number]>({ label: true, offset: true });
 
 const WALKTHROUGH_PRESET_OPTIONS = knownOptionKeys<WalkthroughPresetSpec>({
@@ -2087,7 +2141,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           version: 1,
           radiusMm: course.radius === undefined ? 800 : mm(course.radius, path + " radius"),
           checkpoints,
-          ...(guide ? { guide: { name: guide.name, speedMmPerSec: (guide.speedMps ?? 1.4) * 1000 } } : {}),
+          ...(guide ? { guide: { name: guide.name, speedMmPerSec: (guide.speedMps ?? 1.4) * 1000, ...(guide.avatar !== undefined ? { avatar: wornTypeId(model, guide.avatar, path + " guide avatar") } : {}) } } : {}),
         });
         if (!parsed.success) {
           const issue = parsed.error.issues[0];
@@ -2106,15 +2160,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const viewName = spec.name?.trim() || `Walkthrough - ${plan.label}`;
 
     const body = spec.walkProfile;
-    if (body !== undefined && (!body || !Array.isArray(body.bands) || body.bands.length > 16)) {
-      throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
-    }
-    if (body) assertKnownOptions(body, WALK_PROFILE_OPTIONS, "rendering.walkthroughPreset walkProfile");
-    const profile = body && {
-      eyeHeightMm,
-      bandsMm: body.bands.map(h => mm(h, "rendering.walkthroughPreset probe")),
-      maxStepMm: mm(body.maxStep, "rendering.walkthroughPreset maxStep"),
-    };
+    if (body !== undefined && (!body || typeof body !== "object")) throw new ScriptRunError("rendering.walkthroughPreset walkProfile must be an object.");
+    const profile = body && walkProfileOf(body, eyeHeightMm);
     return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,

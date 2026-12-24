@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PartInstance } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { unitOperatingModel, type UnitControlId } from "@permitzip/bim-pack-thermal";
 import { CONTROL_POINT_KIND } from "../controls/points";
 import { airBalanceOf } from "./balance";
 import { sequenceProgramOf } from "./program";
 import { sequenceIndexOf, type SequenceProblemKind } from "./resolve";
 import { SEQUENCE_STEP_KIND } from "./steps";
 import { MISSING } from "./text";
-import { energyHumidityOf, unitFactsOf } from "./unit";
 
 /**
  * Sequence checks. They read the index the sheets print, so a finding names
  * exactly what prints MISSING.
  *
  *   sequence-step-reference-gone   its unit, a section, a point or that point's device is gone
- *   sequence-step-no-value         a live value in its text has nothing to read
+ *   sequence-step-no-value         a live value in its text has nothing to read, or a setpoint that isn't a number
  *   sequence-alarm-no-value        an alarm on BA-103 has no limit or delay
  *   sequence-energy-humidity       the sequence and the unit's EnergyPlus run hold different humidity
  *   sequence-energy-economizer     the sequence and the unit's EnergyPlus run close free cooling at different limits
@@ -54,6 +54,12 @@ const unitRule = (id: string, title: string, check: (ctx: RuleContext, el: PartI
   },
 });
 
+/** The operating model says where the unit's data and its sequence disagree. The energy export warns with the same words. */
+const conflictRule = (id: string, title: string, control: UnitControlId, hint: string): RuleDef =>
+  unitRule(id, title, (ctx, el, emit) => {
+    for (const c of unitOperatingModel(ctx.model.elements, el.id)?.conflicts ?? []) if (c.id === control) emit(c.recordIds, c.message, hint);
+  });
+
 export const sequenceRules: readonly RuleDef[] = [
   stepRule("sequence-step-reference-gone", "A sequence step whose unit, section, point or device is gone", "error", ["no_unit", "no_section", "no_point", "no_device"], "give the step another point with sequence.setStep, or delete it"),
   stepRule("sequence-step-no-value", "A sequence step with a live value that is missing", "warning", ["no_value"], "set the point's setpoint with controls.setPoint, or the unit's airflow"),
@@ -62,20 +68,8 @@ export const sequenceRules: readonly RuleDef[] = [
       if (a.unresolved.length > 0 || a.trigger === MISSING) emit([a.pointId], `${el.mark || el.id} alarm on ${a.tag} prints "${a.trigger}"`, "give the point alarmLimits, or its delay a setpoint, with controls.setPoint");
     }
   }),
-  unitRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", (ctx, el, emit) => {
-    const energy = energyHumidityOf(ctx.model.elements, el);
-    const point = sequenceProgramOf(ctx.model.elements, el.id)?.names.rhsp?.point;
-    const sequence = Number(point?.setpoint || Number.NaN);
-    if (energy !== null && point && Number.isFinite(sequence) && sequence !== energy) emit([point.id], `${el.mark || el.id} dehumidifies at ${sequence}% RH in its sequence and at ${energy}% RH in its EnergyPlus run`, "make the point's setpoint and the unit's dehumidification_setpoint_rh_pct the same");
-  }),
-  unitRule("sequence-energy-economizer", "Economizer limit that differs from the unit's EnergyPlus run", (ctx, el, emit) => {
-    const facts = unitFactsOf(ctx.model.elements, el.id);
-    const point = sequenceProgramOf(ctx.model.elements, el.id)?.names.ehi?.point;
-    if (!facts?.economizer || !point?.setpoint) return;
-    const stated = facts.economizerLimit.dryBulbF;
-    if (stated !== undefined && Number(point.setpoint) === stated) return;
-    emit([point.id], `${el.mark || el.id} closes free cooling above ${point.setpoint} °F in its sequence, and ${stated === undefined ? "the unit states no dry bulb limit for its EnergyPlus run" : `at ${stated} °F in its EnergyPlus run`}`, "set economizer_high_limit_f on the unit's outdoor air damper section to the sequence's value, or write {unit.economizer_limit} in the step");
-  }),
+  conflictRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", "space.humidity_setpoint", "make the point's setpoint and the unit's dehumidification_setpoint_rh_pct the same"),
+  conflictRule("sequence-energy-economizer", "Economizer limit that differs from the unit's EnergyPlus run", "economizer.high_limit", "set economizer_high_limit_f on the unit's outdoor air damper section to the sequence's value, or write {unit.economizer_limit} in the step"),
   {
     id: "sequence-exhaust-over-outdoor", version: 1, pack: "systems", severity: "warning", scope: "element", kinds: ["part"], reads: READS, partialModelReadIssue,
     title: "Exhaust above outdoor air in a unit's design balance",

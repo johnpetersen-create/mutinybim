@@ -5,6 +5,7 @@ import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
 import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type StaticScheduleAlign } from "./definition";
 import { openScheduleWithFallback, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
+import { scheduleRowsOf } from "./rows";
 import { cellAt } from "./engine/column-values";
 import { SCHEDULE_VARIES_TEXT, type CellValue, type RowGroup, type RowSet, type RowSetColumn } from "./engine/types";
 import { drawFormTable, formTable, type FormTable } from "./forms/layout";
@@ -314,7 +315,7 @@ function problemTable(def: ScheduleDefinitionV2, messages: readonly string[]): S
  * schedule: its bare column names keep their v1 reading.
  */
 function buildPaperRows(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
-  return openScheduleWithFallback(model, def, ctx).rows();
+  return ctx === PAPER_CONTEXT ? scheduleRowsOf(model, def).rows : openScheduleWithFallback(model, def, ctx).rows();
 }
 
 /** The schedule as it prints, at this model state. */

@@ -3,7 +3,7 @@
 // stresses at transfer and service, φMn against Mu, 1.2 Mcr, shear at h/2, camber and live deflection.
 // The section properties are an idealised 12DT34 (not the PCI table): a precast section catalogue is
 // issue #1209. The live calc block on S-502 reads the span from the tee it names as its subject.
-// Needs licensed review: a licensed structural engineer has not reviewed this method.
+// A design aid: check the loads, the inputs and the result before relying on it.
 import { building, defineScript, documents, units } from "@permitzip/bim-script";
 
 /** The member and its loads in the calc's own inputs (plain numbers, unit in the name). */

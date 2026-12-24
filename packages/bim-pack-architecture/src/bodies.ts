@@ -1,8 +1,9 @@
 import type { ClassSolidPart, ClassSolidsRow } from "@permitzip/bim-kernel";
+import { doorBottomRailMm } from "./bottom-rail";
 import { CURTAIN_WALL_BODY, inStorefrontFinish } from "./curtain-wall";
 import { box, frame, holeOf, SILL_PROUD_MM, type Hole } from "./opening-body";
 import { hasGlazedLeaf, isPocketDoor, resolveDoorOperation, WINDOW_PARTITIONING_KEY } from "./graphics";
-import { BOTTOM_RAIL_MM, DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
 import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
@@ -29,9 +30,8 @@ const GLASS_MM = 6;
 
 /** The moving panel, including the rails around the clear opening. Never
  * leave a solid backing behind the pane or invert the rails on a tiny leaf. */
-function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number, out: ClassSolidPart[], layout?: GlazingDividers | null): void {
+function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number, bottomRail: number, out: ClassSolidPart[], layout?: GlazingDividers | null): void {
   const stile = STILE_MM;
-  const bottomRail = BOTTOM_RAIL_MM;
   const l0 = offset - LEAF_MM / 2;
   const l1 = offset + LEAF_MM / 2;
   // The validated grid accepts the exact pane minimum on an undivided axis.
@@ -97,17 +97,18 @@ export const DOOR_BODY: ClassSolidsRow = {
     const s1 = h.b - FRAME_FACE_MM;
     const top = h.hi - FRAME_FACE_MM;
     const glazed = hasGlazedLeaf(el, ctx.elements);
-    const leaf = (a: number, b: number) => (glazed ? glazedPanel(h, a, b, (d0 + d1) / 2, top, out) : out.push(box(h, a, b, d0, d1, h.lo, top)));
+    const rail = doorBottomRailMm(el, ctx.elements);
+    const leaf = (a: number, b: number) => (glazed ? glazedPanel(h, a, b, (d0 + d1) / 2, top, rail, out) : out.push(box(h, a, b, d0, d1, h.lo, top)));
     if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && glazed) {
       // Subtracting translated void bounds can round an exact minimum pane below 20 mm.
       const width = el.kind === "opening" ? el.width : h.b - h.a;
       const height = el.kind === "opening" ? el.height : h.hi - h.lo;
-      const layout = readGlazingDividers(valueOf(el, ctx.elements, GLAZING_DIVIDERS_KEY), width, height);
-      glazedPanel(h, s0, s1, (d0 + d1) / 2, top, out, layout);
+      const layout = readGlazingDividers(valueOf(el, ctx.elements, GLAZING_DIVIDERS_KEY), width, height, rail);
+      glazedPanel(h, s0, s1, (d0 + d1) / 2, top, rail, out, layout);
     } else if (op.includes("SLIDING") && !isPocketDoor(el, ctx.elements)) {
       const mid = (s0 + s1) / 2;
-      glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, out);
-      glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, out);
+      glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, rail, out);
+      glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, rail, out);
     } else if (op === "ROLLINGUP") {
       // Ribbed sectional overhead / garage door with horizontal panel rails and top vision lites
       const panels = 4;

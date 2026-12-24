@@ -1,7 +1,10 @@
 import * as THREE from "three";
-import { walkCheckpointReached, type Point3, type WalkCourse } from "@permitzip/bim-kernel";
+import { DEFAULT_WALKER_BODY, walkCheckpointReached, type Point3, type WalkCourse } from "@permitzip/bim-kernel";
 import { kernelToScene, MM, sceneToKernel } from "./coords";
+import type { Wardrobe } from "./walk-avatars";
 import { avatar, type WalkPose } from "./walk-together";
+
+const GUIDE_EYE_M = DEFAULT_WALKER_BODY.eyeHeightMm * MM;
 
 /** A single local playthrough. Its guide has no connection, actor or presence. */
 export class WalkCourseRun {
@@ -18,7 +21,7 @@ export class WalkCourseRun {
   private reached = 0;
   private guideIndex = 0;
 
-  constructor(scene: THREE.Scene, private readonly course: WalkCourse, private readonly report: (reached: number) => void) {
+  constructor(scene: THREE.Scene, private readonly course: WalkCourse, private readonly report: (reached: number) => void, wardrobe?: Wardrobe) {
     this.points = course.checkpoints.map(p => new THREE.Vector3(...kernelToScene(p.x, p.y, p.z)));
     this.group.visible = false;
     this.group.name = "Walk course";
@@ -35,8 +38,8 @@ export class WalkCourseRun {
       this.guide = avatar({
         id: "course-guide",
         name: `NPC · ${course.guide.name}`,
-        pose: { x, y, z, yaw: 0, pitch: 0, eyeHeight: 1.65 },
-      }, 0);
+        pose: { x, y, z, yaw: 0, pitch: 0, eyeHeight: GUIDE_EYE_M, avatar: course.guide.avatar },
+      }, 0, wardrobe);
       this.guide.root.name = "Course guide (NPC)";
       this.group.add(this.guide.root);
     }
@@ -91,7 +94,7 @@ export class WalkCourseRun {
       } else {
         d.subVectors(camera.position, p);
       }
-      this.guide.target = { x: p.x, y: p.y, z: p.z, yaw: Math.atan2(-d.x, -d.z), pitch: 0, eyeHeight: 1.65 };
+      this.guide.target = { ...this.guide.target, x: p.x, y: p.y, z: p.z, yaw: Math.atan2(-d.x, -d.z) };
       this.guide.step(dt, camera);
     }
     return true;

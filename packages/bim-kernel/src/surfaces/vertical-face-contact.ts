@@ -6,6 +6,7 @@ import { elementSolid } from "../drawing/solids";
 import { levelCandidates } from "../fields/providers/level-room";
 import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
+import { inspectPlanRings } from "../placement/plan-rings";
 import type { RunPoint } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { elementLevel, surfaceFaceRow } from "./faces";
@@ -137,9 +138,10 @@ function underside(model: ModelState, el: BimElement): Patch[] | null {
     return pieces(footprint, p?.holes)?.map(outline => ({ outline, elevation })) ?? null;
   }
   if (areaRingsProblem(footprint)) return null;
-  const domain = pieces(footprint);
+  // An add-on's area can have openings drawn in it (a roof). Nothing rests against an opening.
+  const domain = pieces(footprint, inspectPlanRings(el)?.holes);
   if (!domain) return null;
-  const facets = row.planarFacets?.(el, model.elements);
+  const facets = row.planarFacets?.(el, model.elements, true);
   if (!facets?.length) return null;
   if (facets.length === 1 && facets[0] === footprint) return domain.map(outline => ({ outline, elevation }));
   // Facets may extend past the actual material. Clip to the authored footprint first.
@@ -153,7 +155,7 @@ function underside(model: ModelState, el: BimElement): Patch[] | null {
     }
   }
   const total = result.reduce((sum, patch) => sum + area(patch.outline), 0);
-  return Math.abs(total - area(footprint)) <= AREA_EPS ? result : null;
+  return Math.abs(total - domain.reduce((sum, part) => sum + area(part), 0)) <= AREA_EPS ? result : null;
 }
 
 /**

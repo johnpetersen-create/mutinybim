@@ -120,7 +120,7 @@ export function showcaseRiserDatumSheet(model: ModelState): readonly Command[] {
       tag: { elementId: element, template: "duct_size", leader: true, anchorT: t, mask: true },
     })),
     { type: "create_sheet", sheetId: RISER_DATUM_SHEET, number: "M-204", name: "SUPPLY RISER THROUGH A DATUM LEVEL", discipline: "mechanical", group: "Mechanical", sortOrder: 406 },
-    { type: "place_viewport", viewportId: "vp-m204-riser-datum-elev", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_ELEVATION, center: { x: 330, y: 260 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-m204-riser-datum-elev", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_ELEVATION, center: { x: 330, y: 247 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m204-riser-datum", sheetId: RISER_DATUM_SHEET, viewId: RISER_DATUM_PLAN, center: { x: 330, y: 470 }, scale: 24 },
     { type: "place_viewport", viewportId: "vp-m204-branch-section", sheetId: RISER_DATUM_SHEET, viewId: RISER_BRANCH_SECTION, center: { x: 620, y: 300 }, scale: 24 },
     {

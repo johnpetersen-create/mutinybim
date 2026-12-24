@@ -210,7 +210,9 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
       wallFaceAllowed,
       baseElements: base.elements,
       overlayWallIds: changedWalls,
+      overlayChangedIds: touchedIds,
     });
+    if (snapped.refusal) refuse("outside_host", snapped.refusal, [next.id]);
     if (!snapped.changed) continue;
     const dx = round(snapped.position.x - next.position.x);
     const dy = round(snapped.position.y - next.position.y);

@@ -96,6 +96,7 @@ function model(heightMm = 1600): ModelState {
 
 const SAVE = (heightMm: number): Command => ({ type: "save_part_types", types: [{ typeId: TYPE_ID, definition: cabinet(heightMm) }] }) as Command;
 const HARD = { scope: "touched", types: ["hard"] } as const;
+const NAMED_SCOPE = "The supplied ids replace the edited elements for this check. Omit ids to check the edited elements.";
 
 async function run(m: ModelState, heightMm: number): Promise<ScriptOutput> {
   const script = defineScript({
@@ -129,7 +130,7 @@ describe("a part type edit touches its placed parts", () => {
       type: "place_part", partId: "above", typeId: TYPE_ID, levelId: "L1", position: { x: 1500, y: 1500 },
       offsetMm: 2300, rotationDeg: 0, mark: "C-3", values: {},
     } as Command]).model;
-    const builds = jest.spyOn(LintEngine.prototype, "build");
+    const builds = jest.spyOn(LintEngine.prototype, "buildSteps");
     try {
       const preview = (head: ModelState, height: number) => {
         const draft = apply(head, [SAVE(height)]);
@@ -214,6 +215,20 @@ describe("a part type edit touches its placed parts", () => {
     expect(verifyLanded({ before: changed, after: saved.model, preview: { base: changed, after: saved.model, changedIds: saved.changedIds } }).findings.introduced.filter((f) => f.rule === "clash-hard")).toHaveLength(2);
   });
 
+  it("explains only a nonempty override of touched scope and keeps independent paging warnings", () => {
+    const m = model(2200);
+    const touched = evaluateClashReport(m, { ...HARD, ids: [] }, [TYPE_ID]);
+    expect(touched.total).toBe(1);
+    expect(touched.warning).toBeUndefined();
+    const all = evaluateClashReport(m, { ...HARD, scope: "all", ids: ["under"] }, [TYPE_ID]);
+    expect(all.total).toBe(1);
+    expect(all.warning).toBeUndefined();
+    const past = evaluateClashReport(m, { ...HARD, ids: ["under"], offset: 1 }, [TYPE_ID]);
+    expect(past).toMatchObject({ total: 1, shown: 0 });
+    expect(past.warning).toContain(NAMED_SCOPE);
+    expect(past.warning).toContain("offset 1 is past the last finding");
+  });
+
   it("past the reach limit the touched report reads the first parts by id and says how many it left out", () => {
     const m = model(2200);
     const extra = Array.from({ length: TYPE_INSTANCE_REACH_LIMIT }, (_, i) => [`zz-${i}`, { ...m.elements.open, id: `zz-${i}`, position: { x: 20000 + i * 1000, y: 1500 } }]);
@@ -232,7 +247,10 @@ describe("a part type edit touches its placed parts", () => {
     expect(guard).toMatchObject({ total: 0, scopeWarning: report.warning });
     expect(guard.summary).not.toContain("guard passed");
     const explicit = evaluateClashReport(big, { ...HARD, ids: ["zzz-under"] }, [TYPE_ID]);
-    expect(explicit.warning).toBeUndefined();
+    // Naming the omitted instance bypasses expansion. Only the scope explanation applies, never a reach warning.
+    expect(explicit.warning).toBe(NAMED_SCOPE);
+    expect(explicit.ids).toEqual({ match: "near", given: 1 });
     expect(explicit.total).toBe(1);
+    expect(explicit.findings?.map((f) => [...("elements" in f ? f.elements : f.elementIds)].sort())).toEqual([["beam", "zzz-under"]]);
   });
 });

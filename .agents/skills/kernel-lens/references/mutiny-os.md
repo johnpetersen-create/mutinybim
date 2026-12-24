@@ -40,4 +40,5 @@ layout and test its other uses. A kernel change needs a model invariant.
 - Make `packages/bim-first-party/src/seed/showcase.ts` use the real commands.
   Trace the same elements through the applicable views, schedules and sheets.
   Add a failing regression at the owner and a control through a sibling path.
-  Follow the repository's licensed-review rules for engineering changes.
+  For engineering changes, follow
+  [engineering review is a courtesy](../../../../CONTRIBUTING.md#engineering-review-is-a-courtesy).

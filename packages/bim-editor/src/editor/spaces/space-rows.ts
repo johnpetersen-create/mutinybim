@@ -115,7 +115,7 @@ export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow
 /** Under the design count: "Table 35", and what a typed count still needs. */
 export function tableCountText(row: Pick<SpaceRow, 'occupancy'>): string {
   const o = row.occupancy
-  if (!o || o.tablePeople === null) return o?.typed && !o.basis ? 'No table count, no reason' : 'No table count'
+  if (!o || o.tablePeople === null) return o?.typed && !o.basis && o.relation === 'unknown' ? 'No table count, no reason' : 'No table count'
   const table = `Table ${o.tablePeople.toLocaleString('en-US')}`
   if (o.relation !== 'above' && o.relation !== 'below') return table
   if (!o.basis) return `${table}, no reason`

@@ -47,10 +47,10 @@ A timing means something only on known hardware.
 ## In CI
 
 The **Perf gate** workflow (`.github/workflows/perf-gate.yml`) runs on every
-pull request and push to `main`. On a pull request that touches none of
-`packages/bim-kernel`, `packages/bim-sync`, `packages/bim-viewer*`,
-`packages/bim-editor`, `services/bim-authority` or the gate itself, it reports
-success without measuring, so it can be a required check.
+pull request and push to `main`. The workflow's Decide scope step lists
+the packages the benchmarks exercise, the model server, the root package
+manifest and lockfile, and the gate itself. Pull requests and merge groups
+that change none of those paths pass without measuring.
 
 - With the repository variable `PERF_RUNNER` set to a calibrated runner label,
   pushes and pull requests from this repository's branches run there with

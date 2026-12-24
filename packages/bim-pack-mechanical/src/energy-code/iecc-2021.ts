@@ -13,8 +13,8 @@ import type { ProvisionSet } from "@permitzip/bim-calc";
  * edition, and the efficiency rows from 65,000 Btu/h up with 10 CFR 431.97
  * Table 1. Efficiency rows are for equipment made from January 1, 2023.
  *
- * A licensed reviewer confirms each value against the edition the authority
- * having jurisdiction adopted, with its local amendments.
+ * Check each value against the edition the authority having jurisdiction
+ * adopted, with its local amendments.
  */
 
 type Row = ProvisionSet["tables"][number]["rows"][number];

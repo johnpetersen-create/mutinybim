@@ -11,7 +11,7 @@ import { kindRowOf } from "../kinds/rows";
 import { sectionOutlineBox } from "./member-section";
 import { catalogueSectionOf, incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
-import { withPackParameters } from "../fields/pack-parameters";
+import { withPackParameters, yieldingValueRefusal } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
 import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
@@ -42,6 +42,9 @@ import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
 import { voidAboveWallTop } from "../hosting/voids";
+import { DRIVE_USE_ID } from "../part-model/drive";
+import { isRideSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
+import { usablesOf } from "../use/usable";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
@@ -337,7 +340,29 @@ function partTypeParameterRefusal(model: ModelState, part: PartInstance, key: st
   if (def?.typeParams.some((p) => p.name === key)) {
     return `${key} is a type parameter of ${elementName(part)}: it changes every part of type ${def.typeName}. Set it with ${call("type")}`;
   }
-  return `${key} isn't a parameter of ${elementName(part)}'s type${def ? ` (${def.typeName})` : ""}, and isn't a pack parameter (<pack>.<name>); add it to the type, or name the pack parameter`;
+  return `${key} isn't a parameter of ${elementName(part)}'s type${def ? ` (${def.typeName})` : ""}, and isn't a pack parameter (<pack>.<name>); add it to the type as an instance parameter, save the type again and set it with set_parameters, or name the pack parameter`;
+}
+
+/**
+ * Why these `use.*` settings can't be saved here, in words: a setting nobody reads, a value it can't have, or an
+ * element with nothing to use, where it would be kept and do nothing. Clearing one is always allowed.
+ */
+function useSettingsRefusal(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null {
+  const set = Object.entries(incoming).filter(([key, value]) => key.startsWith(USE_SETTING_PREFIX) && value !== null);
+  if (set.length === 0) return null;
+  const why = useSettingsProblem(incoming);
+  if (why) return why;
+  if (el.kind === "element_type") return null;
+  // A part goes along with something else whether or not it does anything itself.
+  const wanted = el.kind === "part" ? set.filter(([key]) => !isRideSetting(key)) : set;
+  if (wanted.length === 0) return null;
+  const name = isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id;
+  const uses = usablesOf(elements, el.id, false);
+  if (settableUse(uses)) return null;
+  if (uses.length === 1 && uses[0]?.id === DRIVE_USE_ID) return `${name} is something to drive, which these settings don't change. Change how it drives on its part type`;
+  return uses.length === 0
+    ? `There is nothing to use on ${name} in a walk, so ${wanted.map(([key]) => key).join(", ")} would do nothing. A part does something once its type has interactions`
+    : `${name} has ${uses.length} things to use (${uses.map((u) => u.name).join(", ")}), and these settings are for something with one. Change them on its part type, in interactions`;
 }
 
 /**
@@ -356,6 +381,8 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
   if (isKernelMaterialValueKey(key)) {
     return validateKernelMaterialValue(key, value);
   }
+  // Checked with the rest of the edit (`useSettingsRefusal`).
+  if (key.startsWith(USE_SETTING_PREFIX)) return null;
   if (!PACK_PARAMETER_KEY.test(key)) return partTypeParameterRefusal(model, part, key);
   const registry = withPackParameters(builtinRegistry());
   const classes = part.classId !== undefined ? [part.classId] : registry.listClasses().filter((c) => recognizes(c, part, model.elements)).map((c) => c.id);
@@ -986,6 +1013,8 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
     const why = classRefusal(command.classId, type);
     if (why) refuse("invalid_value", why);
   }
+  const useWhy = useSettingsProblem(command.values);
+  if (useWhy) refuse("invalid_value", useWhy);
   working[id] = command.classId !== undefined ? { ...type, classId: command.classId } : type;
   return finish(reader, working, [id], [], () => [], { summary: [`Made the type ${command.name}`] });
 }
@@ -1105,7 +1134,19 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         break;
       }
       case "set_element_type": {
-        const targets = core();
+        // The building kinds, and add-on kinds whose row says how a type resizes them (a roof).
+        const addOn: BimElement[] = [];
+        const targets: CoreElement[] = [];
+        for (const id of ids) {
+          const el = reader.get(asElementId(id));
+          if (isCoreElement(el)) {
+            writable(el);
+            targets.push(el);
+          } else if (el.kind.includes(".") && kindRowOf(el.kind)?.applyTypeSize) {
+            if (!elementCoreWritable()) refuse("invalid_value", `${id} ${OLDER_SERVER}`, [el.id]);
+            addOn.push(el);
+          } else refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}; types are for walls, slabs, openings, rooms, grids, columns, beams, components and add-on kinds that take a type, such as roofs`, [el.id]);
+        }
         let adopted: string | null = null;
         if (command.typeId !== null) {
           const existing = reader.find(asElementId(command.typeId));
@@ -1124,11 +1165,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const type = found;
           if (!type) refuse("element_not_found", `${command.typeId} isn't a type in this model`);
+          const firstAddOn = addOn[0];
+          if (firstAddOn && type.kind !== "element_type") refuse("invalid_value", `${command.typeId} isn't a shared element type, so ${firstAddOn.id} can't take it`, [firstAddOn.id]);
           const self = targets.find((t) => t.id === type.id);
           if (self) refuse("invalid_value", `${coreElementName(self)} can't be its own type`, [type.id]);
           if (type.kind === "element_type" && type.forKinds) {
             const wrong = targets.find((t) => !type.forKinds?.includes(t.kind));
             if (wrong) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${coreElementName(wrong)} is a ${wrong.kind}`, [wrong.id]);
+            const wrongAddOn = addOn.find((t) => !type.forKinds?.includes(t.kind));
+            if (wrongAddOn) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${wrongAddOn.id} is a ${wrongAddOn.kind}`, [wrongAddOn.id]);
           }
         }
         // Every typed core kind takes its new type's name and stated drawn size (as creating an element of that type would).
@@ -1139,6 +1184,14 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         let resizedWalls = 0;
         let wallThicknessMm: number | undefined;
         let resizedOther = 0;
+        for (const el of addOn) {
+          const oldTypeId = (el as { readonly typeId?: string }).typeId;
+          const resized = command.typeId !== null && drawnSize && oldTypeId !== command.typeId ? kindRowOf(el.kind)?.applyTypeSize?.(el, drawnSize) : undefined;
+          if (resized && resized !== el) resizedOther++;
+          const { typeId: _old, ...rest } = (resized ?? el) as BimElement & { readonly typeId?: string };
+          working[el.id] = (command.typeId === null ? rest : { ...rest, typeId: command.typeId }) as BimElement;
+          touched.push(el.id);
+        }
         for (const el of targets) {
           const base = current(el);
           if (command.typeId === null) {
@@ -1169,7 +1222,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             : totalResized > 0
               ? `; resized ${plural(totalResized, "element")} to match`
               : "";
-        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length, "element")}` : `Set the type of ${plural(targets.length, "element")}${resizedWords}${adopted ? `. ${adopted}` : ""}`;
+        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length + addOn.length, "element")}` : `Set the type of ${plural(targets.length + addOn.length, "element")}${resizedWords}${adopted ? `. ${adopted}` : ""}`;
         break;
       }
       case "set_element_values": {
@@ -1200,6 +1253,10 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             merged[k] = applyTextReplaces(cur, ops, `${el.id}.${k}`, [el.id]);
           }
+          const useWhy = useSettingsRefusal(el, merged, model.elements);
+          if (useWhy) refuse("invalid_value", useWhy, [el.id]);
+          const why = yieldingValueRefusal(isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id, existingValues, merged);
+          if (why) refuse("invalid_value", why, [el.id]);
           return merged;
         };
         let redrawn = 0;

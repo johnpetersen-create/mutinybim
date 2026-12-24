@@ -5,7 +5,7 @@
  * kernel commands, same outcomes. These drills use the in-memory hub with an
  * authorize hook like the real authority's (verified login -> principal).
  */
-import { type Actor } from "@permitzip/bim-kernel";
+import { type Actor, type Command } from "@permitzip/bim-kernel";
 import {
   AgentSession,
   AgentSessionError,
@@ -111,6 +111,18 @@ describe("agent session against the authority", () => {
     expect(first.status).toBe("saved");
     expect(again).toMatchObject({ status: "saved", revision: first.status === "saved" ? first.revision : -1 });
     expect((await sequencer.head()).revision).toBe(1);
+    session.close();
+  });
+
+  it("says what it changed when a batch holds a record that names who wrote it", async () => {
+    const { factory } = await setup();
+    const session = await AgentSession.open({ url: "mem://", token: "token-avery", modelId: "demo", actor: agentActor("avery", "c9", "Agent"), socketFactory: factory });
+    const batch = { type: "batch_edits", commands: [
+      { type: "set_terminal_cfm", terminalId: "sd-2", cfm: 400 },
+      { type: "add_submittal", submittalId: "submittal-1", title: "Diffusers", offeredFor: { elementIds: ["sd-2"] }, items: [{ id: "a", label: "Diffuser" }] },
+    ] } as const satisfies Command;
+    expect(session.preview(batch)).toMatchObject({ status: "would_save", changedIds: expect.arrayContaining(["sd-2", "submittal-1"]) });
+    expect(await session.edit(batch, { idempotencyKey: "agent-c9-call-1" })).toMatchObject({ status: "saved", changedIds: expect.arrayContaining(["sd-2", "submittal-1"]) });
     session.close();
   });
 

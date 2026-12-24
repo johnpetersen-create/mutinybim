@@ -1,10 +1,13 @@
 'use client'
 
 import {
+  activeClassRegistry,
   allMaterialLayerSets,
   allMaterials,
   assemblyMissingLayerWords,
   assemblyThermalSummary,
+  classSolidsOf,
+  instanceMaterial,
   layerSetOf,
   layerSetThicknessMm,
   MATERIAL_BOTTOM_ID_KEY,
@@ -251,6 +254,18 @@ function SwatchChip({ mat, className }: { readonly mat: MaterialDef | null; read
 }
 
 /**
+ * The finish an opening's drawn body names for its frame and leaf, such as a storefront's for the doors and windows
+ * in it. Null when the opening has its own material, which is drawn instead, or when its body names none.
+ */
+function drawnFrameMaterial(model: ModelState, el: BimElement): MaterialDef | null {
+  if (el.kind !== 'opening' || instanceMaterial(model, el)) return null
+  const parts = classSolidsOf(el, { elements: model.elements, floorMm: 0 }, activeClassRegistry()) ?? []
+  const named = new Set(parts.filter((part) => part.look !== 'glazing').map((part) => part.materialId))
+  const [id] = named
+  return named.size === 1 && id !== undefined ? materialIn(model.elements, id) : null
+}
+
+/**
  * Compact, trade-agnostic inspector panel for element finishes:
  * - Primary PBR material swatch picker (with search & category filters)
  * - Layered assembly (`material.layer_set`) selector with layer-stack bar & R-value
@@ -323,6 +338,7 @@ export function MaterialFinishPanel({
     })
   }, [materials, searchQuery, selectedCategory])
 
+  const frameMaterial = useMemo(() => drawnFrameMaterial(model, el), [el, model])
   const currentUv = useMemo(() => resolveElementMaterialUvTransform(model, el), [el, model])
 
   if (materials.length === 0 && !partType) return null
@@ -330,7 +346,7 @@ export function MaterialFinishPanel({
   const blocked = editBlocked !== null
   const directValues = directValuesOf(el)
   const ownPrimaryId = stringValue(directValues, MATERIAL_ID_KEY)
-  const activeMaterial = resolveElementMaterial(model, el)
+  const activeMaterial = frameMaterial ?? resolveElementMaterial(model, el)
   const ownProvenance = activeMaterial ? projectAssetProvenance(model.elements, activeMaterial.id) : null
 
   // Promote a project material to the person's own library (all their projects). The click is the approval;
@@ -550,7 +566,7 @@ export function MaterialFinishPanel({
                       {activeMaterial ? activeMaterial.name : 'Default material'}
                     </span>
                     <span className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                      <span>{ownPrimaryId !== null ? 'Instance override' : el.kind !== 'run_fitting' ? 'Type default' : activeMaterial ? 'From the runs it joins' : 'System color'}</span>
+                      <span>{ownPrimaryId !== null ? 'Instance override' : frameMaterial ? 'From its wall' : el.kind !== 'run_fitting' ? 'Type default' : activeMaterial ? 'From the runs it joins' : 'System color'}</span>
                       {activeMaterial ? (
                         <>
                           <span>·</span>
